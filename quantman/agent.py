@@ -76,11 +76,18 @@ def research_env(root: Path, provider: str | None = None) -> dict[str, str]:
 
 
 def build_cmd(idea: str, *, session_id: str | None = None, resume: str | None = None,
-              model: str | None = None, max_turns: int | None = None, yolo: bool = False) -> list[str]:
-    """argv 契约：想法恒为 argv[-1]，全部旗标在 ``--`` 之前（同 loadn-web 的 build_argv）。"""
+              model: str | None = None, max_turns: int | None = None, yolo: bool = False,
+              grind: bool = True) -> list[str]:
+    """argv 契约：想法恒为 argv[-1]，全部旗标在 ``--`` 之前（同 loadn-web 的 build_argv）。
+
+    ``--grind``（缺省开）：引擎的完工自检——模型想以纯文本收工时，核对任务里提到的产物路径是否真的存在，
+    不存在就续战。研究任务的「做完了」不能只凭模型一句话。
+    """
     cmd = [*resolve_loadn_bin(), "-p", "--verbose", "--output-format", "stream-json"]
     if yolo:
         cmd.append("--dangerously-skip-permissions")
+    if grind:
+        cmd.append("--grind")
     if model:
         cmd += ["--model", model]
     if max_turns:
@@ -173,8 +180,11 @@ def render_event(d: dict[str, Any], out, last_text: str = "") -> str:
 def research(idea: str, *, root: Path | None = None, workspace: Path | None = None,
              provider: str | None = None, yolo: bool = False, model: str | None = None,
              max_turns: int | None = None, session_id: str | None = None, resume: str | None = None,
-             out=print) -> tuple[int, dict[str, Any]]:
-    """跑一次研究。返回 (退出码, result 事件)；没有 result 事件时第二个值为空字典。"""
+             grind: bool = True, out=print) -> tuple[int, dict[str, Any]]:
+    """跑一次研究。返回 (退出码, result 事件)；没有 result 事件时第二个值为空字典。
+
+    续跑（``resume``）时事件流与 stderr **追加**到同一份文件，上一段会话元数据留作 ``work/session.prev.json``——
+    审计链不断。"""
     if not idea or not idea.strip():
         raise ValueError("想法不能为空")
     root = Path(root) if root is not None else data_root()
@@ -186,17 +196,22 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     if not resume:
         write_brief(ws, idea, root, env)
     cmd = build_cmd(idea, session_id=session_id, resume=resume, model=model,
-                    max_turns=max_turns, yolo=yolo)
+                    max_turns=max_turns, yolo=yolo, grind=grind)
     sid = resume or session_id or cmd[cmd.index("--session-id") + 1]
     meta: dict[str, Any] = {"idea": idea, "session_id": sid, "workspace": str(ws),
                             "provider": provider or os.environ.get("LOADN_PROVIDER"),
-                            "yolo": yolo, "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
-    out(f"[工作区] {ws}")
+                            "yolo": yolo, "grind": grind, "resumed": bool(resume),
+                            "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+    out(f"[工作区] {ws}" + (f"（续跑会话 {sid}）" if resume else ""))
     result: dict[str, Any] = {}
     rc = -1
     last_text = ""
-    with open(ws / STREAM_FILE, "w", encoding="utf-8") as raw, \
-            open(ws / "work" / "stderr.log", "w", encoding="utf-8") as err:
+    mode = "a" if resume else "w"
+    prev_meta = ws / SESSION_FILE
+    if resume and prev_meta.exists():
+        os.replace(prev_meta, ws / "work" / "session.prev.json")
+    with open(ws / STREAM_FILE, mode, encoding="utf-8") as raw, \
+            open(ws / "work" / "stderr.log", mode, encoding="utf-8") as err:
         p = subprocess.Popen(cmd, cwd=str(ws), env=env,
                              stdout=subprocess.PIPE, stderr=err, text=True)
         assert p.stdout is not None

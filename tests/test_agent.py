@@ -29,6 +29,12 @@ def test_build_cmd_yolo_is_opt_in_and_resume_replaces_session_id():
     assert "--session-id" not in cmd
 
 
+def test_build_cmd_completion_gate_is_on_by_default():
+    """完工自检（--grind）缺省开：模型以纯文本收工前要核对任务里提到的产物真的存在。"""
+    assert "--grind" in build_cmd("x")
+    assert "--grind" not in build_cmd("x", grind=False)
+
+
 def test_research_env_strips_host_session_vars_and_sets_engine_home(tmp_path, monkeypatch):
     for k, v in {"LOADN_SESSION_ID": "host", "LOADN_STEER_FILE": "/x", "LOADN_WEBUI_HOME": "/host",
                  "LOADN_STEALTH": "cc", "KEEP_ME": "1"}.items():
@@ -67,7 +73,7 @@ def test_research_fake_provider_end_to_end(tmp_path):
     assert any(json.loads(x).get("type") == "result" for x in raw if x.startswith("{"))
     meta = json.loads((ws / agent.SESSION_FILE).read_text(encoding="utf-8"))
     assert meta["session_id"] == result["session_id"] and meta["exit_code"] == 0
-    assert meta["yolo"] is False
+    assert meta["yolo"] is False and meta["resumed"] is False and meta["grind"] is True
     assert any("[完成] success" in x for x in lines)
     assert any("quantman" in x for x in lines), "工作区路径应回显给用户"
     # 任务书：新工作区带 CLAUDE.md（引擎读作项目宪法）——任务、环境指针、完成判据、角色都在

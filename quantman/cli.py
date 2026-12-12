@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 from . import __version__
@@ -71,6 +72,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--workspace", help="指定工作区目录（缺省 <数据根>/research/<时间戳-slug>）")
     p.add_argument("--yolo", action="store_true",
                    help="跳过引擎权限确认（没有平台策略层兜底，后果自负）")
+    p.add_argument("--no-grind", action="store_true",
+                   help="关闭引擎完工自检（缺省开：模型以纯文本收工前核对任务里提到的产物是否真的存在）")
 
     p = sub.add_parser("task", help="内置的量化投研任务库：list / show / run")
     ksub = p.add_subparsers(dest="kcmd")
@@ -88,6 +91,9 @@ def build_parser() -> argparse.ArgumentParser:
     k.add_argument("--workspace", help="指定工作区目录（缺省 <数据根>/research/<时间戳-slug>）")
     k.add_argument("--yolo", action="store_true",
                    help="跳过引擎权限确认（会写文件的任务必须加；没有平台策略层兜底，后果自负）")
+    k.add_argument("--no-grind", action="store_true", help="关闭引擎完工自检（缺省开）")
+    k.add_argument("--attempts", type=int, default=2,
+                   help="门禁 required 的任务最多跑几轮（缺省 2：未通过就把逐门结果回灌给同一个会话续跑）")
 
     p = sub.add_parser("finhack", help="在自建 finhack 项目里执行一条 finhack 命令（带守卫，透传输出）")
     p.add_argument("--home", help="数据根")
@@ -193,8 +199,8 @@ def _loadn_passthrough(root: Path | None, rest: list[str]) -> int:
     return 0  # pragma: no cover
 
 
-def _gate_dir(rdir: Path, *, as_json: bool, numbers: bool = True) -> int:
-    """对一个研究工作区跑门禁；退出码即裁决（目录不存在为用法错误 2）。"""
+def _gate_verdict(rdir: Path, *, numbers: bool = True, as_json: bool = False) -> tuple[int, str]:
+    """对一个研究工作区跑门禁，返回 (退出码, 裁决文本)。退出码：0 通过 / 1 不通过 / 2 目录不存在。"""
     from . import finhack as fh
     from . import gates
 
@@ -210,10 +216,15 @@ def _gate_dir(rdir: Path, *, as_json: bool, numbers: bool = True) -> int:
                         pass  # 留空：数字门会点名「未能读取」，fail-closed
         res = gates.check(rdir, results, numbers=numbers)
     except FileNotFoundError as e:
-        print(f"quantman gate：{e}", file=sys.stderr)
-        return 2
-    print(gates.to_json(res) if as_json else gates.render(res))
-    return 0 if gates.passed(res) else 1
+        return 2, f"quantman gate：{e}"
+    return (0 if gates.passed(res) else 1), (gates.to_json(res) if as_json else gates.render(res))
+
+
+def _gate_dir(rdir: Path, *, as_json: bool, numbers: bool = True) -> int:
+    """跑门禁并打印；退出码即裁决（目录不存在为用法错误 2）。"""
+    code, text = _gate_verdict(rdir, numbers=numbers, as_json=as_json)
+    print(text, file=sys.stderr if code == 2 else sys.stdout)
+    return code
 
 
 def _gate_check(args: argparse.Namespace) -> int:
@@ -223,8 +234,19 @@ def _gate_check(args: argparse.Namespace) -> int:
     return _gate_dir(Path(args.research_dir).expanduser(), as_json=args.json, numbers=not args.no_numbers)
 
 
+GATE_FEEDBACK = (
+    "【研究门禁未通过】`quantman gate check` 的逐门结果如下：\n\n{verdict}\n\n"
+    "请逐条处理：缺声明补声明、缺运行记录就经 QuantMan 的工具重跑；数字追不到来源就回查结果文件"
+    "（追不到的用反引号包住并写明「未能溯源」），不要改数字凑门禁。处理后重跑 `quantman gate check .`，"
+    "直到退出码 0；确实做不到的，如实写明卡在哪道门、为什么，再给出最终结论。")
+
+
 def _task_cmd(args: argparse.Namespace) -> int:
-    """task list / show / run。run 的退出码：研究失败取研究退出码；gate=required 的任务以门禁裁决收口。"""
+    """task list / show / run。
+
+    run 的退出码：研究失败取研究退出码；gate=required 的任务以门禁裁决收口——未通过且还有次数时，
+    把逐门结果回灌给同一个会话续跑（模型说做完了不算做完）。
+    """
     from . import tasks as tk
 
     if args.kcmd is None:
@@ -258,18 +280,32 @@ def _task_cmd(args: argparse.Namespace) -> int:
     print(f"[任务] {task.id} · {task.title}\n[写入] {task.writes}　[门禁] {task.gate}")
     if task.writes != "read-only" and not args.yolo:
         print("提示：这个任务要写文件，引擎默认会逐次请求权限；无人值守请加 --yolo。")
-    try:
-        rc, _ = research(task.body, root=root, workspace=ws, provider=args.provider,
-                         yolo=args.yolo, model=args.model, max_turns=args.max_turns)
-    except ValueError as e:
-        print(f"quantman task：{e}", file=sys.stderr)
-        return 2
-    if rc != 0:
-        return rc
-    if task.gate == "required":
-        print("[门禁] 任务要求过研究门禁：")
-        return _gate_dir(ws, as_json=False)
-    return 0
+    sid = str(uuid.uuid4())
+    attempts = max(1, args.attempts)
+    idea = task.body
+    attempt = 1
+    while True:
+        try:
+            rc, _ = research(idea, root=root, workspace=ws, provider=args.provider,
+                             yolo=args.yolo, model=args.model, max_turns=args.max_turns,
+                             session_id=sid, resume=None if attempt == 1 else sid,
+                             grind=not args.no_grind)
+        except ValueError as e:
+            print(f"quantman task：{e}", file=sys.stderr)
+            return 2
+        if rc != 0:
+            return rc
+        if task.gate != "required":
+            return 0
+        code, verdict = _gate_verdict(ws)
+        print("[门禁] 任务要求过研究门禁：\n" + verdict)
+        if code == 0:
+            return 0
+        if code == 2 or attempt >= attempts:
+            return 1
+        attempt += 1
+        print(f"[续跑 {attempt}/{attempts}] 门禁未通过，把逐门结果回灌给研究员……", flush=True)
+        idea = GATE_FEEDBACK.format(verdict=verdict)
 
 
 def _tools_cmd(args: argparse.Namespace) -> int:
@@ -320,7 +356,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             rc, _ = research(args.idea, root=_home(args), workspace=ws, provider=args.provider,
                              yolo=args.yolo, model=args.model, max_turns=args.max_turns,
-                             session_id=args.session_id, resume=args.resume)
+                             session_id=args.session_id, resume=args.resume, grind=not args.no_grind)
         except ValueError as e:
             print(f"quantman research：{e}", file=sys.stderr)
             return 2

@@ -1,6 +1,8 @@
 """任务库的对赌用例：内置任务可解析且元数据自洽；task list / show / run 的退出码契约。"""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from quantman import tasks as tk
@@ -94,8 +96,30 @@ def test_cli_task_run_read_only_task_with_fake_provider(tmp_path, capsys):
 
 
 def test_cli_task_run_required_gate_fails_closed_when_nothing_was_produced(tmp_path, capsys):
-    """fake 引擎不会真做研究：gate=required 的任务必须以门禁不通过收口，不能因为引擎成功就报成功。"""
+    """fake 引擎不会真做研究：gate=required 的任务必须以门禁不通过收口，不能因为引擎成功就报成功。
+
+    缺省两轮：第一轮门禁不过 → 把逐门结果回灌给同一个会话续跑 → 仍不过才判失败；事件流追加、审计链不断。"""
     rc = main(["task", "run", "buyhold-benchmark", "--home", str(tmp_path), "--provider", "fake"])
     assert rc == 1
     out = capsys.readouterr().out
-    assert "门禁结论：不通过" in out
+    assert "[续跑 2/2]" in out and "门禁结论：不通过" in out
+    ws = next((tmp_path / "research").iterdir())
+    events = [json.loads(x) for x in (ws / "work/stream.jsonl").read_text(encoding="utf-8").splitlines()
+              if x.startswith("{")]
+    assert sum(1 for e in events if e.get("type") == "result") == 2, "两轮各一条 result"
+    fed = [e for e in events if "研究门禁未通过" in json.dumps(e, ensure_ascii=False)]
+    assert fed, "门禁结果必须作为新一轮指令回灌"
+    meta = json.loads((ws / "work/session.json").read_text(encoding="utf-8"))
+    prev = json.loads((ws / "work/session.prev.json").read_text(encoding="utf-8"))
+    assert meta["resumed"] is True and prev["resumed"] is False
+    assert meta["session_id"] == prev["session_id"], "续跑必须是同一个会话"
+
+
+def test_cli_task_run_attempts_one_does_not_resume(tmp_path, capsys):
+    rc = main(["task", "run", "low-vol-factor", "--home", str(tmp_path), "--provider", "fake",
+               "--attempts", "1"])
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "门禁结论：不通过" in out and "续跑" not in out
+    ws = next((tmp_path / "research").iterdir())
+    assert not (ws / "work/session.prev.json").exists()

@@ -84,7 +84,7 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 
 ## Documentation
 
-- [Architecture and acceptance records](docs/) · [Deployment](docs/deploy.md) · [Tool integration](docs/tool-integration.md) · [Compatibility matrix](docs/compatibility.md) · [finhack environment](docs/finhack-environment.md)
+- [Give it a task](docs/tasks.md) · [Deployment](docs/deploy.md) · [Tool integration](docs/tool-integration.md) · [Compatibility matrix](docs/compatibility.md) · [finhack environment](docs/finhack-environment.md)
 
 ## License and trademark
 

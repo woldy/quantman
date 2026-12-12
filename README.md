@@ -78,7 +78,7 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 
 ## 文档
 
-[部署](docs/deploy.md) · [工具接入](docs/tool-integration.md) · [版本兼容矩阵](docs/compatibility.md) ·
+[给它任务](docs/tasks.md) · [部署](docs/deploy.md) · [工具接入](docs/tool-integration.md) · [版本兼容矩阵](docs/compatibility.md) ·
 [finhack 环境准备](docs/finhack-environment.md) · [变更记录](CHANGELOG.md)
 
 ## 许可与商标
