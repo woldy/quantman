@@ -99,10 +99,15 @@ def test_tools_list_and_doctor(capsys):
     assert cli.main(["tools", "list"]) == 0
     out = capsys.readouterr().out
     assert all(n in out for n in ("finhack", "finhack-server", "panel", "unitrader", "qlib"))
-    assert cli.main(["tools", "doctor", "--json"]) == 0, "必需项 finhack 应通过，可选项告警不算致命"
+    # 必需项 finhack 的有无决定退出码（CI 机器上没有 finhack → 1；本机有 → 0）
+    from quantman.doctor import resolve_finhack_bin
+
+    rc = cli.main(["tools", "doctor", "--json"])
     data = json.loads(capsys.readouterr().out)
     assert [d["name"] for d in data] == ["finhack", "finhack-server", "panel", "unitrader", "qlib"]
-    assert data[0]["status"] == "ok"
+    assert (rc == 0) == (resolve_finhack_bin() is not None)
+    if resolve_finhack_bin() is not None:
+        assert data[0]["status"] == "ok"
 
 
 def test_tools_without_subcommand_is_usage_error(capsys):

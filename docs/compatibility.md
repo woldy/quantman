@@ -1,0 +1,24 @@
+# 版本兼容矩阵
+
+| 组件 | 已验证版本 | 最低要求 | 说明 |
+|---|---|---|---|
+| QuantMan | 0.1.0.dev0 | — | 本表对应提交见 CHANGELOG |
+| loadn | 0.7.93 + 提交 `2b585c8` | v0.7.94（白标缝随版发布） | QuantMan 依赖 `server.frontend_dist` 与 entry point 组 `loadn.webui.routers`；发版前从源码装。控制面与引擎契约见 loadn `docs/PROTOCOL.md` v1 |
+| Python | 3.12.14 | 3.11 | loadn 要求 ≥ 3.11；finhack 的解释器另算 |
+| finhack | 0.0.3.dev2（`/data/ssd2/finhack-dev`，Python 3.13.5） | 以 finhack 上游为准 | 外部程序，不 import；经命令行与 HTTP 接口调用。命令与结果结构按该提交核对 |
+| finhack 自带 HTTP 服务 | 89 条路由（`/api`） | — | 只读白名单端点：markets / factors / backtests / strategies / data_coverage 等 |
+| Node（仅构建 dashboard） | 22.21 | 20.19 | Vite 8 的要求 |
+| qlib | 未验证 | — | 可选；适配器 `quantman.adapters.qlib`，未安装时 `quantman tools doctor` 告警 |
+| unitrader | MCP 服务脚本 `/data/code/unitrader/mcp/server.py` | — | 只读工具面；`UNITRADER_MCP_TRADE=1` 会被判违规 |
+
+## 已知的上游缺口
+
+- **pip 安装的 loadn 不带行为类资产**：源码树里 `prompts/` 与 `profiles/` 在仓库根，发布构建时才拷进包；
+  直接 `pip install` 得到的 `loadn_webui` 没有这两个目录，建会话会 `IndexError`。QuantMan 的绕行是在数据根
+  自带这些文件（`packs/prompts/`、`packs/profiles/`）。上游修复后可删。
+- **loadn 的测试在本平台的会话环境里会出假红**：会话注入的 `LOADN_*` 变量会改变引擎行为，跑 loadn 测试请用
+  `env -i` 的最小环境。
+
+## dashboard 接实时流要注意
+
+控制面的 SSE（`/api/sessions/{sid}/events`）在线 turn 用的是平台自己合成的平台事件：`turn_queued`、`turn_started`、`text`（增量文本）、`tool`、`thinking`、`turn_done`；只有历史回放才可能是 loadn stream-json 的 `assistant` / `user` / `result`。订阅端的事件名清单在 `web/src/api.ts`，端到端用例是 `web/e2e/ui_smoke.py`。

@@ -1,6 +1,7 @@
 """quantman init 的对赌用例：幂等、隔离、绝不覆盖别人的数据。finhack 用假 runner；真 finhack 另有一例。"""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,8 @@ def _read(root: Path, rel: str) -> str:
     return (root / rel).read_text(encoding="utf-8")
 
 
-def test_init_writes_isolated_config_and_is_idempotent(tmp_path):
+def test_init_writes_isolated_config_and_is_idempotent(tmp_path, monkeypatch):
+    monkeypatch.setattr(bootstrap, "web_dist", lambda: None)   # 强制走占位页，落点可预期
     root = tmp_path / "home"
     r1 = init(root, port=9999, skip_finhack=True)
     assert r1.config_written is True
@@ -41,13 +43,36 @@ def test_init_writes_isolated_config_and_is_idempotent(tmp_path):
     assert r3.config_written is True and "port: 8888" in _read(root, CONFIG_NAME)
 
 
-def test_placeholder_page_is_quantman_branded_not_upstream(tmp_path):
+def test_placeholder_page_is_quantman_branded_not_upstream(tmp_path, monkeypatch):
+    monkeypatch.setattr(bootstrap, "web_dist", lambda: None)
     root = tmp_path / "home"
     init(root, skip_finhack=True)
     html = _read(root, "web_placeholder/index.html")
     assert "<title>QuantMan</title>" in html
     assert "powered by loadn" in html
     assert "loadn webui" not in html and "loadn</title>" not in html
+
+
+def test_init_prefers_built_dashboard_over_placeholder(tmp_path, monkeypatch):
+    """有真实构建产物就用它；环境变量 QUANTMAN_WEB_DIST 优先。两条路都不指向上游界面目录。"""
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<title>QuantMan</title>", encoding="utf-8")
+    root = tmp_path / "home"
+    monkeypatch.setattr(bootstrap, "web_dist", lambda: dist)
+    assert init(root, skip_finhack=True).frontend_dist == str(dist)
+    assert not (root / "web_placeholder").exists()
+    override = tmp_path / "override"
+    override.mkdir()
+    (override / "index.html").write_text("<title>QuantMan</title>", encoding="utf-8")
+    monkeypatch.setenv("QUANTMAN_WEB_DIST", str(override))
+    from quantman import paths
+
+    assert paths.web_dist() == override
+    monkeypatch.setattr(bootstrap, "web_dist", paths.web_dist)   # 换回真实解析：环境变量优先
+    rep = init(tmp_path / "h2", skip_finhack=True)
+    assert rep.frontend_dist == str(override)
+    assert f'frontend_dist: "{override}"' in _read(tmp_path / "h2", CONFIG_NAME)
 
 
 def test_init_never_overwrites_foreign_dir_as_finhack_project(tmp_path):
@@ -135,6 +160,15 @@ def test_real_pack_profile_is_installed(tmp_path):
     init(root, skip_finhack=True)
     assert "quant-researcher" in _read(root, "profiles/registry.yaml")
     assert (root / "profiles" / "quant-researcher.md").is_file()
+    # 数据根 registry 引用的四个默认角色与工作区宪法模板必须一并就位：
+    # pip 安装的 loadn 不随包带 loadn_webui/{profiles,prompts}，缺了建会话会 500
+    for name in ("researcher", "coder", "assistant", "chat"):
+        assert (root / "profiles" / f"{name}.md").is_file(), name
+    tmpl = _read(root, "prompts/workspace.md.tmpl")
+    assert "{{TITLE}}" in tmpl and "{{SESSION_ID}}" in tmpl
+    assert "workdaddy" not in tmpl.lower(), "模板里的上游品牌词须已替换"
+    manifest = json.loads(_read(root, "packs.manifest.json"))
+    assert "prompts/workspace.md.tmpl" in manifest
 
 
 def test_init_calls_finhack_project_create_only_when_missing(tmp_path):

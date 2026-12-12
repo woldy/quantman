@@ -10,9 +10,12 @@ QuantMan is built on the following open-source projects:
 
   loadn    https://github.com/loadn-ai/loadn     Apache-2.0
            Agent engine and web control plane. QuantMan uses loadn as its sole
-           agent framework. Source files adapted from loadn's `ui/` directory
-           carry an Apache-2.0 attribution header and remain available under
-           the Apache License, Version 2.0.
+           agent framework and talks to its HTTP API. The dashboard in `web/` is
+           original QuantMan code. A few data files under `packs/profiles/` and
+           `packs/prompts/` are adapted from loadn (role profiles and the
+           workspace constitution template); each carries an Apache-2.0
+           attribution header and remains available under the Apache License,
+           Version 2.0.
 
   finhack  https://github.com/FinHackCN/finhack  GPL-3.0 / commercial dual license
            Quantitative research framework (data collection, factors, mining,

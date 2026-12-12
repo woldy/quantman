@@ -9,10 +9,11 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
-from quantman import __version__
+from quantman import __version__, bootstrap
 from quantman.bootstrap import init
 
 PROBE = r'''
@@ -42,6 +43,15 @@ with TestClient(app, base_url="http://127.0.0.1:8793") as c:
     out["proxy_down"] = [r.status_code, "finhack server run" in r.text]
     r = c.get("/api/qm/finhack/backtest_pkl")
     out["proxy_delete"] = r.status_code
+    # 建会话会渲染工作区宪法模板并解析角色档案：数据根必须自带这些行为类资产
+    # （pip 安装的 loadn 不随包带 prompts/ 与 profiles/，缺了在这一步 500）
+    r = c.post("/api/sessions", json={"title": "wiring probe", "first_message": "probe",
+                                       "profile": "chat", "plan_mode": 0})
+    body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+    sess = body.get("session") if isinstance(body.get("session"), dict) else body
+    out["create_session"] = [r.status_code, sess.get("id"), sess.get("profile")]
+    r = c.get("/api/sessions")
+    out["sessions"] = [r.status_code, len(r.json().get("sessions", []))]
 import quantman.api as qa
 paths = [getattr(x, "path", None) for x in app.routes]
 i_spa = paths.index("/{full_path:path}")
@@ -73,7 +83,9 @@ def _probe(home: Path) -> dict:
 @pytest.fixture(scope="module")
 def wired(tmp_path_factory) -> dict:
     home = tmp_path_factory.mktemp("qmhome")
-    init(home, skip_finhack=True)
+    # 这里固定验证占位页（落点可预期）；真实构建的 SPA 由 tests/e2e/test_ui_smoke.py 用真浏览器覆盖
+    with patch.object(bootstrap, "web_dist", lambda: None):
+        init(home, skip_finhack=True)
     return _probe(home)
 
 
@@ -111,4 +123,12 @@ def test_index_and_deeplink_serve_quantman_placeholder_never_upstream(wired):
 
 
 def test_builtin_control_plane_still_works(wired):
-    assert wired["sessions"] == 200
+    assert wired["sessions"][0] == 200
+
+
+def test_session_creation_works_with_data_root_behavior_assets(wired):
+    # 建会话依赖工作区宪法模板（prompts/）与角色档案（profiles/）：pip 形态的 loadn 不带，init 必须补齐
+    status, sid, profile = wired["create_session"]
+    assert status == 200 and sid, wired["create_session"]
+    assert profile == "chat", "显式指定的角色档案须生效"
+    assert wired["sessions"] == [200, 1]

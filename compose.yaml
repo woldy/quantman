@@ -1,0 +1,35 @@
+# QuantMan 独立部署（ARTEX 式：一条命令起服务）。
+#   cp .env.example .env   # 填模型端点
+#   docker compose up -d --build
+#   打开 http://127.0.0.1:8793
+# 数据落在命名卷 quantman-data（/data）。finhack 不随镜像分发：见 deploy/README.md 的两种接入方式。
+
+services:
+  quantman:
+    build:
+      context: .
+      args:
+        # loadn 白标缝发版前（< v0.7.94）在 .env 里设：
+        #   LOADN_SPEC=loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@<commit>
+        LOADN_SPEC: ${LOADN_SPEC:-loadn[webui]>=0.7.94}
+    image: quantman:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8793:8793"      # 只绑本机；对外请自行加反向代理与 HTTPS
+    environment:
+      QUANTMAN_HOME: /data
+      # 模型端点（写在 .env，不进仓库）：二选一
+      #   OpenAI 兼容：LOADN_PROVIDER=openai_compat LOADN_BASE_URL=…/v1 LOADN_API_KEY=… LOADN_MODEL=…
+      #   Anthropic 形：LOADN_PROVIDER=anthropic   LOADN_BASE_URL=…    LOADN_API_KEY=… LOADN_MODEL=…
+      LOADN_PROVIDER: ${LOADN_PROVIDER:-}
+      LOADN_BASE_URL: ${LOADN_BASE_URL:-}
+      LOADN_API_KEY: ${LOADN_API_KEY:-}
+      LOADN_MODEL: ${LOADN_MODEL:-}
+    volumes:
+      - quantman-data:/data
+      # 宿主数据只读挂载（按需取消注释；容器内的路径要同步写进 config.yaml 的 quantman.finhack_market_readonly）
+      # - /data/ssd2/finhack-dev/demo_project/data/market:/mnt/market:ro
+      # - /data/ssd2/finhack-dev/paper_exp/data:/mnt/panel:ro
+
+volumes:
+  quantman-data:

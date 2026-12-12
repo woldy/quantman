@@ -11,7 +11,7 @@ QuantMan：开源量化研究智能体。三层结构——
 ```
 quantman/     Python 包：cli.py（入口）· doctor.py（只读体检）· paths.py（数据根）· bootstrap/server/gates/tools（后续步骤）
 packs/        profiles/（角色档案）· skills/ · agents/（数字员工）· extensions/（loadn.ext 工具）· tools.yaml（工具注册表）
-web/          前端（React 19 + Vite；复用 loadn ui 会话流组件并保留 Apache-2.0 归属；QuantMan 品牌）
+web/          前端（React 19 + Vite + TS，原创代码，调 loadn 控制面接口与 /api/qm/*；QuantMan 品牌）
 tests/        pytest（fake provider，LLM 侧零 token）
 docs/         架构、工具接入、finhack 环境准备、版本兼容矩阵
 ```
@@ -39,6 +39,7 @@ python3.12 -m venv .venv && .venv/bin/pip install -e ".[dev]"   # loadn 白标�
 6. **公开内容守围栏**：文档、示例、技能里不得出现 finhack-dev 专利围栏内的未公开研究内容（围栏主题清单
    由项目所有者维护，CI 有关键词扫描）；只引用 finhack 已公开的用法。
 7. **品牌**：界面不出现 loadn、finhack 品牌，仅保留 `powered by loadn` 标注。
+   新增会话类页面先看 `web/e2e/ui_smoke.py` 覆盖的事件名（控制面实时流用 turn_* / text / tool 事件）。
 8. **改代码必带测试**：新判定门（if 守卫、白名单、fail-closed）至少配一个「不该通过」的用例；
    宣称完成前 `pytest` 与 `ruff` 必须绿。
 9. **诚实**：验收过不了就说过不了；环境不可用就如实记录并给替代方案。
