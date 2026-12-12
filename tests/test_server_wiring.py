@@ -18,9 +18,24 @@ from quantman.bootstrap import init
 
 PROBE = r'''
 import json
+import os
+from pathlib import Path
 from loadn_webui.api.app import app
 from fastapi.testclient import TestClient
 out = {}
+# 研究工作区（命令行研究的落点）：产物预览只读它 artifacts/ 与 notes/ 下的文件和顶层 attestations.json
+ws = Path(os.environ["QUANTMAN_HOME"]) / "research" / "20260101-000000-demo"
+for sub in ("artifacts", "notes", "work"):
+    (ws / sub).mkdir(parents=True)
+(ws / "artifacts" / "report.md").write_text(
+    "# 研报\n\n正文 <script>alert(1)</script>\n\n![图](equity.png)\n\n![越界](../secrets.yaml.png)\n",
+    encoding="utf-8")
+(ws / "artifacts" / "equity.png").write_bytes(b"\x89PNGfake")
+(ws / "notes" / "review.md").write_text("# 复核意见\n", encoding="utf-8")
+(ws / "work" / "stream.jsonl").write_text("{}\n", encoding="utf-8")
+(ws / "secrets.yaml").write_text("token: nope\n", encoding="utf-8")
+(ws / "attestations.json").write_text("{}", encoding="utf-8")
+(ws / "artifacts" / "evil.md").symlink_to(ws / "secrets.yaml")
 # Host 白名单（W0.2）拒 'testserver'：按真实访问形态用回环地址
 with TestClient(app, base_url="http://127.0.0.1:8793") as c:
     r = c.get("/api/qm/health")
@@ -50,8 +65,70 @@ with TestClient(app, base_url="http://127.0.0.1:8793") as c:
     body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
     sess = body.get("session") if isinstance(body.get("session"), dict) else body
     out["create_session"] = [r.status_code, sess.get("id"), sess.get("profile")]
+    sid = sess.get("id")
     r = c.get("/api/sessions")
     out["sessions"] = [r.status_code, len(r.json().get("sessions", []))]
+    # 历史回看 / 审批 / 计划：控制面现成的面，挂在 QuantMan 装配下必须照常可用
+    r = c.get(f"/api/sessions/{sid}")
+    d = r.json()
+    out["detail"] = [r.status_code, [m["role"] for m in d.get("messages", [])],
+                      isinstance(d.get("messages_earlier"), int), isinstance(d.get("artifacts"), list),
+                      [t["status"] for t in d.get("turns", [])]]
+    first = (d.get("messages") or [{"id": 0}])[0]["id"]
+    r = c.get(f"/api/sessions/{sid}/messages/page", params={"before_id": first, "limit": 50})
+    out["page"] = [r.status_code, isinstance(r.json().get("earlier"), int)]
+    r = c.get(f"/api/sessions/{sid}/approvals")
+    out["approvals_empty"] = [r.status_code, r.json()]
+    r = c.post(f"/api/sessions/{sid}/approvals",
+               json={"action_type": "bash_allow", "params": {"prefix": ["ls", "-l"]}, "note": "probe"})
+    ab = r.json()
+    out["approval_create"] = [r.status_code, ab.get("status"), ab.get("summary")]
+    aid = ab.get("id")
+    r = c.get(f"/api/approvals/{aid}")
+    out["approval_create"] = out["approval_create"] + [r.status_code, r.json().get("status"), r.json().get("action_type")]
+    r = c.get(f"/api/sessions/{sid}/approvals")
+    out["approval_listed"] = [a["id"] for a in r.json().get("approvals", [])] == [aid]
+    r = c.post(f"/api/approvals/{aid}/decide", json={"approve": False})
+    out["approval_deny"] = [r.status_code, r.json().get("ok"), r.json().get("status")]
+    r = c.get(f"/api/sessions/{sid}/approvals")
+    out["approval_gone"] = [a["status"] for a in r.json().get("approvals", [])]
+    r = c.post(f"/api/approvals/{aid}/decide", json={"approve": True})
+    out["approval_redecide"] = [r.status_code, r.json().get("ok"), bool(r.json().get("code"))]
+    r = c.get(f"/api/sessions/{sid}/plan")
+    out["plan_empty"] = [r.status_code, r.json()]
+    from loadn_webui import db as db_mod
+    with db_mod.conn() as kc:
+        db_mod.kv_set(kc, f"plan:{sid}", json.dumps(
+            {"goal": "目标 g", "steps": ["步骤一"], "files": [], "risks": [], "questions": [],
+             "task": "t", "revision": 1}))
+    r = c.get(f"/api/sessions/{sid}/plan")
+    out["plan_read"] = [r.status_code, (r.json().get("plan") or {}).get("goal")]
+    r = c.post(f"/api/sessions/{sid}/plan/decide", json={"action": "abort"})
+    out["plan_abort"] = [r.status_code, r.json().get("action")]
+    r = c.get(f"/api/sessions/{sid}/plan")
+    out["plan_cleared"] = r.json()
+    # 研究工作区产物：清单 / Markdown 预览 / 原始字节 / 越界一律 404
+    base = "/api/qm/research/20260101-000000-demo"
+    r = c.get(base + "/files")
+    out["rfiles"] = [r.status_code, sorted(x["path"] for x in r.json().get("files", []))]
+    r = c.get(base + "/file", params={"path": "artifacts/report.md", "render": "html"})
+    out["rhtml"] = [r.status_code, r.headers.get("content-type", "").split(";")[0],
+                    r.headers.get("content-security-policy"), "<script>alert(1)</script>" in r.text,
+                    "data:image/png;base64," in r.text, "正文" in r.text, "nope" not in r.text]
+    r = c.get(base + "/file", params={"path": "artifacts/equity.png"})
+    out["rpng"] = [r.status_code, r.headers.get("content-type"), r.content == b"\x89PNGfake"]
+    r = c.get(base + "/file", params={"path": "notes/review.md"})
+    out["rnote"] = [r.status_code, r.headers.get("content-type").startswith("text/markdown"), "复核" in r.text]
+    r = c.get(base + "/file", params={"path": "attestations.json"})
+    out["rattest"] = [r.status_code, r.text == "{}"]
+    bad = []
+    for p in ("work/stream.jsonl", "secrets.yaml", "artifacts/evil.md", "artifacts/../../secrets.yaml",
+              "../20260101-000000-demo/secrets.yaml", "artifacts/nope.md", "artifacts"):
+        bad.append(c.get(base + "/file", params={"path": p}).status_code)
+    out["rbad"] = bad
+    out["rbad_slug"] = [c.get("/api/qm/research/nope/files").status_code,
+                        c.get("/api/qm/research/..%2f..%2fetc/files").status_code,
+                        c.get("/api/qm/research/20260101-000000-demo/file", params={"path": "notes/review.md", "render": "html"}, headers={"Host": "evil.example"}).status_code]
     # 研究任务控制台：任务库 / 受控下发 / 运行记录 / 取消 / 研究运行
     r = c.get("/api/qm/tasks")
     tb = r.json()
@@ -70,7 +147,7 @@ with TestClient(app, base_url="http://127.0.0.1:8793") as c:
     r = c.get("/api/qm/research?limit=3&gate=1")
     rs = r.json()
     out["research"] = [r.status_code, isinstance(rs.get("total"), int), [x.get("name") for x in rs.get("runs", [])],
-                       all("gate" in x for x in rs.get("runs", []))]
+                       all("gate" in x and "slug" in x for x in rs.get("runs", []))]
 import quantman.api as qa
 paths = [getattr(x, "path", None) for x in app.routes]
 i_spa = paths.index("/{full_path:path}")
@@ -89,6 +166,7 @@ def _probe(home: Path) -> dict:
         "LOADN_WEBUI_HOME": str(home),          # serve_env 的同义覆盖
         "LOADN_HOME": str(home / "engine_home"),
         "LOADN_PROVIDER": "fake",
+        "QUANTMAN_HOME": str(home),                  # 与 serve --home 同义：/api/qm/* 读同一份数据根
         "QUANTMAN_FINHACK_SERVER": "http://127.0.0.1:9",   # 回环 discard 端口：finhack 服务视为不可达
     }
     p = subprocess.run([sys.executable, "-c", PROBE], env=env, capture_output=True, text=True,
@@ -115,7 +193,8 @@ def test_qm_health_is_mounted_ahead_of_spa_fallback(wired):
     assert wired["order"]["qm_route_paths"] == [
         "/api/qm/health", "/api/qm/config", "/api/qm/finhack/{path:path}",
         "/api/qm/tasks", "/api/qm/tasks/{task_id}/run", "/api/qm/task-runs",
-        "/api/qm/task-runs/{token}/cancel", "/api/qm/research"]
+        "/api/qm/task-runs/{token}/cancel", "/api/qm/research",
+        "/api/qm/research/{slug}/files", "/api/qm/research/{slug}/file"]
     assert wired["order"]["qm_before_spa"] is True, "第三方路由必须早于 SPA 通配兜底，否则永远 404"
     assert wired["order"]["root_before_qm"] is True, "内建 GET / 必须先于第三方路由（遮蔽不了内建面）"
     assert wired["twice"] == 200
@@ -155,6 +234,46 @@ def test_index_and_deeplink_serve_quantman_placeholder_never_upstream(wired):
 
 def test_builtin_control_plane_still_works(wired):
     assert wired["sessions"][0] == 200
+
+
+def test_history_playback_endpoints_answer_under_quantman_mount(wired):
+    # 历史回看靠控制面三件：详情尾窗 + 计数、更早分页、进行中快照
+    status, roles, earlier, arts, turns = wired["detail"]
+    assert status == 200 and roles[:1] == ["user"] and isinstance(earlier, bool | int) and arts is True
+    assert len(turns) >= 1, wired["detail"]
+    assert wired["page"][0] == 200 and wired["page"][1] is True
+
+
+def test_approval_flow_works_and_denial_leaves_no_pending(wired):
+    # 审批卡：发起（回执只有 id 与摘要，状态走详情）→ 列出 → 拒绝；非 pending 不可重复裁决、更不会带出确认码
+    assert wired["approvals_empty"] == [200, {"approvals": []}]
+    create = wired["approval_create"]
+    assert create[0] == 200 and create[3:] == [200, "pending", "bash_allow"], create
+    assert "ls -l" in str(wired["approval_create"][2]), "摘要必须带上要放行的命令，用户才知道在批什么"
+    assert wired["approval_listed"] is True
+    assert wired["approval_deny"] == [200, True, "denied"]
+    assert wired["approval_gone"] == []
+    assert wired["approval_redecide"] == [200, False, False]
+
+
+def test_plan_card_read_and_abort(wired):
+    assert wired["plan_empty"] == [200, {"plan": None}]
+    assert wired["plan_read"] == [200, "目标 g"]
+    assert wired["plan_abort"] == [200, "abort"]
+    assert wired["plan_cleared"] == {"plan": None}
+
+
+def test_research_workspace_artifacts_are_listable_and_previewable(wired):
+    assert wired["rfiles"] == [200, ["artifacts/equity.png", "artifacts/report.md", "notes/review.md"]], \
+        "work/ 与隐藏文件不列"
+    status, ctype, csp, has_script, inlined, body, leaked = wired["rhtml"]
+    assert status == 200 and ctype == "text/html" and "default-src 'none'" in csp
+    assert has_script is False and inlined is True and body is True, "Markdown 消毒后渲染、同目录图片内联"
+    assert leaked is True, "越界的图片引用不得把工作区外的文件带进预览"
+    assert wired["rpng"] == [200, "image/png", True]
+    assert wired["rnote"] == [200, True, True] and wired["rattest"] == [200, True]
+    assert wired["rbad"] == [404] * 7, wired["rbad"]
+    assert wired["rbad_slug"] == [404, 404, 403], "不存在 / 路径穿越 404，伪造 Host 仍被中间件拒"
 
 
 def test_session_creation_works_with_data_root_behavior_assets(wired):

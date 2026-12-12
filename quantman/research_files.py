@@ -1,0 +1,205 @@
+"""研究工作区的产物读取（只读、白名单子树）：dashboard 预览 ``quantman task run`` 落下的研报、图表与复核意见。
+
+研究工作区（``<数据根>/research/<slug>/``）是命令行研究的落点，不是控制面的会话——控制面的产物接口
+只扫会话工作区的 ``artifacts/``，管不到它。这里只放行 ``artifacts/`` 与 ``notes/`` 两个子树和顶层
+``attestations.json``；逐级解析后必须仍落在白名单子树内（符号链接逃逸一律拒，子树根本身是符号链接也拒），
+单文件有大小上限。Markdown 预览经 loadn 的导出器转成消毒过的自包含 HTML，但图片内联由本模块按白名单
+先做一遍——导出器自带的内联不设边界。
+"""
+from __future__ import annotations
+
+import base64
+import os
+import re
+from pathlib import Path
+
+ALLOWED_ROOTS = ("artifacts", "notes")
+ALLOWED_FILES = ("attestations.json",)
+MAX_FILE_BYTES = 8 * 1024 * 1024
+MAX_MD_BYTES = 2 * 1024 * 1024
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_INLINE_IMAGE_BYTES = 20 * 1024 * 1024
+MAX_FILES = 200
+
+_IMG_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
+_URL_LIKE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
+_IMAGE_TYPES = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".gif": "gif", ".webp": "webp",
+                ".svg": "svg+xml"}
+_TYPES = {".md": "text/markdown", ".markdown": "text/markdown", ".txt": "text/plain",
+          ".log": "text/plain", ".csv": "text/csv", ".json": "application/json",
+          ".yaml": "text/plain", ".yml": "text/plain", ".toml": "text/plain",
+          ".py": "text/plain", ".sh": "text/plain", ".html": "text/plain", ".htm": "text/plain",
+          ".svg": "image/svg+xml"}
+
+
+class FileError(Exception):
+    """带 HTTP 状态码的读取失败（文件过大 / 环境缺渲染器）。"""
+
+    def __init__(self, status: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+
+
+def workspace(research_root: Path, slug: str) -> Path | None:
+    """``research_root`` 的直接子目录；slug 含路径分隔符、指向别处或不是目录都算没有。"""
+    if (not slug or len(slug) > 200 or slug in (".", "..")
+            or any(c in slug for c in ("/", "\\", "\x00"))):
+        return None
+    try:
+        root = research_root.resolve(strict=True)
+        ws = (research_root / slug).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    return ws if ws.parent == root and ws.is_dir() else None
+
+
+def _parts(rel: str) -> list[str]:
+    return [p for p in rel.replace("\\", "/").split("/") if p not in ("", ".")]
+
+
+def resolve(ws: Path, rel: str) -> Path | None:
+    """白名单内的相对路径 → 真实文件；越界、缺失、目录、隐藏文件、符号链接逃逸一律 ``None``。
+
+    可读面与 :func:`list_files` 的可见面一致：清单里不列的（隐藏文件、符号链接）这里也读不到。
+    """
+    parts = _parts(rel)
+    if (not parts or any(p == ".." for p in parts) or any("\x00" in p for p in parts)
+            or any(p.startswith(".") for p in parts)):
+        return None
+    top, rest = parts[0], parts[1:]
+    if top in ALLOWED_FILES and not rest:
+        base = ws
+    elif top in ALLOWED_ROOTS and rest:
+        base = ws / top
+    else:
+        return None
+    try:
+        home = ws.resolve(strict=True)
+        root = base.resolve(strict=True)
+        target = base.joinpath(*(rest if base != ws else parts)).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    # 顶层白名单文件必须就是它本身（attestations.json -> secrets.yaml 这类符号链接拒）；
+    # 子树根本身必须是工作区里的真实目录（notes -> /etc 这类符号链接整棵拒），目标仍在其下
+    inside = (target == home / top if base == ws
+              else root == home / top and root in target.parents)
+    if not inside or not target.is_file():
+        return None
+    return target
+
+
+def content_type(name: str) -> str:
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if "." + ext in _IMAGE_TYPES:
+        return f"image/{_IMAGE_TYPES['.' + ext]}"
+    return _TYPES.get("." + ext, "application/octet-stream")
+
+
+def list_files(ws: Path) -> list[dict]:
+    """白名单子树下的文件清单（路径相对工作区，POSIX 分隔）；隐藏文件与符号链接不列。"""
+    out: list[dict] = []
+    try:
+        home = ws.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return out
+    for top in ALLOWED_ROOTS:
+        base = ws / top
+        try:
+            root = base.resolve(strict=True)
+        except (OSError, RuntimeError):
+            continue
+        if root != home / top or not root.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+            for name in sorted(filenames):
+                p = Path(dirpath) / name
+                if name.startswith(".") or p.is_symlink() or not p.is_file():
+                    continue
+                try:
+                    st = p.stat()
+                except OSError:
+                    continue
+                rel = p.relative_to(home).as_posix()
+                out.append({"path": rel, "size": st.st_size, "mtime": st.st_mtime,
+                            "kind": kind_of(rel)})
+    return out
+
+
+def kind_of(rel: str) -> str:
+    ext = "." + rel.rsplit(".", 1)[-1].lower() if "." in rel.rsplit("/", 1)[-1] else ""
+    if ext in _IMAGE_TYPES:
+        return "image"
+    return {".md": "md", ".markdown": "md", ".csv": "csv", ".json": "json", ".txt": "txt",
+            ".pdf": "pdf", ".docx": "docx", ".html": "html", ".htm": "html"}.get(ext, "other")
+
+
+def read_bytes(path: Path, cap: int = MAX_FILE_BYTES) -> bytes:
+    try:
+        size = path.stat().st_size
+    except OSError as e:
+        raise FileError(404, "文件读不到") from e
+    if size > cap:
+        raise FileError(413, f"文件 {size // 1024} KB 超过预览上限 {cap // 1024} KB")
+    try:
+        with open(path, "rb") as f:
+            data = f.read(cap + 1)
+    except OSError as e:
+        raise FileError(404, "文件读不到") from e
+    if len(data) > cap:
+        raise FileError(413, f"文件超过预览上限 {cap // 1024} KB")
+    return data
+
+
+def render_html(ws: Path, path: Path) -> str:
+    """Markdown → 消毒过的自包含 HTML（loadn 导出器）。环境里没有渲染器时如实报 501。"""
+    try:
+        from loadn_webui.exporter import md_to_html
+    except ImportError as e:
+        raise FileError(501, "当前环境没有 Markdown 渲染器") from e
+    text = read_bytes(path, cap=MAX_MD_BYTES).decode("utf-8", errors="replace")
+    return md_to_html.convert(_confine_images(text, ws, path.parent), title=path.name,
+                              base_dir=None, prerender=False)
+
+
+def _placeholder(alt: str) -> str:
+    return f"*［图片未内联：{alt or '引用的文件'} 在工作区白名单之外或不是图片］*"
+
+
+def _confine_images(md: str, ws: Path, md_dir: Path) -> str:
+    """本地图片引用 → data URI，但只内联白名单子树内的小图片。
+
+    导出器自带的内联不设边界（``base_dir`` 之外的相对路径照样读进 data URI）——研究工作区的
+    Markdown 是 agent 写的，不能让它借一张「图片」把工作区外的文件带进预览。越界引用换成占位符，
+    再交给导出器（``base_dir=None`` 关掉它的内联）；外链图片由导出器阻断。
+    """
+    try:
+        here = md_dir.resolve().relative_to(ws.resolve()).parts
+    except (OSError, RuntimeError, ValueError):
+        return _IMG_RE.sub(lambda m: _placeholder(m.group(1)), md)
+    budget = [MAX_INLINE_IMAGE_BYTES]
+
+    def repl(m: re.Match) -> str:
+        alt, src = m.group(1), m.group(2).strip()
+        if _URL_LIKE.match(src) or src.startswith("/") or src.startswith("#"):
+            return m.group(0)
+        for cand in (src, src.split()[0] if " " in src else src):
+            target = resolve(ws, os.path.normpath(os.path.join(*here, cand)))
+            if target is not None:
+                break
+        else:
+            return _placeholder(alt)
+        if target.suffix.lower() not in _IMAGE_TYPES:
+            return _placeholder(alt)
+        try:
+            data = read_bytes(target, cap=MAX_IMAGE_BYTES)
+        except FileError:
+            return _placeholder(alt)
+        if len(data) > budget[0]:
+            return _placeholder(alt)
+        budget[0] -= len(data)
+        b64 = base64.b64encode(data).decode()
+        return f"![{alt}](data:image/{_IMAGE_TYPES[target.suffix.lower()]};base64,{b64})"
+
+    return _IMG_RE.sub(repl, md)

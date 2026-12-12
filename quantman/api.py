@@ -11,7 +11,7 @@ import os
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
 
 from . import __version__
@@ -20,6 +20,14 @@ router = APIRouter(prefix="/api/qm", tags=["quantman"])
 
 _FINHACK_ENV = "QUANTMAN_FINHACK_SERVER"
 _FINHACK_DEFAULT = "http://127.0.0.1:5000"
+# 预览响应头：HTML 只许同页样式与内联图片（导出器已消毒，这里再收紧一层）
+_PREVIEW_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'",
+}
+_RAW_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
 def _pkg_version(name: str) -> str | None:
@@ -177,7 +185,7 @@ def research_runs(limit: int = 8, gate: int = 0) -> dict[str, Any]:
             "name": r.name, "when": r.when, "finished_at": r.finished_at, "result": r.subtype or "-",
             "rounds": r.rounds, "turns": r.turns, "input_tokens": r.input_tokens, "output_tokens": r.output_tokens,
             "cache_read_tokens": r.cache_read_tokens, "duration_s": r.duration_s,
-            "workspace": str(r.workspace),
+            "workspace": str(r.workspace), "slug": r.slug,
             # 落盘的门禁裁决（task run）随带；gate=1 时另给现算结论
             "gate": _gate_of(r.workspace) if int(gate) else {
                 "verdict": recorded_verdict(r.workspace)[0] or "?", "failing": [],
@@ -185,3 +193,39 @@ def research_runs(limit: int = 8, gate: int = 0) -> dict[str, Any]:
             "verdict_at": recorded_verdict(r.workspace)[1],
         } for r in runs],
     }
+
+
+@router.get("/research/{slug}/files")
+def research_files(slug: str) -> dict[str, Any]:
+    """研究工作区的产物清单（只读）：只看 ``artifacts/``、``notes/`` 与顶层 ``attestations.json``。
+
+    研究工作区是命令行研究的落点，不在控制面的会话产物面内；读取边界见 ``research_files``。
+    """
+    from . import research_files as rf
+    from .paths import data_root
+
+    ws = rf.workspace(data_root() / "research", slug)
+    if ws is None:
+        raise HTTPException(status_code=404, detail="没有这个研究工作区")
+    files = rf.list_files(ws)
+    return {"slug": slug, "files": files[:rf.MAX_FILES], "truncated": len(files) > rf.MAX_FILES}
+
+
+@router.get("/research/{slug}/file")
+def research_file(slug: str, path: str, render: str = "") -> Response:
+    """读研究工作区白名单内的一个文件；``render=html`` 把 Markdown 转成消毒过的自包含 HTML。"""
+    from . import research_files as rf
+    from .paths import data_root
+
+    ws = rf.workspace(data_root() / "research", slug)
+    target = rf.resolve(ws, path) if ws is not None else None
+    if target is None:
+        raise HTTPException(status_code=404, detail="文件不在可预览范围内（只放行 artifacts/、notes/ 与 attestations.json）")
+    try:
+        if render == "html" and target.suffix.lower() in (".md", ".markdown"):
+            html = rf.render_html(ws, target).encode("utf-8")
+            return Response(html, media_type="text/html; charset=utf-8", headers=_PREVIEW_HEADERS)
+        data = rf.read_bytes(target)
+    except rf.FileError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail) from None
+    return Response(data, media_type=rf.content_type(target.name), headers=_RAW_HEADERS)
