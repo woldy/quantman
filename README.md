@@ -1,7 +1,7 @@
 # QuantMan
 
 > 开源量化研究智能体：以 **loadn** 为唯一底层 agent 框架，以 **finhack** 为底层量化投研框架，可插接 qlib 等开源量化工具。
-> 许可：GPL-3.0。**Pre-Alpha**：当前只有仓库骨架与 `quantman doctor`（只读环境体检），其余能力按计划逐步落地。
+> 许可：GPL-3.0。**Pre-Alpha**：`doctor` / `init` / `serve` / `research` 已可用（界面为占位页），工具包、研究门禁与 dashboard 按计划逐步落地。
 
 ## 三层结构
 
