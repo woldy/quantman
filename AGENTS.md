@@ -13,9 +13,12 @@ QuantMan：开源量化研究智能体——你给它具体的投研任务（`qu
 quantman/     Python 包：cli.py（入口）· doctor.py（只读体检）· paths.py（数据根）· agent.py（研究：任务书 + 引擎环境）
               · bootstrap.py（init / 配置）· server.py / api.py（控制面与只读路由）· finhack.py（finhack 调用层）
               · gates.py（研究门禁）· tasks.py（任务库）· trade.py（交易只读边界）· tools.py（工具注册表）
+              · sessions.py / launcher.py（研究运行与下发）· research_files.py（研究工作区产物只读读取）
 packs/        profiles/（角色档案）· skills/ · agents/（数字员工）· extensions/（loadn.ext 工具）· tasks/（任务库）
               · engine/AGENT.md（引擎守则）· prompts/（宪法与任务书模板）· tools.yaml（工具注册表）
 web/          前端（React 19 + Vite + TS，原创代码，调 loadn 控制面接口与 /api/qm/*；QuantMan 品牌）
+              App.tsx（外壳与列表页）· session.tsx（会话：历史回看 / 实时流 / 计划卡 / 审批卡）
+              tasks.tsx（研究任务控制台）· preview.tsx（产物预览）· api.ts（HTTP 与 SSE）
 tests/        pytest（fake provider，LLM 侧零 token；finhack / playwright 缺环境时自动跳过）
 docs/         部署、工具接入、finhack 环境准备、版本兼容矩阵
 ```
@@ -43,10 +46,15 @@ python3.12 -m venv .venv && .venv/bin/pip install -e ".[dev]"   # loadn 白标�
 6. **公开内容守围栏**：文档、示例、技能里不得出现 finhack-dev 专利围栏内的未公开研究内容（围栏主题清单
    由项目所有者维护，CI 有关键词扫描）；只引用 finhack 已公开的用法。
 7. **品牌**：界面不出现 loadn、finhack 品牌，仅保留 `powered by loadn` 标注。
-   新增会话类页面先看 `web/e2e/ui_smoke.py` 覆盖的事件名（控制面实时流用 turn_* / text / tool 事件）。
+   新增会话类页面先看 `web/e2e/ui_smoke.py` 覆盖的事件名：控制面实时流是 turn_* / text / thinking / tool_use /
+   tool_result / todos / files / approval / plan（以控制面 engine.py 的发布为准，**不是** stream-json 的 tool）；
+   订阅票是一次性的，断线必须换票重建连接。会话页挂着实时流，真浏览器用例里刷新页面别等 networkidle。
 8. **改代码必带测试**：新判定门（if 守卫、白名单、fail-closed）至少配一个「不该通过」的用例；
    宣称完成前 `pytest` 与 `ruff` 必须绿。
 9. **诚实**：验收过不了就说过不了；环境不可用就如实记录并给替代方案。
+10. **文件读取面有白名单**：dashboard 能读到的工作区文件只有会话工作区的 artifacts/（控制面产物面）与研究工作区的
+    artifacts/、notes/ 与 attestations.json（`quantman/research_files.py`）；预览内容进不给脚本权限的沙箱 iframe。
+    要新开放一个目录，必须同时配「不该读到」的用例（路径穿越、符号链接逃逸、隐藏文件）。
 
 ## 提交惯例
 
