@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, type EventHandler, type Health, type RuntimeConfig, type Session, get, post, setToken, subscribe, token } from './api'
 import { DataTable } from './views'
+import { TasksPage } from './tasks'
 
 // ---------------------------------------------------------------- 路由（hash）
 function useHashRoute(): [string, (p: string) => void] {
@@ -335,6 +336,7 @@ function FinhackPage({ title, intro, path }: { title: string; intro: string; pat
 const NAV: [string, string][] = [
   ['/', '概览'],
   ['/sessions', '研究会话'],
+  ['/tasks', '研究任务'],
   ['/backtests', '回测'],
   ['/factors', '因子'],
   ['/data', '数据源'],
@@ -378,6 +380,8 @@ export default function App(): ReactNode {
           <Overview />
         ) : path === '/sessions' ? (
           <Sessions onOpen={(id) => navigate(`/session/${encodeURIComponent(id)}`)} />
+        ) : path === '/tasks' ? (
+          <TasksPage />
         ) : path === '/backtests' ? (
           <FinhackPage title="回测" intro="自建 finhack 项目里的回测结果（只读）。" path="/api/qm/finhack/backtests" />
         ) : path === '/factors' ? (

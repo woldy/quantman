@@ -52,6 +52,25 @@ with TestClient(app, base_url="http://127.0.0.1:8793") as c:
     out["create_session"] = [r.status_code, sess.get("id"), sess.get("profile")]
     r = c.get("/api/sessions")
     out["sessions"] = [r.status_code, len(r.json().get("sessions", []))]
+    # 研究任务控制台：任务库 / 受控下发 / 运行记录 / 取消 / 研究运行
+    r = c.get("/api/qm/tasks")
+    tb = r.json()
+    out["tasks"] = [r.status_code, len(tb.get("tasks", [])), sorted(tb.get("tasks", [{}])[0].keys())]
+    r = c.post("/api/qm/tasks/nope/run", json={"yolo": True})
+    out["tasks_unknown"] = [r.status_code, "没有" in r.text]
+    r = c.post("/api/qm/tasks/independent-review/run", json={"yolo": False, "max_turns": 2})
+    out["run"] = [r.status_code, r.json().get("task_id"), r.json().get("args")]
+    token = r.json().get("token", "")
+    r = c.get("/api/qm/task-runs")
+    out["task_runs"] = [r.status_code, len(r.json().get("runs", [])), r.json()["runs"][0].get("running")]
+    r = c.post(f"/api/qm/task-runs/{token}/cancel")
+    out["cancel"] = [r.status_code, r.json().get("cancel_requested"), bool(r.json().get("finished_at"))]
+    r = c.post("/api/qm/task-runs/bad%20token%21/cancel")
+    out["cancel_bad"] = [r.status_code, "没有这次下发" in r.text]
+    r = c.get("/api/qm/research?limit=3&gate=1")
+    rs = r.json()
+    out["research"] = [r.status_code, isinstance(rs.get("total"), int), [x.get("name") for x in rs.get("runs", [])],
+                       all("gate" in x for x in rs.get("runs", []))]
 import quantman.api as qa
 paths = [getattr(x, "path", None) for x in app.routes]
 i_spa = paths.index("/{full_path:path}")
@@ -93,10 +112,21 @@ def test_qm_health_is_mounted_ahead_of_spa_fallback(wired):
     status, body = wired["health"]
     assert status == 200
     assert body["name"] == "QuantMan" and body["version"] == __version__ and body["loadn"]
-    assert wired["order"]["qm_route_paths"] == ["/api/qm/health", "/api/qm/config", "/api/qm/finhack/{path:path}"]
+    assert wired["order"]["qm_route_paths"] == [
+        "/api/qm/health", "/api/qm/config", "/api/qm/finhack/{path:path}",
+        "/api/qm/tasks", "/api/qm/tasks/{task_id}/run", "/api/qm/task-runs",
+        "/api/qm/task-runs/{token}/cancel", "/api/qm/research"]
     assert wired["order"]["qm_before_spa"] is True, "第三方路由必须早于 SPA 通配兜底，否则永远 404"
     assert wired["order"]["root_before_qm"] is True, "内建 GET / 必须先于第三方路由（遮蔽不了内建面）"
     assert wired["twice"] == 200
+    assert wired["tasks"][0] == 200 and wired["tasks"][1] >= 5
+    assert {"id", "title", "gate", "writes", "running"} <= set(wired["tasks"][2])
+    assert wired["tasks_unknown"] == [409, True], "只能下发任务库里的任务"
+    assert wired["run"][0] == 202 and wired["run"][1] == "independent-review" and wired["run"][2] == ["--max-turns", "2"]
+    assert wired["task_runs"][0] == 200 and wired["task_runs"][1] >= 1 and wired["task_runs"][2] in (True, False)
+    assert wired["cancel"][0] == 200, "取消要幂等：进程已自己结束也算成功"
+    assert wired["cancel_bad"] == [404, True], "token 只许安全字符"
+    assert wired["research"][0] == 200 and wired["research"][1] is True and wired["research"][3] is True
 
 
 def test_host_guard_still_covers_third_party_routes(wired):

@@ -12,6 +12,7 @@ from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
 from . import __version__
 
@@ -65,3 +66,116 @@ def finhack_proxy(path: str) -> Any:
     except fh.FinhackError as e:
         raise HTTPException(status_code=503 if "不可达" in str(e) else 400,
                             detail=str(e)) from None
+
+
+# ---------------------------------------------------------------- 研究任务：任务库 / 下发 / 运行记录
+class RunRequest(BaseModel):
+    yolo: bool = False                 # 跳过引擎权限确认：无人值守的研究必须勾，否则引擎写不了文件
+    max_turns: int | None = None
+    attempts: int | None = None
+
+
+def _task_ids() -> list[str]:
+    from . import tasks as tk
+
+    try:
+        return [t.id for t in tk.load_tasks()]
+    except tk.TaskError as e:
+        raise HTTPException(status_code=500, detail=f"任务库有问题：{e}") from None
+
+
+def _declared(ws) -> bool:
+    return (ws / "attestations.json").is_file() or (ws / "notes" / "attestations.json").is_file()
+
+
+def _gate_of(ws) -> dict[str, Any]:
+    """工作区的门禁结论（没写声明的不是门禁类研究，标「—」）。读不出回测结果时如实带出细节。"""
+    from .cli import _gate_verdict
+
+    if not _declared(ws):
+        return {"verdict": "—", "failing": []}
+    code, text = _gate_verdict(ws)
+    failing = [line.split()[1] for line in text.splitlines() if line.startswith("[✗]")]
+    return {"verdict": "通过" if code == 0 else "不通过", "failing": failing, "detail": text}
+
+
+@router.get("/tasks")
+def list_tasks() -> dict[str, Any]:
+    """任务库 + 哪些任务此刻有下发在跑。"""
+    from . import tasks as tk
+    from .launcher import launches
+
+    ts = tk.load_tasks()
+    running = sorted({x.task_id for x in launches() if x.running})
+    return {"tasks": [
+        {"id": t.id, "title": t.title, "needs": t.needs, "gate": t.gate, "writes": t.writes, "body": t.body,
+         "running": t.id in running} for t in ts]}
+
+
+@router.post("/tasks/{task_id}/run", status_code=202)
+def run_task(task_id: str, body: RunRequest) -> dict[str, Any]:
+    """下发任务库里的一个任务（独立进程组；日志落盘；同一任务同时只许一份）。"""
+    from dataclasses import asdict
+
+    from . import launcher
+
+    try:
+        rec = launcher.launch(task_id, yolo=body.yolo, max_turns=body.max_turns, attempts=body.attempts,
+                              allowed_ids=_task_ids())
+    except launcher.LaunchError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+    return asdict(rec) | {"running": rec.running}
+
+
+@router.get("/task-runs")
+def list_task_runs() -> dict[str, Any]:
+    """下发记录：在跑的（带日志尾部）与最近结束的。"""
+    from dataclasses import asdict
+
+    from .launcher import launches, tail
+
+    ls = launches()
+    out = []
+    for rec in ls[:12]:
+        d = asdict(rec)
+        d["running"] = rec.running
+        d["log_tail"] = tail(rec.log, 4000) if (rec.running or not rec.finished_at) else tail(rec.log, 1500)
+        out.append(d)
+    return {"runs": out}
+
+
+@router.post("/task-runs/{token}/cancel")
+def cancel_task_run(token: str) -> dict[str, Any]:
+    from dataclasses import asdict
+
+    from . import launcher
+
+    if not 6 <= len(token) <= 80 or not all(c.isalnum() or c in "-_" for c in token):
+        raise HTTPException(status_code=404, detail="没有这次下发")
+    try:
+        rec = launcher.cancel(token)
+    except launcher.LaunchError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    return asdict(rec) | {"running": rec.running}
+
+
+@router.get("/research")
+def research_runs(limit: int = 8, gate: int = 0) -> dict[str, Any]:
+    """研究运行（命令行与网页下发的都在内）：结果、轮次、token；``gate=1`` 时带门禁结论。
+
+    门禁核对要读回测结果文件（每个一两秒），页面轮询不带，需要时单独请求。
+    """
+    from .sessions import load_runs
+
+    limit = max(1, min(int(limit), 50))
+    runs = load_runs(limit=limit)
+    return {
+        "total": len(load_runs()),
+        "runs": [{
+            "name": r.name, "when": r.when, "finished_at": r.finished_at, "result": r.subtype or "-",
+            "rounds": r.rounds, "turns": r.turns, "input_tokens": r.input_tokens, "output_tokens": r.output_tokens,
+            "cache_read_tokens": r.cache_read_tokens, "duration_s": r.duration_s,
+            "workspace": str(r.workspace),
+            "gate": _gate_of(r.workspace) if int(gate) else {"verdict": "?", "failing": []},
+        } for r in runs],
+    }

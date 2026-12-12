@@ -28,6 +28,10 @@
 - 内容包：quant-researcher 角色档案、5 个技能（研究手册 / finhack 操作 / 回测有效性 / 因子挖掘 / 风控复核）、
   5 个数字员工（数据员 / 因子研究员 / 回测工程师 / 风控官 / 审稿人）。
 - dashboard（`web/`，React 19 + Vite + TS）：概览、研究会话（新建 + 实时流 + 发消息）、回测、因子、数据源。
+- **dashboard「研究任务」控制台**：任务库（任务书可展开）、从页面下发（只能下发库内任务；同一任务同时只许一份；
+  独立进程组，日志落盘可看）、取消（整组 SIGTERM→SIGKILL）、研究运行表（结果、轮次、token、门禁结论）。
+  接口：`GET /api/qm/tasks`、`POST /api/qm/tasks/{id}/run`、`GET /api/qm/task-runs`、
+  `POST /api/qm/task-runs/{token}/cancel`、`GET /api/qm/research`。真浏览器冒烟覆盖「从页面下发 → 看到结束」。
 - 部署：Dockerfile 与 `compose.yaml`；CI（ruff、pytest、web lint/build、docker build）。
 - **内置任务库** `quantman task list | show | run`：五个具体的量化投研任务（A 股数据体检、买入持有回测与研报、
   低波动异象检验、独立复核、账户快照）；标了「门禁：required」的任务以 `quantman gate check` 收口，退出码即裁决。
@@ -66,4 +70,4 @@
 - 交易一期只读；finhack 自带 HTTP 服务需另行启动才有回测与因子页面的数据。
 - 引擎对 Bash 的拒绝规则要求每个子命令都命中才拒：对私有目录「直白的单条读取」拦得住，拆成多段的命令拦不住
   （规则约束是第一道）。
-- dashboard 没有历史消息回看、产物预览、审批与计划卡。
+- dashboard 没有历史消息回看、产物预览、审批与计划卡；「研究任务」页只能下发任务库里的任务（不接受任意提示词）。

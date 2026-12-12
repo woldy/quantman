@@ -78,7 +78,7 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 | Capability | State |
 |---|---|
 | `doctor`, `init`, `serve`, `research`, `task`, `finhack --`, `loadn --`, `gate check`, `tools`, `sessions` / `cost` / `status` | implemented |
-| dashboard: overview, sessions (create + live stream + messages), backtests, factors, data | implemented |
+| dashboard: overview, sessions (create + live stream + messages), research tasks (launch from the library / runs & cancel / gate verdicts), backtests, factors, data | implemented |
 | built-in tasks run with a real model (data health / buy-and-hold backtest / low-vol factor / independent review / account snapshot) | run for real — see [Give it a task](docs/tasks.md) |
 | dashboard: history, artefact preview, approvals, plan cards | not implemented |
 | finhack inside a container | not provided / not verified |

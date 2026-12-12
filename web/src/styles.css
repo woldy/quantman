@@ -292,6 +292,38 @@ th {
   overflow-x: auto;
 }
 
+.task-body,
+.log {
+  margin: 0.6rem 0 0;
+  padding: 0.8rem 1rem;
+  background: #0b0d12;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: #a9b1c4;
+  white-space: pre-wrap;
+  overflow: auto;
+}
+
+.task-body {
+  max-height: 22rem;
+}
+
+.log {
+  max-height: 26rem;
+}
+
+.card h3 {
+  margin: 0 0 0.2rem;
+}
+
+label.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 @media (max-width: 760px) {
   .shell {
     grid-template-columns: 1fr;

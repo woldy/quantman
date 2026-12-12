@@ -53,6 +53,19 @@ quantman init --private-dir /path/to/their/research --private-dir /path/to/their
 2. **引擎拒绝规则**（`$QUANTMAN_HOME/settings.json`，`--yolo` 也不豁免）：对登记目录的 Read / Grep / Glob / Edit / Write
    按路径拒，Bash 命令里出现该路径也拒。已知局限：引擎对 Bash 的规则要求每个子命令都命中才拒，拆成多段的命令拦不住。
 
+## 从 dashboard 下发
+
+`quantman serve` 之后打开「研究任务」页：任务库里的任务可以看任务书、点「下发」。几条硬约束写在代码里：
+
+- **只能下发任务库里的任务**（网页端不接受任意提示词，也就没有「任意指令 + 跳过权限」的入口）；
+- **同一任务同时只许一份**（同一个自建 finhack 项目与工作区命名经不起并发写）；
+- 下发是独立进程组，控制面重启不连带杀掉它；日志落 `~/.quantman/var/task-runs/<token>.log`，页面可看、可取消
+  （整组 SIGTERM，宽限后 SIGKILL——引擎可能带着回测或分析子进程）；
+- 「允许自主执行」不勾选时引擎无权写文件，除只读任务外都会卡在权限上；勾选后没有平台策略层兜底，
+  约束来自引擎守则与拒绝规则；
+- 「研究运行」表里的门禁结论来自 `quantman gate check`（读回测结果较慢，按需点「重新核对门禁」）；
+  「—」表示这项研究没有写声明（不是门禁类任务）。
+
 ## 自己写任务
 
 任务是一个 markdown 文件，放在数据根的 `tasks/` 下（数据根有的话以它为准，否则读仓库 `packs/tasks/`）：
