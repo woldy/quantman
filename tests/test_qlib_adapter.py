@@ -1,0 +1,46 @@
+"""qlib 适配器的参数级用例：解释器解析顺序、命令拼装、找不到解释器时的报错、输出与超时的回传。
+（端到端——真数据、真 qrun——在 tests/e2e/test_qlib_e2e.py，需要装了 pyqlib 的解释器才跑。）
+"""
+from __future__ import annotations
+
+import sys
+
+import pytest
+
+from quantman.adapters import qlib
+
+
+def test_python_bin_resolution_order(monkeypatch, tmp_path):
+    assert qlib.python_bin("/explicit/python") == "/explicit/python"
+    monkeypatch.setenv("QLIB_PYTHON", "/env/python")
+    assert qlib.python_bin() == "/env/python", "环境变量次之"
+    monkeypatch.delenv("QLIB_PYTHON")
+    monkeypatch.setattr(qlib.shutil, "which", lambda name: None)
+    assert qlib.python_bin() is None, "都没有就如实返回 None"
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "python").write_text("", encoding="utf-8")
+    monkeypatch.setattr(qlib.shutil, "which", lambda name: str(tmp_path / "bin" / "qrun"))
+    assert qlib.python_bin() == str(tmp_path / "bin" / "python"), "PATH 上的 qrun 同目录的解释器"
+
+
+def test_build_cmd_routes_qrun_through_qlib_cli():
+    py = "/opt/qlib/bin/python"
+    assert qlib.build_cmd(py, ["qrun", "w.yaml", "--experiment", "exp"]) == [
+        py, "-m", "qlib.workflow.cli", "qrun", "w.yaml", "--experiment", "exp"]
+    # 其余原样跟在解释器后面（模块形态自己带 -m）
+    assert qlib.build_cmd(py, ["-m", "qlib.run.get_data", "qlib_data"]) == [
+        py, "-m", "qlib.run.get_data", "qlib_data"]
+
+
+def test_run_without_interpreter_fails_loudly(monkeypatch, tmp_path):
+    monkeypatch.delenv("QLIB_PYTHON", raising=False)
+    monkeypatch.setattr(qlib.shutil, "which", lambda name: None)
+    with pytest.raises(FileNotFoundError, match="QLIB_PYTHON"):
+        qlib.run(["qrun", "w.yaml"], cwd=tmp_path)
+
+
+def test_run_returns_code_output_and_reports_timeout(tmp_path):
+    res = qlib.run(["-c", "import sys; print('qlib-out'); sys.exit(3)"], cwd=tmp_path, python=sys.executable)
+    assert res.returncode == 3 and "qlib-out" in res.output_tail and res.duration_s >= 0
+    slow = qlib.run(["-c", "import time; time.sleep(5)"], cwd=tmp_path, python=sys.executable, timeout=0.5)
+    assert slow.returncode == 124 and "超时" in slow.output_tail

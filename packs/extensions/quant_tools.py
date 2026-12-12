@@ -14,6 +14,7 @@ QuantPanel          否      panel.parquet（含退市股的 A 股面板）概�
 QuantBacktest       是      回测结果 pkl → 结构化指标
 QuantReport         否      研报 markdown → 自包含 html / docx（复用 loadn 导出器）
 QuantTrade          是      unitrader 只读查询（行情/账户/持仓/委托/成交）；下单未实现
+QuantQlib           否      用 qlib 自己的解释器跑 qrun 等命令（可选工具，未装则如实报）
 ==================  ======  =============================================================
 
 硬规则（与仓库宪法一致）：不采集数据进共享行情目录（collector / kline cache 一律拒绝）；
@@ -29,12 +30,21 @@ from loadn.tools.base import Tool, ToolContext
 
 from quantman import finhack as fh
 from quantman import trade as tr
+from quantman.paths import data_root, engine_data_root
 
 TAIL = 1500
 
 
 def _root() -> Path:
-    return Path(os.environ.get("QUANTMAN_HOME") or Path.home() / ".quantman").expanduser()
+    """工具层的数据根：``QUANTMAN_HOME`` > 引擎数据根的上一级 > ``~/.quantman``。
+
+    控制面起引擎时环境是白名单，``QUANTMAN_HOME`` 靠引擎包装（``quantman-engine``）补齐；包装不在时
+    ``$LOADN_HOME``（``<数据根>/engine_home``）一定在，从它反推——不靠数据根恰好是 ``~/.quantman``。
+    """
+    explicit = os.environ.get("QUANTMAN_HOME")
+    if explicit:
+        return Path(explicit).expanduser()
+    return engine_data_root() or data_root()
 
 
 def _finhack_server() -> str:
@@ -238,7 +248,47 @@ class QuantTradeTool(Tool):
             return _fail(str(e), "确认 unitrader 服务已启动后重试")
 
 
-TOOLS = (FinhackCLITool, FinhackAPITool, QuantPanelTool, QuantBacktestTool, QuantReportTool, QuantTradeTool)
+class QuantQlibTool(Tool):
+    name = "QuantQlib"
+    description = (
+        "用 qlib（微软开源的量化研究框架，可选工具）跑一条命令，通常是 qrun <工作流 yaml>"
+        "（Alpha158 等特征 + LightGBM 等模型 + 组合回测，产物落在当前工作区的 mlruns/）。"
+        "qlib 用它自己的解释器（QLIB_PYTHON），QuantMan 不 import qlib，也不换算它的结果口径。"
+        "本机没装 qlib 时如实报未安装——因子与回测请改用 FinhackCLI。")
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "args": {"type": "array", "items": {"type": "string"},
+                     "description": "qlib 命令行参数，例：[\"qrun\",\"work/workflow.yaml\"]"},
+            "timeout_s": {"type": "integer", "description": "超时秒数，缺省 3600"},
+        },
+        "required": ["args"],
+    }
+    timeout_s = 3900
+
+    async def execute(self, args: dict, ctx: ToolContext) -> str:
+        from quantman.adapters import qlib
+
+        try:
+            res = qlib.run([str(a) for a in (args.get("args") or [])], cwd=Path(ctx.cwd),
+                           timeout=float(args.get("timeout_s") or 3600))
+        except FileNotFoundError as e:
+            return _fail(str(e), "装 pyqlib 后设 QLIB_PYTHON 指向那个解释器；`quantman tools doctor` 可核对")
+        lines = [f"退出码 {res.returncode} ｜ 耗时 {res.duration_s}s ｜ 命令 {' '.join(res.cmd)}"]
+        if res.returncode == 0:
+            arts = sorted(str(p.relative_to(ctx.cwd)) for p in Path(ctx.cwd).glob("mlruns/*/*/artifacts/*"))[:12]
+            if arts:
+                lines.append("产物（mlruns/，最多列 12 项）：\n" + "\n".join(arts))
+        tail = _tail(res.output_tail)
+        if tail:
+            lines.append("--- 输出（末尾） ---\n" + tail)
+        if res.returncode != 0:
+            lines.append(_fail(f"qlib 命令失败（退出码 {res.returncode}）").split("\n")[0])
+        return "\n".join(lines)
+
+
+TOOLS = (FinhackCLITool, FinhackAPITool, QuantPanelTool, QuantBacktestTool, QuantReportTool, QuantTradeTool,
+         QuantQlibTool)
 
 
 def load(ext) -> None:

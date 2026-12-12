@@ -40,8 +40,8 @@ cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantm
 
 ## 你得到什么
 
-- **研究会话**：loadn 驱动研究；agent 有六个领域工具（FinhackCLI、FinhackAPI、QuantPanel、QuantBacktest、
-  QuantReport、QuantTrade）、五个技能与五个数字员工。
+- **研究会话**：loadn 驱动研究；agent 有七个领域工具（FinhackCLI、FinhackAPI、QuantPanel、QuantBacktest、
+  QuantReport、QuantTrade，以及可选的 QuantQlib）、五个技能与五个数字员工。
 - **带守卫的执行**：会写共享行情目录的命令（`collector`、`kline cache`）一律拒绝；回测默认
   `FINHACK_RULE_MODE=versioned`；每次执行都留运行记录。
 - **确定性研究门禁**：`quantman gate check <工作区>` 核对声明、规则模式、股票池含退市、前视写法，

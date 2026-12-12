@@ -31,14 +31,26 @@ def _run(tool, args: dict, cwd: Path) -> str:
     return asyncio.run(tool.execute(args, ToolContext(cwd=cwd)))
 
 
-def test_registers_six_tools_with_readonly_flags(tools):
+def test_registers_seven_tools_with_readonly_flags(tools):
     assert set(tools) == {"FinhackCLI", "FinhackAPI", "QuantPanel", "QuantBacktest",
-                          "QuantReport", "QuantTrade"}
+                          "QuantReport", "QuantTrade", "QuantQlib"}
     assert {n: t.read_only for n, t in tools.items()} == {
         "FinhackCLI": False, "FinhackAPI": True, "QuantPanel": False,
-        "QuantBacktest": True, "QuantReport": False, "QuantTrade": True}
+        "QuantBacktest": True, "QuantReport": False, "QuantTrade": True, "QuantQlib": False}
     for name, tool in tools.items():
         assert tool.description and tool.input_schema.get("type") == "object", name
+
+
+def test_tool_data_root_follows_the_engine_data_root(monkeypatch):
+    """控制面起引擎时环境是白名单：QUANTMAN_HOME 不在时从 $LOADN_HOME 反推，不靠数据根恰好是 ~/.quantman。"""
+    mod = _load_module(_ext_path())
+    monkeypatch.delenv("QUANTMAN_HOME", raising=False)
+    monkeypatch.setenv("LOADN_HOME", "/x/qm/engine_home")
+    assert mod._root() == Path("/x/qm")
+    monkeypatch.setenv("LOADN_HOME", "/home/u/.loadn")
+    assert mod._root() == Path.home() / ".quantman", "不是 QuantMan 的引擎数据根就回落到缺省"
+    monkeypatch.setenv("QUANTMAN_HOME", "/explicit")
+    assert mod._root() == Path("/explicit")
 
 
 def test_finhack_cli_reports_saved_result_and_record(tools, tmp_path, monkeypatch):
@@ -107,6 +119,30 @@ def test_report_tool_exports_html(tools, tmp_path):
 def test_report_tool_missing_file_is_an_error(tools, tmp_path):
     out = _run(tools["QuantReport"], {"markdown_path": "artifacts/none.md"}, tmp_path)
     assert "不存在" in out
+
+
+def test_qlib_tool_is_honest_about_missing_interpreter_and_lists_artifacts(tools, tmp_path, monkeypatch):
+    import sys
+
+    from quantman.adapters import qlib
+
+    def missing(*a, **k):
+        raise FileNotFoundError("未找到 qlib 解释器：设 QLIB_PYTHON 或把 qrun 所在环境加进 PATH")
+
+    monkeypatch.setattr(qlib, "run", missing)
+    out = _run(tools["QuantQlib"], {"args": ["qrun", "x.yaml"]}, tmp_path)
+    assert out.startswith("[QuantMan]") and "QLIB_PYTHON" in out and "quantman tools doctor" in out
+
+    (tmp_path / "mlruns" / "1" / "abc" / "artifacts").mkdir(parents=True)
+    (tmp_path / "mlruns" / "1" / "abc" / "artifacts" / "pred.pkl").write_text("", encoding="utf-8")
+    cmd = [sys.executable, "-m", "qlib.workflow.cli", "qrun", "x.yaml"]
+    monkeypatch.setattr(qlib, "run", lambda a, **k: qlib.QlibResult(0, cmd, 1.5, "训练完成"))
+    out = _run(tools["QuantQlib"], {"args": ["qrun", "x.yaml"]}, tmp_path)
+    assert "退出码 0" in out and "训练完成" in out and "mlruns/1/abc/artifacts/pred.pkl" in out
+
+    monkeypatch.setattr(qlib, "run", lambda a, **k: qlib.QlibResult(2, cmd[:1], 0.1, "boom"))
+    out = _run(tools["QuantQlib"], {"args": ["qrun", "x.yaml"]}, tmp_path)
+    assert "退出码 2" in out and "失败" in out and "boom" in out and "产物" not in out
 
 
 def test_trade_module_has_no_order_function():

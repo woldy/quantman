@@ -48,7 +48,7 @@ def python_bin(explicit: str | None = None) -> str | None:
 
 
 def build_cmd(py: str, argv: list[str]) -> list[str]:
-    """qrun 工作流 → [python, -m, qlib.workflow.cli, qrun, …]；其余原样交给解释器 -m / 脚本。"""
+    """qrun 工作流 → [python, -m, qlib.workflow.cli, qrun, …]；其余原样跟在解释器后面。"""
     if argv and argv[0] == "qrun":
         return [py, "-m", "qlib.workflow.cli", "qrun", *argv[1:]]
     return [py, *argv]

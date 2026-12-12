@@ -42,8 +42,8 @@ Deployment: `cp .env.example .env && docker compose up -d --build` — see [docs
 
 ## What you get
 
-- **Research sessions.** loadn drives the research; the agent has six domain tools (`FinhackCLI`, `FinhackAPI`,
-  `QuantPanel`, `QuantBacktest`, `QuantReport`, `QuantTrade`), five skills and five digital employees.
+- **Research sessions.** loadn drives the research; the agent has seven domain tools (`FinhackCLI`, `FinhackAPI`,
+  `QuantPanel`, `QuantBacktest`, `QuantReport`, `QuantTrade` and the optional `QuantQlib`), five skills and five digital employees.
 - **Guarded execution.** Commands that would write the shared market directory (`collector`, `kline cache`) are
   refused; backtests default to `FINHACK_RULE_MODE=versioned`; every run leaves a record.
 - **Deterministic research gates.** `quantman gate check <workspace>` verifies attestations, rule mode, a
