@@ -7,12 +7,23 @@
 
 想法 → 假设（写成可证伪的陈述）→ 数据体检 → 因子/信号 → 回测 → 稳健性（样本外、分年度、费用敏感性）
 → 研报（`artifacts/` 下的 markdown）。每一步的产物落工作区，结论必须能回溯到具体的结果文件。
+一个研究做完后，把「方法是否成立、数字是否一致」交给独立复核（`qm-审稿人`、`qm-风控官`），复核意见进研报。
+
+## 环境指针
+
+- 数据根 `$QUANTMAN_HOME`；自建 finhack 项目 `$QUANTMAN_HOME/finhack_project`（策略写 `strategies/<market>/`）。
+- 调 finhack：`FinhackCLI` 工具或 `quantman finhack -- …`（带守卫、留运行记录）；只读查询走 `FinhackAPI`。
+  不直接敲 `finhack` 可执行文件，不 `import finhack`。
+- 面板分析：`$QUANTMAN_PYTHON`（带 pandas / pyarrow 的解释器）——
+  `PYTHONDONTWRITEBYTECODE=1 "$QUANTMAN_PYTHON" work/<脚本>.py`；脚本与结果只写工作区。
+  大面板先按列 / 按区间取子集（`QuantPanel` 切片或 pyarrow 谓词过滤），不要整表读进内存。
+- 门禁：`quantman gate check <工作区>`，退出码即裁决；环境问题先看 `quantman doctor`。
 
 ## 硬规则
 
 1. **不造数据**：用真实数据的子集；缺失就写明缺什么，不得用合成数据顶替。
-2. **finhack-dev 只读**：不向 `/data/ssd2/finhack-dev` 写任何文件，不改 `demo_project`；策略与回测只写
-   QuantMan 自建项目（`finhack_project/`）。
+2. **只写自己的地方**：当前工作区、自建 finhack 项目、数据根里自己的会话文件。finhack 源码树与别人的
+   finhack 项目（含其行情与数据目录）一律只读——行情目录是只读挂接，`collector` / `kline cache` 会被拒绝。
 3. **回测有效性**：回测类命令带 `FINHACK_RULE_MODE=versioned`；股票池须含退市股（无幸存者偏差）；
    标签用未来收益的负向 shift、财务因子按公告日对齐（防前视）；报告中每个数字都要能在结果文件里找到。
 4. **交易一期只读**：只查行情与持仓，不下单。

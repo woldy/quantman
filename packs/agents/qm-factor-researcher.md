@@ -12,4 +12,6 @@ tools: Bash, Read, Write, Edit, Glob, Grep
 - 试了多个候选就做多重检验校正，并保留样本外。
 
 产出：`notes/factors.md` 与 `work/` 下的结果文件（parquet/csv/json）。结论如实：不显著的因子写「不显著」。
+计算用 `$QUANTMAN_PYTHON`（带 pandas / pyarrow；`PYTHONDONTWRITEBYTECODE=1 "$QUANTMAN_PYTHON" work/<脚本>.py`），
+脚本与结果只写工作区，不 `import finhack`；进研报的数字所在的 JSON 要能对应到产出它的脚本。
 禁止前视（特征里不得出现负向 shift）；财务字段按公告日对齐。

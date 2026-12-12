@@ -97,7 +97,45 @@ def test_run_all_degrades_probe_exception_to_fail(monkeypatch):
     probes = doctor.run_all(finhack_bin="/nonexistent/finhack", finhack_server="http://127.0.0.1:9")
     by = {p.name: p for p in probes}
     assert by["loadn_engine"].status == "fail" and "probe exploded" in by["loadn_engine"].detail
-    assert set(by) == {"loadn_engine", "loadn_seams", "finhack", "finhack_server"}
+    assert set(by) == {"loadn_engine", "loadn_seams", "finhack", "finhack_server", "analysis_python"}
+
+
+def test_probe_subprocesses_never_write_bytecode(monkeypatch):
+    """体检拉起的子进程一律 PYTHONDONTWRITEBYTECODE=1：finhack 源码树对本机用户可写，不能留写入。"""
+    seen: dict = {}
+
+    class _P:
+        returncode, stdout, stderr = 0, "ok", ""
+
+    def fake_run(cmd, capture_output, text, timeout, check, cwd, env):
+        seen.update(env=env)
+        return _P()
+
+    monkeypatch.setattr(doctor.subprocess, "run", fake_run)
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    assert doctor._run(["x"])[0] == 0
+    assert seen["env"]["PYTHONDONTWRITEBYTECODE"] == "1"
+
+
+def test_analysis_python_probe_reports_what_is_available(monkeypatch):
+    monkeypatch.setattr(doctor, "analysis_python", lambda: None)
+    p = doctor.probe_analysis_python()
+    assert p.status == "warn" and not p.required and "QUANTMAN_PYTHON" in p.hint
+    monkeypatch.setattr(doctor, "analysis_python", lambda: "/opt/py/bin/python")
+    monkeypatch.setattr(doctor, "_has_analysis_libs", lambda py: "pandas 2 / pyarrow 25")
+    p = doctor.probe_analysis_python()
+    assert p.status == "ok" and "/opt/py/bin/python" in p.detail and "pandas 2" in p.detail
+    monkeypatch.setattr(doctor, "_has_analysis_libs", lambda py: None)
+    assert doctor.probe_analysis_python().status == "fail", "指定的解释器缺库要点名"
+
+
+def test_finhack_bin_env_is_honoured_between_explicit_and_candidates(monkeypatch):
+    monkeypatch.delenv(doctor.FINHACK_BIN_ENV, raising=False)
+    monkeypatch.setattr(doctor, "FINHACK_BIN_CANDIDATES", ())
+    monkeypatch.setattr(doctor.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setenv(doctor.FINHACK_BIN_ENV, "/opt/finhack/bin/finhack")
+    assert doctor.resolve_finhack_bin() == "/opt/finhack/bin/finhack", "config.yaml 导出的地址要生效"
+    assert doctor.resolve_finhack_bin("/explicit/finhack") == "/explicit/finhack", "命令行显式指定仍最优先"
 
 
 def test_render_json_roundtrip():

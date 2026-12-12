@@ -5,7 +5,7 @@
     <root>/config.yaml          loadn-web 控制面配置（含白标 frontend_dist 与 quantman: 节）
     <root>/profiles/            角色档案（数据根同名文件覆盖代码根默认值）
     <root>/skills/              平台侧技能库
-    <root>/engine_home/         QuantMan 专用引擎数据根（LOADN_HOME）：agents/ · extensions/ · skills/
+    <root>/engine_home/         QuantMan 专用引擎数据根（LOADN_HOME）：AGENT.md · agents/ · extensions/ · skills/
     <root>/finhack_project/     QuantMan 自建 finhack 项目（策略与回测写这里，不碰 demo_project）
     <root>/research/<ts>/       每次 `quantman research` 的工作区（artifacts/ notes/ work/）
 
@@ -27,6 +27,16 @@ from .paths import DEFAULT_FINHACK_MARKET_SRC, DEFAULT_PORT, data_root, packs_di
 CONFIG_NAME = "config.yaml"
 MANIFEST_NAME = "packs.manifest.json"
 FINHACK_CREATE_TIMEOUT_S = 240.0
+# 引擎守则：装进引擎数据根的 $LOADN_HOME/AGENT.md——引擎把它当「用户级宪法」置顶，任何角色都生效
+# （否则引擎会回落到 ~/.claude/CLAUDE.md，那是别的工具的用户宪法，与 QuantMan 无关）
+ENGINE_AGENT_SRC = Path("engine") / "AGENT.md"
+ENGINE_AGENT_DST = Path("engine_home") / "AGENT.md"
+# config.yaml 的 quantman: 节 → 引擎与工具读的环境变量
+CONFIG_ENV_MAP = {
+    "finhack_bin": "QUANTMAN_FINHACK_BIN",
+    "finhack_server": "QUANTMAN_FINHACK_SERVER",
+    "finhack_market_readonly": "QUANTMAN_MARKET_READONLY",
+}
 
 # packs 子目录 → 数据根内的落点
 PACK_SUBDIRS = {
@@ -144,6 +154,12 @@ def install_packs(root: Path) -> tuple[int, int, str]:
                     installed += 1
                 else:
                     unchanged += 1
+    agent_md = src_root / ENGINE_AGENT_SRC
+    if agent_md.is_file():
+        if _install_file(agent_md, root / ENGINE_AGENT_DST) == "installed":
+            installed += 1
+        else:
+            unchanged += 1
     return installed, unchanged, str(src_root)
 
 
@@ -157,10 +173,45 @@ def write_manifest(root: Path) -> dict[str, str]:
         for f in sorted(d.rglob("*")):
             if f.is_file():
                 manifest[str(f.relative_to(root))] = _sha(f)
+    agent_md = root / ENGINE_AGENT_DST
+    if agent_md.is_file():
+        manifest[str(ENGINE_AGENT_DST)] = _sha(agent_md)
     tmp = root / (MANIFEST_NAME + ".tmp")
     tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, root / MANIFEST_NAME)
     return manifest
+
+
+def read_config(root: Path) -> dict:
+    """读 config.yaml 的 ``quantman:`` 节。文件缺失、解析失败、没有该节都返回空字典（不抛）。"""
+    cfg = Path(root) / CONFIG_NAME
+    if not cfg.is_file():
+        return {}
+    try:
+        import yaml
+    except ImportError:  # pragma: no cover — loadn[webui] 依赖 pyyaml，正常不会缺
+        return {}
+    try:
+        data = yaml.safe_load(cfg.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return {}
+    section = data.get("quantman") if isinstance(data, dict) else None
+    return section if isinstance(section, dict) else {}
+
+
+def config_overrides(root: Path, base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """config.yaml 的 ``quantman:`` 节 → 环境变量增量。
+
+    进程里已经设置的环境变量优先（命令行 / 部署环境的显式配置不被配置文件覆盖）；空值不导出。
+    ``base_env`` 缺省取当前进程环境。
+    """
+    base = os.environ if base_env is None else base_env
+    out: dict[str, str] = {}
+    for key, env_name in CONFIG_ENV_MAP.items():
+        value = read_config(root).get(key)
+        if value and str(value).strip() and not base.get(env_name):
+            out[env_name] = str(value).strip()
+    return out
 
 
 def resolve_frontend_dist(root: Path) -> Path:

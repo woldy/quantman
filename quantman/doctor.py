@@ -9,9 +9,13 @@
    进程环境指向的数据根配置）；只 import 无副作用的包 ``__init__``；
 3. ``finhack``（必需）——finhack 可执行文件与其解释器版本（显式指定 > conda
    环境候选 > ``PATH``）；
-4. ``finhack_server``（可选）——finhack 自带 HTTP 服务的探活，离线只告警。
+4. ``finhack_server``（可选）——finhack 自带 HTTP 服务的探活，离线只告警；
+5. ``analysis_python``（可选）——带 pandas / pyarrow 的解释器（面板上的因子分析用），没有只告警。
 
 退出码：必需项失败 → 1；仅可选项告警 → 0；全部正常 → 0。
+
+体检拉起的一切子进程都不写字节码缓存（``PYTHONDONTWRITEBYTECODE=1``）：finhack 多为 editable
+安装，源码树对当前用户可写，而 finhack-dev 是只读约定——不给它留下任何写入。
 """
 from __future__ import annotations
 
@@ -21,6 +25,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
 
@@ -29,11 +34,15 @@ FINHACK_BIN_CANDIDATES = (
     "/root/anaconda3/envs/finhack/bin/finhack",
 )
 DEFAULT_FINHACK_SERVER = "http://127.0.0.1:5000"
+FINHACK_BIN_ENV = "QUANTMAN_FINHACK_BIN"
 SEAM_ROUTERS_MARK = 'ROUTERS_ENTRYPOINT_GROUP = "loadn.webui.routers"'
 SEAM_ROUTER_LOADER_MARK = "def load_entrypoint_routers"
 SEAM_DIST_MARK = "frontend_dist: str | None"
 RUN_TIMEOUT_S = 30.0
 HTTP_TIMEOUT_S = 3.0
+ANALYSIS_PROBE_TIMEOUT_S = 120.0
+# finhack 源码树对本机用户可写（editable 安装）：调用它的进程一律不落字节码缓存
+NO_BYTECODE_ENV = {"PYTHONDONTWRITEBYTECODE": "1"}
 
 
 @dataclass
@@ -53,7 +62,8 @@ def _run(cmd: list[str], timeout: float = RUN_TIMEOUT_S,
          cwd: str | None = None) -> tuple[int, str]:
     """跑一条命令，返回 (退出码, 输出摘要)。成功取首行（版本号一类），失败取末行（报错通常在最后）。不抛异常。"""
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False, cwd=cwd)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False, cwd=cwd,
+                           env={**os.environ, **NO_BYTECODE_ENV})
     except FileNotFoundError:
         return 127, f"找不到可执行文件：{cmd[0]}"
     except PermissionError as e:
@@ -128,13 +138,57 @@ def probe_loadn_seams() -> Probe:
 
 
 def resolve_finhack_bin(explicit: str | None = None) -> str | None:
-    """finhack 可执行文件：显式指定 > 可执行候选 > PATH；都没有返回 None。"""
+    """finhack 可执行文件：显式指定 > 环境变量 ``QUANTMAN_FINHACK_BIN`` > 可执行候选 > PATH；都没有返回 None。"""
     if explicit:
         return explicit
+    configured = os.environ.get(FINHACK_BIN_ENV)
+    if configured:
+        return configured
     for c in FINHACK_BIN_CANDIDATES:
         if os.access(c, os.X_OK):
             return c
     return shutil.which("finhack")
+
+
+def _has_analysis_libs(python: str) -> str | None:
+    """解释器能否 import pandas 与 pyarrow；能则返回版本说明，不能返回 None。"""
+    rc, out = _run([python, "-P", "-c",
+                    "import pandas, pyarrow; print('pandas', pandas.__version__, '/ pyarrow', pyarrow.__version__)"],
+                   timeout=ANALYSIS_PROBE_TIMEOUT_S)
+    return out if rc == 0 and out else None
+
+
+@lru_cache(maxsize=16)
+def analysis_python() -> str | None:
+    """面板分析用的解释器（带 pandas / pyarrow），给引擎经 ``QUANTMAN_PYTHON`` 透传。
+
+    解析序：显式 ``QUANTMAN_PYTHON``（不探测，调用方自己负责）> QuantMan 自己的解释器 >
+    finhack 的解释器（``<finhack>/bin/python``，与回测同一套 pandas，口径一致）；都没有返回 None。
+    """
+    override = os.environ.get("QUANTMAN_PYTHON")
+    if override:
+        return override
+    own = Path(sys.executable).with_name("python3")
+    if own.exists() and _has_analysis_libs(str(own)):
+        return str(own)
+    fb = resolve_finhack_bin()
+    if fb:
+        py = Path(fb).parent / "python"
+        if os.access(py, os.X_OK) and _has_analysis_libs(str(py)):
+            return str(py)
+    return None
+
+
+def probe_analysis_python() -> Probe:
+    py = analysis_python()
+    hint = ("面板上的因子分析需要它：给 QuantMan 的环境 pip install pandas pyarrow，"
+            "或设 QUANTMAN_PYTHON 指向一个带这两个库的解释器")
+    if py is None:
+        return Probe("analysis_python", "warn", False, "没有带 pandas / pyarrow 的解释器", hint)
+    info = _has_analysis_libs(py)
+    if info is None:
+        return Probe("analysis_python", "fail", False, f"{py} 缺 pandas / pyarrow", hint)
+    return Probe("analysis_python", "ok", False, f"{py} → {info}")
 
 
 def probe_finhack(finhack_bin: str | None = None) -> Probe:
@@ -175,6 +229,7 @@ def run_all(finhack_bin: str | None = None,
         ("loadn_seams", True, lambda: probe_loadn_seams()),
         ("finhack", True, lambda: probe_finhack(finhack_bin)),
         ("finhack_server", False, lambda: probe_finhack_server(finhack_server)),
+        ("analysis_python", False, probe_analysis_python),
     ]
     for name, required, call in calls:
         try:

@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
 
-from .doctor import resolve_finhack_bin
+from .doctor import NO_BYTECODE_ENV, resolve_finhack_bin
 from .paths import data_root
 
 DEFAULT_RULE_MODE = "versioned"
@@ -98,6 +98,7 @@ def run_cli(args: list[str], *, root: Path | None = None, finhack: str | None = 
         raise FinhackError("finhack 命令不能为空")
     proj = ensure_project(root)
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "TZ") if k in os.environ}
+    env.update(NO_BYTECODE_ENV)      # finhack 源码树只读：不落字节码缓存
     env.update(env_extra or {})
     env.setdefault("FINHACK_RULE_MODE", rule_mode or "")
     if not env["FINHACK_RULE_MODE"]:
@@ -183,6 +184,7 @@ def run_in_finhack(code: str, argv: list[str], *, finhack: str | None = None,
     if not os.access(py, os.X_OK):
         raise FinhackError(f"finhack 解释器不可执行：{py}")
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL") if k in os.environ}
+    env.update(NO_BYTECODE_ENV)
     try:
         p = subprocess.run([py, "-P", "-c", code, *argv], capture_output=True, text=True,
                            timeout=timeout, check=False, env=env)

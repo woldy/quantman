@@ -35,6 +35,22 @@ finhack 是外部程序：经 `FinhackCLI` 工具或 `quantman finhack -- <子�
 - `backtest/*.pkl`：回测结果；路径在命令输出的「回测结果已保存:」一行。
 - `reports/check_report.*`：数据体检报告。
 
+## 用哪个解释器做面板分析
+
+QuantMan 自己的环境不带 pandas：分析脚本用 `$QUANTMAN_PYTHON`（带 pandas / pyarrow，通常就是 finhack 的解释器），
+且不写字节码缓存：
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 "$QUANTMAN_PYTHON" work/vol_ic.py
+```
+
+- 脚本与结果只写工作区；读 `panel.parquet` 只读打开，按列 / 按区间取子集（`pyarrow.parquet.read_table(..., columns=...)`
+  再转 pandas），不整表读。不 `import finhack`。
+- 结果落 `work/*.json`（进研报的数字都从这份文件抄），并在 `attestations.json` 的 `evidence` 里登记
+  `{"result": "work/xxx.json", "script": "work/xxx.py"}`——门禁据此核对数字来源与是否过期。
+- `$QUANTMAN_PYTHON` 为空（`quantman doctor` 的 analysis_python 告警）时不要硬算：改用 `QuantPanel` 切片，
+  并在结论里写明没做定量分析的原因。
+
 ## 读回测结果
 
 结果 pkl 的结构：顶层 `market / strategy / freq / start_date / end_date / cash / performance / trades /

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -68,3 +70,49 @@ def test_research_fake_provider_end_to_end(tmp_path):
     assert meta["yolo"] is False
     assert any("[完成] success" in x for x in lines)
     assert any("quantman" in x for x in lines), "工作区路径应回显给用户"
+    # 任务书：新工作区带 CLAUDE.md（引擎读作项目宪法）——任务、环境指针、完成判据、角色都在
+    brief = (ws / agent.BRIEF_FILE).read_text(encoding="utf-8")
+    assert "quantman smoke test" in brief and "完成判据" in brief and "量化研究员" in brief
+    assert "{{" not in brief, "占位符必须全部替换"
+
+
+def test_research_env_carries_the_quantman_runtime(tmp_path, monkeypatch):
+    """引擎拿到的环境：数据根、quantman 命令行、不写字节码、配置文件里的 finhack 服务地址、分析解释器。"""
+    for k in ("QUANTMAN_PYTHON", "QUANTMAN_FINHACK_SERVER", "QUANTMAN_FINHACK_BIN",
+              "QUANTMAN_MARKET_READONLY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(agent, "analysis_python", lambda: "/opt/py/bin/python")
+    (tmp_path / "config.yaml").write_text(
+        'server:\n  port: 8793\nquantman:\n  finhack_bin: ""\n'
+        '  finhack_server: "http://127.0.0.1:5555"\n  finhack_market_readonly: "/mnt/market"\n',
+        encoding="utf-8")
+    env = research_env(tmp_path, provider="fake")
+    assert env["QUANTMAN_HOME"] == str(tmp_path)
+    assert env["PYTHONDONTWRITEBYTECODE"] == "1", "agent 拉起的一切 Python 都不落字节码缓存"
+    assert env["QUANTMAN_PYTHON"] == "/opt/py/bin/python"
+    assert env["QUANTMAN_FINHACK_SERVER"] == "http://127.0.0.1:5555"
+    assert env["QUANTMAN_MARKET_READONLY"] == "/mnt/market"
+    assert "QUANTMAN_FINHACK_BIN" not in env, "空值不导出：否则会把 finhack 的自动探测带偏"
+    assert env["PATH"].split(agent.os.pathsep)[0] == str(Path(sys.executable).parent)
+
+
+def test_process_env_wins_over_config_file(tmp_path, monkeypatch):
+    """命令行 / 部署环境已设的变量不被 config.yaml 覆盖。"""
+    monkeypatch.setenv("QUANTMAN_FINHACK_SERVER", "http://127.0.0.1:9999")
+    monkeypatch.setattr(agent, "analysis_python", lambda: None)
+    (tmp_path / "config.yaml").write_text(
+        'quantman:\n  finhack_server: "http://127.0.0.1:5555"\n', encoding="utf-8")
+    env = agent.engine_env(tmp_path)
+    assert "QUANTMAN_FINHACK_SERVER" not in env, "进程里已有同名变量：配置文件不覆盖、也不重复导出"
+    assert research_env(tmp_path)["QUANTMAN_FINHACK_SERVER"] == "http://127.0.0.1:9999"
+    assert "QUANTMAN_PYTHON" not in env, "没有带 pandas 的解释器就不设——让 doctor 去告警"
+
+
+def test_brief_is_never_overwritten(tmp_path, monkeypatch):
+    """续跑或人工改过的任务书不动；没有模板时不写。"""
+    monkeypatch.setattr(agent, "_pack_file", lambda rel, root: None)
+    ws = new_workspace(tmp_path, "x")
+    assert agent.write_brief(ws, "x", tmp_path, {}) is None and not (ws / agent.BRIEF_FILE).exists()
+    (ws / agent.BRIEF_FILE).write_text("# 人工任务书\n", encoding="utf-8")
+    assert agent.write_brief(ws, "另一个任务", tmp_path, {}) == ws / agent.BRIEF_FILE
+    assert (ws / agent.BRIEF_FILE).read_text(encoding="utf-8") == "# 人工任务书\n"

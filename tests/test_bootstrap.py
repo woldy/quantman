@@ -169,6 +169,43 @@ def test_real_pack_profile_is_installed(tmp_path):
     assert "workdaddy" not in tmpl.lower(), "模板里的上游品牌词须已替换"
     manifest = json.loads(_read(root, "packs.manifest.json"))
     assert "prompts/workspace.md.tmpl" in manifest
+    # 命令行研究的任务书模板随包安装
+    assert "{{IDEA}}" in _read(root, "prompts/research-brief.md")
+
+
+def test_engine_agent_rules_installed_as_user_constitution(tmp_path):
+    """引擎守则装进 $LOADN_HOME/AGENT.md（引擎当用户级宪法置顶，任何角色都生效）；清单只记它，不记引擎运行期文件。"""
+    root = tmp_path / "home"
+    init(root, skip_finhack=True)
+    rules = _read(root, "engine_home/AGENT.md")
+    assert "只写三处" in rules and "只读挂接" in rules and "交易一期只读" in rules
+    assert "/data/ssd2" not in rules and "/root/anaconda3" not in rules, "守则不写死某台机器的路径"
+    manifest = json.loads(_read(root, MANIFEST_NAME))
+    assert manifest["engine_home/AGENT.md"] == bootstrap._sha(root / "engine_home" / "AGENT.md")
+    (root / "engine_home" / "sessions").mkdir(parents=True)
+    (root / "engine_home" / "sessions" / "x.jsonl").write_text("{}", encoding="utf-8")
+    (root / "engine_home" / "session.db").write_bytes(b"sqlite")
+    assert not any(k.startswith("engine_home/sessions") or k.endswith("session.db")
+                   for k in bootstrap.write_manifest(root))
+
+
+def test_config_overrides_map_yaml_section_to_env(tmp_path):
+    """config.yaml 的 quantman: 节 → 环境变量；进程里已有的优先，空值不导出，坏文件不炸。"""
+    assert bootstrap.config_overrides(tmp_path, base_env={}) == {}
+    (tmp_path / CONFIG_NAME).write_text(
+        'server:\n  port: 8793\nquantman:\n  finhack_bin: ""\n'
+        '  finhack_server: "http://127.0.0.1:5555"\n  finhack_market_readonly: "/mnt/market"\n',
+        encoding="utf-8")
+    ov = bootstrap.config_overrides(tmp_path, base_env={})
+    assert ov == {"QUANTMAN_FINHACK_SERVER": "http://127.0.0.1:5555",
+                  "QUANTMAN_MARKET_READONLY": "/mnt/market"}
+    wins = bootstrap.config_overrides(tmp_path, base_env={"QUANTMAN_FINHACK_SERVER": "http://h:1"})
+    assert "QUANTMAN_FINHACK_SERVER" not in wins, "进程里已有同名变量：配置文件不覆盖、也不重复导出"
+    assert bootstrap.config_overrides(tmp_path, base_env={})["QUANTMAN_FINHACK_SERVER"] == "http://127.0.0.1:5555"
+    (tmp_path / CONFIG_NAME).write_text("quantman: [unclosed\n", encoding="utf-8")
+    assert bootstrap.config_overrides(tmp_path, base_env={}) == {}
+    (tmp_path / CONFIG_NAME).write_text("- just\n- a list\n", encoding="utf-8")
+    assert bootstrap.config_overrides(tmp_path, base_env={}) == {}
 
 
 def test_init_calls_finhack_project_create_only_when_missing(tmp_path):

@@ -32,5 +32,12 @@ description: 因子挖掘手册（QuantMan）：因子定义、去极值与标�
 
 ## 6. 落地
 
-因子计算用 finhack 的 `factor run`（表达式引擎）或在面板上用 pandas；结果落 `work/`；
-定义与结论写进 `notes/factors.md`，进入研报的数字必须来自落盘的结果文件。
+因子计算用 finhack 的 `factor run`（表达式引擎）或在面板上用 pandas；在面板上算时用 `$QUANTMAN_PYTHON`
+（见 `finhack-operations` 的「用哪个解释器做面板分析」），结果落 `work/*.json` 并登记进 `attestations.json`
+的 `evidence`；定义与结论写进 `notes/factors.md`，进入研报的数字必须来自落盘的结果文件。
+
+## 7. 时间对齐（容易错）
+
+- 面板索引是 `(time, code)`；按 `code` 分组做滚动 / 偏移，不要跨股票混算。
+- 因子用截至 `t` 收盘的信息，标签从 `t+1` 开盘（或 `t+1` 收盘）起算；特征里禁止负向 shift，标签里才允许。
+- 年度 / 样本内外切分按**信号日期**切，不用标签结束日（否则样本外头几天的标签来自样本内）。

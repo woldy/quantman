@@ -56,6 +56,7 @@ def test_run_cli_records_rule_mode_and_saved_result(tmp_path, monkeypatch):
                      finhack="/fake/finhack", runs_dir=runs)
     assert res.returncode == 0 and res.saved_result == "/p/r.pkl"
     assert seen["env"]["FINHACK_RULE_MODE"] == "versioned", "回测默认按当日有效规则版本撮合"
+    assert seen["env"]["PYTHONDONTWRITEBYTECODE"] == "1", "finhack 源码树只读：不落字节码缓存"
     assert seen["cwd"] == str(tmp_path / "finhack_project")
     rec = json.loads(Path(res.record).read_text(encoding="utf-8"))
     assert rec["env"]["FINHACK_RULE_MODE"] == "versioned" and rec["saved_result"] == "/p/r.pkl"

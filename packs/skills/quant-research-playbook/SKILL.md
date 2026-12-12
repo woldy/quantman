@@ -14,20 +14,28 @@ description: 量化研究全流程手册（QuantMan）：想法→假设→数�
 2. **数据体检**：`quantman finhack -- check --target=data` 看覆盖；横截面研究先用 `QuantPanel`（info）
    确认面板区间与列；缺什么写什么，**不得用合成数据顶替**。
 3. **因子 / 信号**：见 `factor-mining` 技能。产物：因子定义（公式与对齐方式）、IC / 分层结果。
+   自己用 pandas 算的结果落 `work/*.json`，并在 `attestations.json` 的 `evidence` 里登记（见下）。
 4. **回测**：经 `FinhackCLI` 或 `quantman finhack -- trader run …` 执行（会留运行记录）。参数、区间、
    基准、费用全部显式写出。结果 pkl 用 `QuantBacktest` 读成指标。
+   纯因子筛洗不做回测的，必须在 `rule_mode` 声明里明写「未回测」。
 5. **稳健性**：样本外、分年度、费用敏感性、换手与容量——见 `risk-review` 技能。
-6. **研报**：写到 `artifacts/`（英文 slug 文件名），结构：结论先行 → 方法 → 结果表 → 稳健性 →
-   局限 → 复现命令。数字一律取自 `QuantBacktest` 的输出或数据统计，不凭印象写。
-7. **过门禁**：写 `attestations.json`（见下），然后 `quantman gate check <工作区>`，退出码 0 才算完成。
+6. **独立复核**：派 `qm-审稿人`（方法与数字）与 `qm-风控官`（费用敏感性、稳健性、门禁）各复核一遍，
+   把结论写进研报的「独立复核」一节；被指出的问题要么修、要么如实写明分歧。
+7. **研报**：写到 `artifacts/`（英文 slug 文件名），结构：结论先行 → 方法 → 结果表 → 稳健性 →
+   独立复核 → 局限 → 复现命令。数字一律取自 `QuantBacktest` 的输出或落盘的结果文件，不凭印象写。
+8. **过门禁**：写 `attestations.json`（见下），然后 `quantman gate check <工作区>`，退出码 0 才算完成。
 
 ## attestations.json（门禁必读）
 
 ```json
 {"lookahead": "标签用未来收益的负向 shift；财务因子按公告日 +1 对齐",
  "survivorship": "股票池取自 panel.parquet，含退市股",
- "rule_mode": "回测均设置 FINHACK_RULE_MODE=versioned"}
+ "rule_mode": "回测均设置 FINHACK_RULE_MODE=versioned",
+ "evidence": [{"result": "work/ic_summary.json", "script": "work/vol_ic.py"}]}
 ```
+
+`evidence` 登记「脚本 → 结果文件」：门禁核对结果文件读得出、脚本在、结果不早于脚本。没有回测记录时，
+`rule_mode` 里要明写「未回测」（例如「本研究为因子筛洗，未回测；组合收益由 work/quantile.py 计算」）。
 
 ## 硬规则
 

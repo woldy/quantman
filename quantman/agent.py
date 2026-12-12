@@ -3,7 +3,10 @@
 - 契约同 loadn-web 驱动引擎的方式：``loadn -p --verbose --output-format stream-json … -- <想法>``；
 - 引擎数据根落在 QuantMan 的 ``<root>/engine_home``（ QuantMan 专用，不与机器上其他 loadn 实例混用）；
 - 每次研究一个工作区 ``<root>/research/<时间戳-slug>/``（artifacts/ notes/ work/），原始事件流落
-  ``work/stream.jsonl`` 以备审计；
+  ``work/stream.jsonl`` 以备审计；新工作区写一份任务书 ``CLAUDE.md``（任务 + 环境指针 + 完成判据 + 角色），
+  引擎把它当项目宪法——否则命令行形态的研究员只有工具说明，没有 QuantMan 的工作流；
+- 环境经 :func:`engine_env` 统一注入（CLI 研究与 dashboard 会话同一份）：数据根、``quantman`` 命令行、
+  config.yaml 里的 finhack 服务地址、带 pandas / pyarrow 的分析解释器 ``$QUANTMAN_PYTHON``；
 - 权限：**默认不跳过权限**。需要引擎自主写文件时显式 ``--yolo``（届时没有平台策略层兜底，后果自负）。
 """
 from __future__ import annotations
@@ -11,25 +14,62 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import time
 import uuid
 from pathlib import Path
 from typing import Any
 
-from .doctor import resolve_loadn_bin
-from .paths import data_root
+from . import finhack as fh
+from .bootstrap import config_overrides
+from .doctor import (
+    DEFAULT_FINHACK_SERVER,
+    NO_BYTECODE_ENV,
+    analysis_python,
+    resolve_loadn_bin,
+)
+from .paths import data_root, packs_dir
 
 # 宿主平台（loadn-web）注入的会话变量：从 loadn 会话里跑 quantman 时必须摘掉，避免与宿主会话串台
 _STRIP_ENV = ("LOADN_SESSION_ID", "LOADN_TURN_ID", "LOADN_STEER_FILE", "LOADN_WEBUI_HOME",
               "LOADN_STEALTH")
 STREAM_FILE = "work/stream.jsonl"
 SESSION_FILE = "work/session.json"
+BRIEF_FILE = "CLAUDE.md"                       # 任务书：引擎读作项目宪法
+BRIEF_TEMPLATE = "prompts/research-brief.md"   # 数据根 prompts/ 优先，其次仓库 packs/
+PROFILE_FILE = "profiles/quant-researcher.md"
+
+
+def engine_env(root: Path) -> dict[str, str]:
+    """QuantMan 拉起的 loadn 引擎共用的环境增量（CLI 研究与 dashboard 会话同一份）。
+
+    - ``QUANTMAN_HOME``：工具层数据根（不设则工具层回落到 ~/.quantman，与研究工作区不在一处）；
+    - ``PATH``：把 ``quantman`` 命令行所在目录放到最前（引擎与数字员工要能直接调 ``quantman …``）；
+    - ``PYTHONDONTWRITEBYTECODE=1``：agent 拉起的一切 Python 都不落字节码缓存（finhack 源码树只读）；
+    - config.yaml 的 ``quantman:`` 节 → finhack 服务地址等；
+    - ``QUANTMAN_PYTHON``：带 pandas / pyarrow 的解释器（面板分析用），找不到就不设。
+    """
+    env: dict[str, str] = {"QUANTMAN_HOME": str(root), **NO_BYTECODE_ENV}
+    bin_dir = Path(sys.executable).parent
+    exe = bin_dir / "quantman"
+    if not exe.exists():
+        found = shutil.which("quantman")
+        bin_dir = Path(found).parent if found else None
+    if bin_dir is not None:
+        env["PATH"] = f'{bin_dir}{os.pathsep}{os.environ.get("PATH", "")}'
+    env.update(config_overrides(root))
+    py = analysis_python()
+    if py:
+        env["QUANTMAN_PYTHON"] = py
+    return env
 
 
 def research_env(root: Path, provider: str | None = None) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in _STRIP_ENV}
     env["LOADN_HOME"] = str(root / "engine_home")
+    env.update(engine_env(root))
     if provider:
         env["LOADN_PROVIDER"] = provider
     return env
@@ -63,6 +103,41 @@ def new_workspace(root: Path, idea: str) -> Path:
     for sub in ("artifacts", "notes", "work"):
         (ws / sub).mkdir(parents=True, exist_ok=True)
     return ws
+
+
+def _pack_file(rel: str, root: Path) -> Path | None:
+    """数据根里的内容包文件优先，其次仓库的 packs/；都没有返回 None。"""
+    candidates = [root / rel]
+    packs = packs_dir()
+    if packs is not None:
+        candidates.append(packs / rel)
+    return next((p for p in candidates if p.is_file()), None)
+
+
+def write_brief(ws: Path, idea: str, root: Path, env: dict[str, str]) -> Path | None:
+    """新工作区写任务书 ``CLAUDE.md``（已存在则不动，续跑与人工修改都不覆盖）。"""
+    dst = ws / BRIEF_FILE
+    if dst.exists():
+        return dst
+    tmpl_p = _pack_file(BRIEF_TEMPLATE, root)
+    if tmpl_p is None:
+        return None
+    prof_p = _pack_file(PROFILE_FILE, root)
+    repl = {
+        "{{IDEA}}": idea.strip(),
+        "{{HOME}}": str(root),
+        "{{FINHACK_PROJECT}}": str(fh.project_path(root)),
+        "{{PYTHON}}": env.get("QUANTMAN_PYTHON")
+        or "（未找到：面板分析只能用 QuantPanel 切片，或请用户设 QUANTMAN_PYTHON）",
+        "{{PANEL}}": env.get("QUANTMAN_PANEL") or fh.DEFAULT_PANEL,
+        "{{FINHACK_SERVER}}": env.get("QUANTMAN_FINHACK_SERVER") or DEFAULT_FINHACK_SERVER,
+        "{{ROLE}}": prof_p.read_text(encoding="utf-8") if prof_p else "",
+    }
+    text = tmpl_p.read_text(encoding="utf-8")
+    for k, v in repl.items():
+        text = text.replace(k, v)
+    dst.write_text(text, encoding="utf-8")
+    return dst
 
 
 def render_event(d: dict[str, Any], out, last_text: str = "") -> str:
@@ -107,6 +182,9 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     ws = Path(workspace) if workspace is not None else new_workspace(root, idea)
     for sub in ("artifacts", "notes", "work"):
         (ws / sub).mkdir(parents=True, exist_ok=True)
+    env = research_env(root, provider)
+    if not resume:
+        write_brief(ws, idea, root, env)
     cmd = build_cmd(idea, session_id=session_id, resume=resume, model=model,
                     max_turns=max_turns, yolo=yolo)
     sid = resume or session_id or cmd[cmd.index("--session-id") + 1]
@@ -119,7 +197,7 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     last_text = ""
     with open(ws / STREAM_FILE, "w", encoding="utf-8") as raw, \
             open(ws / "work" / "stderr.log", "w", encoding="utf-8") as err:
-        p = subprocess.Popen(cmd, cwd=str(ws), env=research_env(root, provider),
+        p = subprocess.Popen(cmd, cwd=str(ws), env=env,
                              stdout=subprocess.PIPE, stderr=err, text=True)
         assert p.stdout is not None
         for line in p.stdout:

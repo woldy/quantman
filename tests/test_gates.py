@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 from pathlib import Path
 
 from quantman import cli, gates
@@ -31,8 +33,8 @@ def _write_json(p: Path, obj) -> None:
 
 
 def _research(tmp_path: Path, *, att=ATT, run=RUN, report: str | None = REPORT,
-              code: str | None = None) -> Path:
-    d = tmp_path / "research"
+              code: str | None = None, name: str = "research") -> Path:
+    d = tmp_path / name
     for sub in ("work", "artifacts", "notes"):
         (d / sub).mkdir(parents=True)
     if att is not None:
@@ -158,3 +160,84 @@ def test_cli_gate_check_missing_dir_is_usage_error(capsys, tmp_path):
     assert cli.main(["gate", "check", str(tmp_path / "nope")]) == 2
     assert "不存在" in capsys.readouterr().err
     assert cli.main(["gate"]) == 2
+
+
+# ------------------------------------------------------------------ 证据登记（自己算的数字）
+FACTOR_REPORT = "# 因子研报\n\nIC 均值 0.0312，ICIR 0.45，t 值 2.31。\n"
+NO_BT = "本研究为因子筛洗，未回测；组合收益由自写 pandas 脚本计算"
+
+
+def _factor_research(tmp_path: Path, *, evidence, report: str = FACTOR_REPORT, name: str) -> Path:
+    att = dict(ATT, rule_mode=NO_BT, evidence=evidence)
+    return _research(tmp_path, att=att, run=None, report=report, name=name)
+
+
+def _write_evidence(d: Path) -> None:
+    (d / "work/ic.py").write_text("print('ic')\n", encoding="utf-8")
+    (d / "work/ic.json").write_text(
+        json.dumps({"ic_mean": 0.03123, "icir": 0.452, "t": 2.312}), encoding="utf-8")
+
+
+def test_declared_no_backtest_passes_rule_mode_but_silence_fails():
+    assert gates.gate_rule_mode([], {"rule_mode": NO_BT}).passed
+    assert gates.gate_rule_mode([], {"rule_mode": ATT["rule_mode"]}).passed is False
+    assert gates.gate_rule_mode([], None).passed is False, "没有声明也没有回测记录：fail-closed"
+    assert gates.gate_rule_mode([RUN], {"rule_mode": NO_BT}).passed, "有回测记录时照常核对记录"
+
+
+def test_evidence_makes_self_computed_numbers_traceable(tmp_path):
+    ev = [{"result": "work/ic.json", "script": "work/ic.py"}]
+    d = _factor_research(tmp_path, evidence=ev, name="r1")
+    _write_evidence(d)
+    res = gates.check(d, {})
+    assert gates.passed(res), gates.render(res)
+    assert "1 个登记的证据文件" in _by(res)["numbers"].detail
+    # 没登记证据：同样的研报，数字追不到来源
+    d = _factor_research(tmp_path, evidence=[], name="r2")
+    _write_evidence(d)
+    res = _by(gates.check(d, {}))
+    assert not res["numbers"].passed and "0.0312" in res["numbers"].detail
+    # 登记了证据但研报里掺了别的数字：点名拦下
+    d = _factor_research(tmp_path, evidence=ev, report=FACTOR_REPORT + "\n年化 12.34%。\n", name="r3")
+    _write_evidence(d)
+    res = _by(gates.check(d, {}))
+    assert not res["numbers"].passed and "12.34%" in res["numbers"].detail
+
+
+def test_evidence_registration_problems_fail_closed(tmp_path):
+    good = [{"result": "work/ic.json", "script": "work/ic.py"}]
+    cases: dict[str, Path] = {}
+    n = 0
+
+    def fresh(evidence) -> Path:
+        nonlocal n
+        n += 1
+        return _factor_research(tmp_path, evidence=evidence, name=f"r{n}")
+
+    cases["证据文件不存在"] = fresh(good)                        # 没写结果文件
+    d = fresh([{"result": "work/ic.json", "script": "work/no.py"}])
+    _write_evidence(d)
+    cases["脚本不存在"] = d
+    cases["不在工作区内"] = fresh([{"result": "../../../etc/hostname"}])
+    d = fresh(good)
+    (d / "work/ic.json").write_text("{not json", encoding="utf-8")
+    (d / "work/ic.py").write_text("print('ic')\n", encoding="utf-8")
+    cases["读不出"] = d
+    d = fresh(good)
+    _write_evidence(d)
+    now = time.time()
+    os.utime(d / "work/ic.json", (now - 500, now - 500))
+    os.utime(d / "work/ic.py", (now, now))
+    cases["早于其脚本"] = d
+    for why, d in cases.items():
+        res = _by(gates.check(d, {}))
+        assert not res["numbers"].passed, why
+        assert "证据" in res["numbers"].detail, (why, res["numbers"].detail)
+    assert "早于其脚本" in _by(gates.check(cases["早于其脚本"], {}))["numbers"].detail
+    assert "未做回测" in _by(gates.check(cases["早于其脚本"], {}))["rule_mode"].detail
+
+
+def test_evidence_entry_forms():
+    got = gates.load_evidence({"evidence": ["work/a.json", {"result": "work/b.json"}, 42, "  "]})
+    assert got == [{"result": "work/a.json"}, {"result": "work/b.json"}]
+    assert gates.load_evidence(None) == [] and gates.load_evidence({"evidence": "work/a.json"}) == []

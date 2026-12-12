@@ -132,6 +132,7 @@ def _finhack_passthrough(root: Path | None, finhack_bin: str | None, rest: list[
         return 1
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "TZ", "FINHACK_RULE_MODE")
            if k in os.environ}
+    env.update(fh.NO_BYTECODE_ENV)   # finhack 源码树只读：不落字节码缓存
     env.setdefault("FINHACK_RULE_MODE", fh.DEFAULT_RULE_MODE)
     cmd = [exe, *argv]
     runs = Path.cwd() / fh.RUNS_DIR if (Path.cwd() / "work").is_dir() else None
