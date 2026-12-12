@@ -286,14 +286,18 @@ def _task_cmd(args: argparse.Namespace) -> int:
     attempt = 1
     while True:
         try:
-            rc, _ = research(idea, root=root, workspace=ws, provider=args.provider,
-                             yolo=args.yolo, model=args.model, max_turns=args.max_turns,
-                             session_id=sid, resume=None if attempt == 1 else sid,
-                             grind=not args.no_grind)
+            rc, result = research(idea, root=root, workspace=ws, provider=args.provider,
+                                  yolo=args.yolo, model=args.model, max_turns=args.max_turns,
+                                  session_id=sid, resume=None if attempt == 1 else sid,
+                                  grind=not args.no_grind)
         except ValueError as e:
             print(f"quantman task：{e}", file=sys.stderr)
             return 2
         if rc != 0:
+            if result.get("subtype") == "error_max_turns":
+                made = sorted(str(p.relative_to(ws)) for p in (ws / "artifacts").rglob("*") if p.is_file())
+                print("[注意] 引擎达到轮次上限被截停（退出码不算完成）；工作区里已有的产物："
+                      + ("、".join(made[:8]) if made else "（artifacts/ 为空）"), file=sys.stderr)
             return rc
         if task.gate != "required":
             return 0
