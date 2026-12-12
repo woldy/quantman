@@ -94,6 +94,12 @@
 - `quantman init --finhack-bin` 写进配置的路径此前只有引擎环境认得，命令行的 `doctor` / `finhack` 透传不读配置，
   容器里每条命令都得再带一次 `--finhack-bin`；`doctor` 也不认 `--home`。两处已修。
 - 容器入口脚本此前把 `--skip-finhack` 写死，给了 `QUANTMAN_INIT_FLAGS` 也建不了 finhack 项目。
+- **dashboard 会话里的研究员找不到数据根**：loadn 控制面起引擎子进程时环境走白名单（只放行 `LOADN_` 等前缀），
+  `QUANTMAN_HOME` / `QUANTMAN_PANEL` / `QUANTMAN_PYTHON` / `QUANTMAN_FINHACK_SERVER` 一个都到不了引擎（用真引擎
+  `printenv` 实测）。宿主上因为数据根恰好是 `~/.quantman`、面板与服务地址恰好等于缺省值才没暴露，容器里
+  `QUANTMAN_HOME=/data` 就错位。现在 `quantman serve` 把 `LOADN_ENGINE_BIN` 指向引擎包装 `quantman-engine`：
+  exec 真 loadn 之前按数据根补齐与命令行研究同一份环境（数据根从 `$LOADN_HOME` 反推）。端到端用例用真 serve +
+  fake 引擎核对每个变量；工具层的数据根解析也加了同一层回落。
 
 ### Known limitations
 
@@ -104,3 +110,7 @@
 - 私有目录的强制力有三层（规则 / 引擎拒绝规则 / 进程内命令守卫），仍拦不住把路径拆开拼接或经变量间接引用的写法。
 - dashboard 只接了控制面的会话 / 审批 / 计划 / 产物 / 任务库这几面：会话改名与删除、定时唤醒、文件浏览与上传、
   成本面板等尚未接；「研究任务」页只能下发任务库里的任务（不接受任意提示词）。
+- loadn 引擎的完工自检（`--grind`）把收尾文字里的裸文件名当成工作区根下的产物路径核对：研究员在正文里写
+  `te_ir_recompute.json`（规范位置是 `work/`）就被判「产物不存在」而返工，实测它会转而在根目录造符号链接来凑。
+  QuantMan 侧的缓解是引擎守则里写明「提到文件写完整相对路径、不要造根目录链接」；根治在 loadn（只核对原始指令里
+  的路径，或按相对路径找文件）。
