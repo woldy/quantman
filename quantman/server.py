@@ -8,9 +8,11 @@
 隔离：``LOADN_WEBUI_HOME`` 与 ``LOADN_HOME`` 都落在 QuantMan 数据根内，与本机其他 loadn 实例互不相干。
 **必须在 import loadn_webui 之前设置环境变量**（其配置在 import 期读取）。
 
-引擎环境：控制面拉起引擎子进程时继承本进程环境，所以 :func:`quantman.agent.engine_env` 的增量
-（``quantman`` 命令行、finhack 服务地址、分析解释器……）在这里一并写进 ``os.environ``——
-dashboard 会话与命令行研究拿到的是同一套环境。
+引擎环境：loadn 起引擎子进程时环境走的是**白名单**（只放行 ``LOADN_`` 等前缀），本进程 ``os.environ`` 里的
+``QUANTMAN_*`` 并不会被继承。所以这里把 :data:`LOADN_ENGINE_BIN` 指向引擎包装 ``quantman-engine``：它在 exec 真 loadn
+之前按数据根补齐 :func:`quantman.agent.engine_env`（``quantman`` 命令行、finhack 服务地址、分析解释器……）——
+dashboard 会话与命令行研究拿到的是同一套环境。2026-12-12 实测过：没有包装时 dashboard 会话里 ``QUANTMAN_HOME``
+等全是未设置（宿主上因为数据根恰好是 ~/.quantman 才没暴露，容器里就错位）。
 """
 from __future__ import annotations
 
@@ -23,12 +25,21 @@ from .paths import data_root
 
 
 def serve_env(root: Path) -> dict[str, str]:
-    """serve 进程所需的环境覆盖（控制面数据根 + 引擎数据根 + 引擎共用增量）。"""
-    return {
+    """serve 进程所需的环境覆盖（控制面数据根 + 引擎数据根 + 引擎包装 + 引擎共用增量）。
+
+    ``LOADN_ENGINE_BIN`` 只在包装已安装时才设；``config.yaml`` 的 ``engines.loadn.bin`` 显式给了则被控制面优先采用。
+    """
+    from .enginewrap import wrapper_path
+
+    env = {
         "LOADN_WEBUI_HOME": str(root),
         "LOADN_HOME": str(root / "engine_home"),
         **engine_env(root),
     }
+    wrapper = wrapper_path()
+    if wrapper is not None:
+        env["LOADN_ENGINE_BIN"] = str(wrapper)
+    return env
 
 
 def apply_serve_env(root: Path) -> None:

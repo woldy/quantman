@@ -19,6 +19,19 @@ def data_root() -> Path:
     return Path(os.environ.get("QUANTMAN_HOME") or Path.home() / ".quantman").expanduser()
 
 
+def engine_data_root() -> Path | None:
+    """从引擎数据根反推 QuantMan 数据根：``$LOADN_HOME`` 是 ``<数据根>/engine_home`` 时取其上一级。
+
+    控制面拉起的引擎子进程拿不到 ``QUANTMAN_HOME``（loadn 起引擎用的是环境白名单，只放行 ``LOADN_`` 等前缀），
+    但 ``LOADN_HOME`` 一定在——引擎包装与工具层据此找到数据根，不靠环境变量碰巧存在。
+    """
+    home = os.environ.get("LOADN_HOME")
+    if not home:
+        return None
+    p = Path(home).expanduser()
+    return p.parent if p.name == "engine_home" else None
+
+
 def _first_existing(candidates: list[Path], marker: str) -> Path | None:
     for c in candidates:
         if (c / marker).exists():

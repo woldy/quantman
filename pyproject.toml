@@ -39,6 +39,8 @@ dev = [
 
 [project.scripts]
 quantman = "quantman.cli:main"
+# 引擎包装：控制面起引擎用的可执行文件（补齐 QuantMan 环境后再 exec 真 loadn，见 quantman/enginewrap.py）
+quantman-engine = "quantman.enginewrap:main"
 
 # 白标缝：loadn-web 控制面装配期自动挂载（晚于内建路由、早于 SPA 兜底；见 loadn docs/EXTENDING.md §1b）
 [project.entry-points."loadn.webui.routers"]

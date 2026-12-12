@@ -1,0 +1,52 @@
+"""引擎包装的用例：补齐的环境、跳过指向自己的 LOADN_ENGINE_BIN、找不到数据根时不动手就退。"""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from quantman import enginewrap, server
+from quantman.bootstrap import CONFIG_NAME
+
+
+def test_wrapper_is_installed_next_to_the_interpreter():
+    exe = enginewrap.wrapper_path()
+    if exe is None:
+        pytest.skip("quantman-engine 未安装（需要 pip install -e . 生成入口脚本）")
+    assert exe.parent == Path(sys.executable).parent and os.access(exe, os.X_OK)
+
+
+def test_serve_env_points_the_control_plane_at_the_wrapper(tmp_path):
+    env = server.serve_env(tmp_path)
+    assert env["LOADN_WEBUI_HOME"] == str(tmp_path) and env["LOADN_HOME"] == str(tmp_path / "engine_home")
+    assert env.get("LOADN_ENGINE_BIN") == (str(enginewrap.wrapper_path()) if enginewrap.wrapper_path() else None)
+
+
+def test_main_fills_quantman_env_and_never_execs_itself(tmp_path, monkeypatch):
+    root = tmp_path / "home"
+    (root / "engine_home").mkdir(parents=True)
+    (root / CONFIG_NAME).write_text("quantman:\n  finhack_server: http://127.0.0.1:5055\n", encoding="utf-8")
+    # 包装是就地改环境再 exec（进程被替换，不留痕迹）；测试里 exec 被拦下，用副本接住改动，免得漏进后面的用例
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    monkeypatch.setenv("LOADN_HOME", str(root / "engine_home"))
+    monkeypatch.setenv("LOADN_ENGINE_BIN", "/x/quantman-engine")   # 控制面就是这么起本包装的
+    monkeypatch.delenv("QUANTMAN_HOME", raising=False)
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    monkeypatch.setattr(enginewrap, "resolve_loadn_bin", lambda: ["/opt/venv/bin/loadn"])
+    calls = []
+    monkeypatch.setattr(os, "execvp", lambda file, cmd: calls.append((file, list(cmd), dict(os.environ))))
+    assert enginewrap.main(["-p", "--verbose", "--", "idea"]) == 0
+    file, cmd, env = calls[-1]
+    assert file == "/opt/venv/bin/loadn" and cmd[-1] == "idea", "参数原样转交，可执行文件是真正的 loadn"
+    assert env["QUANTMAN_HOME"] == str(root) and env["PYTHONDONTWRITEBYTECODE"] == "1"
+    assert env["QUANTMAN_FINHACK_SERVER"] == "http://127.0.0.1:5055", "数据根配置里的服务地址随环境下发"
+    assert env["PATH"].split(os.pathsep)[0] == str(Path(sys.executable).parent), "quantman 命令行排到 PATH 最前"
+
+
+def test_main_refuses_without_a_data_root(monkeypatch, capsys):
+    monkeypatch.delenv("LOADN_HOME", raising=False)
+    monkeypatch.setattr(os, "execvp", lambda *a: pytest.fail("不该走到 exec"))
+    assert enginewrap.main(["-p"]) == 2
+    assert "找不到 QuantMan 数据根" in capsys.readouterr().err
