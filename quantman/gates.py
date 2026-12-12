@@ -1,0 +1,280 @@
+"""quantman gate：确定性研究门禁（纯标准库；判断归模型，事实归代码）。
+
+四道门，输入是一个研究工作区（``quantman research`` 或会话任务的目录）：
+
+| 门 | 看什么 | 通过条件 |
+|---|---|---|
+| ``attestations`` | ``attestations.json`` | lookahead / survivorship / rule_mode 三项声明齐全且非空 |
+| ``rule_mode`` | ``work/finhack_runs/*.json`` | 至少有一条回测运行记录，且每条回测记录的 ``FINHACK_RULE_MODE`` 都是 versioned |
+| ``universe`` | 声明 + 代码 | 幸存者偏差声明写明用了含退市股的股票池（panel.parquet / 退市 / delisted） |
+| ``lookahead`` | 声明 + ``*.py`` 静态扫描 | 有前视偏差声明；特征/因子/信号的赋值行里没有 ``shift(-n``；用到财务字段时代码里出现 ``ann_date`` |
+| ``numbers`` | ``artifacts/*.md`` 与结果 | 研报里每个带小数或百分号的数字，都能在回测结果或运行参数里按打印精度找到 |
+
+fail-closed：缺文件、缺记录、读不出结果，都算不通过。所有判定都是确定性的，不调模型。
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+RUNS_GLOB = "work/finhack_runs/*.json"
+ATTESTATION_FILES = ("attestations.json", "notes/attestations.json")
+REQUIRED_ATTESTATIONS = ("lookahead", "survivorship", "rule_mode")
+INCLUSIVE_UNIVERSE_MARKERS = ("退市", "delisted", "panel.parquet")
+RULE_MODE_VERSIONED = "versioned"
+FIN_FIELDS_RE = re.compile(r"peTtm|pb_|roe|net_profit|income|n_income|or_yoyni|ann_date", re.IGNORECASE)
+FEATURE_ASSIGN_RE = re.compile(r"^\s*(?:self\.)?[\w\[\], ']*\b(feat\w*|factor\w*|signal\w*|x_\w*|X_\w*)\b[\w\[\], ']*\s*(=|\+=)", re.IGNORECASE)
+NEG_SHIFT_RE = re.compile(r"\.shift\(\s*-")
+FENCE_RE = re.compile(r"```.*?```", re.S)
+INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+DATE_RE = re.compile(r"\b\d{4}[-/.]\d{1,2}(?:[-/.]\d{1,2})?\b|\b\d{1,2}月\d{1,2}日|\b\d{4}年(?:\d{1,2}月)?")
+CODE_RE = re.compile(r"\b\d{6}\.(?:SH|SZ|BJ)\b")
+NUM_RE = re.compile(r"(?<![\w.])(?P<int>\d{1,3}(?:,\d{3})+|\d+)(?:\.(?P<dec>\d+))?\s*(?P<pct>%|％)?")
+
+
+@dataclass
+class GateResult:
+    gate: str
+    passed: bool
+    detail: str
+
+
+def _text(v: object) -> str:
+    if isinstance(v, dict):
+        return " ".join(str(x) for x in v.values())
+    return "" if v is None else str(v)
+
+
+def load_runs(research_dir: Path) -> list[dict]:
+    runs = []
+    for f in sorted(research_dir.glob(RUNS_GLOB)):
+        try:
+            runs.append(json.loads(f.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    return runs
+
+
+def load_attestations(research_dir: Path) -> dict | None:
+    for rel in ATTESTATION_FILES:
+        p = research_dir / rel
+        if p.is_file():
+            try:
+                return json.loads(p.read_text(encoding="utf-8"))
+            except ValueError:
+                return None
+    return None
+
+
+def find_reports(research_dir: Path) -> list[Path]:
+    out = []
+    for p in sorted((research_dir / "artifacts").glob("*.md")):
+        if p.name.lower() != "readme.md":
+            out.append(p)
+    return out
+
+
+def _is_backtest(run: dict) -> bool:
+    cmd = run.get("cmd") or []
+    return len(cmd) > 1 and cmd[1] == "trader" and ("run" in cmd)
+
+
+# ------------------------------------------------------------------ 各道门
+def gate_attestations(att: dict | None) -> GateResult:
+    if not isinstance(att, dict):
+        return GateResult("attestations", False,
+                          f"缺少 attestations.json（或 notes/attestations.json）——需声明 {'/'.join(REQUIRED_ATTESTATIONS)}")
+    missing = [k for k in REQUIRED_ATTESTATIONS if not _text(att.get(k)).strip()]
+    if missing:
+        return GateResult("attestations", False, f"声明缺失或为空：{', '.join(missing)}")
+    return GateResult("attestations", True, "三项声明齐全：前视偏差 / 幸存者偏差 / 规则模式")
+
+
+def gate_rule_mode(runs: list[dict]) -> GateResult:
+    bts = [r for r in runs if _is_backtest(r)]
+    if not bts:
+        return GateResult("rule_mode", False,
+                          "未发现回测运行记录（work/finhack_runs/）——回测必须经 QuantMan 的 FinhackCLI 工具执行才会留记录")
+    bad = []
+    for r in bts:
+        mode = (r.get("env") or {}).get("FINHACK_RULE_MODE", "")
+        if mode != RULE_MODE_VERSIONED:
+            bad.append(f"{Path(r.get('record', '')).name or r.get('cmd')}（FINHACK_RULE_MODE={mode or '未设'}）")
+    if bad:
+        return GateResult("rule_mode", False, f"{len(bad)} 条回测未按当日有效规则版本撮合：{'; '.join(bad[:5])}")
+    return GateResult("rule_mode", True, f"{len(bts)} 条回测记录均为 FINHACK_RULE_MODE={RULE_MODE_VERSIONED}")
+
+
+def gate_universe(att: dict | None) -> GateResult:
+    if not isinstance(att, dict):
+        return GateResult("universe", False, "没有幸存者偏差声明（attestations.json 的 survivorship）")
+    text = _text(att.get("survivorship"))
+    if not text.strip():
+        return GateResult("universe", False, "survivorship 声明为空")
+    if not any(m.lower() in text.lower() for m in INCLUSIVE_UNIVERSE_MARKERS):
+        return GateResult("universe", False,
+                          "股票池声明未写明含退市股（需出现 退市 / delisted / panel.parquet 之一），现行成分股名单回溯会带来幸存者偏差")
+    return GateResult("universe", True, "股票池声明含退市股")
+
+
+def _py_files(research_dir: Path) -> list[Path]:
+    skip = {"work", "artifacts", "notes", ".git", "__pycache__"}
+    return [p for p in research_dir.rglob("*.py")
+            if not (set(p.relative_to(research_dir).parts) & skip)]
+
+
+def scan_lookahead_code(code: str) -> list[str]:
+    """静态扫描一段 Python：返回前视风险说明（空列表 = 未发现问题）。"""
+    problems = []
+    lines = code.splitlines()
+    for i, line in enumerate(lines, 1):
+        s = line.split("#", 1)[0]
+        if FEATURE_ASSIGN_RE.search(s) and NEG_SHIFT_RE.search(s):
+            problems.append(f"第 {i} 行：特征/因子/信号的赋值里出现负向 shift（取未来值）：{line.strip()[:90]}")
+    if FIN_FIELDS_RE.search(code) and "ann_date" not in code:
+        problems.append("用到财务字段（估值/利润类）但代码里没有 ann_date：财务因子须按公告日对齐")
+    return problems
+
+
+def gate_lookahead(att: dict | None, research_dir: Path) -> GateResult:
+    if not isinstance(att, dict) or not _text(att.get("lookahead")).strip():
+        return GateResult("lookahead", False, "没有前视偏差声明（attestations.json 的 lookahead）")
+    problems: list[str] = []
+    files = _py_files(research_dir)
+    for p in files:
+        try:
+            found = scan_lookahead_code(p.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        problems += [f"{p.relative_to(research_dir)}:{x}" for x in found]
+    if problems:
+        return GateResult("lookahead", False, "; ".join(problems[:6]))
+    return GateResult("lookahead", True, f"有声明；扫描 {len(files)} 个 Python 文件未发现前视风险写法")
+
+
+# ------------------------------------------------------------------ 数字溯源
+def _leaves(obj: object, out: list[float]) -> None:
+    if isinstance(obj, bool):
+        return
+    if isinstance(obj, (int, float)):
+        out.append(float(obj))
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            _leaves(v, out)
+    elif isinstance(obj, (list, tuple)):
+        for v in obj:
+            _leaves(v, out)
+    elif isinstance(obj, str):
+        try:
+            out.append(float(obj.replace(",", "")))
+        except ValueError:
+            pass
+
+
+def candidate_numbers(runs: list[dict], results: dict[str, dict]) -> list[float]:
+    """结果文件里的数值叶子 + 运行命令 key=value 里的数值参数。"""
+    out: list[float] = []
+    for r in runs:
+        for tok in r.get("cmd") or []:
+            if "=" in tok:
+                v = tok.split("=", 1)[1].strip("'\"")
+                try:
+                    out.append(float(v.replace(",", "")))
+                except ValueError:
+                    continue
+        saved = r.get("saved_result") or ""
+        if saved and saved in results:
+            _leaves(results[saved], out)
+    for res in results.values():
+        _leaves(res, out)
+    return out
+
+
+def _match(v: float, decimals: int, percent: bool, cands: list[float]) -> bool:
+    """打印值 v 能否在某候选里找到：候选换到打印刻度（百分号 ×100），误差不超过打印精度的半个末位。"""
+    tol = 0.5 * 10 ** (-decimals) + 1e-12
+    for c in cands:
+        x = c * 100.0 if percent else c
+        if abs(abs(x) - abs(v)) <= tol:
+            return True
+    return False
+
+
+def untraced_numbers(report: str, cands: list[float]) -> list[str]:
+    """研报正文里追不到来源的数字（带小数或百分号；整数计数与日期不计）。"""
+    body = FENCE_RE.sub(" ", report)
+    body = INLINE_CODE_RE.sub(" ", body)
+    body = DATE_RE.sub(" ", body)
+    body = CODE_RE.sub(" ", body)
+    missing = []
+    for m in NUM_RE.finditer(body):
+        dec = m.group("dec")
+        pct = m.group("pct") is not None
+        if dec is None and not pct:
+            continue                       # 纯整数：计数、年份、参数，不计
+        v = float(m.group("int").replace(",", "") + ("." + dec if dec else ""))
+        if not _match(v, len(dec) if dec else 0, pct, cands):
+            missing.append(m.group(0).strip())
+    return missing
+
+
+def gate_numbers(research_dir: Path, runs: list[dict], results: dict[str, dict],
+                 *, enabled: bool = True) -> GateResult:
+    if not enabled:
+        return GateResult("numbers", True, "已跳过（--no-numbers）")
+    reports = find_reports(research_dir)
+    if not reports:
+        return GateResult("numbers", False, "artifacts/ 下没有研报（*.md）")
+    needed = {r.get("saved_result") for r in runs if _is_backtest(r) and r.get("saved_result")}
+    unread = [p for p in needed if p not in results]
+    if unread:
+        return GateResult("numbers", False, f"{len(unread)} 个回测结果文件未能读取，无法核对数字：{unread[0]}")
+    cands = candidate_numbers(runs, results)
+    missing: dict[str, list[str]] = {}
+    for p in reports:
+        try:
+            miss = untraced_numbers(p.read_text(encoding="utf-8"), cands)
+        except (OSError, UnicodeDecodeError):
+            continue
+        if miss:
+            missing[p.name] = miss
+    if missing:
+        total = sum(len(v) for v in missing.values())
+        sample = "; ".join(f"{k}: {', '.join(v[:6])}" for k, v in list(missing.items())[:3])
+        return GateResult("numbers", False, f"{total} 个数字在回测结果与运行参数里找不到来源——{sample}")
+    return GateResult("numbers", True, f"核对 {len(reports)} 份研报，带小数/百分号的数字全部可溯源")
+
+
+# ------------------------------------------------------------------ 汇总
+def check(research_dir: Path, results: dict[str, dict] | None = None, *, numbers: bool = True) -> list[GateResult]:
+    """跑全部门。``results``：回测结果文件路径 → 指标字典（调用方用 finhack.read_backtest_result 读取）。"""
+    research_dir = Path(research_dir)
+    if not research_dir.is_dir():
+        raise FileNotFoundError(f"研究目录不存在：{research_dir}")
+    runs = load_runs(research_dir)
+    att = load_attestations(research_dir)
+    results = results or {}
+    return [
+        gate_attestations(att),
+        gate_rule_mode(runs),
+        gate_universe(att),
+        gate_lookahead(att, research_dir),
+        gate_numbers(research_dir, runs, results, enabled=numbers),
+    ]
+
+
+def passed(results: list[GateResult]) -> bool:
+    return all(r.passed for r in results)
+
+
+def render(results: list[GateResult]) -> str:
+    lines = [f"[{'✓' if r.passed else '✗'}] {r.gate:13s} {r.detail}" for r in results]
+    lines.append("门禁结论：" + ("通过" if passed(results) else "不通过"))
+    return "\n".join(lines)
+
+
+def to_json(results: list[GateResult]) -> str:
+    return json.dumps({"passed": passed(results), "gates": [asdict(r) for r in results]},
+                      ensure_ascii=False, indent=2)

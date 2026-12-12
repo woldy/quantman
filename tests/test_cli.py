@@ -35,9 +35,9 @@ def test_doctor_text_mentions_missing(capsys):
 
 
 def test_unimplemented_subcommand_is_explicit(capsys):
-    assert cli.main(["gate"]) == 2
+    assert cli.main(["status"]) == 2
     err = capsys.readouterr().err
-    assert "尚未实现" in err and "步骤 9" in err
+    assert "尚未实现" in err and "步骤 7" in err
 
 
 def test_no_subcommand_prints_help(capsys):
@@ -76,3 +76,43 @@ def test_research_cli_fake_provider(capsys, tmp_path):
 def test_research_cli_rejects_empty_idea(capsys, tmp_path):
     assert cli.main(["research", "  ", "--home", str(tmp_path / "h"), "--provider", "fake"]) == 2
     assert "不能为空" in capsys.readouterr().err
+
+
+def test_finhack_passthrough_refuses_collector_before_anything_else(capsys, tmp_path):
+    rc = cli.main(["finhack", "--home", str(tmp_path / "h"), "--", "collector", "run", "--vendor=tushare"])
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "已拒绝" in err and "只读挂接" in err
+
+
+def test_finhack_passthrough_without_args_is_usage_error(capsys):
+    assert cli.main(["finhack", "--"]) == 2
+    assert "用法" in capsys.readouterr().err
+
+
+def test_finhack_passthrough_needs_an_initialised_home(capsys, tmp_path):
+    assert cli.main(["finhack", "--home", str(tmp_path / "nope"), "--", "check"]) == 1
+    assert "quantman init" in capsys.readouterr().err
+
+
+def test_tools_list_and_doctor(capsys):
+    assert cli.main(["tools", "list"]) == 0
+    out = capsys.readouterr().out
+    assert all(n in out for n in ("finhack", "finhack-server", "panel", "unitrader", "qlib"))
+    assert cli.main(["tools", "doctor", "--json"]) == 0, "必需项 finhack 应通过，可选项告警不算致命"
+    data = json.loads(capsys.readouterr().out)
+    assert [d["name"] for d in data] == ["finhack", "finhack-server", "panel", "unitrader", "qlib"]
+    assert data[0]["status"] == "ok"
+
+
+def test_tools_without_subcommand_is_usage_error(capsys):
+    assert cli.main(["tools"]) == 2
+    assert "用法" in capsys.readouterr().err
+
+
+def test_web_alias_and_gate_have_help(capsys):
+    for argv in (["web", "--help"], ["gate", "--help"], ["gate", "check", "--help"], ["finhack", "--help"]):
+        with pytest.raises(SystemExit) as e:
+            cli.main(argv)
+        assert e.value.code == 0, argv
+    assert cli.main(["gate"]) == 2

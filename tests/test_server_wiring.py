@@ -34,6 +34,14 @@ with TestClient(app, base_url="http://127.0.0.1:8793") as c:
     out["twice"] = r.status_code
     r = c.get("/api/qm/health", headers={"Host": "evil.example"})
     out["bad_host"] = r.status_code
+    r = c.get("/api/qm/config")
+    out["config"] = [r.status_code, r.json().get("trading")]
+    r = c.get("/api/qm/finhack/run/backtest")
+    out["proxy_write"] = r.status_code
+    r = c.get("/api/qm/finhack/vendors")
+    out["proxy_down"] = [r.status_code, "finhack server run" in r.text]
+    r = c.get("/api/qm/finhack/backtest_pkl")
+    out["proxy_delete"] = r.status_code
 import quantman.api as qa
 paths = [getattr(x, "path", None) for x in app.routes]
 i_spa = paths.index("/{full_path:path}")
@@ -52,6 +60,7 @@ def _probe(home: Path) -> dict:
         "LOADN_WEBUI_HOME": str(home),          # serve_env 的同义覆盖
         "LOADN_HOME": str(home / "engine_home"),
         "LOADN_PROVIDER": "fake",
+        "QUANTMAN_FINHACK_SERVER": "http://127.0.0.1:9",   # 回环 discard 端口：finhack 服务视为不可达
     }
     p = subprocess.run([sys.executable, "-c", PROBE], env=env, capture_output=True, text=True,
                        timeout=240, cwd=str(home))
@@ -72,7 +81,7 @@ def test_qm_health_is_mounted_ahead_of_spa_fallback(wired):
     status, body = wired["health"]
     assert status == 200
     assert body["name"] == "QuantMan" and body["version"] == __version__ and body["loadn"]
-    assert wired["order"]["qm_route_paths"] == ["/api/qm/health"]
+    assert wired["order"]["qm_route_paths"] == ["/api/qm/health", "/api/qm/config", "/api/qm/finhack/{path:path}"]
     assert wired["order"]["qm_before_spa"] is True, "第三方路由必须早于 SPA 通配兜底，否则永远 404"
     assert wired["order"]["root_before_qm"] is True, "内建 GET / 必须先于第三方路由（遮蔽不了内建面）"
     assert wired["twice"] == 200
@@ -81,6 +90,17 @@ def test_qm_health_is_mounted_ahead_of_spa_fallback(wired):
 def test_host_guard_still_covers_third_party_routes(wired):
     # 中间件栈对第三方路由同样生效：伪造 Host 一律 403（防 DNS rebinding）
     assert wired["bad_host"] == 403
+
+
+def test_runtime_config_declares_read_only_trading(wired):
+    assert wired["config"] == [200, "read-only"]
+
+
+def test_finhack_proxy_is_read_only_and_gives_fix_hint(wired):
+    # 触发类、删除类端点一律 400；服务不可达 503 并带修复提示
+    assert wired["proxy_write"] == 400
+    assert wired["proxy_delete"] == 400
+    assert wired["proxy_down"] == [503, True]
 
 
 def test_index_and_deeplink_serve_quantman_placeholder_never_upstream(wired):

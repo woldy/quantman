@@ -21,7 +21,12 @@ profiles:
     - quant
     - factor
     - backtest
-    skills: []
+    skills:
+    - quant-research-playbook
+    - finhack-operations
+    - backtest-validity
+    - factor-mining
+    - risk-review
     effort: high
     timeout_s: 86400
     stall_timeout_s: 86400

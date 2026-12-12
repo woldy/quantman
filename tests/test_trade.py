@@ -1,0 +1,70 @@
+"""交易边界的对赌用例：一期只读——任何写方法与写语义路径都必须被拒，且没有绕过开关。"""
+from __future__ import annotations
+
+import pytest
+
+from quantman import trade as tr
+
+
+def test_get_queries_are_allowed():
+    for path in ("/api/v1/adapters", "/api/v1/accounts/qmt/positions",
+                 "/api/v1/accounts/qmt/orders?order_id=42", "/api/v1/accounts/qmt/trades",
+                 "/api/v1/accounts/qmt/account", "/api/v1/quote?codes=600000.SH",
+                 "/api/v1/kline?codes=600000.SH&freq=1d", "/api/v1/price?symbol=600000.SH",
+                 "/api/v1/health"):
+        tr.guard_http("GET", path)
+
+
+@pytest.mark.parametrize("method,path", [
+    ("POST", "/api/v1/accounts/qmt/orders"),            # 下单
+    ("DELETE", "/api/v1/accounts/qmt/orders/42"),       # 撤单
+    ("POST", "/api/v1/accounts/qmt/transfer"),          # 划转
+    ("GET", "/api/v1/accounts/qmt/orders/place"),       # 用 GET 伪装的写
+    ("GET", "/api/v1/accounts/qmt/positions/cancel"),
+    ("GET", "/api/v1/accounts/qmt/trade/buy"),
+    ("PUT", "/api/v1/health"),
+])
+def test_writes_are_blocked(method, path):
+    with pytest.raises(tr.TradeBlocked):
+        tr.guard_http(method, path)
+
+
+def test_unknown_read_path_is_blocked_fail_closed():
+    with pytest.raises(tr.TradeBlocked, match="只读白名单"):
+        tr.guard_http("GET", "/api/v1/admin/reset")
+
+
+def test_unreachable_service_is_not_a_permission_problem():
+    with pytest.raises(tr.TradeUnavailable):
+        tr.read("/api/v1/adapters", base_url="http://127.0.0.1:9", timeout=2)
+
+
+def test_read_refuses_before_dialing():
+    """守卫在拨号之前：写语义路径即使服务不可达，也报「被拒」而不是「不可达」。"""
+    with pytest.raises(tr.TradeBlocked):
+        tr.read("/api/v1/accounts/x/orders/place", base_url="http://127.0.0.1:9")
+    with pytest.raises(tr.TradeBlocked):
+        tr.guard_http("POST", "/api/v1/accounts/x/orders")
+
+
+def test_mcp_snippet_keeps_trading_off():
+    snip = tr.mcp_snippet()
+    assert snip["env"][tr.TRADE_ENV_FLAG] == "0"
+    assert tr.guard_mcp_config({"mcpServers": {"unitrader": snip}}) == []
+
+
+def test_mcp_guard_catches_trading_switch_and_tool_names():
+    on = tr.mcp_snippet()
+    on["env"][tr.TRADE_ENV_FLAG] = "1"
+    problems = tr.guard_mcp_config({"mcpServers": {"unitrader": on}})
+    assert any(tr.TRADE_ENV_FLAG in p for p in problems)
+    sneaky = tr.mcp_snippet()
+    sneaky["args"] = ["/x/server.py", "--enable=place_order"]
+    problems2 = tr.guard_mcp_config({"servers": {"unitrader": sneaky}})
+    assert any("place_order" in p for p in problems2)
+
+
+def test_guard_ignores_unrelated_servers_and_bad_shapes():
+    cfg = {"mcpServers": {"other": {"command": "x"}, "broken": "not-a-dict", "nul": None}}
+    assert tr.guard_mcp_config(cfg) == []
+    assert tr.guard_mcp_config({}) == []
