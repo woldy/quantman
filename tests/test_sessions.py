@@ -96,3 +96,28 @@ def test_status_shows_gate_verdict_for_declared_research(tmp_path, capsys):
     (ws / "attestations.json").unlink()
     assert main(["status", "--home", str(home), "--finhack-bin", "/nonexistent/finhack"]) == 1
     assert "未声明" in capsys.readouterr().out
+
+
+def test_recorded_verdict_wins_over_engine_exit_and_names_the_task(tmp_path, capsys):
+    """2026-12-12 实测：required 任务在 --resume 预检里过了门禁（不启动引擎），会话记录里只有上一轮的
+    「异常中断」——运行表必须以落盘的门禁裁决为准，并按任务 id 命名。"""
+    ws = tmp_path / "research" / "20261212-194300-low-vol-factor"
+    _fake_run(ws, rounds=2, subtype="error_during_execution", turns=100)
+    (ws / "work" / "session.history.jsonl").write_text(
+        json.dumps({"idea": "x", "tag": "low-vol-factor", "started_at": "2026-12-12T19:43:00+0800"}) + "\n"
+        + json.dumps({"idea": "y", "tag": "low-vol-factor", "resumed": True}) + "\n", encoding="utf-8")
+    assert ss.recorded_verdict(ws) == ("", "")
+    (ws / "work" / "verdict.json").write_text(json.dumps({
+        "verdict": "pass", "code": 0, "at": "2026-12-12T21:24:00+0800", "by": "quantman task run",
+        "gates": [{"gate": "numbers", "passed": True, "detail": "可溯源"}]}), encoding="utf-8")
+    assert ss.recorded_verdict(ws) == ("通过", "2026-12-12T21:24:00+0800")
+    (ws / "work" / "verdict.json.tmp").write_text("garbage", encoding="utf-8")      # 残留的临时文件不算
+    runs = ss.load_runs(tmp_path)
+    assert runs[0].name == "low-vol-factor" and runs[0].outcome == "通过" and runs[0].verdict_at
+    assert "通过" in ss.render_sessions(runs) and "low-vol-factor" in ss.render_sessions(runs)
+    (ws / "work" / "verdict.json").write_text(json.dumps({
+        "verdict": "fail", "code": 1, "at": "t", "gates": [{"gate": "numbers", "passed": False},
+                                                       {"gate": "rule_mode", "passed": True}]}), encoding="utf-8")
+    assert ss.recorded_verdict(ws)[0] == "不通过（numbers）"
+    (ws / "work" / "verdict.json").write_text("{broken", encoding="utf-8")
+    assert ss.recorded_verdict(ws) == ("", "") and ss.load_runs(tmp_path)[0].outcome == "error_during_execution"

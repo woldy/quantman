@@ -147,12 +147,17 @@ def test_cli_task_run_resume_verdicts_existing_work_then_feeds_back(tmp_path, ca
                  "--attempts", "1"]) == 1
     ws = next((home / "research").iterdir())
     first = json.loads((ws / "work" / "session.json").read_text(encoding="utf-8"))
+    assert first["tag"] == "buyhold-benchmark", "会话元数据带任务 id：运行表按任务 id 命名"
     capsys.readouterr()
-    # 上一轮的产物已经能过门禁：续跑不再花一个 token，直接判通过
+    # 上一轮的产物已经能过门禁：续跑不再花一个 token，直接判通过，裁决落盘；运行表以裁决为准
     _make_compliant(ws)
     assert main(["task", "run", "buyhold-benchmark", "--home", str(home), "--resume"]) == 0
+    assert json.loads((ws / "work" / "verdict.json").read_text(encoding="utf-8"))["verdict"] == "pass"
     out = capsys.readouterr().out
     assert "[续跑] 工作区" in out and "先看上一轮的产物" in out and "门禁结论：通过" in out
+    assert main(["sessions", "--home", str(home)]) == 0
+    sessions_out = capsys.readouterr().out
+    assert "buyhold-benchmark" in sessions_out and "通过" in sessions_out
     assert json.loads((ws / "work" / "session.json").read_text(encoding="utf-8")) == first, "没起引擎就不该改元数据"
     # 不过：把逐门结果回灌给同一个会话续跑，仍不过才判失败
     (ws / "work" / "finhack_runs" / "r.json").unlink()
@@ -209,6 +214,10 @@ def test_engine_error_with_complete_products_is_judged_by_the_gate(tmp_path, cap
     assert rc == 0 and len(calls) == 1
     out = capsys.readouterr()
     assert "异常中断" in out.err and "门禁结论：通过" in out.out
+    ws = calls[0]["ws"]
+    verdict = json.loads((ws / "work" / "verdict.json").read_text(encoding="utf-8"))
+    assert verdict["verdict"] == "pass" and len(verdict["gates"]) == 5 and verdict["by"] == "quantman task run"
+    assert not (ws / "work" / "verdict.json.tmp").exists()
 
 
 def test_engine_error_without_passing_products_feeds_back_and_resumes(tmp_path, capsys, monkeypatch):

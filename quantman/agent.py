@@ -204,7 +204,7 @@ def kill_group(p: subprocess.Popen, grace_s: float = 5.0) -> None:
 def research(idea: str, *, root: Path | None = None, workspace: Path | None = None,
              provider: str | None = None, yolo: bool = False, model: str | None = None,
              max_turns: int | None = None, session_id: str | None = None, resume: str | None = None,
-             grind: bool = True, timeout_s: float | None = None,
+             grind: bool = True, timeout_s: float | None = None, tag: str | None = None,
              out=print) -> tuple[int, dict[str, Any]]:
     """跑一次研究。返回 (退出码, result 事件)；没有 result 事件时第二个值为空字典。
 
@@ -235,7 +235,7 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     sid = resume or session_id or cmd[cmd.index("--session-id") + 1]
     meta: dict[str, Any] = {"idea": idea, "session_id": sid, "workspace": str(ws),
                             "provider": provider or os.environ.get("LOADN_PROVIDER"),
-                            "yolo": yolo, "grind": grind, "resumed": bool(resume),
+                            "yolo": yolo, "grind": grind, "resumed": bool(resume), "tag": tag,
                             "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     out(f"[工作区] {ws}" + (f"（续跑会话 {sid}）" if resume else ""))
     result: dict[str, Any] = {}

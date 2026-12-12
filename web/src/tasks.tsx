@@ -30,6 +30,7 @@ interface Gate {
   verdict: string
   failing: string[]
   detail?: string
+  recorded?: boolean
 }
 
 interface Run {
@@ -51,12 +52,13 @@ function k(n: number): string {
 }
 
 function GateBadge({ gate }: { gate: Gate }): ReactNode {
-  const cls = gate.verdict === '通过' ? 'ok' : gate.verdict === '不通过' ? 'warn' : ''
-  const title = gate.detail ?? gate.failing.join('、')
+  // verdict：现算的「通过 / 不通过 / —」或 task run 落盘的裁决（可能是「不通过（numbers）」这种带门名的）
+  const cls = gate.verdict === '通过' ? 'ok' : gate.verdict.startsWith('不通过') ? 'warn' : ''
+  const title = gate.detail ?? (gate.recorded ? 'task run 落盘的门禁裁决；点「重新核对门禁」现算' : gate.failing.join('、'))
   return (
     <span className={`badge ${cls}`} title={title}>
       {gate.verdict}
-      {gate.failing.length > 0 ? `（${gate.failing.join('、')}）` : ''}
+      {gate.verdict !== '通过' && gate.verdict !== '—' && !gate.recorded && gate.failing.length > 0 ? `（${gate.failing.join('、')}）` : ''}
     </span>
   )
 }

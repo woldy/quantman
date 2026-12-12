@@ -314,6 +314,8 @@ def _task_cmd(args: argparse.Namespace) -> int:
         print(f"[续跑] 工作区 {ws}（会话 {sid}）")
         if task.gate == "required":
             code, verdict = _gate_verdict(ws)
+            if code != 2:
+                _record_verdict(ws, code, verdict)
             print("[门禁] 先看上一轮的产物过不过门禁：\n" + verdict)
             if code == 0:
                 return 0
@@ -332,7 +334,7 @@ def _task_cmd(args: argparse.Namespace) -> int:
             rc, result = research(idea, root=root, workspace=ws, provider=args.provider,
                                   yolo=args.yolo, model=args.model, max_turns=args.max_turns,
                                   session_id=sid, resume=resume, grind=not args.no_grind,
-                                  timeout_s=args.timeout)
+                                  timeout_s=args.timeout, tag=task.id)
         except ValueError as e:
             print(f"quantman task：{e}", file=sys.stderr)
             return 2
@@ -351,6 +353,8 @@ def _task_cmd(args: argparse.Namespace) -> int:
         if task.gate == "required":
             # 裁决归门禁：引擎异常退出（如网关限流）但产物齐全且过门禁 = 完成；不过才回灌续跑
             code, verdict = _gate_verdict(ws)
+            if code != 2:
+                _record_verdict(ws, code, verdict)
             print("[门禁] 任务要求过研究门禁：\n" + verdict)
             if code == 0:
                 return 0
@@ -375,6 +379,29 @@ def _failing_gates(verdict: str) -> str:
     return ", ".join(line.split()[1] for line in verdict.splitlines() if line.startswith("[✗]"))
 
 
+def _record_verdict(ws: Path, code: int, verdict: str) -> None:
+    """门禁裁决落盘（work/verdict.json）：required 任务的最终裁决可能发生在 --resume 的预检里（不启动引擎），
+    不落盘的话运行记录只会留下「引擎异常退出」，看不出这个工作区其实已经过了门禁。"""
+    import json
+    import time as _time
+
+    gates = []
+    for line in verdict.splitlines():
+        if line.startswith("[✓]") or line.startswith("[✗]"):
+            parts = line.split(" ", 2)
+            gates.append({"gate": parts[1], "passed": line.startswith("[✓]"),
+                          "detail": parts[2] if len(parts) > 2 else ""})
+    rec = {"verdict": "pass" if code == 0 else "fail", "code": code, "gates": gates,
+           "at": _time.strftime("%Y-%m-%dT%H:%M:%S%z"), "by": "quantman task run"}
+    try:
+        (ws / "work").mkdir(parents=True, exist_ok=True)
+        tmp = ws / "work" / "verdict.json.tmp"
+        tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, ws / "work" / "verdict.json")
+    except OSError as e:      # 落盘失败不影响裁决本身，如实提示
+        print(f"[注意] 门禁裁决落盘失败：{e!r}", file=sys.stderr)
+
+
 def _overview_cmd(args: argparse.Namespace) -> int:
     """sessions / cost / status：只读，不调模型。"""
     from . import sessions as ss
@@ -385,9 +412,14 @@ def _overview_cmd(args: argparse.Namespace) -> int:
                         finhack_server=getattr(args, "finhack_server", DEFAULT_FINHACK_SERVER))
         runs = ss.load_runs(root, limit=args.limit)
 
+        from .sessions import recorded_verdict
+
         def gate_of(ws: Path) -> str:
             if not (ws / "attestations.json").exists() and not (ws / "notes" / "attestations.json").exists():
                 return "—（未声明）"
+            recorded, at = recorded_verdict(ws)
+            if recorded:
+                return recorded + "*（已落盘）"      # task run 的裁决；现算可另跑 quantman gate check
             code, verdict = _gate_verdict(ws)
             if code == 0:
                 return "通过"

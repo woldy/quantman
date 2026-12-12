@@ -167,7 +167,7 @@ def research_runs(limit: int = 8, gate: int = 0) -> dict[str, Any]:
 
     门禁核对要读回测结果文件（每个一两秒），页面轮询不带，需要时单独请求。
     """
-    from .sessions import load_runs
+    from .sessions import load_runs, recorded_verdict
 
     limit = max(1, min(int(limit), 50))
     runs = load_runs(limit=limit)
@@ -178,6 +178,10 @@ def research_runs(limit: int = 8, gate: int = 0) -> dict[str, Any]:
             "rounds": r.rounds, "turns": r.turns, "input_tokens": r.input_tokens, "output_tokens": r.output_tokens,
             "cache_read_tokens": r.cache_read_tokens, "duration_s": r.duration_s,
             "workspace": str(r.workspace),
-            "gate": _gate_of(r.workspace) if int(gate) else {"verdict": "?", "failing": []},
+            # 落盘的门禁裁决（task run）随带；gate=1 时另给现算结论
+            "gate": _gate_of(r.workspace) if int(gate) else {
+                "verdict": recorded_verdict(r.workspace)[0] or "?", "failing": [],
+                "recorded": True},
+            "verdict_at": recorded_verdict(r.workspace)[1],
         } for r in runs],
     }

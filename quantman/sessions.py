@@ -28,12 +28,22 @@ class RunInfo:
     output_tokens: int = 0
     cache_read_tokens: int = 0
     duration_s: float = 0.0
+    gate: str = ""              # 落盘的门禁裁决（work/verdict.json）：通过 / 不通过（…）；没有为空
+    verdict_at: str = ""
+    tag: str = ""               # 最近一轮的任务 id（task run 下发时才有）
 
     @property
     def name(self) -> str:
-        """工作区目录名去掉时间戳前缀：20261212-182906-buyhold-benchmark → buyhold-benchmark。"""
+        """任务 id（task run 下发的）或工作区目录名去掉时间戳前缀：20261212-182906-buyhold-benchmark → buyhold-benchmark。"""
+        if self.tag:
+            return self.tag
         parts = self.slug.split("-", 2)
         return parts[2] if len(parts) == 3 and parts[0].isdigit() else self.slug
+
+    @property
+    def outcome(self) -> str:
+        """一行结论：有落盘的门禁裁决以它为准（required 任务在 --resume 预检里过门禁时引擎并没有 success）。"""
+        return self.gate if self.gate else (self.subtype or "-")
 
     @property
     def when(self) -> str:
@@ -104,6 +114,23 @@ def _agg(metas: list[dict], ws: Path) -> dict:
     return out
 
 
+def recorded_verdict(ws: Path) -> tuple[str, str]:
+    """工作区里落盘的门禁裁决 → (结论文本, 时间)；没有记录返回 ("", "")。"""
+    p = ws / "work" / "verdict.json"
+    if not p.is_file():
+        return "", ""
+    try:
+        rec = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "", ""
+    if not isinstance(rec, dict) or rec.get("verdict") not in ("pass", "fail"):
+        return "", ""
+    if rec["verdict"] == "pass":
+        return "通过", str(rec.get("at") or "")
+    failing = ", ".join(str(g.get("gate")) for g in (rec.get("gates") or []) if not g.get("passed"))
+    return "不通过" + (f"（{failing}）" if failing else ""), str(rec.get("at") or "")
+
+
 def load_runs(root: Path | None = None, *, limit: int | None = None) -> list[RunInfo]:
     """读出研究运行（按开始时间倒序）。有会话元数据的都列；没有 result 的（进行中、或审计流被早期版本截掉）结果栏为空。"""
     base = Path(root) if root is not None else data_root()
@@ -119,12 +146,15 @@ def load_runs(root: Path | None = None, *, limit: int | None = None) -> list[Run
             continue
         agg = _agg(metas, ws)
         first, last = metas[0], metas[-1]
+        gate, verdict_at = recorded_verdict(ws)
+        tags = [str(m.get("tag")) for m in metas if m.get("tag")]
         runs.append(RunInfo(
             workspace=ws, slug=ws.name, session_id=str(last.get("session_id") or ""),
             idea=str(first.get("idea") or ""), started_at=str(first.get("started_at") or ""),
             finished_at=str(last.get("finished_at") or ""), subtype=agg["subtype"],
             rounds=agg["rounds"], turns=agg["turns"], input_tokens=agg["in"], output_tokens=agg["out"],
-            cache_read_tokens=agg["cache"], duration_s=round(agg["dur"], 1)))
+            cache_read_tokens=agg["cache"], duration_s=round(agg["dur"], 1),
+            gate=gate, verdict_at=verdict_at, tag=tags[-1] if tags else ""))
         if limit and len(runs) >= limit:
             break
     return runs
@@ -137,9 +167,9 @@ def _k(n: int) -> str:
 def render_sessions(runs: list[RunInfo]) -> str:
     if not runs:
         return "还没有研究运行：`quantman task list` 看内置任务，`quantman task run <id> --yolo` 下发。"
-    lines = ["时间           任务                      结果              轮次  rounds  tokens(入/出)    耗时    工作区"]
+    lines = ["时间           任务                      结果 / 门禁               轮次  轮数  tokens(入/出)    耗时    工作区"]
     for r in runs:
-        lines.append(f"{r.when:14s} {r.name:25s} {r.subtype or '-':18s} {r.turns:5d} {r.rounds:7d} "
+        lines.append(f"{r.when:14s} {r.name:25s} {r.outcome:26s} {r.turns:5d} {r.rounds:5d} "
                      f"{_k(r.input_tokens) + '/' + _k(r.output_tokens):16s} {r.duration_s:7.0f}  {r.workspace}")
     return "\n".join(lines)
 
@@ -167,7 +197,7 @@ def render_status(root: Path | None, probes: list, runs: list[RunInfo], *, gate_
         lines.append("研究   还没有运行：`quantman task list` 看内置任务。")
         return "\n".join(lines)
     lines.append(f"研究   最近 {len(runs)} 次（共 {len(load_runs(root))} 次）")
-    lines.append("  时间          任务                      结果              轮次  tokens(入/出)    门禁")
+    lines.append("  时间          任务                      引擎结果          轮次  tokens(入/出)    门禁")
     for r in runs:
         lines.append(f"  {r.when:12s} {r.name:25s} {r.subtype or '-':18s} {r.turns:5d} "
                      f"{_k(r.input_tokens) + '/' + _k(r.output_tokens):16s} {gate_of(r.workspace)}")
