@@ -12,6 +12,7 @@ import importlib.util
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,6 +31,20 @@ def available() -> bool:
         return importlib.util.find_spec("qlib") is not None
     except (ImportError, ValueError):
         return False
+
+
+def resolved() -> tuple[bool, str]:
+    """qlib 实际在哪个解释器里可用：(可用, 解释器)。
+
+    执行用的是 :func:`python_bin` 解析出的解释器，体检也得看同一个——否则 ``QLIB_PYTHON`` 指着一个装好的环境，
+    QuantMan 自己的解释器没装也会被报成「未安装」。
+    """
+    py = python_bin() or sys.executable
+    try:
+        rc = subprocess.run([py, "-P", "-c", "import qlib"], capture_output=True, timeout=120).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        return False, py
+    return rc == 0, py
 
 
 def python_bin(explicit: str | None = None) -> str | None:

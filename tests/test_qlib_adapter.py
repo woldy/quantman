@@ -44,3 +44,28 @@ def test_run_returns_code_output_and_reports_timeout(tmp_path):
     assert res.returncode == 3 and "qlib-out" in res.output_tail and res.duration_s >= 0
     slow = qlib.run(["-c", "import time; time.sleep(5)"], cwd=tmp_path, python=sys.executable, timeout=0.5)
     assert slow.returncode == 124 and "超时" in slow.output_tail
+
+
+def test_resolved_looks_at_the_interpreter_the_adapter_will_use(monkeypatch, tmp_path):
+    """体检与执行看同一个解释器：QLIB_PYTHON 指着一个装好的环境就不该报「未安装」。"""
+    monkeypatch.delenv("QLIB_PYTHON", raising=False)
+    monkeypatch.setattr(qlib.shutil, "which", lambda name: None)
+    fake = tmp_path / "python"
+    fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("QLIB_PYTHON", str(fake))
+    assert qlib.resolved() == (True, str(fake))
+    fake.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    assert qlib.resolved() == (False, str(fake)), "解释器在但 import qlib 失败，照样算未安装"
+
+
+def test_registry_probe_reports_the_resolved_interpreter(monkeypatch):
+    from quantman import tools as t
+
+    entry = {"name": "qlib", "type": "adapter", "module": "quantman.adapters.qlib"}
+    monkeypatch.setattr(qlib, "resolved", lambda: (True, "/opt/qlib/bin/python"))
+    st = t.probe(entry)
+    assert st.status == "ok" and "/opt/qlib/bin/python" in st.detail
+    monkeypatch.setattr(qlib, "resolved", lambda: (False, "/x/python"))
+    st = t.probe(entry)
+    assert st.status == "warn" and "未安装" in st.detail

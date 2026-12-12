@@ -140,13 +140,24 @@ def probe(entry: dict[str, Any], *, finhack_bin: str | None = None) -> ToolStatu
                 st.detail = f"适配器模块不存在：{mod}"
             else:
                 m = importlib.import_module(mod)
-                avail = getattr(m, "available", None)
-                if callable(avail) and not avail():
-                    st.status = "warn"
-                    st.detail = "适配器在，但本机未安装它对接的工具（qlib）——跳过并如实标注"
+                resolved = getattr(m, "resolved", None)
+                if callable(resolved):
+                    # 执行用的是适配器解析出的解释器（如 QLIB_PYTHON），体检也得看同一个
+                    ok, where = resolved()
+                    if ok:
+                        st.status = "ok"
+                        st.detail = f"适配器可用：{mod} → 工具解释器 {where}"
+                    else:
+                        st.status = "warn"
+                        st.detail = "适配器在，但本机未安装它对接的工具（qlib）——跳过并如实标注"
                 else:
-                    st.status = "ok"
-                    st.detail = f"适配器可用：{mod}"
+                    avail = getattr(m, "available", None)
+                    if callable(avail) and not avail():
+                        st.status = "warn"
+                        st.detail = "适配器在，但本机未安装它对接的工具（qlib）——跳过并如实标注"
+                    else:
+                        st.status = "ok"
+                        st.detail = f"适配器可用：{mod}"
         else:  # pragma: no cover — load_registry 已校验
             st.detail = f"未知类型 {t}"
     except Exception as e:  # noqa: BLE001 — 探测不该炸

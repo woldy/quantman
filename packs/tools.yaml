@@ -48,5 +48,5 @@ tools:
     module: quantman.adapters.qlib
     access: rw
     write_scope: 研究工作区
-    provides: []
+    provides: [QuantQlib]
     required: false
