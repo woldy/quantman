@@ -52,6 +52,9 @@
 - **`quantman sessions` / `cost` / `status`**：跑过哪些研究（结果、轮次、token、工作区）、花了多少 token、
   一屏概览（环境 + 最近几次研究 + 门禁结论）。数据来自每轮落盘的会话元数据与追加式审计链
   （`work/session.history.jsonl`、`work/stream.jsonl`），同一工作区的事件流只追加不截断。全部只读，不调模型。
+- **墙钟上限** `quantman research --timeout <秒>` / `task run --timeout`（网页下发缺省 4 小时）：引擎在自己的进程组里跑，
+  超时、Ctrl-C 或异常退出时整组终止（连同它拉起的回测与分析子进程），返回 124，可 `--resume` 续跑。
+  实测需要它：模型网关连续 5 次首响超时后引擎进程会挂着不退。
 - 测试硬保护：`tests/conftest.py` 强制 fake provider——任何用例拉起的引擎都不可能连真实端点（实证：一个漏写
   `--provider fake` 的用例挂了五分钟在烧 token）。
 

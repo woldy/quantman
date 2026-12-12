@@ -117,7 +117,7 @@ def launches(root: Path | None = None) -> list[Launch]:
 
 def launch(task_id: str, *, yolo: bool, root: Path | None = None, max_turns: int | None = None,
            attempts: int | None = None, provider: str | None = None, allowed_ids: list[str] | None = None,
-           runner=subprocess.Popen) -> Launch:
+           timeout_s: float | None = None, runner=subprocess.Popen) -> Launch:
     """下发任务库里的一个任务。``allowed_ids`` 给了就核对（网页端只许下发库内任务）。"""
     root = Path(root) if root is not None else data_root()
     if allowed_ids is not None and task_id not in allowed_ids:
@@ -137,6 +137,8 @@ def launch(task_id: str, *, yolo: bool, root: Path | None = None, max_turns: int
         extra += ["--attempts", str(int(attempts))]
     if provider:
         extra += ["--provider", provider]
+    if timeout_s:
+        extra += ["--timeout", str(float(timeout_s))]
     cmd = [sys.executable, "-m", "quantman.cli", "task", "run", task_id, "--home", str(root), *extra]
     env = {**os.environ, "PYTHONUNBUFFERED": "1"}
     with open(log, "ab") as fh:

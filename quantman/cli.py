@@ -75,6 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="跳过引擎权限确认（没有平台策略层兜底，后果自负）")
     p.add_argument("--no-grind", action="store_true",
                    help="关闭引擎完工自检（缺省开：模型以纯文本收工前核对任务里提到的产物是否真的存在）")
+    p.add_argument("--timeout", type=float, help="墙钟上限（秒）：超时终止引擎进程组，退出码 124，可 --resume 续跑")
 
     p = sub.add_parser("task", help="内置的量化投研任务库：list / show / run")
     ksub = p.add_subparsers(dest="kcmd")
@@ -97,6 +98,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="门禁 required 的任务最多跑几轮（缺省 2：未通过就把逐门结果回灌给同一个会话续跑）")
     k.add_argument("--resume", action="store_true",
                    help="接着这个任务最近一次的工作区与会话继续（required 任务先跑门禁，不过就把结果回灌）")
+    k.add_argument("--timeout", type=float, help="每轮的墙钟上限（秒）：超时终止引擎进程组并按未完成处理")
 
     p = sub.add_parser("finhack", help="在自建 finhack 项目里执行一条 finhack 命令（带守卫，透传输出）")
     p.add_argument("--home", help="数据根")
@@ -329,17 +331,19 @@ def _task_cmd(args: argparse.Namespace) -> int:
         try:
             rc, result = research(idea, root=root, workspace=ws, provider=args.provider,
                                   yolo=args.yolo, model=args.model, max_turns=args.max_turns,
-                                  session_id=sid, resume=resume, grind=not args.no_grind)
+                                  session_id=sid, resume=resume, grind=not args.no_grind,
+                                  timeout_s=args.timeout)
         except ValueError as e:
             print(f"quantman task：{e}", file=sys.stderr)
             return 2
         resume = sid      # 之后每一轮都接着同一个会话
-        cut = result.get("subtype") == "error_max_turns"
+        cut = result.get("subtype") == "error_max_turns" or rc == 124
         if rc != 0 and not cut:
             return rc
         if cut:
             made = sorted(str(p.relative_to(ws)) for p in (ws / "artifacts").rglob("*") if p.is_file())
-            print("[注意] 引擎达到轮次上限被截停（退出码不算完成）；工作区里已有的产物："
+            why = "撞上墙钟上限被终止" if rc == 124 else "达到轮次上限被截停"
+            print(f"[注意] 引擎{why}（退出码不算完成）；工作区里已有的产物："
                   + ("、".join(made[:8]) if made else "（artifacts/ 为空）"), file=sys.stderr)
         if task.gate == "required":
             code, verdict = _gate_verdict(ws)
@@ -356,7 +360,7 @@ def _task_cmd(args: argparse.Namespace) -> int:
                 return rc
             idea = ("上一轮在收尾前用完了轮次。请检查工作区里已有的产物（artifacts/、notes/），补齐缺的，"
                     "然后给出最终结论。原始任务：\n\n" + task.body)
-            why = "上一轮被截停，让它收尾"
+            why = "上一轮被截停或超时，让它收尾"
         attempt += 1
         print(f"[续跑 {attempt}/{attempts}] {why}……", flush=True)
 
@@ -439,7 +443,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             rc, _ = research(args.idea, root=_home(args), workspace=ws, provider=args.provider,
                              yolo=args.yolo, model=args.model, max_turns=args.max_turns,
-                             session_id=args.session_id, resume=args.resume, grind=not args.no_grind)
+                             session_id=args.session_id, resume=args.resume, grind=not args.no_grind,
+                             timeout_s=args.timeout)
         except ValueError as e:
             print(f"quantman research：{e}", file=sys.stderr)
             return 2

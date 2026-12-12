@@ -15,8 +15,10 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -179,14 +181,39 @@ def render_event(d: dict[str, Any], out, last_text: str = "") -> str:
     return last_text
 
 
+def kill_group(p: subprocess.Popen, grace_s: float = 5.0) -> None:
+    """终止子进程所在的整个进程组（它拉起的回测 / 分析子进程一起走）：SIGTERM，宽限后 SIGKILL。已退出则无操作。"""
+    if p.poll() is not None:
+        return
+    try:
+        pgid = os.getpgid(p.pid)
+    except ProcessLookupError:
+        return
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(pgid, sig)
+        except (ProcessLookupError, PermissionError):
+            return
+        try:
+            p.wait(timeout=grace_s)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
 def research(idea: str, *, root: Path | None = None, workspace: Path | None = None,
              provider: str | None = None, yolo: bool = False, model: str | None = None,
              max_turns: int | None = None, session_id: str | None = None, resume: str | None = None,
-             grind: bool = True, out=print) -> tuple[int, dict[str, Any]]:
+             grind: bool = True, timeout_s: float | None = None,
+             out=print) -> tuple[int, dict[str, Any]]:
     """跑一次研究。返回 (退出码, result 事件)；没有 result 事件时第二个值为空字典。
 
     续跑（``resume``）或在一个已有工作区里起新会话时，事件流与 stderr **追加**到同一份文件，每一轮的会话
     元数据追加到 ``work/session.history.jsonl``（``session.json`` 恒为最新一轮）——审计链只增不减。
+
+    ``timeout_s``：墙钟上限。引擎在自己的进程组里跑（连同它拉起的回测与分析子进程）；超时、Ctrl-C 或
+    本进程异常退出时整组终止，不留孤儿。超时返回 124——产物留在工作区，可 ``--resume`` 续跑。
+    实测需要它：模型网关连续 5 次首响超时后进程会挂着不退，没有墙钟就得人工去杀。
     """
     if not idea or not idea.strip():
         raise ValueError("想法不能为空")
@@ -217,23 +244,42 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     mode = "a" if resume or (ws / STREAM_FILE).exists() else "w"   # 同一工作区的审计流只追加，绝不截断
     with open(ws / STREAM_FILE, mode, encoding="utf-8") as raw, \
             open(ws / "work" / "stderr.log", mode, encoding="utf-8") as err:
-        p = subprocess.Popen(cmd, cwd=str(ws), env=env,
+        p = subprocess.Popen(cmd, cwd=str(ws), env=env, start_new_session=True,
                              stdout=subprocess.PIPE, stderr=err, text=True)
         assert p.stdout is not None
-        for line in p.stdout:
-            raw.write(line)
-            line = line.strip()
-            if not line.startswith("{"):
-                continue
-            try:
-                d = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            last_text = render_event(d, out, last_text)
-            if d.get("type") == "result":
-                result = d
-        rc = p.wait()
+        timed_out = threading.Event()
+
+        def _on_timeout() -> None:
+            timed_out.set()
+            kill_group(p)
+
+        timer = (threading.Timer(float(timeout_s), _on_timeout) if timeout_s else None)
+        if timer is not None:
+            timer.daemon = True
+            timer.start()
+        try:
+            for line in p.stdout:
+                raw.write(line)
+                line = line.strip()
+                if not line.startswith("{"):
+                    continue
+                try:
+                    d = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                last_text = render_event(d, out, last_text)
+                if d.get("type") == "result":
+                    result = d
+            rc = p.wait()
+        finally:
+            if timer is not None:
+                timer.cancel()
+            kill_group(p)      # 已退出则无操作；Ctrl-C / 异常时不给引擎留孤儿
+    if timed_out.is_set():
+        out(f"[超时] 引擎超过 {timeout_s:.0f}s 仍未收工，已终止其进程组——产物留在工作区，可续跑（--resume）")
+        rc = 124
     meta["exit_code"] = rc
+    meta["timed_out"] = timed_out.is_set()
     meta["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     if result:
         # 结果摘要随元数据落盘：sessions / cost / status 不必回头解析十几 MB 的事件流

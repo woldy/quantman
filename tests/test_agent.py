@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -135,3 +137,39 @@ def test_research_writes_private_dir_rules_into_the_engine_home(tmp_path, monkey
     assert "Read:/others/research/*" in rules["permissions"]["deny"]
     assert "Bash:*/others/research*" in rules["permissions"]["deny"]
     assert "--disallowedTools" not in " ".join(build_cmd("x")), "规则不走 argv（几十条规则会撑爆命令行）"
+
+
+def test_wall_clock_timeout_kills_the_engine_process_group(tmp_path, monkeypatch):
+    """墙钟上限：网关挂死后引擎不退（2026-12-12 实测）——超时必须整组终止、返回 124、元数据如实记录。"""
+    marker = tmp_path / "engine.pid"
+    slow = (f"import os,sys,time\n"
+            f"open({str(marker)!r},'w').write(str(os.getpid()))\n"
+            f"print('{{\"type\": \"system\", \"subtype\": \"init\"}}', flush=True)\n"
+            f"child = os.fork()\n"
+            f"if child == 0:\n    time.sleep(120)\n    os._exit(0)\n"
+            f"time.sleep(120)\n")
+    monkeypatch.setattr(agent, "resolve_loadn_bin", lambda: [sys.executable, "-c", slow])
+    monkeypatch.setattr(agent, "analysis_python", lambda: None)
+    lines: list[str] = []
+    t0 = time.monotonic()
+    rc, _ = research(str(marker), root=tmp_path, provider="fake", timeout_s=1.5, out=lines.append)
+    assert rc == 124 and time.monotonic() - t0 < 20
+    assert any("[超时]" in x for x in lines)
+    time.sleep(0.3)
+    pid = int(marker.read_text(encoding="utf-8"))
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+    # 它 fork 出来的子进程也在同一进程组里，一并终止：按进程组找不应再有存活者
+    pgid = pid          # start_new_session=True → 引擎 pid 即组长
+    left = []
+    for p in Path("/proc").iterdir():
+        if not p.name.isdigit():
+            continue
+        try:
+            if os.getpgid(int(p.name)) == pgid:
+                left.append(p.name)
+        except (ProcessLookupError, PermissionError):
+            continue
+    assert not [x for x in left if int(x) != os.getpid()], left
+    meta = json.loads(next((tmp_path / "research").glob("*/work/session.json")).read_text(encoding="utf-8"))
+    assert meta["exit_code"] == 124 and meta["timed_out"] is True

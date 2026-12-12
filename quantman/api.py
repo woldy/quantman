@@ -73,6 +73,7 @@ class RunRequest(BaseModel):
     yolo: bool = False                 # 跳过引擎权限确认：无人值守的研究必须勾，否则引擎写不了文件
     max_turns: int | None = None
     attempts: int | None = None
+    timeout_s: float = 14400      # 每轮墙钟上限（秒）：缺省 4 小时，防网关挂死后进程不退
 
 
 def _task_ids() -> list[str]:
@@ -121,7 +122,8 @@ def run_task(task_id: str, body: RunRequest) -> dict[str, Any]:
 
     try:
         rec = launcher.launch(task_id, yolo=body.yolo, max_turns=body.max_turns, attempts=body.attempts,
-                              allowed_ids=_task_ids())
+                              allowed_ids=_task_ids(),
+                              timeout_s=min(float(body.timeout_s), 86400) if body.timeout_s else None)
     except launcher.LaunchError as e:
         raise HTTPException(status_code=409, detail=str(e)) from None
     return asdict(rec) | {"running": rec.running}

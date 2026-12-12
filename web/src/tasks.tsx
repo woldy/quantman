@@ -68,6 +68,7 @@ export function TasksPage(): ReactNode {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [yolo, setYolo] = useState(false)
+  const [hours, setHours] = useState('4')
   const [busy, setBusy] = useState('')
   const [openTask, setOpenTask] = useState('')
   const [openLog, setOpenLog] = useState('')
@@ -122,7 +123,8 @@ export function TasksPage(): ReactNode {
     setNotice('')
     setError('')
     try {
-      const rec = await post<Launch>(`/api/qm/tasks/${encodeURIComponent(id)}/run`, { yolo })
+      const h = Math.max(0.05, Number(hours) || 4)
+      const rec = await post<Launch>(`/api/qm/tasks/${encodeURIComponent(id)}/run`, { yolo, timeout_s: Math.round(h * 3600) })
       setNotice(`已下发 ${id}（进程 ${rec.pid}）。日志：${rec.log}`)
       await refresh()
     } catch (e) {
@@ -162,6 +164,11 @@ export function TasksPage(): ReactNode {
           不勾选时引擎无权写文件，除只读任务外都会卡在权限上；勾选后没有平台策略层兜底，约束来自引擎守则与拒绝规则（只写工作区与自建
           finhack 项目、行情只读、不读别人的研究目录、交易只读）。
         </p>
+        <label className="check">
+          每轮墙钟上限（小时）
+          <input type="number" min="0.1" step="0.5" value={hours} onChange={(e) => setHours(e.target.value)} style={{ width: '6rem' }} />
+          <span className="muted small">超时终止引擎进程组；未过门禁或被截停时自动续跑一轮（可再点「下发」或命令行 --resume 接着跑）。</span>
+        </label>
       </div>
 
       <h2>任务库</h2>
