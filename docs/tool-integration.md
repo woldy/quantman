@@ -39,3 +39,20 @@ QuantMan 的「集成很多工具」不靠给每个工具写一层包装，而�
 
 注意：loadn 的子代理（数字员工）工具面只含内建工具，拿不到 `loadn.ext` 工具；让子代理用 Bash 调
 `quantman finhack -- …` 这类命令行入口即可（同样有守卫与运行记录）。
+
+## qlib 适配器（已实测，pyqlib 0.9.7）
+
+路径 B 的落地：`quantman/adapters/qlib.py` 用 qlib **自己的解释器**（`QLIB_PYTHON`，或 PATH 上 `qrun` 同目录的 python）
+跑 `qrun <工作流 yaml>`，QuantMan 不 import qlib、不换算口径；研究员侧是 `QuantQlib` 工具。最小可复现样例在
+[`examples/qlib/`](../examples/qlib/)（finhack 日线转 qlib 数据目录 + Alpha158 / LightGBM 工作流，约 16 秒出产物）。
+
+实测踩到的四件事，换 qlib 版本时值得先看：
+
+1. `qrun` 的入口模块随版本变过：0.9.x 是 `python -m qlib.cli.run`，0.8.x 是 `qlib.workflow.cli`。适配器按 0.9.x 写。
+2. qlib 把实验记录写在 mlflow 的文件后端（工作区 `mlruns/`）；mlflow 3 起缺省拒绝文件后端，适配器只给那个子进程设
+   `MLFLOW_ALLOW_FILE_STORE=true`。手工跑 `qrun` 要自己带这个环境变量。
+3. `qlib.tools.data` 的旧下载地址多已失效，数据自己准备更稳：`examples/qlib/make_mini_dataset.py` 按文件格式直接写
+   （`calendars/day.txt`、`instruments/all.txt`、`features/<标的>/<字段>.day.bin`，首个 float 是起始日下标）。
+4. 回测的结束日至少比数据集最后一天早一个交易日（每一步要取「下一交易日」做步长终点，否则索引越界）。
+
+体检：`QLIB_PYTHON=/path/to/python quantman tools doctor` 的 qlib 一项应为 ✓，并指出实际使用的解释器。
