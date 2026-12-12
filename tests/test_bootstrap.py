@@ -349,3 +349,35 @@ def test_panel_is_mounted_read_only_into_the_data_root(tmp_path):
     rep = init(busy, skip_finhack=True, panel=src)
     assert rep.panel_mount == "" and any("面板未挂接" in w for w in rep.warnings)
     assert (busy / "data" / "panel.parquet").read_bytes() == b"mine"
+
+
+def test_recursive_scans_over_private_dirs_are_denied(tmp_path, monkeypatch):
+    """2026-12-12 实跑：agent 用 `grep -rln … /data/ssd2/finhack-dev` 与 `find /data/ssd2/finhack-dev …`
+    把私有目录一起扫了。以私有目录上一级为根的递归扫描要拒；finhack 源码目录里的正常读取不受影响。"""
+    private = tmp_path / "research_data" / "paper_exp"
+    (private / "scripts").mkdir(parents=True)
+    root = tmp_path / "home"
+    init(root, skip_finhack=True, private_dirs=[str(private)])
+    from loadn.core.permissions import PermissionEngine
+
+    monkeypatch.setenv("LOADN_HOME", str(root / "engine_home"))
+    eng = PermissionEngine.load(tmp_path, mode="bypassPermissions")
+    base = tmp_path / "research_data"
+    for cmd in (f"grep -rln panel.parquet {base}",
+                f"grep -rln panel.parquet {base}/",
+                f"find {base} -maxdepth 4 -iname '*adj*'",
+                f"rg -n 'label_20' {base} papers",
+                f'tree "{base}"',
+                f"du -sh {base}",
+                f"ls -la {base}/paper_exp/data/panel_years",
+                f"sed -n 1,120p {base}/paper_exp/scripts/exp.py",
+                f'grep -rln "x" "{base}"'):
+        assert not eng.check("Bash", {"command": cmd}).allowed, cmd
+    for cmd in (f"sed -n 1,60p {base}/finhack/finhack/check/default_check.py",
+                f"grep -rn 'not_found' {base}/finhack/finhack/check/default/default_check.py",
+                f"find {base}/finhack/finhack/trader -name '*.py'",
+                "ls -la work", "python work/x.py", "cat notes/data_check.md"):
+        assert eng.check("Bash", {"command": cmd}).allowed, cmd
+    # 引擎规则的已知局限：管道 / 多段命令里只要有一段不在规则内就不拦——那道缝由进程内钩子补
+    # （packs/extensions/qm_guard.py，用例见 tests/test_guard.py）
+    assert eng.check("Bash", {"command": f"find {base} -maxdepth 2 -name x | head"}).allowed

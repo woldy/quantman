@@ -43,12 +43,15 @@
 - 研究门禁支持**证据登记**（`attestations.json` 的 `evidence`：脚本 → 结果文件 → 研报数字，结果早于脚本即不通过）
   与「未回测」声明（纯因子筛洗不做回测时必须明写）。
 - `quantman doctor` 新增 `analysis_python` 探测；`quantman finhack --` 与工具层调 finhack 时带 `PYTHONDONTWRITEBYTECODE=1`。
-- **回灌续跑**：研究缺省开引擎完工自检（`--grind`）；门禁 required 的任务未通过、或引擎撞上轮次上限被截停时，
-  把逐门结果作为新指令回灌给同一个会话续跑（`--attempts`，缺省 2）；`task run --resume` 人工接着上一次跑。
+- **回灌续跑**：研究缺省开引擎完工自检（`--grind`）；门禁 required 的任务未通过、或引擎撞上轮次上限被截停、
+  超时、异常中断（如网关限流）时，把逐门结果作为新指令回灌给同一个会话续跑（`--attempts`，缺省 2）；
+  `task run --resume` 人工接着上一次跑。required 任务的裁决归门禁：引擎异常退出但产物齐全且过门禁 = 完成。
   续跑时事件流追加、上一段会话元数据留作 `work/session.prev.json`（审计链不断）。
 - **别人的研究目录**：`quantman init --private-dir` 登记后，引擎数据根的全局 `settings.json` 带拒绝规则
   （Read / Grep / Glob / Edit / Write 按路径拒，Bash 里出现该路径也拒；`--yolo` 不豁免）；
   面板经 `quantman init --panel` 只读挂进数据根 `data/panel.parquet`（`$QUANTMAN_PANEL`），agent 不必碰原目录。
+  另拦以「私有目录的上一级」为根的递归扫描；进程内命令守卫（`packs/extensions/qm_guard.py`）逐段判命令，
+  补上引擎规则在管道 / 多段命令 / heredoc / 脚本正文上的盲区。
 - **`quantman sessions` / `cost` / `status`**：跑过哪些研究（结果、轮次、token、工作区）、花了多少 token、
   一屏概览（环境 + 最近几次研究 + 门禁结论）。数据来自每轮落盘的会话元数据与追加式审计链
   （`work/session.history.jsonl`、`work/stream.jsonl`），同一工作区的事件流只追加不截断。全部只读，不调模型。
@@ -71,6 +74,5 @@
   （改了品牌词、保留归属头）作为绕行。上游修复后可移除。
 - `status` / `sessions` / `cost` 子命令已实现（原「未实现」）。
 - 交易一期只读；finhack 自带 HTTP 服务需另行启动才有回测与因子页面的数据。
-- 引擎对 Bash 的拒绝规则要求每个子命令都命中才拒：对私有目录「直白的单条读取」拦得住，拆成多段的命令拦不住
-  （规则约束是第一道）。
+- 私有目录的强制力有三层（规则 / 引擎拒绝规则 / 进程内命令守卫），仍拦不住把路径拆开拼接或经变量间接引用的写法。
 - dashboard 没有历史消息回看、产物预览、审批与计划卡；「研究任务」页只能下发任务库里的任务（不接受任意提示词）。

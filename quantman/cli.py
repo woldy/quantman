@@ -338,29 +338,35 @@ def _task_cmd(args: argparse.Namespace) -> int:
             return 2
         resume = sid      # 之后每一轮都接着同一个会话
         cut = result.get("subtype") == "error_max_turns" or rc == 124
-        if rc != 0 and not cut:
-            return rc
-        if cut:
+        broke = rc != 0 and not cut          # 引擎异常中断（网关 429 / 5xx / 配置错…），不是模型说做完了
+        note = ""
+        if cut or broke:
             made = sorted(str(p.relative_to(ws)) for p in (ws / "artifacts").rglob("*") if p.is_file())
-            why = "撞上墙钟上限被终止" if rc == 124 else "达到轮次上限被截停"
-            print(f"[注意] 引擎{why}（退出码不算完成）；工作区里已有的产物："
+            what = ("撞上墙钟上限被终止" if rc == 124 else "达到轮次上限被截停" if cut
+                    else f"异常中断（{str(result.get('subtype') or rc)}："
+                         f"{str(result.get('error') or result.get('result') or '')[:160]}）")
+            note = f"上一轮引擎{what}。"
+            print(f"[注意] 引擎{what}——退出码本身不算完成，以下面的门禁 / 续跑为准；工作区里已有的产物："
                   + ("、".join(made[:8]) if made else "（artifacts/ 为空）"), file=sys.stderr)
         if task.gate == "required":
+            # 裁决归门禁：引擎异常退出（如网关限流）但产物齐全且过门禁 = 完成；不过才回灌续跑
             code, verdict = _gate_verdict(ws)
             print("[门禁] 任务要求过研究门禁：\n" + verdict)
             if code == 0:
                 return 0
-            if code == 2 or attempt >= attempts:
+            if code == 2:
                 return 1
-            idea, why = GATE_FEEDBACK.format(verdict=verdict), "门禁未通过，把逐门结果回灌给研究员"
+            if attempt >= attempts:
+                return 1
+            idea, why = note + GATE_FEEDBACK.format(verdict=verdict), "门禁未通过，把逐门结果回灌给研究员"
         else:
             if rc == 0:
                 return 0
             if attempt >= attempts:
                 return rc
-            idea = ("上一轮在收尾前用完了轮次。请检查工作区里已有的产物（artifacts/、notes/），补齐缺的，"
+            idea = (note + "请检查工作区里已有的产物（artifacts/、notes/），从中断处继续，补齐缺的，"
                     "然后给出最终结论。原始任务：\n\n" + task.body)
-            why = "上一轮被截停或超时，让它收尾"
+            why = "上一轮被截停、超时或异常中断，让它收尾"
         attempt += 1
         print(f"[续跑 {attempt}/{attempts}] {why}……", flush=True)
 

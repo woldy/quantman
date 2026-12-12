@@ -52,8 +52,14 @@ quantman init --private-dir /path/to/their/research --private-dir /path/to/their
 
 1. **规则**（引擎守则）：数据文件只经 QuantMan 的挂接点读（`finhack_project/data/market`、`$QUANTMAN_PANEL`——
    `quantman init --panel` 把面板只读挂进数据根 `data/panel.parquet`）；别人的脚本、笔记、实验记录不读、不引用。
-2. **引擎拒绝规则**（`$QUANTMAN_HOME/settings.json`，`--yolo` 也不豁免）：对登记目录的 Read / Grep / Glob / Edit / Write
-   按路径拒，Bash 命令里出现该路径也拒。已知局限：引擎对 Bash 的规则要求每个子命令都命中才拒，拆成多段的命令拦不住。
+2. **引擎拒绝规则**（`$LOADN_HOME/settings.json`，`--yolo` 也不豁免）：对登记目录的 Read / Grep / Glob / Edit / Write
+   按路径拒，Bash 命令里出现该路径也拒，以「私有目录的上一级」为根的递归扫描（`grep -r` / `find` / `rg` / `tree` / `du`）
+   也拒。引擎对 Bash 的规则要求每个子命令都命中才拒——管道与多段命令是它的盲区。
+3. **进程内命令守卫**（`packs/extensions/qm_guard.py`，loadn `PreToolUse` 钩子）补那道缝：逐段判命令——`find … | head`、
+   `cd … && cat …`、heredoc 里的私有路径、往 `.py` / `.sh` 里写私有路径，一律阻断并说明理由。数据文件本身
+   （面板）放行；finhack 源码目录不受影响。实跑里这三种写法 agent 都用过。
+
+仍拦不住的：把路径拆开拼接、或经变量间接引用——所以规则（不读别人的研究内容）是第一道，两道机制是兜底。
 
 ## 从 dashboard 下发
 

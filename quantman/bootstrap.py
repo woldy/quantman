@@ -254,14 +254,32 @@ def _path_aliases(d: str) -> list[str]:
     return out
 
 
+# 递归扫描类命令：以「私有目录的上一级」为根的扫描会把私有目录一起扫进去（2026-12-12 实跑见过
+# `grep -rln "panel.parquet" /data/ssd2/finhack-dev` 与 `find /data/ssd2/finhack-dev …`）
+_SCAN_WORDS = ("grep", "egrep", "fgrep", "rg", "ag", "find", "tree", "fd", "ls -R", "ls -r", "du ")
+
+
+def _scan_rules(root: str) -> list[str]:
+    """以 root 为目标的递归扫描 → 拒绝。root 后面必须是结尾、空白或引号（不误伤它下面的 finhack 源码目录）。"""
+    e = _fn_escape(root.rstrip("/"))
+    out: list[str] = []
+    for w in _SCAN_WORDS:
+        # root 之后只允许：结尾 / 空白 / 引号 / 结尾斜杠——不能是别的字符，否则会误伤它下面的 finhack 源码目录
+        for tail in ("", " *", ' *" *', " *' *", ' "', " '", " ", "/"):
+            out.append(f"Bash:*{w}* {e}{tail}")
+    return out
+
+
 def deny_rules(private_dirs: list[str]) -> list[str]:
     """「别人的研究目录」→ 引擎拒绝规则（bypass / --yolo 也不豁免）。
 
-    Read / Grep / Glob / Edit / Write 按路径拦；Bash 按「命令里出现该路径」拦。已知局限：引擎对 Bash 的
-    规则要求每个子命令都命中才拒，所以直白的单条读取会被拦，拆成多段的命令拦不住——引擎守则
+    Read / Grep / Glob / Edit / Write 按路径拦；Bash 按「命令里出现该路径」拦；另拦以「私有目录的上一级」
+    为根的递归扫描（grep -r / find / rg / tree / ls -R / du）。已知局限：引擎对 Bash 的规则要求每个子命令
+    都命中才拒，所以直白的单条读取会被拦，拆成多段、或把路径写进脚本文件的命令拦不住——引擎守则
     （不读别人的研究内容）是第一道约束，这里是第二道。
     """
     rules: list[str] = []
+    scan_roots: list[str] = []
     for d in private_dirs:
         if not d.strip():
             continue
@@ -270,6 +288,11 @@ def deny_rules(private_dirs: list[str]) -> list[str]:
             for tool in ("Read", "Grep", "Glob", "Edit", "Write", "MultiEdit"):
                 rules += [f"{tool}:{e}", f"{tool}:{e}/*"]
             rules.append(f"Bash:*{e}*")
+            parent = str(Path(alias).parent)
+            if parent not in scan_roots and parent != "/":
+                scan_roots.append(parent)
+    for root in scan_roots:
+        rules += _scan_rules(root)
     return list(dict.fromkeys(rules))
 
 

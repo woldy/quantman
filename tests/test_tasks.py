@@ -181,3 +181,56 @@ def test_cli_task_run_resume_read_only_task_just_wraps_up(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "[续跑] 工作区" in out and "收尾" in out
     assert len(list((home / "research").iterdir())) == 1, "续跑不新建工作区"
+
+
+def _fake_engine(calls, outcomes, make=None):
+    """假的 research()：按顺序返回 outcomes 里的 (rc, result)；make(ws) 在返回前布置工作区产物。"""
+    from quantman import agent
+
+    def fake(idea, **kw):
+        calls.append({"idea": idea, "resume": kw.get("resume"), "ws": kw.get("workspace")})
+        rc, result = outcomes[min(len(calls), len(outcomes)) - 1]
+        if make is not None:
+            make(kw["workspace"])
+        return rc, result
+
+    return agent, fake
+
+
+ERR = (1, {"subtype": "error_during_execution", "error": "HTTP 429: 已达到 5 小时的使用上限"})
+
+
+def test_engine_error_with_complete_products_is_judged_by_the_gate(tmp_path, capsys, monkeypatch):
+    """2026-12-12 实测：任务三补完证据后被网关 429 打断（引擎退出码 1），但产物齐全、门禁五道全过——
+    required 任务的裁决归门禁：直接判通过，不再花一个 token 续跑。"""
+    agent, fake = _fake_engine(calls := [], [ERR], make=lambda ws: _make_compliant(ws))
+    monkeypatch.setattr(agent, "research", fake)
+    rc = main(["task", "run", "buyhold-benchmark", "--home", str(tmp_path), "--provider", "fake"])
+    assert rc == 0 and len(calls) == 1
+    out = capsys.readouterr()
+    assert "异常中断" in out.err and "门禁结论：通过" in out.out
+
+
+def test_engine_error_without_passing_products_feeds_back_and_resumes(tmp_path, capsys, monkeypatch):
+    agent, fake = _fake_engine(calls := [], [ERR, (0, {"subtype": "success"})])
+    monkeypatch.setattr(agent, "research", fake)
+    rc = main(["task", "run", "low-vol-factor", "--home", str(tmp_path), "--provider", "fake", "--attempts", "3"])
+    assert rc == 1 and len(calls) == 3, "两轮都不过门禁：第三轮用完才判失败"
+    assert calls[1]["resume"] is not None and "异常中断" in calls[1]["idea"] and "研究门禁未通过" in calls[1]["idea"]
+    out = capsys.readouterr()
+    assert "[续跑 2/3]" in out.out and "[续跑 3/3]" in out.out and "门禁结论：不通过" in out.out
+    assert main(["task", "run", "low-vol-factor", "--home", str(tmp_path), "--provider", "fake",
+                 "--attempts", "1"]) == 1
+
+
+def test_engine_error_on_a_read_only_task_just_wraps_up(tmp_path, capsys, monkeypatch):
+    agent, fake = _fake_engine(calls := [], [ERR, (0, {"subtype": "success"})])
+    monkeypatch.setattr(agent, "research", fake)
+    rc = main(["task", "run", "account-snapshot", "--home", str(tmp_path), "--provider", "fake"])
+    assert rc == 0 and len(calls) == 2
+    assert calls[1]["resume"] and calls[1]["ws"] == calls[0]["ws"], "续跑同一个会话、同一个工作区"
+    assert "异常中断" in calls[1]["idea"] and "从中断处继续" in calls[1]["idea"]
+    # 只给一次机会：异常中断就按引擎退出码如实返回
+    calls.clear()
+    assert main(["task", "run", "account-snapshot", "--home", str(tmp_path / "b"), "--provider", "fake",
+                 "--attempts", "1"]) == 1
