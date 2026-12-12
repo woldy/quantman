@@ -1,7 +1,8 @@
 """quantman 命令行入口。
 
 已实现：``--version``、``doctor``、``init``、``serve``（``web`` 为别名）、``research``、``task``（内置任务库）、
-``finhack -- …``（带守卫的 finhack 透传）、``loadn -- …``（引擎透传）、``gate check``、``tools``。
+``finhack -- …``（带守卫的 finhack 透传）、``loadn -- …``（引擎透传）、``gate check``、``tools``、
+``sessions`` / ``cost`` / ``status``（跑过什么、花了多少、门禁过没过）。
 其余子命令按计划逐步落地；未实现的子命令显式报「未实现」并以退出码 2 结束，不做任何半成品动作。
 """
 from __future__ import annotations
@@ -26,12 +27,8 @@ from .doctor import (
 )
 from .paths import DEFAULT_FINHACK_MARKET_SRC, DEFAULT_PORT, data_root
 
-# 子命令 → 落地它的计划步骤（提示用，保持诚实：没实现就说没实现）
-PLANNED = {
-    "status": 7,
-    "sessions": 7,
-    "cost": 7,
-}
+# 尚未落地的子命令 → 计划步骤（提示用，保持诚实：没实现就说没实现）。目前计划内的命令都已实现。
+PLANNED: dict[str, int] = {}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -125,6 +122,18 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--finhack-bin")
 
     sub.add_parser("web", help="`serve` 的别名")
+
+    p = sub.add_parser("sessions", help="跑过哪些研究：结果、轮次、token、工作区（只读）")
+    p.add_argument("--home", help="数据根")
+    p.add_argument("--limit", type=int, default=10, help="列最近几次（缺省 10）")
+    p = sub.add_parser("cost", help="研究花了多少 token（按运行与合计；只读）")
+    p.add_argument("--home", help="数据根")
+    p.add_argument("--limit", type=int, default=10, help="统计最近几次（缺省 10）")
+    p = sub.add_parser("status", help="一屏概览：环境体检 + 最近几次研究 + 门禁结论（只读）")
+    p.add_argument("--home", help="数据根")
+    p.add_argument("--limit", type=int, default=5, help="列最近几次（缺省 5）")
+    p.add_argument("--finhack-bin", help="finhack 可执行文件路径（缺省自动探测）")
+    p.add_argument("--finhack-server", default=DEFAULT_FINHACK_SERVER)
 
     for name, step in PLANNED.items():
         sub.add_parser(name, help=f"尚未实现（计划步骤 {step}）")
@@ -352,6 +361,35 @@ def _task_cmd(args: argparse.Namespace) -> int:
         print(f"[续跑 {attempt}/{attempts}] {why}……", flush=True)
 
 
+def _failing_gates(verdict: str) -> str:
+    return ", ".join(line.split()[1] for line in verdict.splitlines() if line.startswith("[✗]"))
+
+
+def _overview_cmd(args: argparse.Namespace) -> int:
+    """sessions / cost / status：只读，不调模型。"""
+    from . import sessions as ss
+
+    root = _home(args) or data_root()
+    if args.cmd == "status":
+        probes = run_all(finhack_bin=getattr(args, "finhack_bin", None),
+                        finhack_server=getattr(args, "finhack_server", DEFAULT_FINHACK_SERVER))
+        runs = ss.load_runs(root, limit=args.limit)
+
+        def gate_of(ws: Path) -> str:
+            if not (ws / "attestations.json").exists() and not (ws / "notes" / "attestations.json").exists():
+                return "—（未声明）"
+            code, verdict = _gate_verdict(ws)
+            if code == 0:
+                return "通过"
+            return "不通过（" + (_failing_gates(verdict) or "见 gate check") + "）"
+
+        print(ss.render_status(root, probes, runs, gate_of=gate_of))
+        return exit_code(probes)
+    runs = ss.load_runs(root, limit=args.limit)
+    print(ss.render_sessions(runs) if args.cmd == "sessions" else ss.render_cost(runs))
+    return 0
+
+
 def _tools_cmd(args: argparse.Namespace) -> int:
     from . import tools as t
 
@@ -416,7 +454,9 @@ def main(argv: list[str] | None = None) -> int:
         return _tools_cmd(args)
     if args.cmd == "task":
         return _task_cmd(args)
-    print(f"quantman {args.cmd}：尚未实现（计划步骤 {PLANNED[args.cmd]}）", file=sys.stderr)
+    if args.cmd in ("sessions", "cost", "status"):
+        return _overview_cmd(args)
+    print(f"quantman {args.cmd}：尚未实现（计划步骤 {PLANNED.get(args.cmd, '?')}）", file=sys.stderr)
     return 2
 
 

@@ -1,0 +1,98 @@
+"""sessions / cost / status 的对赌用例：读的是落盘的会话元数据与审计链，不调模型。"""
+from __future__ import annotations
+
+import json
+
+from quantman import sessions as ss
+from quantman.cli import main
+
+
+def _fake_run(ws, *, rounds: int = 1, subtype: str = "success", turns: int = 3, tokens=(1200, 300)) -> None:
+    """写一份与 research() 落盘格式一致的会话元数据（含审计链），不真跑引擎。"""
+    (ws / "work").mkdir(parents=True, exist_ok=True)
+    hist = ws / "work" / "session.history.jsonl"
+    with open(hist, "a", encoding="utf-8") as f:
+        for i in range(rounds):
+            meta = {"idea": "测试想法", "session_id": "sid-1", "workspace": str(ws),
+                    "started_at": "2026-12-12T18:00:00+0800", "finished_at": f"2026-12-12T18:0{rounds}:00+0800",
+                    "exit_code": 0, "resumed": i > 0,
+                    "result": {"subtype": subtype, "num_turns": turns, "duration_ms": 8000,
+                               "usage": {"input_tokens": tokens[0], "output_tokens": tokens[1],
+                                         "cache_read_input_tokens": 5000}}}
+            f.write(json.dumps(meta, ensure_ascii=False) + "\n")
+            (ws / "work" / "session.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+
+def test_load_runs_aggregates_rounds_and_names_the_task(tmp_path):
+    a = tmp_path / "research" / "20261212-180000-buyhold-benchmark"
+    _fake_run(a, rounds=2, turns=4, tokens=(1000, 100))       # 续跑一轮：轮次与 token 相加
+    b = tmp_path / "research" / "20261212-181500-data-health"
+    _fake_run(b, rounds=1, turns=9, subtype="error_max_turns", tokens=(700, 50))
+    (tmp_path / "research" / "not-a-run").mkdir()             # 没有元数据的目录不算运行
+    runs = ss.load_runs(tmp_path)
+    assert [r.name for r in runs] == ["data-health", "buyhold-benchmark"], "按开始时间倒序"
+    r = runs[1]
+    assert r.rounds == 2 and r.turns == 8 and r.input_tokens == 2000 and r.output_tokens == 200
+    assert r.cache_read_tokens == 10000 and r.duration_s == 16.0
+    assert runs[0].subtype == "error_max_turns" and runs[0].turns == 9
+    assert [r.name for r in ss.load_runs(tmp_path, limit=1)] == ["data-health"]
+    assert ss.load_runs(tmp_path / "empty") == []
+
+
+def test_old_workspace_without_summary_falls_back_to_the_stream(tmp_path):
+    ws = tmp_path / "research" / "20261212-170000-smoke"
+    (ws / "work").mkdir(parents=True)
+    (ws / "work" / "session.json").write_text(json.dumps({
+        "idea": "x", "session_id": "s", "started_at": "2026-12-12T17:00:00+0800",
+        "finished_at": "2026-12-12T17:01:00+0800"}), encoding="utf-8")
+    (ws / "work" / "stream.jsonl").write_text(
+        '{"type": "assistant", "message": {}}\n'
+        '{"type": "result", "subtype": "success", "num_turns": 2, "duration_ms": 1500, '
+        '"usage": {"input_tokens": 40, "output_tokens": 4}}\n', encoding="utf-8")
+    runs = ss.load_runs(tmp_path)
+    assert len(runs) == 1 and runs[0].subtype == "success" and runs[0].turns == 2 and runs[0].input_tokens == 40
+
+
+def test_renderers_say_so_when_nothing_has_run(tmp_path):
+    assert "还没有研究运行" in ss.render_sessions([])
+    assert "还没有研究运行" in ss.render_cost([])
+    assert "还没有运行" in ss.render_status(tmp_path, [], [], gate_of=lambda ws: "—")
+
+
+def test_cli_sessions_cost_status_after_a_fake_run(tmp_path, capsys):
+    home = tmp_path / "home"
+    assert main(["research", "smoke", "--home", str(home), "--provider", "fake"]) == 0
+    capsys.readouterr()
+    assert main(["sessions", "--home", str(home)]) == 0
+    out = capsys.readouterr().out
+    assert "smoke" in out and "success" in out and "1/1k" in out or "smoke" in out
+    assert str(home / "research") in out
+    assert main(["cost", "--home", str(home)]) == 0
+    out = capsys.readouterr().out
+    assert "合计 1 次运行" in out and "只计 token" in out
+    assert main(["status", "--home", str(home), "--finhack-bin", "/nonexistent/finhack",
+                 "--finhack-server", "http://127.0.0.1:9"]) == 1, "必需项（finhack）失败 → 退出码 1"
+    out = capsys.readouterr().out
+    assert "QuantMan 状态" in out and "[✗] finhack" in out and "smoke" in out and "未声明" in out
+    # 续跑一轮：审计链两行，轮次与 token 相加
+    ws = next((home / "research").iterdir())
+    first = json.loads((ws / "work" / "session.json").read_text(encoding="utf-8"))
+    assert main(["research", "继续", "--home", str(home), "--provider", "fake", "--resume",
+                 first["session_id"], "--workspace", str(ws)]) == 0
+    assert len((ws / "work" / "session.history.jsonl").read_text(encoding="utf-8").splitlines()) == 2
+    assert main(["sessions", "--home", str(home)]) == 0
+    out = capsys.readouterr().out
+    assert " 2 " in out, "rounds = 2"
+
+
+def test_status_shows_gate_verdict_for_declared_research(tmp_path, capsys):
+    home = tmp_path / "home"
+    ws = home / "research" / "20261212-180000-buyhold-benchmark"
+    _fake_run(ws)
+    (ws / "attestations.json").write_text('{"lookahead": "x"}', encoding="utf-8")   # 声明不全 → 不过
+    assert main(["status", "--home", str(home), "--finhack-bin", "/nonexistent/finhack"]) == 1
+    out = capsys.readouterr().out
+    assert "不通过（attestations" in out and "rule_mode" in out and "通过" not in out.split("不通过")[0][-6:]
+    (ws / "attestations.json").unlink()
+    assert main(["status", "--home", str(home), "--finhack-bin", "/nonexistent/finhack"]) == 1
+    assert "未声明" in capsys.readouterr().out

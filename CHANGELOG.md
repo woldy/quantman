@@ -45,6 +45,9 @@
 - **别人的研究目录**：`quantman init --private-dir` 登记后，引擎数据根的全局 `settings.json` 带拒绝规则
   （Read / Grep / Glob / Edit / Write 按路径拒，Bash 里出现该路径也拒；`--yolo` 不豁免）；
   面板经 `quantman init --panel` 只读挂进数据根 `data/panel.parquet`（`$QUANTMAN_PANEL`），agent 不必碰原目录。
+- **`quantman sessions` / `cost` / `status`**：跑过哪些研究（结果、轮次、token、工作区）、花了多少 token、
+  一屏概览（环境 + 最近几次研究 + 门禁结论）。数据来自每轮落盘的会话元数据与追加式审计链
+  （`work/session.history.jsonl`、`work/stream.jsonl`），同一工作区的事件流只追加不截断。全部只读，不调模型。
 - 测试硬保护：`tests/conftest.py` 强制 fake provider——任何用例拉起的引擎都不可能连真实端点（实证：一个漏写
   `--provider fake` 的用例挂了五分钟在烧 token）。
 
@@ -59,5 +62,8 @@
 
 - loadn 以 pip 安装时不随包带 `prompts/` 与 `profiles/` 行为类资产，建会话会失败；QuantMan 在数据根自带这些文件
   （改了品牌词、保留归属头）作为绕行。上游修复后可移除。
-- `status` / `sessions` / `cost` 子命令未实现。
+- `status` / `sessions` / `cost` 子命令已实现（原「未实现」）。
 - 交易一期只读；finhack 自带 HTTP 服务需另行启动才有回测与因子页面的数据。
+- 引擎对 Bash 的拒绝规则要求每个子命令都命中才拒：对私有目录「直白的单条读取」拦得住，拆成多段的命令拦不住
+  （规则约束是第一道）。
+- dashboard 没有历史消息回看、产物预览、审批与计划卡。

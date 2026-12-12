@@ -37,6 +37,7 @@ _STRIP_ENV = ("LOADN_SESSION_ID", "LOADN_TURN_ID", "LOADN_STEER_FILE", "LOADN_WE
               "LOADN_STEALTH")
 STREAM_FILE = "work/stream.jsonl"
 SESSION_FILE = "work/session.json"
+HISTORY_FILE = "work/session.history.jsonl"   # 每一轮研究追加一行（续跑不丢上一轮）
 BRIEF_FILE = "CLAUDE.md"                       # 任务书：引擎读作项目宪法
 BRIEF_TEMPLATE = "prompts/research-brief.md"   # 数据根 prompts/ 优先，其次仓库 packs/
 PROFILE_FILE = "profiles/quant-researcher.md"
@@ -184,8 +185,9 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
              grind: bool = True, out=print) -> tuple[int, dict[str, Any]]:
     """跑一次研究。返回 (退出码, result 事件)；没有 result 事件时第二个值为空字典。
 
-    续跑（``resume``）时事件流与 stderr **追加**到同一份文件，上一段会话元数据留作 ``work/session.prev.json``——
-    审计链不断。"""
+    续跑（``resume``）或在一个已有工作区里起新会话时，事件流与 stderr **追加**到同一份文件，每一轮的会话
+    元数据追加到 ``work/session.history.jsonl``（``session.json`` 恒为最新一轮）——审计链只增不减。
+    """
     if not idea or not idea.strip():
         raise ValueError("想法不能为空")
     root = Path(root) if root is not None else data_root()
@@ -212,10 +214,7 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     result: dict[str, Any] = {}
     rc = -1
     last_text = ""
-    mode = "a" if resume else "w"
-    prev_meta = ws / SESSION_FILE
-    if resume and prev_meta.exists():
-        os.replace(prev_meta, ws / "work" / "session.prev.json")
+    mode = "a" if resume or (ws / STREAM_FILE).exists() else "w"   # 同一工作区的审计流只追加，绝不截断
     with open(ws / STREAM_FILE, mode, encoding="utf-8") as raw, \
             open(ws / "work" / "stderr.log", mode, encoding="utf-8") as err:
         p = subprocess.Popen(cmd, cwd=str(ws), env=env,
@@ -236,7 +235,13 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
         rc = p.wait()
     meta["exit_code"] = rc
     meta["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    if result:
+        # 结果摘要随元数据落盘：sessions / cost / status 不必回头解析十几 MB 的事件流
+        meta["result"] = {"subtype": result.get("subtype"), "num_turns": result.get("num_turns"),
+                          "duration_ms": result.get("duration_ms"), "usage": result.get("usage") or {}}
     (ws / SESSION_FILE).write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    with open(ws / HISTORY_FILE, "a", encoding="utf-8") as hist:
+        hist.write(json.dumps(meta, ensure_ascii=False) + "\n")   # 每一轮一行：续跑也是完整审计链
     if not result:
         out(f"[失败] 引擎退出码 {rc}，未产生 result 事件——见 {ws / 'work' / 'stderr.log'}")
         return rc or 1, {}

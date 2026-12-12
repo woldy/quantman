@@ -35,10 +35,13 @@ def test_doctor_text_mentions_missing(capsys):
     assert "docs/finhack-environment.md" in out
 
 
-def test_unimplemented_subcommand_is_explicit(capsys):
-    assert cli.main(["status"]) == 2
+def test_unimplemented_subcommand_is_explicit(capsys, monkeypatch):
+    """还没实现的子命令显式说没实现（退出码 2），不做半成品动作；计划内的命令现已全部实现。"""
+    assert cli.PLANNED == {}, "计划内的子命令都应已实现；新计划项加回来时这里会提醒补用例"
+    monkeypatch.setattr(cli, "PLANNED", {"someday": 9})      # build_parser 读模块级 PLANNED
+    assert cli.main(["someday"]) == 2
     err = capsys.readouterr().err
-    assert "尚未实现" in err and "步骤 7" in err
+    assert "尚未实现" in err and "步骤 9" in err
 
 
 def test_no_subcommand_prints_help(capsys):

@@ -110,9 +110,9 @@ def test_cli_task_run_required_gate_fails_closed_when_nothing_was_produced(tmp_p
     fed = [e for e in events if "研究门禁未通过" in json.dumps(e, ensure_ascii=False)]
     assert fed, "门禁结果必须作为新一轮指令回灌"
     meta = json.loads((ws / "work/session.json").read_text(encoding="utf-8"))
-    prev = json.loads((ws / "work/session.prev.json").read_text(encoding="utf-8"))
-    assert meta["resumed"] is True and prev["resumed"] is False
-    assert meta["session_id"] == prev["session_id"], "续跑必须是同一个会话"
+    hist = [json.loads(x) for x in (ws / "work/session.history.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert meta["resumed"] is True and [h["resumed"] for h in hist] == [False, True], "审计链两轮都在"
+    assert {h["session_id"] for h in hist} == {meta["session_id"]}, "续跑必须是同一个会话"
 
 
 def test_cli_task_run_attempts_one_does_not_resume(tmp_path, capsys):
@@ -122,7 +122,7 @@ def test_cli_task_run_attempts_one_does_not_resume(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "门禁结论：不通过" in out and "续跑" not in out
     ws = next((tmp_path / "research").iterdir())
-    assert not (ws / "work/session.prev.json").exists()
+    assert len((ws / "work/session.history.jsonl").read_text(encoding="utf-8").splitlines()) == 1
 
 
 def _make_compliant(ws, *, with_run: bool = True) -> None:

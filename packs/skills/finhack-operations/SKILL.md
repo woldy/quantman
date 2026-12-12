@@ -50,6 +50,9 @@ PYTHONDONTWRITEBYTECODE=1 "$QUANTMAN_PYTHON" work/vol_ic.py
   `{"result": "work/xxx.json", "script": "work/xxx.py"}`——门禁据此核对数字来源与是否过期。
 - `$QUANTMAN_PYTHON` 为空（`quantman doctor` 的 analysis_python 告警）时不要硬算：改用 `QuantPanel` 切片，
   并在结论里写明没做定量分析的原因。
+- **长计算别轮询**：预计超过一分钟的脚本用 Bash 的后台方式启动（`run_in_background`，输出重定向到 `work/*.log`），
+  期间去做别的（写 notes、搭研报骨架、准备下一步的脚本），最后一次取结果。`sleep` 轮询每次都消耗一轮，
+  实测会把轮次额度耗在等待上。
 
 ## 读回测结果
 

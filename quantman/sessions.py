@@ -1,0 +1,174 @@
+"""quantman sessions / cost / status：跑过什么、花了多少 token、门禁过没过。
+
+数据来源是研究工作区的 ``work/session.json``（最新一轮）与 ``work/session.history.jsonl``（每一轮一行，
+续跑也在内）。老工作区没有结果摘要时，回退到事件流里最后一条 result 事件（文件大，只给最近几条用）。
+全部只读，不调模型。
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+from .paths import data_root
+
+
+@dataclass
+class RunInfo:
+    workspace: Path
+    slug: str = ""
+    session_id: str = ""
+    idea: str = ""
+    started_at: str = ""
+    finished_at: str = ""
+    subtype: str = ""          # success / error_max_turns / …（没有 result 事件为空）
+    rounds: int = 0            # 这个工作区跑了几轮（含续跑）
+    turns: int = 0             # 各轮轮次之和
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    duration_s: float = 0.0
+
+    @property
+    def name(self) -> str:
+        """工作区目录名去掉时间戳前缀：20261212-182906-buyhold-benchmark → buyhold-benchmark。"""
+        parts = self.slug.split("-", 2)
+        return parts[2] if len(parts) == 3 and parts[0].isdigit() else self.slug
+
+    @property
+    def when(self) -> str:
+        return self.started_at[5:16].replace("T", " ") if len(self.started_at) >= 16 else self.started_at
+
+
+def _rounds(ws: Path) -> list[dict]:
+    metas: list[dict] = []
+    for name in ("session.prev.json", "session.history.jsonl"):   # 前者是早期版本的轮换文件
+        path = ws / "work" / name
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                metas.append(json.loads(line))
+            except ValueError:
+                continue
+    latest = ws / "work" / "session.json"
+    if latest.is_file():
+        try:
+            last = json.loads(latest.read_text(encoding="utf-8"))
+        except ValueError:
+            last = {}
+        if not metas or metas[-1].get("finished_at") != last.get("finished_at"):
+            metas.append(last)
+    return [m for m in metas if m]
+
+
+def _results_from_stream(ws: Path) -> list[dict]:
+    """事件流里全部 result 事件（每个会话收尾一条）：没有审计链文件的老工作区用它还原各轮。"""
+    stream = ws / "work" / "stream.jsonl"
+    out: list[dict] = []
+    if not stream.is_file():
+        return out
+    with open(stream, encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("{") and '"type": "result"' in line[:40]:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    continue
+    return out
+
+
+def _add(out: dict, res: dict) -> None:
+    usage = res.get("usage") or {}
+    out["rounds"] += 1
+    out["turns"] += int(res.get("num_turns") or 0)
+    out["in"] += int(usage.get("input_tokens") or 0)
+    out["out"] += int(usage.get("output_tokens") or 0)
+    out["cache"] += int(usage.get("cache_read_input_tokens") or 0)
+    out["dur"] += float(res.get("duration_ms") or 0) / 1000
+    out["subtype"] = str(res.get("subtype") or "")
+
+
+def _agg(metas: list[dict], ws: Path) -> dict:
+    """各轮合计。事件流是主记录（每个收尾的会话恰有一条 result 事件）；流不在时才用元数据里的结果摘要。"""
+    out = {"rounds": 0, "turns": 0, "in": 0, "out": 0, "cache": 0, "dur": 0.0, "subtype": ""}
+    streamed = _results_from_stream(ws)
+    if streamed:
+        for res in streamed:
+            _add(out, res)
+        return out
+    for m in metas:
+        res = m.get("result")
+        if res:
+            _add(out, res)
+    return out
+
+
+def load_runs(root: Path | None = None, *, limit: int | None = None) -> list[RunInfo]:
+    """读出研究运行（按开始时间倒序）。有会话元数据的都列；没有 result 的（进行中、或审计流被早期版本截掉）结果栏为空。"""
+    base = Path(root) if root is not None else data_root()
+    runs: list[RunInfo] = []
+    research = base / "research"
+    if not research.is_dir():
+        return []
+    for ws in sorted(research.iterdir(), reverse=True):
+        if not ws.is_dir():
+            continue
+        metas = _rounds(ws)
+        if not metas:
+            continue
+        agg = _agg(metas, ws)
+        first, last = metas[0], metas[-1]
+        runs.append(RunInfo(
+            workspace=ws, slug=ws.name, session_id=str(last.get("session_id") or ""),
+            idea=str(first.get("idea") or ""), started_at=str(first.get("started_at") or ""),
+            finished_at=str(last.get("finished_at") or ""), subtype=agg["subtype"],
+            rounds=agg["rounds"], turns=agg["turns"], input_tokens=agg["in"], output_tokens=agg["out"],
+            cache_read_tokens=agg["cache"], duration_s=round(agg["dur"], 1)))
+        if limit and len(runs) >= limit:
+            break
+    return runs
+
+
+def _k(n: int) -> str:
+    return f"{n / 1000:.0f}k" if n >= 1000 else str(n)
+
+
+def render_sessions(runs: list[RunInfo]) -> str:
+    if not runs:
+        return "还没有研究运行：`quantman task list` 看内置任务，`quantman task run <id> --yolo` 下发。"
+    lines = ["时间           任务                      结果              轮次  rounds  tokens(入/出)    耗时    工作区"]
+    for r in runs:
+        lines.append(f"{r.when:14s} {r.name:25s} {r.subtype or '-':18s} {r.turns:5d} {r.rounds:7d} "
+                     f"{_k(r.input_tokens) + '/' + _k(r.output_tokens):16s} {r.duration_s:7.0f}  {r.workspace}")
+    return "\n".join(lines)
+
+
+def render_cost(runs: list[RunInfo]) -> str:
+    if not runs:
+        return "还没有研究运行。"
+    lines = ["时间           任务                      轮次  输入     输出    缓存读    耗时(s)"]
+    for r in runs:
+        lines.append(f"{r.when:14s} {r.name:25s} {r.turns:5d} {_k(r.input_tokens):>7s} {_k(r.output_tokens):>7s} "
+                     f"{_k(r.cache_read_tokens):>8s} {r.duration_s:9.0f}")
+    tot_in = sum(r.input_tokens for r in runs)
+    tot_out = sum(r.output_tokens for r in runs)
+    lines.append(f"合计 {len(runs)} 次运行：输入 {_k(tot_in)} / 输出 {_k(tot_out)} / 缓存读 "
+                 f"{_k(sum(r.cache_read_tokens for r in runs))}，引擎耗时 {sum(r.duration_s for r in runs) / 60:.0f} 分钟")
+    lines.append("金额取决于模型端点的单价，这里只计 token。")
+    return "\n".join(lines)
+
+
+def render_status(root: Path | None, probes: list, runs: list[RunInfo], *, gate_of) -> str:
+    """一屏概览：环境、最近几次研究与门禁。``gate_of(workspace) -> str`` 给出每个工作区的门禁结论。"""
+    marks = "  ".join(f"[{'✓' if p.ok else '!' if p.status == 'warn' else '✗'}] {p.name}" for p in probes)
+    lines = [f"QuantMan 状态   数据根 {root}", f"环境   {marks}"]
+    if not runs:
+        lines.append("研究   还没有运行：`quantman task list` 看内置任务。")
+        return "\n".join(lines)
+    lines.append(f"研究   最近 {len(runs)} 次（共 {len(load_runs(root))} 次）")
+    lines.append("  时间          任务                      结果              轮次  tokens(入/出)    门禁")
+    for r in runs:
+        lines.append(f"  {r.when:12s} {r.name:25s} {r.subtype or '-':18s} {r.turns:5d} "
+                     f"{_k(r.input_tokens) + '/' + _k(r.output_tokens):16s} {gate_of(r.workspace)}")
+    return "\n".join(lines)

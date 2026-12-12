@@ -71,9 +71,10 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 
 | 能力 | 状态 |
 |---|---|
-| `doctor`、`init`、`serve`（`web` 为别名）、`research`、`task`、`finhack --`、`loadn --`、`gate check`、`tools` | 已实现 |
+| `doctor`、`init`、`serve`（`web` 为别名）、`research`、`task`、`finhack --`、`loadn --`、`gate check`、`tools`、`sessions` / `cost` / `status` | 已实现 |
 | dashboard：概览、研究会话（新建 + 实时流 + 发消息）、回测、因子、数据源 | 已实现 |
-| `status` / `sessions` / `cost` | 未实现 |
+| 内置任务用真实模型实跑（数据体检 / 买入持有回测 / 低波动因子 / 独立复核 / 账户快照） | 已实跑，见 [给它任务](docs/tasks.md#实跑记录2026-12-12) |
+| dashboard：历史消息回看、产物预览、审批、计划卡 | 未实现 |
 | 容器内的 finhack | 未提供、未验证 |
 
 ## 文档

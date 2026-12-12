@@ -3,7 +3,7 @@
 > An open-source **quant research agent**: [loadn](https://github.com/loadn-ai/loadn) is its sole agent framework,
 > [finhack](https://github.com/FinHackCN/finhack) is its quant research backend, and tools such as qlib plug in
 > through a small set of governed paths. License: GPL-3.0-or-later.
-> **Pre-Alpha.** `doctor` / `init` / `serve` / `research` work; see the status table below.
+> **Pre-Alpha.** `doctor` / `init` / `serve` / `research` / `task` work; see the status table below.
 
 ## How it is put together
 
@@ -77,9 +77,10 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 
 | Capability | State |
 |---|---|
-| `doctor`, `init`, `serve`, `research`, `task`, `finhack --`, `loadn --`, `gate check`, `tools` | implemented |
+| `doctor`, `init`, `serve`, `research`, `task`, `finhack --`, `loadn --`, `gate check`, `tools`, `sessions` / `cost` / `status` | implemented |
 | dashboard: overview, sessions (create + live stream + messages), backtests, factors, data | implemented |
-| `status` / `sessions` / `cost` | not implemented |
+| built-in tasks run with a real model (data health / buy-and-hold backtest / low-vol factor / independent review / account snapshot) | run for real — see [Give it a task](docs/tasks.md) |
+| dashboard: history, artefact preview, approvals, plan cards | not implemented |
 | finhack inside a container | not provided / not verified |
 
 ## Documentation
