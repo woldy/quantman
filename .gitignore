@@ -1,0 +1,24 @@
+# 本地环境
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# 运行期数据（数据根在 ~/.quantman，不进仓库）
+var/
+*.sqlite
+*.db
+
+# 前端（构建产物不入库）
+node_modules/
+
+# 自建 finhack 环境时的源码副本（不随仓库分发）
+third_party/
+
+# 密钥
+.env
+*.key

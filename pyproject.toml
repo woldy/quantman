@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quantman"
+version = "0.1.0.dev0"
+description = "QuantMan: open-source quant research agent built on loadn (sole agent framework) with finhack as the quant research backend"
+readme = "README.md"
+# 许可裁决（2026-12-12 用户选定）：GPL-3.0，与 finhack 同款。or-later 还是 only 待权利人确认。
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.11"
+authors = [{ name = "QuantMan contributors" }]
+keywords = ["quant", "agent", "loadn", "finhack", "research", "factor", "backtest"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Financial and Insurance Industry",
+  "Intended Audience :: Science/Research",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Office/Business :: Financial :: Investment",
+]
+# loadn 是唯一的 agent 框架依赖。白标缝（server.frontend_dist / loadn.webui.routers）
+# 自 loadn commit 2b585c8 起提供（v0.7.93 之后、尚未发版）：发版前须从源码安装，
+# `quantman doctor` 会探测并给出提示。finhack 不作为 Python 依赖（外部程序，CLI/HTTP 调用）。
+dependencies = [
+  "loadn[webui]>=0.7.93",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8",
+  "ruff>=0.4",
+]
+
+[project.scripts]
+quantman = "quantman.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["quantman*"]
+
+[tool.setuptools.package-data]
+quantman = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-q"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = [
+  "E501",  # 中文宽字符的长注释
+  "UP045", "UP046", "UP047",  # 保持 X | None
+]

@@ -1,0 +1,28 @@
+QuantMan
+Copyright 2026 QuantMan contributors
+
+Licensed under the GNU General Public License, version 3 or later
+(SPDX: GPL-3.0-or-later).  See the LICENSE file for the full text.
+"QuantMan" is a trademark of its owner; the name and logo are not covered by
+the license grant.  See TRADEMARK.md.
+
+QuantMan is built on the following open-source projects:
+
+  loadn    https://github.com/loadn-ai/loadn     Apache-2.0
+           Agent engine and web control plane. QuantMan uses loadn as its sole
+           agent framework. Source files adapted from loadn's `ui/` directory
+           carry an Apache-2.0 attribution header and remain available under
+           the Apache License, Version 2.0.
+
+  finhack  https://github.com/FinHackCN/finhack  GPL-3.0 / commercial dual license
+           Quantitative research framework (data collection, factors, mining,
+           training, backtesting). finhack is NOT distributed with QuantMan and
+           is not imported by the quantman package: QuantMan invokes an
+           externally installed finhack as a separate program (CLI and HTTP API).
+           Obtain finhack and its license from its upstream project.
+
+  qlib     https://github.com/microsoft/qlib    MIT
+           Optional external tool. Not distributed with QuantMan.
+
+  Norma / ARTEX were studied for design ideas only (see the research report in
+  the project artifacts); no ARTEX source code (AGPL-3.0) is included here.
