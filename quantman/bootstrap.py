@@ -254,6 +254,9 @@ def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str
     except OSError as e:
         rep.warnings.append(f"config.yaml 写入失败：{e!r}")
     rep.packs_installed, rep.packs_unchanged, rep.packs_source = install_packs(root)
+    if not rep.packs_source:
+        rep.warnings.append("未找到 packs/（角色档案、技能、工具包都没装）——从仓库检出运行，或设 "
+                            "QUANTMAN_PACKS 指向仓库的 packs 目录")
     try:
         write_manifest(root)
     except OSError as e:

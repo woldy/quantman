@@ -208,6 +208,28 @@ def test_init_without_finhack_binary_warns_with_doc_pointer(tmp_path, monkeypatc
     assert any("docs/finhack-environment.md" in w for w in rep.warnings)
 
 
+def test_init_without_packs_dir_warns_instead_of_silent_empty(tmp_path, monkeypatch):
+    """pip 安装形态可能找不到 packs/：必须告警并给出 QUANTMAN_PACKS 的指引，不能静默装了个空。"""
+    monkeypatch.setattr(bootstrap, "packs_dir", lambda: None)
+    monkeypatch.setattr(bootstrap, "resolve_finhack_bin", lambda explicit=None: None)
+    rep = init(tmp_path / "home")
+    assert rep.packs_installed == 0 and rep.packs_source == ""
+    assert any("QUANTMAN_PACKS" in w for w in rep.warnings)
+
+
+def test_packs_dir_env_override_points_at_a_checkout(tmp_path, monkeypatch):
+    from quantman import paths
+
+    fake = tmp_path / "repo" / "packs"
+    (fake / "profiles").mkdir(parents=True)
+    monkeypatch.setenv("QUANTMAN_PACKS", str(fake))
+    assert paths.packs_dir() == fake
+    monkeypatch.setenv("QUANTMAN_PACKS", str(tmp_path / "nowhere"))
+    assert paths.packs_dir() != tmp_path / "nowhere", "指向不存在的目录时不得当成有效来源"
+    monkeypatch.delenv("QUANTMAN_PACKS")
+    assert paths.packs_dir() is not None, "仓库检出形态下应能找到 packs/"
+
+
 @pytest.mark.skipif(resolve_finhack_bin() is None, reason="本机没有 finhack")
 def test_init_creates_real_finhack_project(tmp_path):
     rep = init(tmp_path / "home", market_src=tmp_path / "no_such_market")

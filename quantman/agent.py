@@ -65,27 +65,34 @@ def new_workspace(root: Path, idea: str) -> Path:
     return ws
 
 
-def render_event(d: dict[str, Any], out) -> None:
-    """把一条 stream-json 事件渲染成终端行（未知事件静默跳过）。"""
+def render_event(d: dict[str, Any], out, last_text: str = "") -> str:
+    """把一条 stream-json 事件渲染成终端行（未知事件静默跳过）。
+
+    返回「最近一条 assistant 消息的文本」：result 事件带的是同一段终文，已打印过就不再重复。
+    """
     t = d.get("type")
     if t == "system" and d.get("subtype") == "init":
         out(f"[会话] {d.get('session_id')}  模型 {d.get('model')}")
     elif t == "assistant":
+        parts = []
         for b in (d.get("message") or {}).get("content") or []:
             if b.get("type") == "text" and b.get("text", "").strip():
+                parts.append(b["text"].strip())
                 out(b["text"].rstrip())
             elif b.get("type") == "tool_use":
                 args = json.dumps(b.get("input", {}), ensure_ascii=False)
                 out(f"⚙ {b.get('name')} {args[:200]}{'…' if len(args) > 200 else ''}")
+        last_text = "\n".join(parts)
     elif t == "result":
         text = (d.get("result") or "").rstrip()
-        if text:
+        if text and text.strip() != last_text.strip():
             out("")
             out(text)
         usage = d.get("usage") or {}
         out(f"[完成] {d.get('subtype')}  轮次 {d.get('num_turns')}  "
             f"tokens 入 {usage.get('input_tokens', '?')} / 出 {usage.get('output_tokens', '?')}  "
             f"耗时 {round((d.get('duration_ms') or 0) / 1000, 1)}s")
+    return last_text
 
 
 def research(idea: str, *, root: Path | None = None, workspace: Path | None = None,
@@ -109,6 +116,7 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     out(f"[工作区] {ws}")
     result: dict[str, Any] = {}
     rc = -1
+    last_text = ""
     with open(ws / STREAM_FILE, "w", encoding="utf-8") as raw, \
             open(ws / "work" / "stderr.log", "w", encoding="utf-8") as err:
         p = subprocess.Popen(cmd, cwd=str(ws), env=research_env(root, provider),
@@ -123,7 +131,7 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
                 d = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            render_event(d, out)
+            last_text = render_event(d, out, last_text)
             if d.get("type") == "result":
                 result = d
         rc = p.wait()

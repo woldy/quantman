@@ -9,8 +9,8 @@ services:
     build:
       context: .
       args:
-        # loadn 白标缝发版前（< v0.7.94）在 .env 里设：
-        #   LOADN_SPEC=loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@<commit>
+        # loadn 白标缝发版前（< v0.7.94）：deploy/make-loadn-tarball.sh 生成源码包后在 .env 里设：
+        #   LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz
         LOADN_SPEC: ${LOADN_SPEC:-loadn[webui]>=0.7.94}
     image: quantman:local
     restart: unless-stopped

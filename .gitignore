@@ -22,3 +22,6 @@ third_party/
 # 密钥
 .env
 *.key
+
+# loadn 源码包（deploy/make-loadn-tarball.sh 生成，不入库）
+deploy/loadn/*.tar.gz

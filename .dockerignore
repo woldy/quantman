@@ -15,5 +15,6 @@ web/dist
 web/e2e
 deploy
 !deploy/entrypoint.sh
+!deploy/loadn/**
 .env
 *.key

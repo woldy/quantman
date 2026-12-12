@@ -26,6 +26,10 @@ def _first_existing(candidates: list[Path], marker: str) -> Path | None:
 
 def packs_dir() -> Path | None:
     """packs/ 目录：仓库检出形态在包的上一级，随包分发形态在包内。都没有返回 None。"""
+    env = os.environ.get("QUANTMAN_PACKS")
+    if env:
+        # pip 安装形态（非 editable）下包外没有 packs/：显式指向仓库的 packs 目录
+        return Path(env).expanduser() if (Path(env).expanduser() / "profiles").exists() else None
     return _first_existing([_PKG_DIR.parent / "packs", _PKG_DIR / "packs"], "profiles")
 
 
