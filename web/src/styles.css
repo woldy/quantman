@@ -29,7 +29,8 @@ body {
   min-height: 100vh;
 }
 
-aside {
+/* 只管导航侧栏：会话页右侧栏（.side）是另一回事，不套这层底色与边框 */
+.shell > aside {
   background: var(--panel);
   border-right: 1px solid var(--line);
   padding: 1rem;
@@ -78,7 +79,7 @@ nav a.active {
 
 main {
   padding: 1.5rem 2rem;
-  max-width: 1100px;
+  max-width: 1400px;
 }
 
 h1 {
@@ -328,4 +329,217 @@ label.check {
   .shell {
     grid-template-columns: 1fr;
   }
+
+  .session-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------------------------------------------------------------- 会话页：历史回看 / 计划卡 / 审批卡 / 产物预览 */
+.session-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 1rem;
+  align-items: start;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.chat {
+  min-width: 0;
+}
+
+.stream {
+  max-height: 62vh;
+}
+
+.load-earlier {
+  display: block;
+  margin: 0.3rem auto 0.5rem;
+  background: #1d2230;
+  color: var(--fg);
+  font-size: 0.82rem;
+  padding: 0.25rem 0.8rem;
+}
+
+.line.tool .tool-result {
+  margin: 0.15rem 0 0.35rem 1.2rem;
+  padding: 0.3rem 0.55rem;
+  border-left: 2px solid var(--line);
+  color: #a9b1c4;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  max-height: 9rem;
+  overflow: auto;
+}
+
+.tool-result.bad {
+  border-left-color: var(--bad);
+}
+
+.line.steer {
+  color: #d2a8ff;
+  font-size: 0.9rem;
+}
+
+.decision {
+  border-color: var(--warn);
+  margin-bottom: 1rem;
+}
+
+.decision .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.6rem;
+}
+
+.decision label {
+  margin-top: 0.5rem;
+}
+
+.plan-steps {
+  padding-left: 1.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.plan-steps input {
+  width: 100%;
+}
+
+.raw {
+  margin: 0.4rem 0;
+  padding: 0.6rem 0.8rem;
+  background: #0b0d12;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: #a9b1c4;
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 16rem;
+}
+
+button.ghost {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--fg);
+}
+
+button.danger {
+  background: var(--bad);
+}
+
+button.link {
+  background: none;
+  color: #79c0ff;
+  padding: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+button.link:hover {
+  text-decoration: underline;
+}
+
+button.small {
+  padding: 0.15rem 0.6rem;
+  font-size: 0.8rem;
+}
+
+.todos,
+.artifacts {
+  list-style: none;
+  margin: 0.4rem 0 0;
+  padding: 0;
+}
+
+.todos li {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.15rem 0;
+  font-size: 0.88rem;
+}
+
+.todos li.completed {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.todos li.in_progress .mark {
+  color: var(--accent);
+}
+
+.artifacts li {
+  padding: 0.3rem 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.artifacts li:last-child {
+  border-bottom: 0;
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  z-index: 50;
+}
+
+.preview {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  width: min(1100px, 100%);
+  height: min(86vh, 1000px);
+  display: flex;
+  flex-direction: column;
+  padding: 0.8rem 1rem 1rem;
+}
+
+.preview-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.6rem;
+  overflow-wrap: anywhere;
+}
+
+.grow {
+  flex: 1;
+}
+
+.preview iframe {
+  flex: 1;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.preview img {
+  flex: 1;
+  min-height: 0;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+.preview .raw {
+  flex: 1;
+  max-height: none;
 }

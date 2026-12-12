@@ -1,6 +1,7 @@
-// 「研究任务」页：任务库、下发与取消、研究运行与门禁结论。只调 QuantMan 自己的 /api/qm/* 接口。
+// 「研究任务」页：任务库、下发与取消、研究运行与门禁结论、研究工作区的产物预览。只调 QuantMan 自己的 /api/qm/* 接口。
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { ApiError, get, post } from './api'
+import { ResearchFilesPanel } from './preview'
 
 interface Task {
   id: string
@@ -44,6 +45,7 @@ interface Run {
   output_tokens: number
   duration_s: number
   workspace: string
+  slug: string
   gate: Gate
 }
 
@@ -74,6 +76,7 @@ export function TasksPage(): ReactNode {
   const [busy, setBusy] = useState('')
   const [openTask, setOpenTask] = useState('')
   const [openLog, setOpenLog] = useState('')
+  const [openFiles, setOpenFiles] = useState<{ slug: string; name: string } | null>(null)
 
   // 轻量轮询：任务库 / 下发记录 / 研究运行（不带门禁核对——那要读回测结果，慢）
   const refresh = useCallback(async () => {
@@ -262,6 +265,7 @@ export function TasksPage(): ReactNode {
               <th>tokens（入 / 出）</th>
               <th>耗时</th>
               <th>门禁</th>
+              <th>产物</th>
             </tr>
           </thead>
           <tbody>
@@ -280,11 +284,29 @@ export function TasksPage(): ReactNode {
                 <td>
                   <GateBadge gate={r.gate} />
                 </td>
+                <td>
+                  <button
+                    type="button"
+                    disabled={!r.slug}
+                    title="研报、图表与复核意见（只读）"
+                    onClick={() => setOpenFiles(openFiles?.slug === r.slug ? null : { slug: r.slug, name: r.name })}
+                  >
+                    {openFiles?.slug === r.slug ? '收起' : '看产物'}
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      {openFiles && (
+        <ResearchFilesPanel
+          key={openFiles.slug}
+          slug={openFiles.slug}
+          name={openFiles.name}
+          onClose={() => setOpenFiles(null)}
+        />
+      )}
     </section>
   )
 }

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { ApiError, type EventHandler, type Health, type RuntimeConfig, type Session, get, post, setToken, subscribe, token } from './api'
-import { DataTable } from './views'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { ApiError, type Health, type RuntimeConfig, type Session, get, post, setToken, token } from './api'
+import { SessionView } from './session'
 import { TasksPage } from './tasks'
+import { DataTable } from './views'
 
 // ---------------------------------------------------------------- 路由（hash）
 function useHashRoute(): [string, (p: string) => void] {
@@ -105,11 +106,18 @@ function Overview(): ReactNode {
 }
 
 const PROFILES = ['quant-researcher', 'researcher', 'coder', 'assistant', 'chat']
+// 规划档：留空=跟随平台设置；0=不规划直接执行；1=一律先出计划（会话页出计划卡，批准后才执行）
+const PLAN_MODES: [string, string][] = [
+  ['', '跟随平台设置（缺省）'],
+  ['0', '不规划，直接执行'],
+  ['1', '先出计划，批准后再执行'],
+]
 
 function Sessions({ onOpen }: { onOpen: (id: string) => void }): ReactNode {
   const list = useApi<{ sessions: Session[] }>('/api/sessions')
   const [title, setTitle] = useState('')
   const [profile, setProfile] = useState('quant-researcher')
+  const [planMode, setPlanMode] = useState('')
   const [first, setFirst] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -122,7 +130,7 @@ function Sessions({ onOpen }: { onOpen: (id: string) => void }): ReactNode {
       const body = await post<{ session: Session } | Session>('/api/sessions', {
         title,
         profile,
-        plan_mode: 0,
+        ...(planMode ? { plan_mode: Number(planMode) } : {}),
       })
       const sid = ('session' in body ? body.session.id : body.id) as string
       if (first.trim()) await post(`/api/sessions/${encodeURIComponent(sid)}/messages`, { text: first.trim() })
@@ -153,6 +161,16 @@ function Sessions({ onOpen }: { onOpen: (id: string) => void }): ReactNode {
           </select>
         </label>
         <label>
+          规划
+          <select value={planMode} onChange={(e) => setPlanMode(e.target.value)}>
+            {PLAN_MODES.map(([v, label]) => (
+              <option key={v || 'default'} value={v}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
           首条消息（可选）
           <textarea value={first} onChange={(e) => setFirst(e.target.value)} rows={3} placeholder="先做数据体检，再给出研究计划" />
         </label>
@@ -177,140 +195,15 @@ function Sessions({ onOpen }: { onOpen: (id: string) => void }): ReactNode {
               <tr key={s.id} className="clickable" onClick={() => onOpen(s.id)}>
                 <td>{s.title}</td>
                 <td>{s.profile}</td>
-                <td>{s.status}</td>
+                <td>
+                  {s.active_turn ? <span className="badge ok">执行中</span> : s.status}
+                </td>
                 <td className="mono">{s.id}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-    </section>
-  )
-}
-
-type Line = { kind: 'text' | 'tool' | 'result' | 'done' | 'info' | 'me'; text: string; turn?: unknown }
-
-function blocksToLines(data: unknown): Line[] {
-  const d = data as { message?: { content?: unknown }; type?: string }
-  const out: Line[] = []
-  const content = d.message?.content
-  if (Array.isArray(content)) {
-    for (const b of content as Record<string, unknown>[]) {
-      const t = b.type
-      if (t === 'text' && typeof b.text === 'string' && b.text.trim()) out.push({ kind: 'text', text: b.text })
-      else if (t === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim())
-        out.push({ kind: 'info', text: '思考：' + b.thinking })
-      else if (t === 'tool_use')
-        out.push({ kind: 'tool', text: `⚙ ${String(b.name)} ${JSON.stringify(b.input ?? {}).slice(0, 220)}` })
-      else if (t === 'tool_result') {
-        const c = b.content
-        const text = typeof c === 'string' ? c : JSON.stringify(c ?? '')
-        out.push({ kind: 'result', text: (b.is_error ? '✗ ' : '← ') + text.slice(0, 400) })
-      }
-    }
-  }
-  return out
-}
-
-function SessionView({ sid }: { sid: string }): ReactNode {
-  const [lines, setLines] = useState<Line[]>([])
-  const [status, setStatus] = useState('连接中…')
-  const [text, setText] = useState('')
-  const [busy, setBusy] = useState(false)
-  const bottom = useRef<HTMLDivElement>(null)
-  const push = useCallback((ls: Line[]) => setLines((prev) => [...prev, ...ls]), [])
-  useEffect(() => {
-    setLines([])
-    const onEvent: EventHandler = (type, data) => {
-      const d = data as Record<string, unknown>
-      // 平台实时流（控制面自己合成的事件）
-      if (type === 'text' || type === 'thinking') {
-        const text = String(d.text ?? '')
-        if (!text) return
-        setLines((prev) => {
-          const last = prev[prev.length - 1]
-          const kind = type === 'text' ? 'text' : 'info'
-          // 同一轮的增量文本接到上一行，而不是每个 delta 一行
-          if (d.delta && last && last.kind === kind && last.turn === d.turn_id)
-            return [...prev.slice(0, -1), { ...last, text: last.text + text }]
-          const prefix = kind === 'info' ? '思考：' : ''
-          return [...prev, { kind, text: prefix + text, turn: d.turn_id }]
-        })
-      } else if (type === 'tool') {
-        push([{ kind: 'tool', text: `⚙ ${String(d.name ?? d.tool ?? '')} ${JSON.stringify(d.input ?? d.args ?? '').slice(0, 220)}` }])
-      } else if (type === 'tool_result') {
-        push([{ kind: 'result', text: '← ' + String(d.text ?? d.output ?? JSON.stringify(d)).slice(0, 400) }])
-      } else if (type === 'turn_done') {
-        const usage = (d.usage ?? {}) as Record<string, number>
-        push([
-          {
-            kind: 'done',
-            text: `${String(d.status)} · ${String(d.duration_s ?? '?')}s · tokens 入 ${String(usage.input_tokens ?? '?')} / 出 ${String(usage.output_tokens ?? '?')}`,
-          },
-        ])
-      } else if (type === 'turn_queued' || type === 'turn_started') {
-        push([{ kind: 'info', text: type === 'turn_started' ? '开始执行…' : '已排队' }])
-      } else if (type === 'turn_error' || type === 'error') {
-        push([{ kind: 'done', text: '出错：' + (String(d.error ?? d.message ?? JSON.stringify(d)).slice(0, 400)) }])
-      }
-      // loadn stream-json 方言（历史回放等场景仍可能出现）
-      else if (type === 'assistant') push(blocksToLines(data))
-      else if (type === 'user') push(blocksToLines(data))
-      else if (type === 'system' && d.subtype === 'init')
-        push([{ kind: 'info', text: `会话 ${String(d.session_id)} · 模型 ${String(d.model)}` }])
-      else if (type === 'result') {
-        const usage = (d.usage ?? {}) as Record<string, number>
-        push([
-          { kind: 'text', text: String(d.result ?? '') },
-          {
-            kind: 'done',
-            text: `${String(d.subtype)} · ${String(d.num_turns)} 轮 · tokens 入 ${String(usage.input_tokens)} / 出 ${String(usage.output_tokens)}`,
-          },
-        ])
-      } else if (type === 'subagent_text' || type === 'subagent_thinking')
-        push([{ kind: 'info', text: `子代理：${String(d.text ?? '').slice(0, 300)}` }])
-    }
-    return subscribe(sid, onEvent, setStatus)
-  }, [sid, push])
-  useEffect(() => {
-    bottom.current?.scrollIntoView({ block: 'end' })
-  }, [lines])
-  const send = async (e: FormEvent) => {
-    e.preventDefault()
-    const t = text.trim()
-    if (!t) return
-    setBusy(true)
-    push([{ kind: 'me', text: t }])
-    setText('')
-    try {
-      await post(`/api/sessions/${encodeURIComponent(sid)}/messages`, { text: t })
-    } catch (err) {
-      push([{ kind: 'done', text: '发送失败：' + (err instanceof ApiError ? err.message : String(err)) }])
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <section>
-      <h1 className="mono">会话 {sid}</h1>
-      <p className="muted">
-        实时流：<span className="badge">{status}</span>
-      </p>
-      <div className="stream">
-        {lines.length === 0 && <p className="muted">还没有事件。发一条消息开始。</p>}
-        {lines.map((l, i) => (
-          <div key={i} className={`line ${l.kind}`}>
-            {l.kind === 'text' ? <pre>{l.text}</pre> : <span>{l.text}</span>}
-          </div>
-        ))}
-        <div ref={bottom} />
-      </div>
-      <form className="form inline" onSubmit={(e) => void send(e)}>
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="发消息给研究员…" />
-        <button type="submit" disabled={busy || !text.trim()}>
-          发送
-        </button>
-      </form>
     </section>
   )
 }

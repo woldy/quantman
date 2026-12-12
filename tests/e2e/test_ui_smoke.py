@@ -44,7 +44,8 @@ def _get(url: str) -> int:
 
 
 @pytest.fixture(scope="module")
-def base_url(tmp_path_factory):
+def served(tmp_path_factory):
+    """真起 quantman serve（fake provider，零 token）：返回 (base_url, 数据根, fake 控制文件目录)。"""
     if not (REPO / "web" / "dist" / "index.html").is_file():
         pytest.skip("dashboard 未构建：先在 web/ 执行 npm run build")
     from quantman.bootstrap import init
@@ -52,7 +53,10 @@ def base_url(tmp_path_factory):
     home = tmp_path_factory.mktemp("qm-ui")
     init(home, skip_finhack=True)
     port = _free_port()
-    env = {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "HOME": str(home), "LOADN_PROVIDER": "fake"}
+    fake_dir = home / "fake-control"
+    fake_dir.mkdir()
+    env = {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "HOME": str(home),
+           "LOADN_PROVIDER": "fake", "LOADN_FAKE_DIR": str(fake_dir)}
     log = open(home / "serve.log", "w", encoding="utf-8")  # noqa: SIM115
     proc = subprocess.Popen(
         [sys.executable, "-m", "quantman.cli", "serve", "--home", str(home), "--port", str(port)],
@@ -65,7 +69,7 @@ def base_url(tmp_path_factory):
                 log.flush()
                 raise RuntimeError(f"quantman serve 未就绪，日志：{(home / 'serve.log').read_text()[-1500:]}")
             time.sleep(0.5)
-        yield base
+        yield base, home, fake_dir
     finally:
         proc.terminate()
         try:
@@ -76,11 +80,13 @@ def base_url(tmp_path_factory):
 
 
 @pytest.mark.skipif(_playwright_python() is None, reason="没有带 playwright 的解释器")
-def test_dashboard_end_to_end(base_url, tmp_path):
+def test_dashboard_end_to_end(served, tmp_path):
+    base, home, fake_dir = served
     report_text = subprocess.run(
-        [_playwright_python(), str(SCRIPT), base_url, str(tmp_path / "ui.png")],
-        capture_output=True, text=True, timeout=300)
-    assert report_text.returncode == 0, (report_text.stdout[-1500:] + report_text.stderr[-1500:])
+        [_playwright_python(), str(SCRIPT), base, str(tmp_path / "ui.png"), str(fake_dir), str(home)],
+        capture_output=True, text=True, timeout=900)
+    assert report_text.returncode == 0, (report_text.stdout[-3000:] + report_text.stderr[-2000:])
     report = json.loads(report_text.stdout)
     assert report["PASS"] is True
-    assert report["engine_reply_seen"] is True and report["upstream_brand_leak"] is False
+    assert report["failed_checks"] == [] and report["upstream_brand_leak"] is False
+    assert report["approval_created"][0] == 200
