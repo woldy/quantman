@@ -11,7 +11,11 @@ def test_get_queries_are_allowed():
                  "/api/v1/accounts/qmt/orders?order_id=42", "/api/v1/accounts/qmt/trades",
                  "/api/v1/accounts/qmt/account", "/api/v1/quote?codes=600000.SH",
                  "/api/v1/kline?codes=600000.SH&freq=1d", "/api/v1/price?symbol=600000.SH",
-                 "/api/v1/health"):
+                 "/api/v1/health",
+                 # unitrader OpenAPI 里真实的 GET 查询路径
+                 "/api/health", "/api/v1/accounts/qmt_stock", "/api/v1/accounts",
+                 "/api/v1/instruments/qmt_stock", "/api/v1/instruments/qmt_stock/600000.SH",
+                 "/api/v1/price/qmt_stock/600000.SH"):
         tr.guard_http("GET", path)
 
 
@@ -23,6 +27,14 @@ def test_get_queries_are_allowed():
     ("GET", "/api/v1/accounts/qmt/positions/cancel"),
     ("GET", "/api/v1/accounts/qmt/trade/buy"),
     ("PUT", "/api/v1/health"),
+    # 真实接口里的写与触发类端点（含 POST 形式的行情查询——只读通道不放行 POST）
+    ("POST", "/api/v1/orders"),
+    ("POST", "/api/v1/orders/cancel"),
+    ("POST", "/api/v1/adapters/refresh"),
+    ("POST", "/api/v1/adapters/refresh-status"),
+    ("POST", "/api/v1/kline/qmt_stock"),
+    ("POST", "/api/v1/quote/qmt_stock"),
+    ("GET", "/api/v1/adapters/refresh"),
 ])
 def test_writes_are_blocked(method, path):
     with pytest.raises(tr.TradeBlocked):

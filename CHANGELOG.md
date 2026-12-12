@@ -1,7 +1,8 @@
 # Changelog
 
 本文件记录 QuantMan 的全部值得注意的变更，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
-版本号遵循语义化版本。QuantMan 依赖的 loadn 白标缝自 v0.7.94 起随 PyPI 发布，发版前需从源码安装 loadn。
+版本号遵循语义化版本。QuantMan 依赖的 loadn 白标缝计划自 v0.7.94 起随 PyPI 发布；发版前需从源码安装 loadn
+（镜像与文档缺省钉在含缝的提交 `2b585c8`）。
 
 ## [Unreleased]
 
@@ -28,6 +29,22 @@
   5 个数字员工（数据员 / 因子研究员 / 回测工程师 / 风控官 / 审稿人）。
 - dashboard（`web/`，React 19 + Vite + TS）：概览、研究会话（新建 + 实时流 + 发消息）、回测、因子、数据源。
 - 部署：Dockerfile 与 `compose.yaml`；CI（ruff、pytest、web lint/build、docker build）。
+- **内置任务库** `quantman task list | show | run`：五个具体的量化投研任务（A 股数据体检、买入持有回测与研报、
+  低波动异象检验、独立复核、账户快照）；标了「门禁：required」的任务以 `quantman gate check` 收口，退出码即裁决。
+- 命令行研究带**任务书**（任务 + 环境指针 + 完成判据 + 量化研究员角色），引擎把它当项目宪法；
+  引擎守则随 `quantman init` 装进 `$LOADN_HOME/AGENT.md`（任何角色都生效：只写工作区与自建 finhack 项目、
+  行情只读、不直接敲 finhack、数字可溯源、交易只读）。
+- 研究环境统一注入（命令行与 dashboard 同一份）：`quantman` 命令行进 PATH、数据根、config.yaml 里的 finhack
+  服务地址、带 pandas / pyarrow 的分析解释器 `$QUANTMAN_PYTHON`；调 finhack 的进程一律不写字节码缓存。
+- 研究门禁支持**证据登记**（`attestations.json` 的 `evidence`：脚本 → 结果文件 → 研报数字，结果早于脚本即不通过）
+  与「未回测」声明（纯因子筛洗不做回测时必须明写）。
+- `quantman doctor` 新增 `analysis_python` 探测；`quantman finhack --` 与工具层调 finhack 时带 `PYTHONDONTWRITEBYTECODE=1`。
+
+### Changed
+
+- 交易只读白名单按 unitrader 的 OpenAPI 核对：放行 `/api/health`、`/api/v1/accounts/{id}`（资金）、`instruments`、
+  `price/{adapter}/{symbol}`；触发类（`adapters/refresh*`）与一切 POST 一律拒绝。
+- 部署：loadn 发版前镜像缺省钉源码提交 `2b585c8`（原缺省 `loadn[webui]>=0.7.94` 在 PyPI 上不存在，构建必败）。
 
 ### Known limitations
 

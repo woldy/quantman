@@ -217,11 +217,13 @@ class QuantReportTool(Tool):
 class QuantTradeTool(Tool):
     name = "QuantTrade"
     description = (
-        "只读查询 unitrader：行情、账户、持仓、当日委托与成交。path 例："
-        "/api/v1/adapters、/api/v1/accounts/<adapter_id>/positions、/api/v1/accounts/<adapter_id>/orders。"
+        "只读查询 unitrader：适配器、账户资金、持仓、当日委托与成交、最新价。path 例："
+        "/api/health、/api/v1/adapters、/api/v1/accounts/<adapter_id>（资金与盈亏）、"
+        "/api/v1/accounts/<adapter_id>/positions、/api/v1/accounts/<adapter_id>/orders、"
+        "/api/v1/accounts/<adapter_id>/trades、/api/v1/price/<adapter_id>/<symbol>。"
         "不支持下单、撤单、划转——QuantMan 一期不做交易写入，任何写请求都会被拒绝。")
     input_schema = {"type": "object",
-                    "properties": {"path": {"type": "string", "description": "以 /api/v1/ 开头的只读路径"}},
+                    "properties": {"path": {"type": "string", "description": "以 /api/ 开头的只读路径"}},
                     "required": ["path"]}
     read_only = True
 

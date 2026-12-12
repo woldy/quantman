@@ -1,6 +1,7 @@
 # quantman 仓库宪法（开发者读本）
 
-QuantMan：开源量化研究智能体。三层结构——
+QuantMan：开源量化研究智能体——你给它具体的投研任务（`quantman task run <id>`），它调工具去做，
+留下可核查的产物，再由确定性门禁裁决。三层结构——
 
 - **agent 层**：loadn（引擎 + loadn-web 控制面 + 安全栈），**唯一的 agent 框架**，不引入第二套；
 - **量化投研层**：finhack（`/data/ssd2/finhack-dev`，即 `/mnt/ssd2/finhack-dev`）；
@@ -9,11 +10,14 @@ QuantMan：开源量化研究智能体。三层结构——
 ## 目录
 
 ```
-quantman/     Python 包：cli.py（入口）· doctor.py（只读体检）· paths.py（数据根）· bootstrap/server/gates/tools（后续步骤）
-packs/        profiles/（角色档案）· skills/ · agents/（数字员工）· extensions/（loadn.ext 工具）· tools.yaml（工具注册表）
+quantman/     Python 包：cli.py（入口）· doctor.py（只读体检）· paths.py（数据根）· agent.py（研究：任务书 + 引擎环境）
+              · bootstrap.py（init / 配置）· server.py / api.py（控制面与只读路由）· finhack.py（finhack 调用层）
+              · gates.py（研究门禁）· tasks.py（任务库）· trade.py（交易只读边界）· tools.py（工具注册表）
+packs/        profiles/（角色档案）· skills/ · agents/（数字员工）· extensions/（loadn.ext 工具）· tasks/（任务库）
+              · engine/AGENT.md（引擎守则）· prompts/（宪法与任务书模板）· tools.yaml（工具注册表）
 web/          前端（React 19 + Vite + TS，原创代码，调 loadn 控制面接口与 /api/qm/*；QuantMan 品牌）
-tests/        pytest（fake provider，LLM 侧零 token）
-docs/         架构、工具接入、finhack 环境准备、版本兼容矩阵
+tests/        pytest（fake provider，LLM 侧零 token；finhack / playwright 缺环境时自动跳过）
+docs/         部署、工具接入、finhack 环境准备、版本兼容矩阵
 ```
 
 ## 常用命令

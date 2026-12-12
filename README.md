@@ -20,13 +20,14 @@ QuantMan 不 import finhack，也不分发它：把外部安装的 finhack 当�
 
 ```bash
 python3.12 -m venv .venv
-# loadn 的白标缝自 v0.7.94 起随 PyPI 发布；发版前从源码装：
-.venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@<commit>"
+# loadn 的白标缝计划自 v0.7.94 起随 PyPI 发布；当前 PyPI 最新版（0.7.93）还没有，发版前从源码装（钉含缝的提交）：
+.venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@2b585c8"
 .venv/bin/pip install -e ".[dev]"
-.venv/bin/quantman doctor                                   # 只读体检：loadn 引擎 / 白标缝 / finhack / finhack server
+.venv/bin/quantman doctor                                   # 只读体检：loadn 引擎 / 白标缝 / finhack / finhack server / 分析解释器
 .venv/bin/quantman init                                     # 建数据根（~/.quantman）、安装工具包、自建 finhack 项目（幂等）
 .venv/bin/quantman serve                                    # http://127.0.0.1:8793
 .venv/bin/quantman research "检验低波动因子在 A 股 2023 年的表现" --provider fake   # fake = 零 token 冒烟
+.venv/bin/quantman task list                                # 内置的量化投研任务
 ```
 
 dashboard（React 19 + Vite + TypeScript）：
@@ -44,15 +45,33 @@ cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantm
 - **带守卫的执行**：会写共享行情目录的命令（`collector`、`kline cache`）一律拒绝；回测默认
   `FINHACK_RULE_MODE=versioned`；每次执行都留运行记录。
 - **确定性研究门禁**：`quantman gate check <工作区>` 核对声明、规则模式、股票池含退市、前视写法，
-  以及研报里每个带小数或百分号的数字都能回溯到结果文件。退出码即裁决。
+  以及研报里每个带小数或百分号的数字都能回溯到回测结果、运行参数或**登记的证据文件**（脚本 → 结果文件 → 研报）。
+  退出码即裁决；纯因子筛洗不做回测的，必须明写「未回测」。
 - **交易只读**：只查行情、账户、持仓、委托、成交；下单未实现，也没有打开它的开关。
 - **工具注册表**：`quantman tools doctor` 逐条体检已登记的外部工具。
+
+## 给它任务
+
+QuantMan 是一个 agent：你给它具体的研究任务，它调工具去做，留下可核查的产物，最后由确定性门禁裁决。
+仓库自带一个任务库（`packs/tasks/`，可在数据根 `tasks/` 下增删改）：
+
+```bash
+quantman task list                     # data-health · buyhold-benchmark · low-vol-factor · independent-review · account-snapshot
+quantman task show low-vol-factor      # 看任务正文（即下发给研究员的任务书）
+quantman task run data-health --yolo   # 下发；会写文件的任务要 --yolo 才能自主写（没有平台策略层兜底）
+```
+
+- 标了「门禁：required」的任务以 `quantman gate check` 收口，退出码即裁决——引擎说做完了不算做完。
+- 每次研究一个工作区（`~/.quantman/research/<时间戳-slug>/`）：`artifacts/` 是交付物，`notes/` 是过程记录，
+  `work/` 是脚本、结果文件与引擎事件流（`work/stream.jsonl`，可审计）。
+- 自己写任务：一个 markdown 文件，front-matter 写 `id / title / needs / gate / writes`，正文就是任务书。
+  也可以不给任务书，直接 `quantman research "你的研究问题"`。
 
 ## 状态
 
 | 能力 | 状态 |
 |---|---|
-| `doctor`、`init`、`serve`（`web` 为别名）、`research`、`finhack --`、`loadn --`、`gate check`、`tools` | 已实现 |
+| `doctor`、`init`、`serve`（`web` 为别名）、`research`、`task`、`finhack --`、`loadn --`、`gate check`、`tools` | 已实现 |
 | dashboard：概览、研究会话（新建 + 实时流 + 发消息）、回测、因子、数据源 | 已实现 |
 | `status` / `sessions` / `cost` | 未实现 |
 | 容器内的 finhack | 未提供、未验证 |

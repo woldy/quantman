@@ -21,11 +21,20 @@ ORDERS_NOT_IMPLEMENTED = (
 
 DEFAULT_BASE = "http://127.0.0.1:8000"
 HTTP_TIMEOUT_S = 15.0
-# 只读路径：均为查询语义（unitrader REST /api/v1/…）
+# 只读路径：均为查询语义。按 unitrader 的 OpenAPI 核对过的 GET 查询：
+#   /api/health · /api/v1/adapters · /api/v1/accounts/{adapter_id}（资金）及其 /positions /orders /trades ·
+#   /api/v1/instruments/{adapter_id}[/{symbol}] · /api/v1/price/{adapter_id}/{symbol}
+# 真实接口的 kline / quote 是 POST——只读通道不放行任何 POST（查行情用 price 端点或 MCP 工具）。
 READ_PATH_RE = re.compile(
-    r"^/api/v1/(accounts(/[^/]+/(positions|orders|trades|account)?)?|adapters|quote|kline|price|health)(\?[^#]*)?$")
+    r"^(?:/api/health"
+    r"|/api/v1/(?:adapters"
+    r"|accounts(?:/[^/]+(?:/(?:positions|orders|trades|account))?)?"
+    r"|instruments(?:/[^/]+(?:/[^/]+)?)?"
+    r"|price/[^/]+/[^/]+"
+    r"|quote|kline|price|health))(\?[^#]*)?$")
 # 写语义：命中即拒绝（即使将来有人把它加进只读表）。GET …/orders 是查询，不算写。
-WRITE_PATH_RE = re.compile(r"place|cancel|transfer|submit|close_position|/trade/(buy|sell)", re.IGNORECASE)
+WRITE_PATH_RE = re.compile(r"place|cancel|transfer|submit|refresh|close_position|/trade/(buy|sell)",
+                           re.IGNORECASE)
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 TRADE_ENV_FLAG = "UNITRADER_MCP_TRADE"
 TRADE_TOOL_NAMES = ("place_order", "cancel_order")

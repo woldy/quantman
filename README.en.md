@@ -21,13 +21,15 @@ only (general agent kernel + domain product); no ARTEX code is included.
 
 ```bash
 python3.12 -m venv .venv
-# loadn's two white-label seams ship in v0.7.94; before that release, install loadn from source:
-.venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@<commit>"
+# loadn's two white-label seams are planned to ship in v0.7.94; PyPI's latest (0.7.93) does not have them yet,
+# so before that release install loadn from source (pinned to the first commit that has the seams):
+.venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@2b585c8"
 .venv/bin/pip install -e ".[dev]"
-.venv/bin/quantman doctor          # read-only health check: loadn engine / seams / finhack / finhack server
+.venv/bin/quantman doctor          # read-only health check: loadn engine / seams / finhack / finhack server / analysis Python
 .venv/bin/quantman init            # data root, config, tool packs, own finhack project (idempotent)
 .venv/bin/quantman serve           # http://127.0.0.1:8793 (build the dashboard first, see below)
 .venv/bin/quantman research "test the low-volatility factor on A-shares in 2023" --provider fake   # fake = zero tokens
+.venv/bin/quantman task list       # built-in quant research tasks
 ```
 
 Dashboard (React 19 + Vite + TypeScript):
@@ -46,16 +48,36 @@ Deployment: `cp .env.example .env && docker compose up -d --build` — see [docs
   refused; backtests default to `FINHACK_RULE_MODE=versioned`; every run leaves a record.
 - **Deterministic research gates.** `quantman gate check <workspace>` verifies attestations, rule mode, a
   delisting-inclusive universe, look-ahead patterns, and that every decimal/percentage in the report traces back
-  to a result file. Exit code is the verdict.
+  to a backtest result, a run parameter or a **registered evidence file** (script → result file → report).
+  Exit code is the verdict. Factor-screening studies that run no backtest must say so explicitly.
 - **Trading is read-only.** Market data, account, positions, orders and trades only. Order placement is not
   implemented and there is no switch to enable it.
 - **A tool registry.** `quantman tools doctor` probes every registered external tool.
+
+## Give it a task
+
+QuantMan is an agent: you hand it a concrete research task, it uses its tools, leaves checkable artefacts behind,
+and a deterministic gate delivers the verdict. A task library ships with the repo (`packs/tasks/`; edit or extend
+it under `<data root>/tasks/`):
+
+```bash
+quantman task list                     # data-health · buyhold-benchmark · low-vol-factor · independent-review · account-snapshot
+quantman task show low-vol-factor      # the task text handed to the researcher
+quantman task run data-health --yolo   # run it; tasks that write files need --yolo (no platform policy layer underneath)
+```
+
+- Tasks marked "gate: required" end with `quantman gate check`; its exit code is the verdict — the engine saying
+  "done" does not count as done.
+- Every run gets a workspace (`~/.quantman/research/<timestamp-slug>/`): `artifacts/` deliverables, `notes/`
+  process notes, `work/` scripts, result files and the engine event stream (`work/stream.jsonl`, auditable).
+- Write your own task: one markdown file with `id / title / needs / gate / writes` front-matter; the body is the brief.
+  Or skip the library: `quantman research "your research question"`.
 
 ## Status
 
 | Capability | State |
 |---|---|
-| `doctor`, `init`, `serve`, `research`, `finhack --`, `loadn --`, `gate check`, `tools` | implemented |
+| `doctor`, `init`, `serve`, `research`, `task`, `finhack --`, `loadn --`, `gate check`, `tools` | implemented |
 | dashboard: overview, sessions (create + live stream + messages), backtests, factors, data | implemented |
 | `status` / `sessions` / `cost` | not implemented |
 | finhack inside a container | not provided / not verified |

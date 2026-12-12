@@ -1,6 +1,6 @@
 """quantman 命令行入口。
 
-已实现：``--version``、``doctor``、``init``、``serve``（``web`` 为别名）、``research``、
+已实现：``--version``、``doctor``、``init``、``serve``（``web`` 为别名）、``research``、``task``（内置任务库）、
 ``finhack -- …``（带守卫的 finhack 透传）、``loadn -- …``（引擎透传）、``gate check``、``tools``。
 其余子命令按计划逐步落地；未实现的子命令显式报「未实现」并以退出码 2 结束，不做任何半成品动作。
 """
@@ -71,6 +71,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--workspace", help="指定工作区目录（缺省 <数据根>/research/<时间戳-slug>）")
     p.add_argument("--yolo", action="store_true",
                    help="跳过引擎权限确认（没有平台策略层兜底，后果自负）")
+
+    p = sub.add_parser("task", help="内置的量化投研任务库：list / show / run")
+    ksub = p.add_subparsers(dest="kcmd")
+    k = ksub.add_parser("list", help="列出任务库里的任务")
+    k.add_argument("--home", help="数据根（任务库在其 tasks/ 下，可自行增删改）")
+    k = ksub.add_parser("show", help="打印任务正文（即下发给研究员的任务书）")
+    k.add_argument("id", help="任务 id")
+    k.add_argument("--home", help="数据根")
+    k = ksub.add_parser("run", help="下发任务：以任务正文跑一次研究（旗标同 research）")
+    k.add_argument("id", help="任务 id")
+    k.add_argument("--home", help="数据根")
+    k.add_argument("--provider", help="LOADN_PROVIDER（测试用 fake；缺省沿用环境）")
+    k.add_argument("--model", help="模型（可填档位别名 sonnet/opus/haiku）")
+    k.add_argument("--max-turns", type=int, help="最大轮次")
+    k.add_argument("--workspace", help="指定工作区目录（缺省 <数据根>/research/<时间戳-slug>）")
+    k.add_argument("--yolo", action="store_true",
+                   help="跳过引擎权限确认（会写文件的任务必须加；没有平台策略层兜底，后果自负）")
 
     p = sub.add_parser("finhack", help="在自建 finhack 项目里执行一条 finhack 命令（带守卫，透传输出）")
     p.add_argument("--home", help="数据根")
@@ -176,17 +193,14 @@ def _loadn_passthrough(root: Path | None, rest: list[str]) -> int:
     return 0  # pragma: no cover
 
 
-def _gate_check(args: argparse.Namespace) -> int:
+def _gate_dir(rdir: Path, *, as_json: bool, numbers: bool = True) -> int:
+    """对一个研究工作区跑门禁；退出码即裁决（目录不存在为用法错误 2）。"""
     from . import finhack as fh
     from . import gates
 
-    if args.gcmd != "check":
-        print("用法：quantman gate check <研究工作区>", file=sys.stderr)
-        return 2
-    rdir = Path(args.research_dir).expanduser()
     try:
         results: dict[str, dict] = {}
-        if not args.no_numbers:
+        if numbers:
             for run in gates.load_runs(rdir):
                 saved = run.get("saved_result")
                 if saved and gates._is_backtest(run) and saved not in results:
@@ -194,12 +208,68 @@ def _gate_check(args: argparse.Namespace) -> int:
                         results[saved] = fh.read_backtest_result(saved)
                     except fh.FinhackError:
                         pass  # 留空：数字门会点名「未能读取」，fail-closed
-        res = gates.check(rdir, results, numbers=not args.no_numbers)
+        res = gates.check(rdir, results, numbers=numbers)
     except FileNotFoundError as e:
         print(f"quantman gate：{e}", file=sys.stderr)
         return 2
-    print(gates.to_json(res) if args.json else gates.render(res))
+    print(gates.to_json(res) if as_json else gates.render(res))
     return 0 if gates.passed(res) else 1
+
+
+def _gate_check(args: argparse.Namespace) -> int:
+    if args.gcmd != "check":
+        print("用法：quantman gate check <研究工作区>", file=sys.stderr)
+        return 2
+    return _gate_dir(Path(args.research_dir).expanduser(), as_json=args.json, numbers=not args.no_numbers)
+
+
+def _task_cmd(args: argparse.Namespace) -> int:
+    """task list / show / run。run 的退出码：研究失败取研究退出码；gate=required 的任务以门禁裁决收口。"""
+    from . import tasks as tk
+
+    if args.kcmd is None:
+        print("用法：quantman task list | show <id> | run <id> [--yolo …]", file=sys.stderr)
+        return 2
+    try:
+        tasks = tk.load_tasks(_home(args))
+    except tk.TaskError as e:
+        print(f"quantman task：{e}", file=sys.stderr)
+        return 1
+    if args.kcmd == "list":
+        if not tasks:
+            print("任务库为空：`quantman init` 会安装内置任务（packs/tasks/），也可在数据根 tasks/ 下自己写。",
+                  file=sys.stderr)
+            return 1
+        for t in tasks:
+            print(t.summary())
+        return 0
+    task = next((t for t in tasks if t.id == args.id), None)
+    if task is None:
+        print(f"quantman task：没有任务 {args.id!r}（`quantman task list` 看有哪些）", file=sys.stderr)
+        return 2
+    if args.kcmd == "show":
+        print(task.body)
+        return 0
+    from .agent import new_workspace, research
+
+    root = _home(args)
+    ws = (Path(args.workspace).expanduser() if args.workspace
+          else new_workspace(root if root is not None else data_root(), task.id))
+    print(f"[任务] {task.id} · {task.title}\n[写入] {task.writes}　[门禁] {task.gate}")
+    if task.writes != "read-only" and not args.yolo:
+        print("提示：这个任务要写文件，引擎默认会逐次请求权限；无人值守请加 --yolo。")
+    try:
+        rc, _ = research(task.body, root=root, workspace=ws, provider=args.provider,
+                         yolo=args.yolo, model=args.model, max_turns=args.max_turns)
+    except ValueError as e:
+        print(f"quantman task：{e}", file=sys.stderr)
+        return 2
+    if rc != 0:
+        return rc
+    if task.gate == "required":
+        print("[门禁] 任务要求过研究门禁：")
+        return _gate_dir(ws, as_json=False)
+    return 0
 
 
 def _tools_cmd(args: argparse.Namespace) -> int:
@@ -263,6 +333,8 @@ def main(argv: list[str] | None = None) -> int:
         return _gate_check(args)
     if args.cmd == "tools":
         return _tools_cmd(args)
+    if args.cmd == "task":
+        return _task_cmd(args)
     print(f"quantman {args.cmd}：尚未实现（计划步骤 {PLANNED[args.cmd]}）", file=sys.stderr)
     return 2
 

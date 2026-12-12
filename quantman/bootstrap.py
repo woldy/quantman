@@ -41,8 +41,9 @@ CONFIG_ENV_MAP = {
 # packs 子目录 → 数据根内的落点
 PACK_SUBDIRS = {
     "profiles": "profiles",
-    "prompts": "prompts",       # 工作区宪法模板：pip 安装形态的 loadn 不随包带，数据根补上
+    "prompts": "prompts",       # 工作区宪法模板 + 命令行研究的任务书模板
     "skills": "skills",
+    "tasks": "tasks",           # 内置的量化投研任务库（quantman task list / run）
     "agents": "engine_home/agents",
     "extensions": "engine_home/extensions",
 }
