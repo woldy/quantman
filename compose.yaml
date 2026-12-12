@@ -2,7 +2,7 @@
 #   cp .env.example .env   # 填模型端点
 #   docker compose up -d --build
 #   打开 http://127.0.0.1:8793
-# 数据落在命名卷 quantman-data（/data）。finhack 不随镜像分发：见 deploy/README.md 的两种接入方式。
+# 数据落在命名卷 quantman-data（/data）。finhack 不随镜像分发：接入方式见 docs/deploy.md「接入 finhack」。
 
 services:
   quantman:
@@ -26,11 +26,19 @@ services:
       LOADN_BASE_URL: ${LOADN_BASE_URL:-}
       LOADN_API_KEY: ${LOADN_API_KEY:-}
       LOADN_MODEL: ${LOADN_MODEL:-}
+      # 挂了宿主 finhack 环境时，首次启动照这些参数建自建 finhack 项目（见下方 volumes 的注释与 docs/deploy.md）
+      QUANTMAN_INIT_FLAGS: ${QUANTMAN_INIT_FLAGS:-}
     volumes:
       - quantman-data:/data
       # 宿主数据只读挂载（按需取消注释；容器内的路径要同步写进 config.yaml 的 quantman.finhack_market_readonly）
       # - /data/ssd2/finhack-dev/demo_project/data/market:/mnt/market:ro
       # - /data/ssd2/finhack-dev/paper_exp/data:/mnt/panel:ro
+      # 接入宿主 finhack（已实测，详见 docs/deploy.md）：三个挂载都必须是同路径；环境目录在 /root 下时要加 user: root
+      # - /root/anaconda3/envs/finhack-dev:/root/anaconda3/envs/finhack-dev:ro
+      # - /mnt/ssd2/finhack-dev:/mnt/ssd2/finhack-dev:ro
+      # - /mnt/ssd2/finhack-dev/demo_project/data/market:/mnt/market:ro
+      # 并在 .env 里写：QUANTMAN_INIT_FLAGS=--finhack-bin /root/anaconda3/envs/finhack-dev/bin/finhack --finhack-market /mnt/market
+      # 已有数据根（config.yaml 已存在）时 INIT_FLAGS 不再生效：用 docker compose run --rm quantman quantman init --finhack-bin … 补建
 
 volumes:
   quantman-data:

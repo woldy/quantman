@@ -47,16 +47,41 @@ docker compose exec quantman cat /data/var/server_token
 
 ## 接入 finhack
 
-两种方式，任选其一：
+finhack 不在镜像里。两种方式：
 
-1. **宿主环境（最省事）**：`docker compose run --rm -v /root/anaconda3/envs/finhack-dev:/opt/finhack:ro quantman quantman doctor --finhack-bin /opt/finhack/bin/finhack`
-   ——仅当宿主与容器的基础环境兼容（glibc、Python 版本一致）时可行；回测所需行情目录按 `compose.yaml`
-   里的注释只读挂载，并在 `config.yaml` 的 `quantman.finhack_market_readonly` 写容器内路径。
-2. **独立 finhack 容器（推荐用于生产）**：另建一个镜像，从源码安装 finhack（Python 3.10–3.13），
-   用同一网络提供命令行与 HTTP 服务；QuantMan 容器里把 `finhack.bin` 指向 `docker exec` 包装脚本，
-   或把回测类任务改为经 finhack 的 HTTP 接口触发。**本仓库尚未提供该镜像的构建文件，也未实测。**
+1. **宿主环境只读挂进容器（已实测）**。三个挂载都必须落在**同一路径**上：
+   - finhack 的 conda 环境（如 `/root/anaconda3/envs/finhack-dev`）——`finhack` 入口脚本的 shebang 是绝对路径，挪了就跑不起来；
+   - finhack 源码树（环境里 `finhack.egg-link` 指向目录的上一级，如 `/mnt/ssd2/finhack-dev`）——包元数据在源码树里，路径不同会报「No package metadata」；
+   - 行情目录挂到容器内的 `/mnt/market`。
 
-> 实测记录：本机的 `docker compose up` 验证结果见项目交付物里的验收记录；未验证的部分在那里如实标注。
+   ```yaml
+   # compose.yaml 的 quantman 服务里加：
+   volumes:
+     - /root/anaconda3/envs/finhack-dev:/root/anaconda3/envs/finhack-dev:ro
+     - /mnt/ssd2/finhack-dev:/mnt/ssd2/finhack-dev:ro
+     - /mnt/ssd2/finhack-dev/demo_project/data/market:/mnt/market:ro
+   environment:
+     QUANTMAN_INIT_FLAGS: --finhack-bin /root/anaconda3/envs/finhack-dev/bin/finhack --finhack-market /mnt/market
+   ```
+
+   首次启动时入口脚本用 `QUANTMAN_INIT_FLAGS` 初始化数据根（建自建 finhack 项目、只读挂接行情）；之后所有子命令
+   （`doctor` / `finhack` 透传 / 研究任务）都从数据根的 `config.yaml` 读 finhack 路径，不必每次带 `--finhack-bin`。
+   环境目录在 `/root` 下时容器要以 root 运行（`user: root`，或给那个目录遍历权限）——镜像缺省的 `quantman` 用户进不了 `/root`。
+
+   一条命令实测（建项目 → 体检 → 数据体检 → 真实回测 → 自带 HTTP 服务 → dashboard 取数；零 token，数据根是容器里的临时目录）：
+
+   ```bash
+   deploy/finhack-smoke.sh            # 缺省读 /root/anaconda3/envs/finhack-dev；可传环境目录与行情目录
+   ```
+
+   实测记录（2026-12-12，Ubuntu 22.04 宿主 + Debian 12 容器）：finhack 0.0.3.dev2（Python 3.13.5）在容器里可运行；
+   `finhack check --target=data` 退出码 0；买入持有 600036.SH 两个月的真实回测产出结果 pkl 与运行记录；
+   容器内起 `finhack server run` 后，QuantMan 的只读反代 `/api/qm/finhack/vendors` 与 `/api/qm/finhack/backtests` 均 200；
+   三个只读挂载都写不进去。
+
+2. **独立 finhack 容器（未提供）**：另建一个镜像，从源码安装 finhack（Python 3.10–3.13），用同一网络提供命令行与
+   HTTP 服务；QuantMan 容器里把 `finhack.bin` 指向 `docker exec` 包装脚本，或把回测类任务改为经 finhack 的 HTTP 接口触发。
+   **本仓库尚未提供该镜像的构建文件，也未实测。**
 
 ## 备份与升级
 

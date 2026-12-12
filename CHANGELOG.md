@@ -71,6 +71,12 @@
   消毒成自包含 HTML）——「研究任务」页每一行运行都能看研报、图表与复核意见。只读 `artifacts/`、`notes/` 与顶层
   `attestations.json`：路径穿越、符号链接逃逸、隐藏文件一律 404；图片内联只认白名单子树内的小图片
   （导出器自带的内联不设边界——agent 写的 Markdown 不能借「图片」把工作区外的文件带进预览）。
+- **容器内 finhack 实测通过**：`deploy/finhack-smoke.sh` 把宿主的 finhack 环境、源码树与行情目录只读挂进容器（三个挂载
+  必须同路径），在容器里建自建项目 → `doctor` → `finhack check --target=data` → 真实回测 → 自带 HTTP 服务 → QuantMan
+  只读反代取数，零 token。容器入口脚本：给了 `QUANTMAN_INIT_FLAGS` 就照它初始化（建 finhack 项目），数据根里有
+  自建 finhack 项目时自动在后台起它的只读 HTTP 服务并等它就绪（`QUANTMAN_FINHACK_AUTOSTART=0` 关闭）。
+- `quantman doctor --home`（finhack 路径与服务地址读该数据根的 `config.yaml`）；所有子命令解析 finhack 时多一层
+  「数据根配置」——容器里 finhack 不在 PATH 上，`quantman init --finhack-bin` 写进配置的路径后续命令直接认得。
 
 ### Changed
 
@@ -85,6 +91,9 @@
   一直不显示；现在按控制面的事件名订阅（tool_use / tool_result / todos / files / steer / approval / plan / resync）。
 - 实时流断线后永远连不上：订阅票是一次性的，EventSource 内建重连会复用已消费的票；现在断线即关闭旧连接、
   换新票重建，并带 `last_event_id` 续传、丢弃重复帧。
+- `quantman init --finhack-bin` 写进配置的路径此前只有引擎环境认得，命令行的 `doctor` / `finhack` 透传不读配置，
+  容器里每条命令都得再带一次 `--finhack-bin`；`doctor` 也不认 `--home`。两处已修。
+- 容器入口脚本此前把 `--skip-finhack` 写死，给了 `QUANTMAN_INIT_FLAGS` 也建不了 finhack 项目。
 
 ### Known limitations
 

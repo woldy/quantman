@@ -81,7 +81,7 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 | dashboard: overview, sessions (create + live stream + messages + **history** + todo list + **plan card** + **approval card** + **artefact preview**), research tasks (launch from the library / runs & cancel / gate verdicts / **research artefact preview**), backtests, factors, data | implemented |
 | built-in tasks run with a real model (data health / buy-and-hold backtest / low-vol factor / independent review / account snapshot) | run for real — see [Give it a task](docs/tasks.md) |
 | dashboard: the rest of the control plane's panels (rename / delete sessions, scheduled wake-ups, file browser and upload, cost panel…) — the API exists, the UI does not wire it | not implemented |
-| finhack inside a container | not provided / not verified |
+| finhack inside a container (host environment mounted read-only): own project, data check, real backtest, built-in HTTP service, dashboard data | verified — `deploy/finhack-smoke.sh`; a standalone finhack image is not provided |
 
 ## Documentation
 
