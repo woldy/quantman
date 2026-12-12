@@ -22,19 +22,36 @@ quantman task run data-health --yolo # 下发
 ## 怎么跑
 
 ```bash
-quantman init                                   # 一次性：建数据根、装任务库与工具包、自建 finhack 项目
+quantman init                                   # 一次性：建数据根、装任务库与工具包、自建 finhack 项目、挂接面板
 quantman doctor                                 # 看环境缺什么（finhack、finhack 服务、带 pandas 的分析解释器）
-quantman task run buyhold-benchmark --yolo      # --max-turns 80 可限轮次
+quantman task run buyhold-benchmark --yolo      # 缺省最多两轮：门禁不过就把逐门结果回灌给同一个会话续跑
+quantman task run buyhold-benchmark --yolo --resume   # 接着上一次的会话继续（required 任务先跑门禁，已过则直接判通过）
 echo $?                                         # 0 = 完成（required 任务 = 门禁通过）
 ```
 
 - **`--yolo`**：引擎默认逐次请求权限才能写文件与执行命令；无人值守要加 `--yolo`。命令行形态下**没有平台策略层兜底**，
-  约束来自引擎守则（`$QUANTMAN_HOME/AGENT.md`：只写工作区与自建 finhack 项目、行情只读、不直接敲 finhack、交易只读）。
-  事件流落在 `work/stream.jsonl`，事后可审计每一次工具调用。
+  约束来自引擎守则（`$QUANTMAN_HOME/AGENT.md`：只写工作区与自建 finhack 项目、行情只读、不直接敲 finhack、交易只读）
+  与引擎拒绝规则（下文）。事件流落在 `work/stream.jsonl`，事后可审计每一次工具调用。
 - **工作区**：每次研究一个目录 `~/.quantman/research/<时间戳-slug>/`——`artifacts/` 交付物、`notes/` 过程记录、
   `work/` 脚本与结果文件（回测运行记录在 `work/finhack_runs/`）。
 - **退出码**：研究失败取引擎退出码；标了「门禁：required」的任务在研究跑完后自动执行 `quantman gate check <工作区>`，
-  以门禁退出码收口。
+  以门禁退出码收口。引擎说「做完了」不算做完——实测见过模型输出退化成乱码后仍以 success 收工，是门禁拦下的。
+- **回灌续跑**（`--attempts`，缺省 2）：门禁不过，或引擎撞上 `--max-turns` 被截停，就把逐门结果作为新指令回灌给
+  **同一个会话**续跑（事件流追加，审计链不断）。`--resume` 则是人工接着上一次跑。
+
+## 别人的研究目录（部署在自有研究旁边时必设）
+
+QuantMan 常和用户自己的研究装在同一台机器上。实测发现：agent 为了确认数据口径（标签定义、复权方式），
+会去 `grep` 面板所在的实验目录、翻别人的脚本——那些是未公开的研究内容，不该进产物。两道约束：
+
+```bash
+quantman init --private-dir /path/to/their/research --private-dir /path/to/their/strategies …
+```
+
+1. **规则**（引擎守则）：数据文件只经 QuantMan 的挂接点读（`finhack_project/data/market`、`$QUANTMAN_PANEL`——
+   `quantman init --panel` 把面板只读挂进数据根 `data/panel.parquet`）；别人的脚本、笔记、实验记录不读、不引用。
+2. **引擎拒绝规则**（`$QUANTMAN_HOME/settings.json`，`--yolo` 也不豁免）：对登记目录的 Read / Grep / Glob / Edit / Write
+   按路径拒，Bash 命令里出现该路径也拒。已知局限：引擎对 Bash 的规则要求每个子命令都命中才拒，拆成多段的命令拦不住。
 
 ## 自己写任务
 

@@ -22,7 +22,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .doctor import DEFAULT_FINHACK_SERVER, _run, resolve_finhack_bin
-from .paths import DEFAULT_FINHACK_MARKET_SRC, DEFAULT_PORT, data_root, packs_dir, web_dist
+from .paths import (
+    DEFAULT_FINHACK_MARKET_SRC,
+    DEFAULT_PANEL,
+    DEFAULT_PORT,
+    data_root,
+    packs_dir,
+    web_dist,
+)
 
 CONFIG_NAME = "config.yaml"
 MANIFEST_NAME = "packs.manifest.json"
@@ -31,12 +38,19 @@ FINHACK_CREATE_TIMEOUT_S = 240.0
 # （否则引擎会回落到 ~/.claude/CLAUDE.md，那是别的工具的用户宪法，与 QuantMan 无关）
 ENGINE_AGENT_SRC = Path("engine") / "AGENT.md"
 ENGINE_AGENT_DST = Path("engine_home") / "AGENT.md"
+# 引擎的全局权限规则（$LOADN_HOME/settings.json）：QuantMan 只往里写自己管理的拒绝规则
+ENGINE_SETTINGS_DST = Path("engine_home") / "settings.json"
 # config.yaml 的 quantman: 节 → 引擎与工具读的环境变量
 CONFIG_ENV_MAP = {
     "finhack_bin": "QUANTMAN_FINHACK_BIN",
     "finhack_server": "QUANTMAN_FINHACK_SERVER",
     "finhack_market_readonly": "QUANTMAN_MARKET_READONLY",
+    "panel": "QUANTMAN_PANEL",
 }
+# 别人的研究目录（agent 不读其脚本与笔记）：环境变量里用 os.pathsep 分隔，启动引擎时翻译成拒绝规则
+PRIVATE_DIRS_KEY = "private_dirs"
+PRIVATE_DIRS_ENV = "QUANTMAN_PRIVATE_DIRS"
+PANEL_LINK = Path("data") / "panel.parquet"                          # 数据根内的只读挂接点
 
 # packs 子目录 → 数据根内的落点
 PACK_SUBDIRS = {
@@ -65,6 +79,8 @@ quantman:
   finhack_bin: "{finhack_bin}"
   finhack_server: "{finhack_server}"
   finhack_market_readonly: "{market_readonly}"   # 只读挂接的行情目录：禁止对其执行 collector / kline cache
+  panel: "{panel}"   # A 股面板（只读）：经数据根 data/panel.parquet 挂接，agent 只用 $QUANTMAN_PANEL
+  private_dirs: {private_dirs}   # 别人的研究目录：agent 不读其脚本与笔记（引擎拒绝规则，--yolo 也不豁免）
 """
 
 PLACEHOLDER_INDEX = """<!doctype html>
@@ -103,6 +119,7 @@ class InitReport:
     packs_source: str = ""
     finhack_project: str = ""
     market_mount: str = ""
+    panel_mount: str = ""
     warnings: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
@@ -116,6 +133,8 @@ class InitReport:
         ]
         if self.market_mount:
             lines.append(f"行情挂接      {self.market_mount}")
+        if self.panel_mount:
+            lines.append(f"面板挂接      {self.panel_mount}（只读）")
         for w in self.warnings:
             lines.append(f"⚠ {w}")
         return "\n".join(lines)
@@ -183,8 +202,9 @@ def write_manifest(root: Path) -> dict[str, str]:
     return manifest
 
 
-def read_config(root: Path) -> dict:
-    """读 config.yaml 的 ``quantman:`` 节。文件缺失、解析失败、没有该节都返回空字典（不抛）。"""
+def read_config(root: Path, *, whole: bool = False) -> dict:
+    """读 config.yaml。缺省只返回 ``quantman:`` 节；``whole=True`` 返回整份。
+    文件缺失、解析失败、没有该节都返回空字典（不抛）。"""
     cfg = Path(root) / CONFIG_NAME
     if not cfg.is_file():
         return {}
@@ -196,8 +216,94 @@ def read_config(root: Path) -> dict:
         data = yaml.safe_load(cfg.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
         return {}
+    if whole:
+        return data if isinstance(data, dict) else {}
     section = data.get("quantman") if isinstance(data, dict) else None
     return section if isinstance(section, dict) else {}
+
+
+def private_dirs_of(root: Path) -> list[str]:
+    """config.yaml 里登记的「别人的研究目录」（去空、保序去重）。"""
+    raw = read_config(root).get(PRIVATE_DIRS_KEY) or []
+    out: list[str] = []
+    for x in (raw if isinstance(raw, list) else [raw]):
+        s = str(x).strip()
+        if s and s not in out:
+            out.append(s)
+    return out
+
+
+def private_dirs_from_env(env: dict[str, str]) -> list[str]:
+    return [x.strip() for x in env.get(PRIVATE_DIRS_ENV, "").split(os.pathsep) if x.strip()]
+
+
+def _fn_escape(s: str) -> str:
+    """转义 fnmatch 元字符：路径里的 [ ] * ? 不被当通配。"""
+    return s.replace("[", "[[]").replace("]", "[]]").replace("*", "[*]").replace("?", "[?]")
+
+
+def _path_aliases(d: str) -> list[str]:
+    """原样 + 解析符号链接后的别名（/data/ssd2 与 /mnt/ssd2 是同一处时两个都要拦）。"""
+    out = [d]
+    try:
+        resolved = str(Path(d).resolve())
+    except OSError:
+        return out
+    if resolved != d:
+        out.append(resolved)
+    return out
+
+
+def deny_rules(private_dirs: list[str]) -> list[str]:
+    """「别人的研究目录」→ 引擎拒绝规则（bypass / --yolo 也不豁免）。
+
+    Read / Grep / Glob / Edit / Write 按路径拦；Bash 按「命令里出现该路径」拦。已知局限：引擎对 Bash 的
+    规则要求每个子命令都命中才拒，所以直白的单条读取会被拦，拆成多段的命令拦不住——引擎守则
+    （不读别人的研究内容）是第一道约束，这里是第二道。
+    """
+    rules: list[str] = []
+    for d in private_dirs:
+        if not d.strip():
+            continue
+        for alias in _path_aliases(d.strip()):
+            e = _fn_escape(alias.rstrip("/"))
+            for tool in ("Read", "Grep", "Glob", "Edit", "Write", "MultiEdit"):
+                rules += [f"{tool}:{e}", f"{tool}:{e}/*"]
+            rules.append(f"Bash:*{e}*")
+    return list(dict.fromkeys(rules))
+
+
+def write_engine_rules(root: Path, private_dirs: list[str]) -> list[str]:
+    """把拒绝规则写进引擎的全局 settings.json（``$LOADN_HOME/settings.json``）。
+
+    命令行研究经 ``--disallowedTools`` 下发同一份规则；dashboard 会话由控制面拉起引擎、拿不到那组参数，
+    靠这份文件生效。只替换 QuantMan 自己管理的条目（``_quantman.deny``），用户手写的其它规则不动。
+    """
+    rules = deny_rules(private_dirs)
+    path = root / ENGINE_SETTINGS_DST
+    data: dict = {}
+    if path.is_file():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            data = loaded if isinstance(loaded, dict) else {}
+        except ValueError:
+            data = {}
+    perms = data.get("permissions")
+    perms = perms if isinstance(perms, dict) else {}
+    mine = data.get("_quantman")
+    managed = set((mine.get("deny") if isinstance(mine, dict) else None) or [])
+    keep = [str(r) for r in (perms.get("deny") or []) if str(r) not in managed]
+    perms["deny"] = keep + rules
+    data["permissions"] = perms
+    if rules:
+        data["_quantman"] = {"deny": rules}
+    else:
+        data.pop("_quantman", None)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+    return rules
 
 
 def config_overrides(root: Path, base_env: dict[str, str] | None = None) -> dict[str, str]:
@@ -212,6 +318,9 @@ def config_overrides(root: Path, base_env: dict[str, str] | None = None) -> dict
         value = read_config(root).get(key)
         if value and str(value).strip() and not base.get(env_name):
             out[env_name] = str(value).strip()
+    dirs = private_dirs_of(root)
+    if dirs and not base.get(PRIVATE_DIRS_ENV):
+        out[PRIVATE_DIRS_ENV] = os.pathsep.join(dirs)
     return out
 
 
@@ -228,22 +337,60 @@ def resolve_frontend_dist(root: Path) -> Path:
     return dist
 
 
+def _render_config(root: Path, *, port: int, finhack_bin: str | None, finhack_server: str,
+                   market_readonly: str, panel: str, private_dirs: list[str]) -> str:
+    return CONFIG_TEMPLATE.format(
+        port=port, frontend_dist=str(resolve_frontend_dist(root)),
+        finhack_bin=finhack_bin or "", finhack_server=finhack_server,
+        market_readonly=market_readonly, panel=panel,
+        private_dirs=repr([str(d) for d in private_dirs]))   # YAML 流序列：['/a', '/b']
+
+
 def ensure_config(root: Path, *, port: int = DEFAULT_PORT, finhack_bin: str | None = None,
                   finhack_server: str = DEFAULT_FINHACK_SERVER,
-                  market_readonly: str = DEFAULT_FINHACK_MARKET_SRC, force: bool = False) -> tuple[bool, str]:
-    """写 config.yaml（已存在且未 --force 则不动）。返回 (是否写入, frontend_dist)。"""
+                  market_readonly: str = DEFAULT_FINHACK_MARKET_SRC, panel: str = "",
+                  private_dirs: list[str] | None = None,
+                  force: bool = False) -> tuple[bool, str]:
+    """写 config.yaml。已存在且未 ``--force`` 则不动——除非这次显式给了 ``private_dirs`` 且与现有不同
+    （那时沿用已有个别取值重写：只换私有目录清单，不动别的）。返回 (是否写入, frontend_dist)。"""
     cfg = root / CONFIG_NAME
     dist = str(resolve_frontend_dist(root))
     if cfg.exists() and not force:
-        return False, dist
-    text = CONFIG_TEMPLATE.format(
-        port=port, frontend_dist=dist,
-        finhack_bin=finhack_bin or "", finhack_server=finhack_server,
-        market_readonly=market_readonly)
+        if private_dirs is None or [str(d) for d in private_dirs] == private_dirs_of(root):
+            return False, dist
+        old = read_config(root, whole=True)
+        server = old.get("server") or {}
+        port = int((server.get("port") if isinstance(server, dict) else 0) or port)
+        q = read_config(root)
+        finhack_bin = str(q["finhack_bin"]) if q.get("finhack_bin") else finhack_bin
+        finhack_server = str(q.get("finhack_server") or finhack_server)
+        market_readonly = str(q.get("finhack_market_readonly") or market_readonly)
+        panel = str(q.get("panel") or panel)
+    text = _render_config(root, port=port, finhack_bin=finhack_bin, finhack_server=finhack_server,
+                          market_readonly=market_readonly, panel=panel,
+                          private_dirs=private_dirs or private_dirs_of(root))
     tmp = root / (CONFIG_NAME + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, cfg)
     return True, dist
+
+
+def mount_panel(root: Path, src: str | Path) -> str:
+    """把面板文件以符号链接挂到数据根 ``data/panel.parquet``（只读约定）。返回链接路径；挂不上返回空串。
+
+    挂不上 = 源不存在，或挂接点已被真实文件 / 指向别处的链接占用（一律不动别人的东西）。
+    """
+    src = Path(src)
+    if not src.is_file():
+        return ""
+    link = root / PANEL_LINK
+    if link.is_symlink():
+        return str(link) if link.resolve() == src.resolve() else ""
+    if link.exists():
+        return ""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(src)
+    return str(link)
 
 
 def mount_market(proj: Path, src: str | Path) -> tuple[str, bool]:
@@ -292,23 +439,39 @@ def ensure_finhack_project(root: Path, finhack_bin: str | None, market_src: str 
 
 def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str | None = None,
          finhack_server: str = DEFAULT_FINHACK_SERVER, market_src: str | Path = DEFAULT_FINHACK_MARKET_SRC,
-         force: bool = False, skip_finhack: bool = False,
+         force: bool = False, skip_finhack: bool = False, panel: str | Path | None = None,
+         private_dirs: list[str] | None = None,
          runner: Callable[..., tuple[int, str]] = _run) -> InitReport:
-    """建数据根、写配置、装 packs、建 finhack 项目。幂等；问题进 warnings，不静默。"""
+    """建数据根、写配置、装 packs、建 finhack 项目、挂接面板。幂等；问题进 warnings，不静默。
+
+    ``panel`` 缺省用本机示例位置（存在才挂）；``private_dirs`` 给了才改配置里的清单。
+    """
     root = Path(root) if root is not None else data_root()
     rep = InitReport(root=root)
     for sub in ("var", "profiles", "skills", "engine_home", "research"):
         (root / sub).mkdir(parents=True, exist_ok=True)
+    panel_src = Path(panel) if panel is not None else Path(DEFAULT_PANEL)
+    panel_cfg = str(panel_src) if panel_src.is_file() else ""
+    if panel_src.is_file():
+        mounted = mount_panel(root, panel_src)
+        if mounted:
+            rep.panel_mount, panel_cfg = mounted, mounted
+        else:
+            rep.warnings.append(f"面板未挂接：{root / PANEL_LINK} 已被占用，未改动（配置里仍写源路径）")
     try:
         rep.config_written, rep.frontend_dist = ensure_config(
             root, port=port, finhack_bin=finhack_bin, finhack_server=finhack_server,
-            market_readonly=str(market_src), force=force)
+            market_readonly=str(market_src), panel=panel_cfg, private_dirs=private_dirs, force=force)
     except OSError as e:
         rep.warnings.append(f"config.yaml 写入失败：{e!r}")
     rep.packs_installed, rep.packs_unchanged, rep.packs_source = install_packs(root)
     if not rep.packs_source:
         rep.warnings.append("未找到 packs/（角色档案、技能、工具包都没装）——从仓库检出运行，或设 "
                             "QUANTMAN_PACKS 指向仓库的 packs 目录")
+    try:
+        write_engine_rules(root, private_dirs_of(root))
+    except OSError as e:
+        rep.warnings.append(f"引擎拒绝规则写入失败：{e!r}")
     try:
         write_manifest(root)
     except OSError as e:

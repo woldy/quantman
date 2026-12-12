@@ -51,6 +51,30 @@ def test_unreachable_service_is_not_a_permission_problem():
         tr.read("/api/v1/adapters", base_url="http://127.0.0.1:9", timeout=2)
 
 
+def _fake_opener(monkeypatch, exc):
+    class _Opener:
+        def open(self, url, timeout):
+            raise exc
+
+    monkeypatch.setattr(tr, "build_opener", lambda *a, **k: _Opener())
+
+
+def test_timeout_and_http_error_are_not_reported_as_service_down(monkeypatch):
+    """实测（2026-12-12 账户快照任务）：未连接的适配器会超时、不支持的查询回 400——服务其实在线。"""
+    import io
+
+    _fake_opener(monkeypatch, TimeoutError("timed out"))
+    with pytest.raises(tr.TradeUnavailable, match="查询超时"):
+        tr.read("/api/v1/accounts/openctp_gj/positions")
+    err = tr.HTTPError("http://x/api/v1/accounts/qmt/account", 400, "Bad Request", {}, io.BytesIO(b'{"error":"unsupported"}'))
+    _fake_opener(monkeypatch, err)
+    with pytest.raises(tr.TradeUnavailable, match=r"HTTP 400.*unsupported"):
+        tr.read("/api/v1/accounts/qmt/account")
+    _fake_opener(monkeypatch, OSError("Connection refused"))
+    with pytest.raises(tr.TradeUnavailable, match="服务不可达"):
+        tr.read("/api/v1/adapters")
+
+
 def test_read_refuses_before_dialing():
     """守卫在拨号之前：写语义路径即使服务不可达，也报「被拒」而不是「不可达」。"""
     with pytest.raises(tr.TradeBlocked):

@@ -8,6 +8,8 @@ APP_NAME = "QuantMan"
 DEFAULT_PORT = 8793
 # 只读挂接的行情目录（finhack-dc 生产、demo_project 消费的同一份数据）
 DEFAULT_FINHACK_MARKET_SRC = "/data/ssd2/finhack-dev/demo_project/data/market"
+# A 股面板（含退市股）的本机示例位置：`quantman init --panel` 可换；agent 只经数据根的只读挂接点读它
+DEFAULT_PANEL = "/data/ssd2/finhack-dev/paper_exp/data/panel.parquet"
 
 _PKG_DIR = Path(__file__).resolve().parent
 

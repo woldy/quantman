@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+from urllib.error import HTTPError
 from urllib.request import ProxyHandler, build_opener
 
 ORDERS_NOT_IMPLEMENTED = (
@@ -66,6 +67,18 @@ def read(path: str, *, base_url: str = DEFAULT_BASE, timeout: float = HTTP_TIMEO
     try:
         with build_opener(ProxyHandler({})).open(base + path, timeout=timeout) as resp:
             return {"status": resp.status, "data": json.loads(resp.read().decode("utf-8", "replace"))}
+    except HTTPError as e:
+        # 服务是通的，是这一笔查询被拒（参数不对、适配器不支持该查询）——别误报成「服务不可达」
+        body = ""
+        try:
+            body = e.read().decode("utf-8", "replace")[:200]
+        except OSError:
+            pass
+        raise TradeUnavailable(f"unitrader 接口返回 HTTP {e.code}（GET {path}）：{body or e.reason}") from e
+    except TimeoutError as e:
+        # 实测：未连接的适配器（如 openctp_gj）会挂到超时——服务在，是那个适配器不应答
+        raise TradeUnavailable(
+            f"unitrader 查询超时（>{timeout:.0f}s，GET {path}）：该适配器可能未连接或其网关无响应") from e
     except OSError as e:
         raise TradeUnavailable(f"unitrader 服务不可达（{base}）：{e}") from e
     except ValueError as e:

@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
 
 from .doctor import NO_BYTECODE_ENV, resolve_finhack_bin
-from .paths import data_root
+from .paths import DEFAULT_PANEL, data_root
 
 DEFAULT_RULE_MODE = "versioned"
 DEFAULT_TIMEOUT_S = 1800.0
@@ -204,9 +204,6 @@ def read_backtest_result(pkl_path: str | Path, *, finhack: str | None = None) ->
     if not pkl_path.is_file():
         raise FinhackError(f"回测结果文件不存在：{pkl_path}")
     return run_in_finhack(_READ_RESULT, [str(pkl_path)], finhack=finhack)
-
-
-DEFAULT_PANEL = "/data/ssd2/finhack-dev/paper_exp/data/panel.parquet"
 
 
 def panel_info(path: str | Path = DEFAULT_PANEL, *, finhack: str | None = None) -> dict:

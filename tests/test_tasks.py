@@ -123,3 +123,61 @@ def test_cli_task_run_attempts_one_does_not_resume(tmp_path, capsys):
     assert "门禁结论：不通过" in out and "续跑" not in out
     ws = next((tmp_path / "research").iterdir())
     assert not (ws / "work/session.prev.json").exists()
+
+
+def _make_compliant(ws, *, with_run: bool = True) -> None:
+    """把工作区补成能过门禁的样子（声明齐全、versioned 回测记录、无小数数字的研报）。"""
+    import json as _json
+
+    ws.joinpath("attestations.json").write_text(_json.dumps({
+        "lookahead": "买入持有，不构造特征", "survivorship": "股票池取自 panel.parquet，含退市股",
+        "rule_mode": "回测经 QuantMan 执行，FINHACK_RULE_MODE=versioned"}), encoding="utf-8")
+    if with_run:
+        d = ws / "work" / "finhack_runs"
+        d.mkdir(parents=True, exist_ok=True)
+        d.joinpath("r.json").write_text(_json.dumps({
+            "returncode": 0, "cmd": ["finhack", "trader", "run", "--vendor=backtest", "cash=1000000"],
+            "env": {"FINHACK_RULE_MODE": "versioned"}, "saved_result": ""}), encoding="utf-8")
+    ws.joinpath("artifacts", "report.md").write_text("# 研报\n\n已完成，无小数数字。\n", encoding="utf-8")
+
+
+def test_cli_task_run_resume_verdicts_existing_work_then_feeds_back(tmp_path, capsys):
+    home = tmp_path / "home"
+    assert main(["task", "run", "buyhold-benchmark", "--home", str(home), "--provider", "fake",
+                 "--attempts", "1"]) == 1
+    ws = next((home / "research").iterdir())
+    first = json.loads((ws / "work" / "session.json").read_text(encoding="utf-8"))
+    capsys.readouterr()
+    # 上一轮的产物已经能过门禁：续跑不再花一个 token，直接判通过
+    _make_compliant(ws)
+    assert main(["task", "run", "buyhold-benchmark", "--home", str(home), "--resume"]) == 0
+    out = capsys.readouterr().out
+    assert "[续跑] 工作区" in out and "先看上一轮的产物" in out and "门禁结论：通过" in out
+    assert json.loads((ws / "work" / "session.json").read_text(encoding="utf-8")) == first, "没起引擎就不该改元数据"
+    # 不过：把逐门结果回灌给同一个会话续跑，仍不过才判失败
+    (ws / "work" / "finhack_runs" / "r.json").unlink()
+    assert main(["task", "run", "buyhold-benchmark", "--home", str(home), "--provider", "fake",
+                "--resume"]) == 1
+    out = capsys.readouterr().out
+    assert "先看上一轮的产物" in out and "[续跑 2/2]" in out and "门禁结论：不通过" in out
+    meta = json.loads((ws / "work" / "session.json").read_text(encoding="utf-8"))
+    assert meta["session_id"] == first["session_id"] and meta["resumed"] is True
+    events = [json.loads(x) for x in (ws / "work" / "stream.jsonl").read_text(encoding="utf-8").splitlines()
+              if x.startswith("{")]
+    assert sum(1 for e in events if e.get("type") == "result") == 3, "首轮 1 + 两次续跑各 1，事件流只追加"
+
+
+def test_cli_task_run_resume_without_a_workspace_is_a_usage_error(tmp_path, capsys):
+    (tmp_path / "research").mkdir()
+    assert main(["task", "run", "buyhold-benchmark", "--home", str(tmp_path), "--resume"]) == 2
+    assert "没有任务" in capsys.readouterr().err
+
+
+def test_cli_task_run_resume_read_only_task_just_wraps_up(tmp_path, capsys):
+    home = tmp_path / "home"
+    assert main(["task", "run", "independent-review", "--home", str(home), "--provider", "fake"]) == 0
+    capsys.readouterr()
+    assert main(["task", "run", "independent-review", "--home", str(home), "--provider", "fake", "--resume"]) == 0
+    out = capsys.readouterr().out
+    assert "[续跑] 工作区" in out and "收尾" in out
+    assert len(list((home / "research").iterdir())) == 1, "续跑不新建工作区"

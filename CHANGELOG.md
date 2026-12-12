@@ -39,11 +39,20 @@
 - 研究门禁支持**证据登记**（`attestations.json` 的 `evidence`：脚本 → 结果文件 → 研报数字，结果早于脚本即不通过）
   与「未回测」声明（纯因子筛洗不做回测时必须明写）。
 - `quantman doctor` 新增 `analysis_python` 探测；`quantman finhack --` 与工具层调 finhack 时带 `PYTHONDONTWRITEBYTECODE=1`。
+- **回灌续跑**：研究缺省开引擎完工自检（`--grind`）；门禁 required 的任务未通过、或引擎撞上轮次上限被截停时，
+  把逐门结果作为新指令回灌给同一个会话续跑（`--attempts`，缺省 2）；`task run --resume` 人工接着上一次跑。
+  续跑时事件流追加、上一段会话元数据留作 `work/session.prev.json`（审计链不断）。
+- **别人的研究目录**：`quantman init --private-dir` 登记后，引擎数据根的全局 `settings.json` 带拒绝规则
+  （Read / Grep / Glob / Edit / Write 按路径拒，Bash 里出现该路径也拒；`--yolo` 不豁免）；
+  面板经 `quantman init --panel` 只读挂进数据根 `data/panel.parquet`（`$QUANTMAN_PANEL`），agent 不必碰原目录。
+- 测试硬保护：`tests/conftest.py` 强制 fake provider——任何用例拉起的引擎都不可能连真实端点（实证：一个漏写
+  `--provider fake` 的用例挂了五分钟在烧 token）。
 
 ### Changed
 
 - 交易只读白名单按 unitrader 的 OpenAPI 核对：放行 `/api/health`、`/api/v1/accounts/{id}`（资金）、`instruments`、
-  `price/{adapter}/{symbol}`；触发类（`adapters/refresh*`）与一切 POST 一律拒绝。
+  `price/{adapter}/{symbol}`；触发类（`adapters/refresh*`）与一切 POST 一律拒绝。查询超时与 HTTP 4xx/5xx
+  不再误报成「服务不可达」（实测：未连接的适配器表现为约 30 秒后回 400）。
 - 部署：loadn 发版前镜像缺省钉源码提交 `2b585c8`（原缺省 `loadn[webui]>=0.7.94` 在 PyPI 上不存在，构建必败）。
 
 ### Known limitations

@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from . import finhack as fh
-from .bootstrap import config_overrides
+from .bootstrap import config_overrides, private_dirs_from_env, write_engine_rules
 from .doctor import (
     DEFAULT_FINHACK_SERVER,
     NO_BYTECODE_ENV,
@@ -48,7 +48,7 @@ def engine_env(root: Path) -> dict[str, str]:
     - ``QUANTMAN_HOME``：工具层数据根（不设则工具层回落到 ~/.quantman，与研究工作区不在一处）；
     - ``PATH``：把 ``quantman`` 命令行所在目录放到最前（引擎与数字员工要能直接调 ``quantman …``）；
     - ``PYTHONDONTWRITEBYTECODE=1``：agent 拉起的一切 Python 都不落字节码缓存（finhack 源码树只读）；
-    - config.yaml 的 ``quantman:`` 节 → finhack 服务地址等；
+    - config.yaml 的 ``quantman:`` 节 → finhack 服务地址、面板挂接点、别人的研究目录（翻译成引擎拒绝规则）；
     - ``QUANTMAN_PYTHON``：带 pandas / pyarrow 的解释器（面板分析用），找不到就不设。
     """
     env: dict[str, str] = {"QUANTMAN_HOME": str(root), **NO_BYTECODE_ENV}
@@ -82,6 +82,7 @@ def build_cmd(idea: str, *, session_id: str | None = None, resume: str | None = 
 
     ``--grind``（缺省开）：引擎的完工自检——模型想以纯文本收工时，核对任务里提到的产物路径是否真的存在，
     不存在就续战。研究任务的「做完了」不能只凭模型一句话。
+    别人的研究目录的拒绝规则不走 argv，而是写进引擎数据根的全局 ``settings.json``（见 :func:`research`）。
     """
     cmd = [*resolve_loadn_bin(), "-p", "--verbose", "--output-format", "stream-json"]
     if yolo:
@@ -195,6 +196,11 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     env = research_env(root, provider)
     if not resume:
         write_brief(ws, idea, root, env)
+    # 别人的研究目录 → 引擎数据根的全局拒绝规则（引擎加载 $LOADN_HOME/settings.json；bypass 也不豁免）。
+    # 每次启动前重写一遍：没跑过 init 的数据根、或配置改过，规则都与 config.yaml 保持一致。
+    private = private_dirs_from_env(env)
+    if private:
+        write_engine_rules(root, private)
     cmd = build_cmd(idea, session_id=session_id, resume=resume, model=model,
                     max_turns=max_turns, yolo=yolo, grind=grind)
     sid = resume or session_id or cmd[cmd.index("--session-id") + 1]

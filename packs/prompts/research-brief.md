@@ -12,7 +12,8 @@
 - QuantMan 数据根：`{{HOME}}`；本工作区的 finhack 运行记录在 `work/finhack_runs/`。
 - 自建 finhack 项目：`{{FINHACK_PROJECT}}`——策略写它的 `strategies/<market>/`，回测产物落它的 `data/backtest/`；
   它的 `data/market` 是**只读挂接**的共享行情，不向里写任何东西。
-- 面板数据（A 股，含退市股）：`{{PANEL}}`——`QuantPanel` 工具可直接看概况与切片。
+- 面板数据（A 股，含退市股）：`{{PANEL}}`——QuantMan 的只读挂接点，`QuantPanel` 工具可直接看概况与切片；
+  不要去原目录或别人的研究目录里翻脚本与笔记（口径验证不了就标「待确认」）。
 - finhack 自带 HTTP 服务：`{{FINHACK_SERVER}}`——`FinhackAPI` 工具只读查询。
 - 带 pandas / pyarrow 的分析解释器：`{{PYTHON}}`
   用法：`PYTHONDONTWRITEBYTECODE=1 "$QUANTMAN_PYTHON" work/<脚本>.py`（脚本与产物只写本工作区）。

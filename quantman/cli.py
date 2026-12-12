@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -55,6 +56,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="只读挂接的行情目录（缺省 %(default)s）")
     p.add_argument("--force", action="store_true", help="重写 config.yaml")
     p.add_argument("--skip-finhack", action="store_true", help="不创建 finhack 项目")
+    p.add_argument("--panel", help="A 股面板 parquet（只读挂进数据根 data/panel.parquet；缺省用本机示例位置，存在才挂）")
+    p.add_argument("--private-dir", action="append",
+                   help="别人的研究目录：agent 不读其脚本与笔记（引擎拒绝规则，--yolo 也不豁免；可重复传）")
 
     p = sub.add_parser("serve", help="启动 dashboard 与控制面（阻塞）")
     for flag in ("--home", "--host"):
@@ -94,6 +98,8 @@ def build_parser() -> argparse.ArgumentParser:
     k.add_argument("--no-grind", action="store_true", help="关闭引擎完工自检（缺省开）")
     k.add_argument("--attempts", type=int, default=2,
                    help="门禁 required 的任务最多跑几轮（缺省 2：未通过就把逐门结果回灌给同一个会话续跑）")
+    k.add_argument("--resume", action="store_true",
+                   help="接着这个任务最近一次的工作区与会话继续（required 任务先跑门禁，不过就把结果回灌）")
 
     p = sub.add_parser("finhack", help="在自建 finhack 项目里执行一条 finhack 命令（带守卫，透传输出）")
     p.add_argument("--home", help="数据根")
@@ -275,41 +281,75 @@ def _task_cmd(args: argparse.Namespace) -> int:
     from .agent import new_workspace, research
 
     root = _home(args)
-    ws = (Path(args.workspace).expanduser() if args.workspace
-          else new_workspace(root if root is not None else data_root(), task.id))
-    print(f"[任务] {task.id} · {task.title}\n[写入] {task.writes}　[门禁] {task.gate}")
-    if task.writes != "read-only" and not args.yolo:
-        print("提示：这个任务要写文件，引擎默认会逐次请求权限；无人值守请加 --yolo。")
+    base = root if root is not None else data_root()
     sid = str(uuid.uuid4())
     attempts = max(1, args.attempts)
     idea = task.body
     attempt = 1
+    resume: str | None = None
+    if args.resume:
+        # 接着上一次的会话继续：required 任务先看已有产物过不过门禁，不过就把结果回灌
+        cands = ([Path(args.workspace).expanduser()] if args.workspace
+                 else [p for p in sorted((base / "research").glob(f"*-{task.id}"))
+                       if (p / "work" / "session.json").is_file()]
+                 if (base / "research").is_dir() else [])
+        if not cands or not (cands[-1] / "work" / "session.json").is_file():
+            print(f"quantman task：没有任务 {task.id!r} 的可续跑工作区（先跑一次，或用 --workspace 指定）",
+                  file=sys.stderr)
+            return 2
+        ws = cands[-1]
+        sid = json.loads((ws / "work" / "session.json").read_text(encoding="utf-8"))["session_id"]
+        resume = sid
+        print(f"[续跑] 工作区 {ws}（会话 {sid}）")
+        if task.gate == "required":
+            code, verdict = _gate_verdict(ws)
+            print("[门禁] 先看上一轮的产物过不过门禁：\n" + verdict)
+            if code == 0:
+                return 0
+            if code == 2:
+                return 1
+            idea = GATE_FEEDBACK.format(verdict=verdict)
+        else:
+            idea = "继续完成下面的任务（上一轮没有收尾）。先检查工作区里已有的产物，补齐缺的，再给出最终结论：\n\n" + task.body
+    else:
+        ws = (Path(args.workspace).expanduser() if args.workspace else new_workspace(base, task.id))
+    print(f"[任务] {task.id} · {task.title}\n[写入] {task.writes}　[门禁] {task.gate}")
+    if task.writes != "read-only" and not args.yolo:
+        print("提示：这个任务要写文件，引擎默认会逐次请求权限；无人值守请加 --yolo。")
     while True:
         try:
             rc, result = research(idea, root=root, workspace=ws, provider=args.provider,
                                   yolo=args.yolo, model=args.model, max_turns=args.max_turns,
-                                  session_id=sid, resume=None if attempt == 1 else sid,
-                                  grind=not args.no_grind)
+                                  session_id=sid, resume=resume, grind=not args.no_grind)
         except ValueError as e:
             print(f"quantman task：{e}", file=sys.stderr)
             return 2
-        if rc != 0:
-            if result.get("subtype") == "error_max_turns":
-                made = sorted(str(p.relative_to(ws)) for p in (ws / "artifacts").rglob("*") if p.is_file())
-                print("[注意] 引擎达到轮次上限被截停（退出码不算完成）；工作区里已有的产物："
-                      + ("、".join(made[:8]) if made else "（artifacts/ 为空）"), file=sys.stderr)
+        resume = sid      # 之后每一轮都接着同一个会话
+        cut = result.get("subtype") == "error_max_turns"
+        if rc != 0 and not cut:
             return rc
-        if task.gate != "required":
-            return 0
-        code, verdict = _gate_verdict(ws)
-        print("[门禁] 任务要求过研究门禁：\n" + verdict)
-        if code == 0:
-            return 0
-        if code == 2 or attempt >= attempts:
-            return 1
+        if cut:
+            made = sorted(str(p.relative_to(ws)) for p in (ws / "artifacts").rglob("*") if p.is_file())
+            print("[注意] 引擎达到轮次上限被截停（退出码不算完成）；工作区里已有的产物："
+                  + ("、".join(made[:8]) if made else "（artifacts/ 为空）"), file=sys.stderr)
+        if task.gate == "required":
+            code, verdict = _gate_verdict(ws)
+            print("[门禁] 任务要求过研究门禁：\n" + verdict)
+            if code == 0:
+                return 0
+            if code == 2 or attempt >= attempts:
+                return 1
+            idea, why = GATE_FEEDBACK.format(verdict=verdict), "门禁未通过，把逐门结果回灌给研究员"
+        else:
+            if rc == 0:
+                return 0
+            if attempt >= attempts:
+                return rc
+            idea = ("上一轮在收尾前用完了轮次。请检查工作区里已有的产物（artifacts/、notes/），补齐缺的，"
+                    "然后给出最终结论。原始任务：\n\n" + task.body)
+            why = "上一轮被截停，让它收尾"
         attempt += 1
-        print(f"[续跑 {attempt}/{attempts}] 门禁未通过，把逐门结果回灌给研究员……", flush=True)
-        idea = GATE_FEEDBACK.format(verdict=verdict)
+        print(f"[续跑 {attempt}/{attempts}] {why}……", flush=True)
 
 
 def _tools_cmd(args: argparse.Namespace) -> int:
@@ -346,7 +386,8 @@ def main(argv: list[str] | None = None) -> int:
 
         rep = init(_home(args), port=args.port, finhack_bin=args.finhack_bin,
                    finhack_server=args.finhack_server, market_src=args.finhack_market,
-                   force=args.force, skip_finhack=args.skip_finhack)
+                   force=args.force, skip_finhack=args.skip_finhack, panel=args.panel,
+                   private_dirs=args.private_dir)
         print(rep.summary())
         return 1 if any("失败" in w for w in rep.warnings) else 0
     if args.cmd in ("serve", "web"):

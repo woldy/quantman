@@ -122,3 +122,16 @@ def test_brief_is_never_overwritten(tmp_path, monkeypatch):
     (ws / agent.BRIEF_FILE).write_text("# 人工任务书\n", encoding="utf-8")
     assert agent.write_brief(ws, "另一个任务", tmp_path, {}) == ws / agent.BRIEF_FILE
     assert (ws / agent.BRIEF_FILE).read_text(encoding="utf-8") == "# 人工任务书\n"
+
+
+def test_research_writes_private_dir_rules_into_the_engine_home(tmp_path, monkeypatch):
+    """别人的研究目录：启动前把拒绝规则写进引擎数据根的全局 settings.json（没跑过 init 的数据根也生效）。"""
+    (tmp_path / "config.yaml").write_text(
+        "quantman:\n  private_dirs: ['/others/research']\n", encoding="utf-8")
+    monkeypatch.setattr(agent, "analysis_python", lambda: None)
+    lines: list[str] = []
+    assert research("smoke", root=tmp_path, provider="fake", out=lines.append)[0] == 0
+    rules = json.loads((tmp_path / "engine_home" / "settings.json").read_text(encoding="utf-8"))
+    assert "Read:/others/research/*" in rules["permissions"]["deny"]
+    assert "Bash:*/others/research*" in rules["permissions"]["deny"]
+    assert "--disallowedTools" not in " ".join(build_cmd("x")), "规则不走 argv（几十条规则会撑爆命令行）"

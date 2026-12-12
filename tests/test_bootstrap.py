@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -273,3 +274,78 @@ def test_init_creates_real_finhack_project(tmp_path):
     assert rep.finhack_project == "created", rep.summary()
     assert (tmp_path / "home" / "finhack_project" / ".proj").exists()
     assert any("未挂接" in w for w in rep.warnings), "行情源不存在必须告警而不是静默"
+
+
+def test_private_dirs_are_enforced_by_engine_rules(tmp_path, monkeypatch):
+    """别人的研究目录：规则进 config、进引擎全局 settings.json，引擎在 bypass 模式下也拒读。"""
+    private = tmp_path / "paper_exp"
+    (private / "scripts").mkdir(parents=True)
+    secret = private / "scripts" / "exp.py"
+    secret.write_text("PROPRIETARY = 1\n", encoding="utf-8")
+    root = tmp_path / "home"
+    init(root, skip_finhack=True, private_dirs=[str(private)])
+    assert bootstrap.private_dirs_of(root) == [str(private)]
+    assert "private_dirs: ['" + str(private) + "']" in _read(root, CONFIG_NAME)
+    rules = bootstrap.deny_rules([str(private)])
+    assert f"Bash:*{private}*" in rules and f"Read:{private}/*" in rules and f"Edit:{private}/*" in rules
+    settings = json.loads(_read(root, "engine_home/settings.json"))
+    assert set(rules) <= set(settings["permissions"]["deny"]), "dashboard 会话靠这份文件生效"
+    # 用户手写的其它规则不被覆盖；再 init 只替换 QuantMan 自己管理的条目
+    settings["permissions"]["deny"].append("WebSearch")
+    settings["permissions"]["allow"] = ["Bash:ls *"]
+    (root / "engine_home" / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    other = tmp_path / "other_research"
+    other.mkdir()
+    init(root, skip_finhack=True, private_dirs=[str(other)])
+    settings = json.loads(_read(root, "engine_home/settings.json"))
+    deny = settings["permissions"]["deny"]
+    assert "WebSearch" in deny and settings["permissions"]["allow"] == ["Bash:ls *"]
+    assert not any(str(private) in r for r in deny), "不再登记的目录：规则要撤掉"
+    assert any(str(other) in r for r in deny)
+    # 用 loadn 自己的权限引擎验证：bypass（--yolo）也不豁免
+    from loadn.core.permissions import PermissionEngine
+    monkeypatch.setenv("LOADN_HOME", str(root / "engine_home"))
+    engine = PermissionEngine.load(tmp_path, mode="bypassPermissions")
+    assert not engine.check("Read", {"file_path": str(other / "x.py")}).allowed
+    assert not engine.check("Grep", {"pattern": "x", "path": str(other)}).allowed
+    assert not engine.check("Write", {"file_path": str(other / "new.py")}).allowed
+    assert not engine.check("Bash", {"command": f"cat {other}/x.py"}).allowed
+    assert engine.check("Read", {"file_path": str(tmp_path / "mine.md")}).allowed
+    assert engine.check("Bash", {"command": "ls -la"}).allowed
+    # 不给私有目录：不产生任何规则
+    plain = tmp_path / "plain"
+    init(plain, skip_finhack=True)
+    assert bootstrap.deny_rules(bootstrap.private_dirs_of(plain)) == []
+
+
+def test_private_dirs_aliases_and_fnmatch_escaping(tmp_path):
+    real = tmp_path / "real[1]"
+    real.mkdir()
+    link = tmp_path / "alias"
+    link.symlink_to(real, target_is_directory=True)
+    rules = bootstrap.deny_rules([str(link)])
+    escaped = bootstrap._fn_escape(str(real))
+    assert any(escaped in r for r in rules), "符号链接的解析后路径也要拦"
+    assert any("[[]" in r for r in rules), "路径里的方括号要转义，否则被当字符类"
+    assert bootstrap.private_dirs_from_env({"QUANTMAN_PRIVATE_DIRS": f"{link}{os.pathsep} "}) == [str(link)]
+
+
+def test_panel_is_mounted_read_only_into_the_data_root(tmp_path):
+    src = tmp_path / "research_data" / "panel.parquet"
+    src.parent.mkdir()
+    src.write_bytes(b"PAR1")
+    root = tmp_path / "home"
+    rep = init(root, skip_finhack=True, panel=src)
+    link = root / "data" / "panel.parquet"
+    assert link.is_symlink() and link.resolve() == src.resolve() and link.read_bytes() == b"PAR1"
+    assert rep.panel_mount == str(link) and "面板挂接" in rep.summary()
+    assert bootstrap.read_config(root)["panel"] == str(link), "agent 只用数据根里的挂接点"
+    assert bootstrap.config_overrides(root, base_env={})["QUANTMAN_PANEL"] == str(link)
+    assert init(root, skip_finhack=True, panel=src).panel_mount == str(link), "幂等"
+    # 挂接点被真实文件占用：不动它，如实告警
+    busy = tmp_path / "busy"
+    (busy / "data").mkdir(parents=True)
+    (busy / "data" / "panel.parquet").write_bytes(b"mine")
+    rep = init(busy, skip_finhack=True, panel=src)
+    assert rep.panel_mount == "" and any("面板未挂接" in w for w in rep.warnings)
+    assert (busy / "data" / "panel.parquet").read_bytes() == b"mine"
