@@ -1,0 +1,73 @@
+# QuantMan × qlib 最小工作流：在 finhack 日线转成的小样本上跑 Alpha158 + LightGBM，带组合回测。
+#
+# 这是「可插接 qlib」这条路径的冒烟样例，不是研究口径：价格不复权、基准是合成的等权序列、样本只有 60 只股票。
+# 数据目录由 examples/qlib/make_mini_dataset.py 生成（缺省 /tmp/qlib_cn_mini，2023–2024 两年）；
+# 换了位置就改下面 provider_uri 这一行。跑法见 examples/qlib/README.md。
+qlib_init:
+    provider_uri: "/tmp/qlib_cn_mini"
+    region: cn
+market: &market all
+benchmark: &benchmark SH000300
+data_handler_config: &data_handler_config
+    start_time: 2023-01-03
+    end_time: 2024-12-31
+    fit_start_time: 2023-01-03
+    fit_end_time: 2023-06-30
+    instruments: *market
+port_analysis_config: &port_analysis_config
+    strategy:
+        class: TopkDropoutStrategy
+        module_path: qlib.contrib.strategy
+        kwargs:
+            signal: <PRED>
+            topk: 10
+            n_drop: 2
+    backtest:
+        start_time: 2024-01-01
+        end_time: 2024-12-20        # 至少比数据集的最后一天早一个交易日：回测每一步要取「下一交易日」做步长终点
+        account: 1000000
+        benchmark: *benchmark
+        exchange_kwargs:
+            limit_threshold: 0.095
+            deal_price: close
+            open_cost: 0.0005
+            close_cost: 0.0015
+            min_cost: 5
+task:
+    model:
+        class: LGBModel
+        module_path: qlib.contrib.model.gbdt
+        kwargs:
+            loss: mse
+            early_stopping_rounds: 20
+            num_boost_round: 40
+            learning_rate: 0.1
+            max_depth: 4
+            num_leaves: 16
+            num_threads: 4
+    dataset:
+        class: DatasetH
+        module_path: qlib.data.dataset
+        kwargs:
+            handler:
+                class: Alpha158
+                module_path: qlib.contrib.data.handler
+                kwargs: *data_handler_config
+            segments:
+                train: [2023-01-03, 2023-06-30]
+                valid: [2023-07-01, 2023-12-31]
+                test: [2024-01-01, 2024-12-31]
+    record:
+        - class: SignalRecord
+          module_path: qlib.workflow.record_temp
+          kwargs:
+            model: <MODEL>
+            dataset: <DATASET>
+        - class: SigAnaRecord
+          module_path: qlib.workflow.record_temp
+          kwargs:
+            ana_long_short: False
+        - class: PortAnaRecord
+          module_path: qlib.workflow.record_temp
+          kwargs:
+            config: *port_analysis_config

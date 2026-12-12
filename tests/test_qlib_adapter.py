@@ -3,6 +3,7 @@
 """
 from __future__ import annotations
 
+import os
 import sys
 
 import pytest
@@ -25,8 +26,9 @@ def test_python_bin_resolution_order(monkeypatch, tmp_path):
 
 def test_build_cmd_routes_qrun_through_qlib_cli():
     py = "/opt/qlib/bin/python"
+    # pyqlib 0.9.7 的 console 脚本 qrun 就是 python -m qlib.cli.run（旧版才是 qlib.workflow.cli）
     assert qlib.build_cmd(py, ["qrun", "w.yaml", "--experiment", "exp"]) == [
-        py, "-m", "qlib.workflow.cli", "qrun", "w.yaml", "--experiment", "exp"]
+        py, "-m", "qlib.cli.run", "w.yaml", "--experiment", "exp"]
     # 其余原样跟在解释器后面（模块形态自己带 -m）
     assert qlib.build_cmd(py, ["-m", "qlib.run.get_data", "qlib_data"]) == [
         py, "-m", "qlib.run.get_data", "qlib_data"]
@@ -69,3 +71,15 @@ def test_registry_probe_reports_the_resolved_interpreter(monkeypatch):
     monkeypatch.setattr(qlib, "resolved", lambda: (False, "/x/python"))
     st = t.probe(entry)
     assert st.status == "warn" and "未安装" in st.detail
+
+
+def test_run_opens_mlflow_file_store_for_the_child_only(tmp_path, monkeypatch):
+    """pyqlib 0.9.7 的实验记录走 mlflow 文件后端；mlflow 3 起缺省拒绝它——适配器只给这个子进程打开。"""
+    monkeypatch.delenv("MLFLOW_ALLOW_FILE_STORE", raising=False)
+    code = "import os; print(os.environ.get('MLFLOW_ALLOW_FILE_STORE'))"
+    out = qlib.run(["-c", code], cwd=tmp_path, python=sys.executable).output_tail
+    assert out.strip() == "true"
+    assert "MLFLOW_ALLOW_FILE_STORE" not in os.environ, "不污染本进程的环境"
+    over = qlib.run(["-c", code], cwd=tmp_path, python=sys.executable,
+                    env_extra={"MLFLOW_ALLOW_FILE_STORE": "false"}).output_tail
+    assert over.strip() == "false", "调用方显式给了就以它为准"

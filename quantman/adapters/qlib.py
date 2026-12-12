@@ -1,10 +1,9 @@
 """qlib 适配器（外部工具接入路径 B）：以 qlib 自己的解释器调用，QuantMan 不 import qlib。
 
 qlib 是可选工具：本机没装就如实报告「未安装」，不影响其他能力。工作流入口是 qlib 的命令行
-``qrun <workflow.yaml>``（初始化数据目录用 ``python -m qlib.run.get_data``）。本适配器只负责
-定位解释器、转发命令、保留输出，不做任何结果口径的换算。
-
-状态：调用链已实现并有参数级用例；**端到端实测未做**（本次执行环境未确认可用的 qlib 环境）。
+``qrun <workflow.yaml>``（console 脚本 ``qrun`` 即 ``python -m qlib.cli.run``，pyqlib 0.9.7 实测；
+更老版本的模块路径是 ``qlib.workflow.cli``）。本适配器只负责定位解释器、转发命令、保留输出，
+不做任何结果口径的换算。
 """
 from __future__ import annotations
 
@@ -13,8 +12,11 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
+
+from ..doctor import safe_path_flags
 
 
 @dataclass
@@ -41,7 +43,8 @@ def resolved() -> tuple[bool, str]:
     """
     py = python_bin() or sys.executable
     try:
-        rc = subprocess.run([py, "-P", "-c", "import qlib"], capture_output=True, timeout=120).returncode
+        rc = subprocess.run([py, *safe_path_flags(py), "-c", "import qlib"], capture_output=True,
+                            timeout=120).returncode
     except (OSError, subprocess.TimeoutExpired):
         return False, py
     return rc == 0, py
@@ -63,9 +66,9 @@ def python_bin(explicit: str | None = None) -> str | None:
 
 
 def build_cmd(py: str, argv: list[str]) -> list[str]:
-    """qrun 工作流 → [python, -m, qlib.workflow.cli, qrun, …]；其余原样跟在解释器后面。"""
+    """qrun 工作流 → [python, -m, qlib.cli.run, …]（0.9.7 的 qrun 入口就是它）；其余原样跟在解释器后面。"""
     if argv and argv[0] == "qrun":
-        return [py, "-m", "qlib.workflow.cli", "qrun", *argv[1:]]
+        return [py, "-m", "qlib.cli.run", *argv[1:]]
     return [py, *argv]
 
 
@@ -76,9 +79,11 @@ def run(argv: list[str], *, cwd: Path, python: str | None = None, timeout: float
     if not py:
         raise FileNotFoundError("未找到 qlib 解释器：设 QLIB_PYTHON 或把 qrun 所在环境加进 PATH")
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL") if k in os.environ}
+    # pyqlib 0.9.7 把实验记录写在 mlflow 的文件后端（工作区的 mlruns/）；mlflow 3 起缺省拒绝文件后端
+    # （实测：MlflowException「filesystem tracking backend … is in maintenance mode」）——只对这一个子进程打开它
+    env.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
     env.update(env_extra or {})
     cmd = build_cmd(py, [str(a) for a in argv])
-    import time
 
     t0 = time.monotonic()
     try:

@@ -135,7 +135,7 @@ def test_qlib_tool_is_honest_about_missing_interpreter_and_lists_artifacts(tools
 
     (tmp_path / "mlruns" / "1" / "abc" / "artifacts").mkdir(parents=True)
     (tmp_path / "mlruns" / "1" / "abc" / "artifacts" / "pred.pkl").write_text("", encoding="utf-8")
-    cmd = [sys.executable, "-m", "qlib.workflow.cli", "qrun", "x.yaml"]
+    cmd = [sys.executable, "-m", "qlib.cli.run", "x.yaml"]
     monkeypatch.setattr(qlib, "run", lambda a, **k: qlib.QlibResult(0, cmd, 1.5, "训练完成"))
     out = _run(tools["QuantQlib"], {"args": ["qrun", "x.yaml"]}, tmp_path)
     assert "退出码 0" in out and "训练完成" in out and "mlruns/1/abc/artifacts/pred.pkl" in out

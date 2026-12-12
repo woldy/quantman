@@ -162,10 +162,24 @@ def resolve_finhack_bin(explicit: str | None = None, root: Path | None = None) -
 
 def _has_analysis_libs(python: str) -> str | None:
     """解释器能否 import pandas 与 pyarrow；能则返回版本说明，不能返回 None。"""
-    rc, out = _run([python, "-P", "-c",
+    rc, out = _run([python, *safe_path_flags(python), "-c",
                     "import pandas, pyarrow; print('pandas', pandas.__version__, '/ pyarrow', pyarrow.__version__)"],
                    timeout=ANALYSIS_PROBE_TIMEOUT_S)
     return out if rc == 0 and out else None
+
+
+@lru_cache(maxsize=16)
+def safe_path_flags(python: str) -> tuple[str, ...]:
+    """给解释器加「不把当前目录 / 脚本目录放进 sys.path」的参数：3.11+ 是 ``-P``。
+
+    更老的解释器不认它（实测 Python 3.10 报 ``Unknown option: -P``，直接退出码 2）——那就退回不加：
+    qlib 这类可选工具的解释器版本不由 QuantMan 决定，宁可少一层防护也不能让探测与只读脚本直接失败。
+    """
+    try:
+        r = subprocess.run([python, "-P", "-c", ""], capture_output=True, timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return ()
+    return ("-P",) if r.returncode == 0 else ()
 
 
 @lru_cache(maxsize=16)

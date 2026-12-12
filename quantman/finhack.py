@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
 
-from .doctor import NO_BYTECODE_ENV, resolve_finhack_bin
+from .doctor import NO_BYTECODE_ENV, resolve_finhack_bin, safe_path_flags
 from .paths import DEFAULT_PANEL, data_root
 
 DEFAULT_RULE_MODE = "versioned"
@@ -186,7 +186,7 @@ def run_in_finhack(code: str, argv: list[str], *, finhack: str | None = None,
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL") if k in os.environ}
     env.update(NO_BYTECODE_ENV)
     try:
-        p = subprocess.run([py, "-P", "-c", code, *argv], capture_output=True, text=True,
+        p = subprocess.run([py, *safe_path_flags(py), "-c", code, *argv], capture_output=True, text=True,
                            timeout=timeout, check=False, env=env)
     except subprocess.TimeoutExpired as e:
         raise FinhackError(f"finhack 解释器超时（>{timeout:.0f}s）") from e

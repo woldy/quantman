@@ -77,6 +77,14 @@
   自建 finhack 项目时自动在后台起它的只读 HTTP 服务并等它就绪（`QUANTMAN_FINHACK_AUTOSTART=0` 关闭）。
 - `quantman doctor --home`（finhack 路径与服务地址读该数据根的 `config.yaml`）；所有子命令解析 finhack 时多一层
   「数据根配置」——容器里 finhack 不在 PATH 上，`quantman init --finhack-bin` 写进配置的路径后续命令直接认得。
+- **qlib 端到端实测通过（pyqlib 0.9.7）**：`examples/qlib/` 给出最小可复现样例——`make_mini_dataset.py` 把 finhack 的 A 股日线
+  （只读）转成 qlib 数据目录（484 个交易日 × 60 只股票，格式按 pyqlib 源码核对），`workflow_lightgbm_mini.yaml` 跑
+  Alpha158 + LightGBM + TopkDropout 回测（约 16 秒），产物落 `mlruns/`（预测、IC、风险与换手指标）。研究员侧新增
+  **`QuantQlib` 工具**（用 qlib 自己的解释器跑 `qrun`，未装则如实报）；适配器体检看真正的执行解释器（`QLIB_PYTHON`）。
+  可选用例 `tests/e2e/test_qlib_e2e.py` 经适配器走完整条链路（缺 qlib 自动跳过）。这是冒烟样例，不是研究口径
+  （不复权价、合成基准、小样本）。
+- 引擎守则补两条：qlib 是可选工具（装了才有 `QuantQlib`）；收尾文字里提到文件写完整的相对路径——loadn 的完工自检
+  按字面路径在工作区根下核对，只写文件名会被判「产物不存在」而返工（实测研究员会造根目录符号链接来凑）。
 
 ### Changed
 
@@ -94,6 +102,11 @@
 - `quantman init --finhack-bin` 写进配置的路径此前只有引擎环境认得，命令行的 `doctor` / `finhack` 透传不读配置，
   容器里每条命令都得再带一次 `--finhack-bin`；`doctor` 也不认 `--home`。两处已修。
 - 容器入口脚本此前把 `--skip-finhack` 写死，给了 `QUANTMAN_INIT_FLAGS` 也建不了 finhack 项目。
+- qlib 适配器三处只有端到端实测才暴露的问题：`qrun` 的入口模块写成了 `qlib.workflow.cli`（那是 0.8.x 的路径，pyqlib 0.9.7
+  是 `qlib.cli.run`）；pyqlib 0.9.7 的实验记录走 mlflow 文件后端，mlflow 3 起缺省拒绝它（适配器只给该子进程设
+  `MLFLOW_ALLOW_FILE_STORE=true`）；体检只看 QuantMan 自己的解释器，`QLIB_PYTHON` 指着装好的环境也报「未安装」。
+- `doctor` 与 finhack 只读脚本给外部解释器传 `-P`（不把当前目录放进 sys.path）：Python 3.10 不认这个参数（Unknown option，
+  退出码 2）。改为按解释器探测（`doctor.safe_path_flags`），老解释器退回不加。
 - **dashboard 会话里的研究员找不到数据根**：loadn 控制面起引擎子进程时环境走白名单（只放行 `LOADN_` 等前缀），
   `QUANTMAN_HOME` / `QUANTMAN_PANEL` / `QUANTMAN_PYTHON` / `QUANTMAN_FINHACK_SERVER` 一个都到不了引擎（用真引擎
   `printenv` 实测）。宿主上因为数据根恰好是 `~/.quantman`、面板与服务地址恰好等于缺省值才没暴露，容器里
