@@ -39,10 +39,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="cmd")
 
     p = sub.add_parser("doctor", help="环境体检（只读：loadn 引擎 / 白标缝 / finhack / finhack server）")
+    p.add_argument("--home", help="数据根（缺省 QUANTMAN_HOME 或 ~/.quantman）：finhack 路径与服务地址读它的 config.yaml")
     p.add_argument("--json", action="store_true", help="输出 JSON")
-    p.add_argument("--finhack-bin", help="finhack 可执行文件路径（缺省自动探测）")
-    p.add_argument("--finhack-server", default=DEFAULT_FINHACK_SERVER,
-                   help="finhack HTTP 服务地址（缺省 %(default)s）")
+    p.add_argument("--finhack-bin", help="finhack 可执行文件路径（缺省读数据根配置，再缺省自动探测）")
+    p.add_argument("--finhack-server", default=None,
+                   help="finhack HTTP 服务地址（缺省读数据根配置，再缺省 127.0.0.1:5000）")
 
     p = sub.add_parser("init", help="建数据根、写配置、安装工具包、自建 finhack 项目（幂等）")
     p.add_argument("--home", help="数据根（缺省 QUANTMAN_HOME 或 ~/.quantman）")
@@ -166,7 +167,7 @@ def _finhack_passthrough(root: Path | None, finhack_bin: str | None, rest: list[
         return 2
     try:
         proj = fh.ensure_project(root)
-        exe = fh.finhack_bin(finhack_bin)
+        exe = fh.finhack_bin(finhack_bin, root)   # 没显式给就读这个数据根的配置：容器里 finhack 不在 PATH 上
     except fh.FinhackError as e:
         print(f"quantman finhack：{e}", file=sys.stderr)
         return 1
@@ -458,7 +459,13 @@ def main(argv: list[str] | None = None) -> int:
         build_parser().print_help()
         return 2
     if args.cmd == "doctor":
-        probes = run_all(finhack_bin=args.finhack_bin, finhack_server=args.finhack_server)
+        from .bootstrap import read_config
+        from .paths import data_root
+
+        cfg = read_config(_home(args) or data_root())
+        server = (args.finhack_server or str(cfg.get("finhack_server") or "").strip()
+                  or DEFAULT_FINHACK_SERVER)
+        probes = run_all(finhack_bin=args.finhack_bin, finhack_server=server, root=_home(args))
         print(render_json(probes) if args.json else render_text(probes))
         return exit_code(probes)
     if args.cmd == "init":

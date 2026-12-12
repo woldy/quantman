@@ -499,8 +499,10 @@ def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str
         write_manifest(root)
     except OSError as e:
         rep.warnings.append(f"{MANIFEST_NAME} 写入失败：{e!r}")
+    # 没显式给 finhack：先按常规解析；再退到这个数据根配置里上次写的路径（幂等重跑不必每次带 --finhack-bin）
+    resolved = finhack_bin or resolve_finhack_bin() or str(read_config(root).get("finhack_bin") or "").strip() or None
     state, note, warn = ensure_finhack_project(
-        root, finhack_bin or resolve_finhack_bin(), market_src, skip=skip_finhack, runner=runner)
+        root, resolved, market_src, skip=skip_finhack, runner=runner)
     rep.finhack_project, rep.market_mount = state, note
     if warn:
         rep.warnings.append(state if not note else f"{state}；{note}")

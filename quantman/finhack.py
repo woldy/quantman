@@ -53,8 +53,8 @@ class CliResult:
     record: str = ""       # 运行记录 json 路径（给了 runs_dir 时）
 
 
-def finhack_bin(explicit: str | None = None) -> str:
-    path = resolve_finhack_bin(explicit)
+def finhack_bin(explicit: str | None = None, root: Path | None = None) -> str:
+    path = resolve_finhack_bin(explicit, root)
     if not path:
         raise FinhackError("未找到 finhack 可执行文件（见 docs/finhack-environment.md）")
     return path
@@ -103,7 +103,7 @@ def run_cli(args: list[str], *, root: Path | None = None, finhack: str | None = 
     env.setdefault("FINHACK_RULE_MODE", rule_mode or "")
     if not env["FINHACK_RULE_MODE"]:
         env.pop("FINHACK_RULE_MODE")
-    cmd = [finhack_bin(finhack), *args]
+    cmd = [finhack_bin(finhack, root), *args]
     t0 = time.monotonic()
     try:
         p = subprocess.run(cmd, cwd=str(proj), env=env, capture_output=True, text=True,

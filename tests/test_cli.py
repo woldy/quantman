@@ -35,6 +35,32 @@ def test_doctor_text_mentions_missing(capsys):
     assert "docs/finhack-environment.md" in out
 
 
+def test_configured_finhack_bin_is_honoured_by_later_commands(tmp_path, capsys, monkeypatch):
+    """init 写进 config.yaml 的 finhack 路径，后续子命令不带参数也认它——容器里 finhack 不在 PATH 上，全靠这一条。"""
+    monkeypatch.delenv("QUANTMAN_FINHACK_BIN", raising=False)
+    fake = tmp_path / "finhack"
+    fake.write_text("#!/bin/sh\necho 'finhack 9.9.9'\n", encoding="utf-8")
+    fake.chmod(0o755)
+    home = tmp_path / "home"
+    cli.main(["init", "--home", str(home), "--finhack-bin", str(fake), "--skip-finhack"])
+    capsys.readouterr()
+    from quantman import doctor
+
+    assert doctor.resolve_finhack_bin(root=home) == str(fake)
+    assert doctor.resolve_finhack_bin(root=tmp_path / "elsewhere") != str(fake), "别的数据根不读这份配置"
+    rc = cli.main(["doctor", "--home", str(home), "--json", "--finhack-server", "http://127.0.0.1:9"])
+    data = {d["name"]: d for d in json.loads(capsys.readouterr().out)}
+    assert rc == 0 and data["finhack"]["status"] == "ok" and "9.9.9" in data["finhack"]["detail"]
+    assert cli.main(["doctor", "--home", str(home), "--json", "--finhack-bin", "/nonexistent/finhack",
+                     "--finhack-server", "http://127.0.0.1:9"]) == 1, "命令行显式指定仍最优先"
+    # finhack 透传同样读配置
+    proj = home / "finhack_project"
+    proj.mkdir()
+    (proj / ".proj").write_text("", encoding="utf-8")
+    assert cli.main(["finhack", "--home", str(home), "--", "version"]) == 0
+    assert "9.9.9" in capsys.readouterr().out
+
+
 def test_unimplemented_subcommand_is_explicit(capsys, monkeypatch):
     """还没实现的子命令显式说没实现（退出码 2），不做半成品动作；计划内的命令现已全部实现。"""
     assert cli.PLANNED == {}, "计划内的子命令都应已实现；新计划项加回来时这里会提醒补用例"

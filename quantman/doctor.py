@@ -7,7 +7,7 @@
    （``server.frontend_dist`` 与 entry point 组 ``loadn.webui.routers``）。
    读包内源码文本判断，**不 import** ``loadn_webui.api.app``（它会读取当前
    进程环境指向的数据根配置）；只 import 无副作用的包 ``__init__``；
-3. ``finhack``（必需）——finhack 可执行文件与其解释器版本（显式指定 > conda
+3. ``finhack``（必需）——finhack 可执行文件与其解释器版本（显式指定 > 环境变量 > 数据根配置 > conda
    环境候选 > ``PATH``）；
 4. ``finhack_server``（可选）——finhack 自带 HTTP 服务的探活，离线只告警；
 5. ``analysis_python``（可选）——带 pandas / pyarrow 的解释器（面板上的因子分析用），没有只告警。
@@ -137,13 +137,23 @@ def probe_loadn_seams() -> Probe:
                  f"安装的 loadn_webui 缺白标缝：{', '.join(missing)}", hint)
 
 
-def resolve_finhack_bin(explicit: str | None = None) -> str | None:
-    """finhack 可执行文件：显式指定 > 环境变量 ``QUANTMAN_FINHACK_BIN`` > 可执行候选 > PATH；都没有返回 None。"""
+def resolve_finhack_bin(explicit: str | None = None, root: Path | None = None) -> str | None:
+    """finhack 可执行文件：显式指定 > 环境变量 ``QUANTMAN_FINHACK_BIN`` > 数据根 ``config.yaml`` 的 ``finhack.bin``
+    （``root`` 缺省是当前数据根）> 可执行候选 > PATH；都没有返回 None。
+
+    读配置这一层是给容器准备的：``quantman init --finhack-bin`` 写进配置的路径，后续子命令不带参数也认得——
+    容器里 finhack 不在 PATH 上，也没有 conda 候选目录，全靠这一条。
+    """
     if explicit:
         return explicit
     configured = os.environ.get(FINHACK_BIN_ENV)
     if configured:
         return configured
+    from .bootstrap import read_config  # 延迟导入：bootstrap 反过来依赖本模块
+    from .paths import data_root
+    in_cfg = str(read_config(Path(root) if root is not None else data_root()).get("finhack_bin") or "").strip()
+    if in_cfg:
+        return in_cfg
     for c in FINHACK_BIN_CANDIDATES:
         if os.access(c, os.X_OK):
             return c
@@ -191,10 +201,10 @@ def probe_analysis_python() -> Probe:
     return Probe("analysis_python", "ok", False, f"{py} → {info}")
 
 
-def probe_finhack(finhack_bin: str | None = None) -> Probe:
+def probe_finhack(finhack_bin: str | None = None, root: Path | None = None) -> Probe:
     hint = ("安装 finhack（Python 3.10–3.13，从源码）：见 docs/finhack-environment.md；"
             "或在 quantman 配置里指定 finhack.bin")
-    path = resolve_finhack_bin(finhack_bin)
+    path = resolve_finhack_bin(finhack_bin, root)
     if not path:
         return Probe("finhack", "fail", True, "未找到 finhack 可执行文件", hint)
     rc, out = _run([path, "--version"])
@@ -221,13 +231,13 @@ def probe_finhack_server(url: str = DEFAULT_FINHACK_SERVER) -> Probe:
 
 
 def run_all(finhack_bin: str | None = None,
-            finhack_server: str = DEFAULT_FINHACK_SERVER) -> list[Probe]:
-    """跑全部探测，单项异常降级为 fail（探测本身不该炸）。"""
+            finhack_server: str = DEFAULT_FINHACK_SERVER, root: Path | None = None) -> list[Probe]:
+    """跑全部探测，单项异常降级为 fail（探测本身不该炸）。``root`` 给了就从它的 config.yaml 取 finhack 路径。"""
     probes: list[Probe] = []
     calls = [
         ("loadn_engine", True, lambda: probe_loadn_engine()),
         ("loadn_seams", True, lambda: probe_loadn_seams()),
-        ("finhack", True, lambda: probe_finhack(finhack_bin)),
+        ("finhack", True, lambda: probe_finhack(finhack_bin, root)),
         ("finhack_server", False, lambda: probe_finhack_server(finhack_server)),
         ("analysis_python", False, probe_analysis_python),
     ]
