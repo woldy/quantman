@@ -40,6 +40,10 @@ dev = [
 [project.scripts]
 quantman = "quantman.cli:main"
 
+# 白标缝：loadn-web 控制面装配期自动挂载（晚于内建路由、早于 SPA 兜底；见 loadn docs/EXTENDING.md §1b）
+[project.entry-points."loadn.webui.routers"]
+quantman = "quantman.api:router"
+
 [tool.setuptools.packages.find]
 include = ["quantman*"]
 

@@ -1,0 +1,265 @@
+"""quantman init：建独立数据根并安装工具包（幂等，可重复执行）。
+
+数据根布局（与 loadn 生产实例完全隔离——控制面读 LOADN_WEBUI_HOME，引擎读 LOADN_HOME）：
+
+    <root>/config.yaml          loadn-web 控制面配置（含白标 frontend_dist 与 quantman: 节）
+    <root>/profiles/            角色档案（数据根同名文件覆盖代码根默认值）
+    <root>/skills/              平台侧技能库
+    <root>/engine_home/         QuantMan 专用引擎数据根（LOADN_HOME）：agents/ · extensions/ · skills/
+    <root>/finhack_project/     QuantMan 自建 finhack 项目（策略与回测写这里，不碰 demo_project）
+    <root>/research/<ts>/       每次 `quantman research` 的工作区（artifacts/ notes/ work/）
+
+硬规则：不向 finhack-dev 源码树与 demo_project 写任何文件——行情目录只以符号链接只读挂接。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .doctor import DEFAULT_FINHACK_SERVER, _run, resolve_finhack_bin
+from .paths import DEFAULT_FINHACK_MARKET_SRC, DEFAULT_PORT, data_root, packs_dir, web_dist
+
+CONFIG_NAME = "config.yaml"
+MANIFEST_NAME = "packs.manifest.json"
+FINHACK_CREATE_TIMEOUT_S = 240.0
+
+# packs 子目录 → 数据根内的落点
+PACK_SUBDIRS = {
+    "profiles": "profiles",
+    "skills": "skills",
+    "agents": "engine_home/agents",
+    "extensions": "engine_home/extensions",
+}
+# 引擎只索引 $LOADN_HOME/skills，所以技能在引擎侧再装一份
+SKILLS_ENGINE_DIR = "engine_home/skills"
+
+CONFIG_TEMPLATE = """\
+# QuantMan 配置（`quantman init` 生成）——由 loadn-web 控制面读取；编辑后重启生效
+# 通用键说明见 loadn 文档 docs/CONFIG.md；`quantman:` 节是 QuantMan 自己的，loadn 会忽略
+server:
+  host: 127.0.0.1          # 远程访问改 0.0.0.0：非回环地址强制要求 token，并把访问域名加入 extra_hosts
+  port: {port}
+  frontend_dist: "{frontend_dist}"   # 白标缝：显式指定后不回落 loadn 上游界面
+engines:
+  default: loadn           # loadn 是唯一的 agent 引擎
+security:
+  sandbox: off             # finhack 在宿主环境；要隔离改 bwrap 并为 finhack 目录配 resource_bridges
+quantman:
+  finhack_bin: "{finhack_bin}"
+  finhack_server: "{finhack_server}"
+  finhack_market_readonly: "{market_readonly}"   # 只读挂接的行情目录：禁止对其执行 collector / kline cache
+"""
+
+PLACEHOLDER_INDEX = """<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuantMan</title>
+<style>
+  body{{font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+       background:#0f1115;color:#e6e8ec;display:flex;min-height:100vh;margin:0;align-items:center;justify-content:center}}
+  main{{max-width:34rem;padding:2rem;line-height:1.7}}
+  code{{background:#1a1d24;padding:.1rem .4rem;border-radius:4px}}
+  small{{color:#8b90a0}}
+  h1{{margin-top:0}}
+</style>
+</head>
+<body>
+<main>
+  <h1>QuantMan</h1>
+  <p>Dashboard 尚未构建，当前以 API-only 模式运行。<code>quantman doctor</code> 可做环境体检。</p>
+  <p><small>powered by loadn</small></p>
+</main>
+</body>
+</html>
+"""
+
+
+@dataclass
+class InitReport:
+    root: Path
+    config_written: bool = False
+    frontend_dist: str = ""
+    packs_installed: int = 0
+    packs_unchanged: int = 0
+    packs_source: str = ""
+    finhack_project: str = ""
+    market_mount: str = ""
+    warnings: list[str] = field(default_factory=list)
+
+    def summary(self) -> str:
+        lines = [
+            f"数据根        {self.root}",
+            f"config.yaml   {'已写入' if self.config_written else '已存在，未改动'}",
+            f"前端目录      {self.frontend_dist}",
+            f"packs         安装 {self.packs_installed}，未变 {self.packs_unchanged}"
+            + (f"（来源 {self.packs_source}）" if self.packs_source else "（未找到 packs 目录）"),
+            f"finhack 项目  {self.finhack_project or '未处理'}",
+        ]
+        if self.market_mount:
+            lines.append(f"行情挂接      {self.market_mount}")
+        for w in self.warnings:
+            lines.append(f"⚠ {w}")
+        return "\n".join(lines)
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _install_file(src: Path, dst: Path) -> str:
+    """内容相同则不动；不同则覆盖。返回 installed | unchanged。"""
+    if dst.exists() and dst.is_file() and _sha(dst) == _sha(src):
+        return "unchanged"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+    return "installed"
+
+
+def install_packs(root: Path) -> tuple[int, int, str]:
+    """把 packs/ 安装进数据根；返回 (安装数, 未变数, 来源)。没有 packs 目录返回 (0, 0, '')。"""
+    src_root = packs_dir()
+    if src_root is None:
+        return 0, 0, ""
+    installed = unchanged = 0
+    for sub, rel in PACK_SUBDIRS.items():
+        s = src_root / sub
+        if not s.is_dir():
+            continue
+        for f in sorted(s.rglob("*")):
+            if not f.is_file() or f.name == ".gitkeep":
+                continue
+            targets = [root / rel / f.relative_to(s)]
+            if sub == "skills":
+                targets.append(root / SKILLS_ENGINE_DIR / f.relative_to(s))
+            for dst in targets:
+                if _install_file(f, dst) == "installed":
+                    installed += 1
+                else:
+                    unchanged += 1
+    return installed, unchanged, str(src_root)
+
+
+def write_manifest(root: Path) -> dict[str, str]:
+    """记录已安装文件的 sha256（升级与漂移检查用）。"""
+    manifest: dict[str, str] = {}
+    for rel in (*PACK_SUBDIRS.values(), SKILLS_ENGINE_DIR):
+        d = root / rel
+        if not d.is_dir():
+            continue
+        for f in sorted(d.rglob("*")):
+            if f.is_file():
+                manifest[str(f.relative_to(root))] = _sha(f)
+    tmp = root / (MANIFEST_NAME + ".tmp")
+    tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, root / MANIFEST_NAME)
+    return manifest
+
+
+def resolve_frontend_dist(root: Path) -> Path:
+    """有真实构建产物用产物；否则在数据根落占位页。绝不返回上游 loadn 的界面目录。"""
+    real = web_dist()
+    if real is not None:
+        return real
+    dist = root / "web_placeholder"
+    dist.mkdir(parents=True, exist_ok=True)
+    idx = dist / "index.html"
+    if not idx.exists():
+        idx.write_text(PLACEHOLDER_INDEX, encoding="utf-8")
+    return dist
+
+
+def ensure_config(root: Path, *, port: int = DEFAULT_PORT, finhack_bin: str | None = None,
+                  finhack_server: str = DEFAULT_FINHACK_SERVER,
+                  market_readonly: str = DEFAULT_FINHACK_MARKET_SRC, force: bool = False) -> tuple[bool, str]:
+    """写 config.yaml（已存在且未 --force 则不动）。返回 (是否写入, frontend_dist)。"""
+    cfg = root / CONFIG_NAME
+    dist = str(resolve_frontend_dist(root))
+    if cfg.exists() and not force:
+        return False, dist
+    text = CONFIG_TEMPLATE.format(
+        port=port, frontend_dist=dist,
+        finhack_bin=finhack_bin or "", finhack_server=finhack_server,
+        market_readonly=market_readonly)
+    tmp = root / (CONFIG_NAME + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, cfg)
+    return True, dist
+
+
+def mount_market(proj: Path, src: str | Path) -> tuple[str, bool]:
+    """把行情目录以符号链接只读挂到 finhack 项目的 data/market。返回 (说明, 是否告警)。
+
+    只在目标位置为空时创建链接；已有真实目录/别的链接一律不动并告警（绝不删除别人的数据）。
+    """
+    src = Path(src)
+    link = proj / "data" / "market"
+    if link.is_symlink():
+        if link.resolve() == src.resolve():
+            return f"{link} -> {src}", False
+        return f"{link} 已是指向别处的符号链接，未改动", True
+    if link.exists():
+        return f"{link} 已存在真实目录，未改动（只读挂接需要空位）", True
+    if not src.is_dir():
+        return f"行情源不存在，未挂接：{src}", True
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(src, target_is_directory=True)
+    return f"{link} -> {src}（只读挂接）", False
+
+
+def ensure_finhack_project(root: Path, finhack_bin: str | None, market_src: str | Path,
+                           *, skip: bool = False,
+                           runner: Callable[..., tuple[int, str]] = _run
+                           ) -> tuple[str, str, bool]:
+    """自建 finhack 项目（不碰 demo_project）。返回 (项目状态, 行情挂接说明, 是否告警)。"""
+    proj = root / "finhack_project"
+    if skip:
+        return "skipped：--skip-finhack", "", False
+    if not finhack_bin:
+        return "skipped：未找到 finhack（见 docs/finhack-environment.md）", "", True
+    if (proj / ".proj").exists():
+        state = "已存在"
+    else:
+        if proj.exists() and any(proj.iterdir()):
+            return f"skipped：{proj} 已存在且不是 finhack 项目", "", True
+        rc, out = runner([finhack_bin, "project", "create", "-p", str(proj)],
+                        timeout=FINHACK_CREATE_TIMEOUT_S, cwd=str(root))
+        if rc != 0:
+            return f"failed：退出码 {rc}：{out}", "", True
+        state = "created"
+    note, warn = mount_market(proj, market_src)
+    return state, note, warn
+
+
+def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str | None = None,
+         finhack_server: str = DEFAULT_FINHACK_SERVER, market_src: str | Path = DEFAULT_FINHACK_MARKET_SRC,
+         force: bool = False, skip_finhack: bool = False,
+         runner: Callable[..., tuple[int, str]] = _run) -> InitReport:
+    """建数据根、写配置、装 packs、建 finhack 项目。幂等；问题进 warnings，不静默。"""
+    root = Path(root) if root is not None else data_root()
+    rep = InitReport(root=root)
+    for sub in ("var", "profiles", "skills", "engine_home", "research"):
+        (root / sub).mkdir(parents=True, exist_ok=True)
+    try:
+        rep.config_written, rep.frontend_dist = ensure_config(
+            root, port=port, finhack_bin=finhack_bin, finhack_server=finhack_server,
+            market_readonly=str(market_src), force=force)
+    except OSError as e:
+        rep.warnings.append(f"config.yaml 写入失败：{e!r}")
+    rep.packs_installed, rep.packs_unchanged, rep.packs_source = install_packs(root)
+    try:
+        write_manifest(root)
+    except OSError as e:
+        rep.warnings.append(f"{MANIFEST_NAME} 写入失败：{e!r}")
+    state, note, warn = ensure_finhack_project(
+        root, finhack_bin or resolve_finhack_bin(), market_src, skip=skip_finhack, runner=runner)
+    rep.finhack_project, rep.market_mount = state, note
+    if warn:
+        rep.warnings.append(state if not note else f"{state}；{note}")
+    return rep

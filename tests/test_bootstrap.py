@@ -1,0 +1,182 @@
+"""quantman init 的对赌用例：幂等、隔离、绝不覆盖别人的数据。finhack 用假 runner；真 finhack 另有一例。"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from quantman import bootstrap
+from quantman.bootstrap import (
+    CONFIG_NAME,
+    MANIFEST_NAME,
+    init,
+    install_packs,
+    mount_market,
+)
+from quantman.doctor import resolve_finhack_bin
+
+
+def _read(root: Path, rel: str) -> str:
+    return (root / rel).read_text(encoding="utf-8")
+
+
+def test_init_writes_isolated_config_and_is_idempotent(tmp_path):
+    root = tmp_path / "home"
+    r1 = init(root, port=9999, skip_finhack=True)
+    assert r1.config_written is True
+    assert r1.frontend_dist == str(root / "web_placeholder")
+    cfg = _read(root, CONFIG_NAME)
+    assert "port: 9999" in cfg
+    assert 'frontend_dist: "%s"' % (root / "web_placeholder") in cfg   # 白标：绝对路径
+    assert "default: loadn" in cfg and "sandbox: off" in cfg
+    for sub in ("var", "profiles", "skills", "engine_home", "research"):
+        assert (root / sub).is_dir(), sub
+    assert (root / MANIFEST_NAME).is_file()
+    assert r1.finhack_project.startswith("skipped")
+
+    r2 = init(root, port=9999, skip_finhack=True)
+    assert r2.config_written is False, "已存在的 config.yaml 不得被静默重写"
+
+    r3 = init(root, port=8888, skip_finhack=True, force=True)
+    assert r3.config_written is True and "port: 8888" in _read(root, CONFIG_NAME)
+
+
+def test_placeholder_page_is_quantman_branded_not_upstream(tmp_path):
+    root = tmp_path / "home"
+    init(root, skip_finhack=True)
+    html = _read(root, "web_placeholder/index.html")
+    assert "<title>QuantMan</title>" in html
+    assert "powered by loadn" in html
+    assert "loadn webui" not in html and "loadn</title>" not in html
+
+
+def test_init_never_overwrites_foreign_dir_as_finhack_project(tmp_path):
+    root = tmp_path / "home"
+    foreign = root / "finhack_project"
+    foreign.mkdir(parents=True)
+    (foreign / "precious.txt").write_text("keep me", encoding="utf-8")
+    rep = init(root, skip_finhack=False)
+    assert rep.finhack_project.startswith("skipped")
+    assert (foreign / "precious.txt").read_text(encoding="utf-8") == "keep me"
+
+
+def test_mount_market_never_deletes_real_data(tmp_path):
+    proj = tmp_path / "proj"
+    real = proj / "data" / "market"
+    real.mkdir(parents=True)
+    (real / "kline.parquet").write_bytes(b"data")
+    src = tmp_path / "src"
+    (src / "cn_stock").mkdir(parents=True)
+    note, warn = mount_market(proj, src)
+    assert warn is True and "未改动" in note
+    assert (real / "kline.parquet").read_bytes() == b"data"
+    assert not real.is_symlink()
+
+
+def test_mount_market_leaves_foreign_symlink_alone(tmp_path):
+    proj = tmp_path / "proj"
+    (proj / "data").mkdir(parents=True)
+    other = tmp_path / "other"
+    other.mkdir()
+    (proj / "data" / "market").symlink_to(other, target_is_directory=True)
+    note, warn = mount_market(proj, tmp_path / "src")
+    assert warn is True and "未改动" in note
+    assert (proj / "data" / "market").resolve() == other
+
+
+def test_mount_market_missing_source_is_a_warning_not_an_error(tmp_path):
+    proj = tmp_path / "proj"
+    note, warn = mount_market(proj, tmp_path / "nowhere")
+    assert warn is True and "不存在" in note
+    assert not (proj / "data" / "market").exists()
+
+
+def test_mount_market_links_when_target_is_free_and_is_repeatable(tmp_path):
+    proj = tmp_path / "proj"
+    src = tmp_path / "src"
+    src.mkdir()
+    note1, warn1 = mount_market(proj, src)
+    link = proj / "data" / "market"
+    assert warn1 is False and link.is_symlink() and link.resolve() == src
+    note2, warn2 = mount_market(proj, src)
+    assert warn2 is False and "->" in note2 and link.resolve() == src
+
+
+def test_install_packs_counts_and_is_content_stable(tmp_path, monkeypatch):
+    packs = tmp_path / "packs"
+    files = {
+        "profiles/quant-researcher.md": "# v1\n",
+        "profiles/registry.yaml": "profiles: {}\n",
+        "skills/demo/SKILL.md": "---\nname: demo\n---\nbody\n",
+        "agents/data-analyst.md": "---\nname: data-analyst\n---\n",
+        "extensions/quant_tools.py": "def load(ext): ...\n",
+        "skills/.gitkeep": "",
+    }
+    for rel, text in files.items():
+        p = packs / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(bootstrap, "packs_dir", lambda: packs)
+    root = tmp_path / "home"
+    installed, unchanged, source = install_packs(root)
+    # 5 个文件，技能在平台侧与引擎侧各一份 → 6 次安装；.gitkeep 不算
+    assert (installed, unchanged) == (6, 0) and source == str(packs)
+    assert (root / "profiles" / "quant-researcher.md").is_file()
+    assert (root / "engine_home" / "extensions" / "quant_tools.py").is_file()
+    assert (root / "skills" / "demo" / "SKILL.md").is_file()
+    assert (root / "engine_home" / "skills" / "demo" / "SKILL.md").is_file()
+    assert install_packs(root)[:2] == (0, 6), "内容未变时不得重写"
+    (packs / "agents" / "data-analyst.md").write_text("# v2\n", encoding="utf-8")
+    assert install_packs(root)[:2] == (1, 5), "只重写内容变了的文件"
+
+
+def test_real_pack_profile_is_installed(tmp_path):
+    root = tmp_path / "home"
+    init(root, skip_finhack=True)
+    assert "quant-researcher" in _read(root, "profiles/registry.yaml")
+    assert (root / "profiles" / "quant-researcher.md").is_file()
+
+
+def test_init_calls_finhack_project_create_only_when_missing(tmp_path):
+    root = tmp_path / "home"
+    calls: list[list[str]] = []
+
+    def fake_runner(cmd, timeout=None, cwd=None):
+        calls.append(list(cmd))
+        assert cmd[1:4] == ["project", "create", "-p"]
+        proj = Path(cmd[4])
+        (proj / "data").mkdir(parents=True, exist_ok=True)
+        (proj / ".proj").write_text("", encoding="utf-8")
+        return 0, "ok"
+
+    src = tmp_path / "market_src"
+    src.mkdir()
+    rep = init(root, finhack_bin="/fake/finhack", market_src=src, runner=fake_runner)
+    assert rep.finhack_project == "created" and rep.warnings == []
+    assert (root / "finhack_project" / "data" / "market").resolve() == src
+    rep2 = init(root, finhack_bin="/fake/finhack", market_src=src, runner=fake_runner)
+    assert rep2.finhack_project == "已存在"
+    assert len(calls) == 1, "已有项目不得重复执行 project create"
+
+
+def test_init_reports_finhack_create_failure_instead_of_crashing(tmp_path):
+    def bad_runner(cmd, timeout=None, cwd=None):
+        return 1, "boom: template missing"
+    rep = init(tmp_path / "home", finhack_bin="/fake/finhack", runner=bad_runner)
+    assert rep.finhack_project.startswith("failed") and "boom" in rep.finhack_project
+    assert rep.warnings and "failed" in rep.warnings[0]
+
+
+def test_init_without_finhack_binary_warns_with_doc_pointer(tmp_path, monkeypatch):
+    monkeypatch.setattr(bootstrap, "resolve_finhack_bin", lambda explicit=None: None)
+    rep = init(tmp_path / "home")
+    assert "未找到 finhack" in rep.finhack_project
+    assert any("docs/finhack-environment.md" in w for w in rep.warnings)
+
+
+@pytest.mark.skipif(resolve_finhack_bin() is None, reason="本机没有 finhack")
+def test_init_creates_real_finhack_project(tmp_path):
+    rep = init(tmp_path / "home", market_src=tmp_path / "no_such_market")
+    assert rep.finhack_project == "created", rep.summary()
+    assert (tmp_path / "home" / "finhack_project" / ".proj").exists()
+    assert any("未挂接" in w for w in rep.warnings), "行情源不存在必须告警而不是静默"

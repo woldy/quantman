@@ -1,4 +1,4 @@
-"""路径与常量：数据根解析（QUANTMAN_HOME 覆盖，缺省 ~/.quantman）。"""
+"""路径与常量：数据根、包内资产（packs / 前端产物）的解析。"""
 from __future__ import annotations
 
 import os
@@ -6,8 +6,32 @@ from pathlib import Path
 
 APP_NAME = "QuantMan"
 DEFAULT_PORT = 8793
+# 只读挂接的行情目录（finhack-dc 生产、demo_project 消费的同一份数据）
+DEFAULT_FINHACK_MARKET_SRC = "/data/ssd2/finhack-dev/demo_project/data/market"
+
+_PKG_DIR = Path(__file__).resolve().parent
 
 
 def data_root() -> Path:
-    """QuantMan 数据根（config.yaml / finhack_project / var 都在其下）。"""
+    """QuantMan 数据根（QUANTMAN_HOME 覆盖，缺省 ~/.quantman）。"""
     return Path(os.environ.get("QUANTMAN_HOME") or Path.home() / ".quantman").expanduser()
+
+
+def _first_existing(candidates: list[Path], marker: str) -> Path | None:
+    for c in candidates:
+        if (c / marker).exists():
+            return c
+    return None
+
+
+def packs_dir() -> Path | None:
+    """packs/ 目录：仓库检出形态在包的上一级，随包分发形态在包内。都没有返回 None。"""
+    return _first_existing([_PKG_DIR.parent / "packs", _PKG_DIR / "packs"], "profiles")
+
+
+def web_dist() -> Path | None:
+    """QuantMan 前端构建产物目录；未构建返回 None（init 会落一个占位页，绝不回落上游界面）。"""
+    env = os.environ.get("QUANTMAN_WEB_DIST")
+    if env:
+        return Path(env).expanduser()
+    return _first_existing([_PKG_DIR.parent / "web" / "dist", _PKG_DIR / "static"], "index.html")

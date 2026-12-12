@@ -49,10 +49,11 @@ class Probe:
         return self.status == "ok"
 
 
-def _run(cmd: list[str], timeout: float = RUN_TIMEOUT_S) -> tuple[int, str]:
-    """跑一条只读命令，返回 (退出码, 合并输出首行)。不抛异常。"""
+def _run(cmd: list[str], timeout: float = RUN_TIMEOUT_S,
+         cwd: str | None = None) -> tuple[int, str]:
+    """跑一条命令，返回 (退出码, 输出摘要)。成功取首行（版本号一类），失败取末行（报错通常在最后）。不抛异常。"""
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False, cwd=cwd)
     except FileNotFoundError:
         return 127, f"找不到可执行文件：{cmd[0]}"
     except PermissionError as e:
@@ -63,8 +64,10 @@ def _run(cmd: list[str], timeout: float = RUN_TIMEOUT_S) -> tuple[int, str]:
         return 125, f"无法执行：{e}"
     out = (p.stdout or "").strip()
     err = (p.stderr or "").strip()
-    merged = "\n".join(x for x in (out, err) if x)
-    return p.returncode, (merged.splitlines()[0] if merged else "")
+    lines = [x for x in (out + "\n" + err).splitlines() if x.strip()]
+    if not lines:
+        return p.returncode, ""
+    return p.returncode, lines[0] if p.returncode == 0 else lines[-1]
 
 
 def resolve_loadn_bin() -> list[str]:

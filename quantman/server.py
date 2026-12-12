@@ -1,0 +1,50 @@
+"""quantman serve：以 QuantMan 数据根启动 loadn-web 控制面（QuantMan 品牌）。
+
+装配方式（发行版方案，不改 loadn 源码）：
+- 控制面：直接复用 ``loadn_webui.api.app.app``（会话/turn/SSE/审批/调度/成本 + W0–W6 中间件）；
+- 自有路由：``quantman.api:router`` 经 entry point 组 ``loadn.webui.routers`` 在装配期自动挂载；
+- 前端：``config.yaml`` 的 ``server.frontend_dist`` 指向 QuantMan 产物（显式指定即不回落上游界面）。
+
+隔离：``LOADN_WEBUI_HOME`` 与 ``LOADN_HOME`` 都落在 QuantMan 数据根内，与本机其他 loadn 实例互不相干。
+**必须在 import loadn_webui 之前设置环境变量**（其配置在 import 期读取）。
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from .bootstrap import CONFIG_NAME
+from .paths import data_root
+
+
+def serve_env(root: Path) -> dict[str, str]:
+    """serve 进程所需的环境覆盖（控制面数据根 + 引擎数据根）。"""
+    return {
+        "LOADN_WEBUI_HOME": str(root),
+        "LOADN_HOME": str(root / "engine_home"),
+    }
+
+
+def apply_serve_env(root: Path) -> None:
+    os.environ.update(serve_env(root))
+
+
+def serve(root: Path | None = None, *, host: str | None = None, port: int | None = None) -> int:
+    """启动服务（阻塞）。未 init 过则提示并返回 2。"""
+    root = Path(root) if root is not None else data_root()
+    if not (root / CONFIG_NAME).exists():
+        print(f"{root / CONFIG_NAME} 不存在：先执行 `quantman init`", flush=True)
+        return 2
+    apply_serve_env(root)
+    (root / "engine_home").mkdir(parents=True, exist_ok=True)
+
+    import uvicorn
+    from loadn_webui.api.app import app
+    from loadn_webui.config import CONFIG, ensure_dirs
+
+    ensure_dirs()
+    bind_host = host or CONFIG.server.host
+    bind_port = port or CONFIG.server.port
+    print(f"QuantMan → http://{bind_host}:{bind_port}（数据根 {root}）", flush=True)
+    uvicorn.run(app, host=bind_host, port=bind_port, log_level="info")
+    return 0

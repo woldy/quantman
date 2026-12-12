@@ -1,0 +1,94 @@
+"""serve 的接线级用例：子进程真装配。
+
+导入 loadn_webui.api.app 会在 import 期读取数据根配置并装配中间件，所以必须在一个 env 隔离的
+子进程里做（不能在本测试进程里 import，否则会读到跑测试的环境所指向的数据根）。
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from quantman import __version__
+from quantman.bootstrap import init
+
+PROBE = r'''
+import json
+from loadn_webui.api.app import app
+from fastapi.testclient import TestClient
+out = {}
+# Host 白名单（W0.2）拒 'testserver'：按真实访问形态用回环地址
+with TestClient(app, base_url="http://127.0.0.1:8793") as c:
+    r = c.get("/api/qm/health")
+    out["health"] = [r.status_code, r.json()]
+    r = c.get("/")
+    out["index"] = [r.status_code, "QuantMan" in r.text, "powered by loadn" in r.text, "loadn webui" in r.text]
+    r = c.get("/research/some/deep/link")
+    out["deeplink"] = [r.status_code, "QuantMan" in r.text]
+    r = c.get("/api/sessions")
+    out["sessions"] = r.status_code
+    r = c.get("/api/qm/health")
+    out["twice"] = r.status_code
+    r = c.get("/api/qm/health", headers={"Host": "evil.example"})
+    out["bad_host"] = r.status_code
+import quantman.api as qa
+paths = [getattr(x, "path", None) for x in app.routes]
+i_spa = paths.index("/{full_path:path}")
+i_root = paths.index("/")
+i_qm = [i for i, x in enumerate(app.routes) if getattr(x, "original_router", None) is qa.router][0]
+out["order"] = {"qm_before_spa": i_qm < i_spa, "root_before_qm": i_root < i_qm,
+                "qm_route_paths": [r.path for r in qa.router.routes], "total": len(paths)}
+print("PROBE_JSON=" + json.dumps(out, ensure_ascii=False))
+'''
+
+
+def _probe(home: Path) -> dict:
+    env = {
+        "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
+        "HOME": str(home),
+        "LOADN_WEBUI_HOME": str(home),          # serve_env 的同义覆盖
+        "LOADN_HOME": str(home / "engine_home"),
+        "LOADN_PROVIDER": "fake",
+    }
+    p = subprocess.run([sys.executable, "-c", PROBE], env=env, capture_output=True, text=True,
+                       timeout=240, cwd=str(home))
+    assert p.returncode == 0, (p.stderr or "")[-2500:]
+    line = [x for x in p.stdout.splitlines() if x.startswith("PROBE_JSON=")]
+    assert line, (p.stdout or "")[-1500:]
+    return json.loads(line[0][len("PROBE_JSON="):])
+
+
+@pytest.fixture(scope="module")
+def wired(tmp_path_factory) -> dict:
+    home = tmp_path_factory.mktemp("qmhome")
+    init(home, skip_finhack=True)
+    return _probe(home)
+
+
+def test_qm_health_is_mounted_ahead_of_spa_fallback(wired):
+    status, body = wired["health"]
+    assert status == 200
+    assert body["name"] == "QuantMan" and body["version"] == __version__ and body["loadn"]
+    assert wired["order"]["qm_route_paths"] == ["/api/qm/health"]
+    assert wired["order"]["qm_before_spa"] is True, "第三方路由必须早于 SPA 通配兜底，否则永远 404"
+    assert wired["order"]["root_before_qm"] is True, "内建 GET / 必须先于第三方路由（遮蔽不了内建面）"
+    assert wired["twice"] == 200
+
+
+def test_host_guard_still_covers_third_party_routes(wired):
+    # 中间件栈对第三方路由同样生效：伪造 Host 一律 403（防 DNS rebinding）
+    assert wired["bad_host"] == 403
+
+
+def test_index_and_deeplink_serve_quantman_placeholder_never_upstream(wired):
+    status, has_brand, has_powered, has_upstream = wired["index"]
+    assert status == 200 and has_brand and has_powered
+    assert has_upstream is False
+    assert wired["deeplink"] == [200, True]
+
+
+def test_builtin_control_plane_still_works(wired):
+    assert wired["sessions"] == 200

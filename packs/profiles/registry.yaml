@@ -1,0 +1,115 @@
+# QuantMan 角色档案注册表（数据根 profiles/registry.yaml 整文件覆盖 loadn 代码根默认值）
+#
+# 说明：loadn-web 的 behavior_dirs 是文件级覆盖——数据根里的同名文件整体生效，所以这里必须带上
+# 四个默认角色（researcher / coder / assistant / chat，条目复制自 loadn_webui/profiles/registry.yaml，
+# Apache-2.0，版权归 loadn-ai contributors），再加 QuantMan 自己的 quant-researcher。
+# 删掉默认角色会让「新任务」无档可选。
+
+profiles:
+  quant-researcher:
+    description: 量化研究员——以 finhack 为投研底座，数据体检→因子→回测→稳健性→研报，结论必须带证据
+    profile: quant-researcher.md
+    match_keywords:
+    - 量化
+    - 因子
+    - 回测
+    - finhack
+    - qlib
+    - 选股
+    - 策略
+    - 研报
+    - quant
+    - factor
+    - backtest
+    skills: []
+    effort: high
+    timeout_s: 86400
+    stall_timeout_s: 86400
+    rotate:
+      input_tokens: 500000
+    disallowed_tools:
+    - WebSearch
+    - WebFetch
+
+  researcher:
+    description: 深度研究员——多轮搜索、抓取、对抗验证、带引用报告
+    profile: researcher.md
+    match_keywords:
+    - 调研
+    - 研究
+    - 报告
+    - 综述
+    - 对比分析
+    - 深度
+    - deep research
+    - 引用
+    - evidence
+    - 行业分析
+    - 竞品
+    skills: []
+    effort: high
+    timeout_s: 86400
+    stall_timeout_s: 86400
+    rotate:
+      input_tokens: 500000
+    disallowed_tools:
+    - WebSearch
+    - WebFetch
+
+  coder:
+    description: 编程/数据分析师——在工作区内写码、执行、自修复
+    profile: coder.md
+    match_keywords:
+    - 代码
+    - 实现
+    - 脚本
+    - 数据分析
+    - bug
+    - 重构
+    - pandas
+    - python
+    - 爬虫
+    - 开发
+    - 算法
+    skills: []
+    effort: high
+    timeout_s: 86400
+    stall_timeout_s: 86400
+    rotate:
+      input_tokens: 400000
+    disallowed_tools:
+    - WebSearch
+    - WebFetch
+
+  assistant:
+    description: 通用助手——问答、轻工具、即时回答
+    profile: assistant.md
+    match_keywords: []
+    skills: []
+    effort: medium
+    timeout_s: 86400
+    stall_timeout_s: 900
+    rotate:
+      input_tokens: 300000
+    disallowed_tools:
+    - WebSearch
+    - WebFetch
+
+  chat:
+    description: 纯聊天——对话窗口，不落盘不执行不开任务
+    profile: chat.md
+    match_keywords: []
+    skills: []
+    effort: low
+    timeout_s: 86400
+    stall_timeout_s: 900
+    rotate:
+      input_tokens: 300000
+    disallowed_tools:
+    - Bash
+    - Task
+    - Write
+    - Edit
+    - MultiEdit
+    - NotebookEdit
+    - TodoWrite
