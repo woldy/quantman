@@ -21,6 +21,11 @@ writes: workspace
 5. **关系**：两个因子的横截面相关系数均值；把样本按月份分涨跌市，看两个效应在哪种行情里更强。
 6. **稳健性**：动量窗口换成 6-1 月；反转窗口换成 1 周。
 
+**复权口径（必须遵守）**：行情目录与面板里的 `close` 都是**未复权**价——送转 / 除权会被当成亏损（2026-12-13 三因子实跑时量化过：
+SMB 年化被虚增约 5 个百分点）。个股收益一律用复权价：`QuantMarketData` 的 `kline` 传 `adjusted: true`（给出 `adj_close`、`ret`，
+并抹平因子表的坏点），或面板现取（`QuantAssetPricing` 的 `panel`）的缺省口径。直接拿原始 `close` 相减当收益的，结论不可信；
+`attestations.json` 的 `lookahead` 或 `rule_mode` 里写明复权来源。
+
 留痕与门禁：
 
 - 脚本落 `work/`，结果落 `work/*.json`，在 `attestations.json` 的 `evidence` 里登记「脚本 → 结果文件」。

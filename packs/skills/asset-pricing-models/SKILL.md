@@ -12,6 +12,8 @@ description: 资产定价与因子模型手册（QuantMan）：CAPM / Fama-Frenc
 - 宽表 `file`：日期索引 + 资产 / 因子列（csv / parquet，工作区相对路径）。
 - 长表：`date, code, ret`，因子构建再加 `mv`（市值）、`bm`（账面市值比）、`mom`、`op`、`inv`。
 - 面板现取：`panel: {start, end}` 从含退市股的面板读，自动算 `ret`、`mv = totalMv_0`、`bm = 1/pb_0`、12-1 动量。
+  **收益与动量用的是复权价**（面板的 `close` 未复权；输出 `returns_adjusted` 为 false 时说明没找到复权因子表，结论要打折）；
+  自己从 `close` 相减算收益会把送转当成亏损——2026-12-13 实跑里 SMB 年化因此被虚增约 5 个百分点。
   盈利（RMW）与投资（CMA）特征面板里没有，要从 sqlite 的财务表按**公告日之后才可用**对齐后自己并入。
 
 ## 2. 因子构建（`factors_build`）的规则

@@ -53,6 +53,13 @@ quantman data fetch-options --exchanges SSE --start 2015-02-09      # 期权行�
 
 读法的几条规则：
 
+- **A 股个股收益必须复权**：行情目录与面板里的 `close` 都是未复权价，直接相减会把送转 / 除权当成亏损。`kline` 传
+  `"adjusted": true` 会多给 `adj_close`（close × 复权因子）与 `ret`；因子来自数据中枢的 `astock_price_adj_factor`（1,900 万行、
+  只在日期上有索引，按代码查要全表扫），首次使用时全量导出到 QuantMan 数据根 `data/adj_factor-<库路径哈希>.parquet`（约 20 秒），
+  之后按日期下推读取；数据中枢有新交易日就重建。因子表有坏点（抽样 728 只 × 12 年、155 万行里 4 行：因子跳变而价格没动，
+  如 000001.SZ 2018-08-16 起 9 个交易日掉到 0.63 倍）——`adjusted.factor_glitches_neutralized` 是抹平的行数；真除权日
+  （价格同向跳变）原样保留。
+
 - `kline` 按年份分片读取，`(time, code)` 去重（数据中枢有过重复入库），时间戳归一成交易所本地时间；日线带 `date` 列。
   港股分片有两种时区写法（`+08:00` 与 `Asia/Hong_Kong`），逐文件转换后再拼接。
 - `table` 的条件只接受「列 运算符 字面量」（拒绝一切带分号、注释、OR 拼接的条件），默认 500 行、上限 5 万，超出提示 `limit_hit`。

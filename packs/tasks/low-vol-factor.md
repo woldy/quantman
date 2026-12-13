@@ -15,6 +15,11 @@ writes: workspace
 3. **评价**（样本内 2015–2021，样本外 2022–2026 分开报告）：每日横截面 Rank IC 的均值、标准差、ICIR、
    t 值、胜率；按因子值五等分的各组年化收益与多空组合（Q1−Q5）；分年度 IC。
 4. **稳健性**：换一个波动率窗口（60 日）；剔除上市不满 120 个交易日的样本后重算；估计月度换手的大致量级。
+**复权口径（必须遵守）**：行情目录与面板里的 `close` 都是**未复权**价——送转 / 除权会被当成亏损（2026-12-13 三因子实跑时量化过：
+SMB 年化被虚增约 5 个百分点）。个股收益一律用复权价：`QuantMarketData` 的 `kline` 传 `adjusted: true`（给出 `adj_close`、`ret`，
+并抹平因子表的坏点），或面板现取（`QuantAssetPricing` 的 `panel`）的缺省口径。直接拿原始 `close` 相减当收益的，结论不可信；
+`attestations.json` 的 `lookahead` 或 `rule_mode` 里写明复权来源。
+
 5. **留痕**：脚本落 `work/`，结果落 `work/*.json`，在 `attestations.json` 的 `evidence` 里登记「脚本 → 结果文件」。
 6. **研报** `artifacts/low-vol-anomaly-report.md`：结论先行 → 方法 → 结果表 → 稳健性 → 独立复核 →
    局限（未计交易成本、未做行业与市值中性化等，如实列）→ 复现命令。不做 finhack 回测的，

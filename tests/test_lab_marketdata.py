@@ -7,10 +7,13 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 import pytest
 
-pd = pytest.importorskip("pandas")
 pytest.importorskip("pyarrow")
+
+from quantman.lab import LabError  # noqa: E402
 
 
 def _frame(year: int, codes: list[str], *, tz: str, dup: bool = False, n: int = 3) -> pd.DataFrame:
@@ -118,6 +121,65 @@ def test_contracts_lookup(hub):
     assert rec["rows"] == 2 and rec["summary"]["multipliers"] == [] and rec["recent"][0]["per_unit"] == 1000.0
     rec = M.run({"action": "contracts", "code": "AU2512.SHF"}, hub)
     assert rec["rows"] == 1 and rec["records"][0]["name"] == "沪金2512"
+
+
+def _stock_hub(tmp_path, monkeypatch) -> Path:
+    """A 股小样本：一只股票 10 天——第 3 天 10 送 10（价格减半、因子翻倍），第 6~8 天因子表有坏点（掉到 0.63 倍、价格没动），
+    第 9 天恢复；因子表里第 2 天整日重复入库（数据中枢出过这种事故）。"""
+    market = tmp_path / "hub" / "market"
+    st = market / "kline" / "codebased" / "cn_stock" / "1d"
+    st.mkdir(parents=True)
+    closes = [10.0, 10.1, 5.05, 5.1, 5.2, 5.15, 5.3, 5.25, 5.4, 5.5]
+    dates = pd.bdate_range("2024-01-01", periods=10)
+    pd.DataFrame({"time": dates.tz_localize("Asia/Shanghai"), "code": "000001.SZ", "open": closes, "high": closes,
+                  "low": closes, "close": closes, "volume": 1, "amount": 1.0}).to_parquet(st / "2024.parquet", index=False)
+    db = tmp_path / "hub" / "db" / "tushare.sqlite"
+    db.parent.mkdir(parents=True)
+    con = sqlite3.connect(db)
+    con.execute("create table astock_price_adj_factor (ts_code text, trade_date text, adj_factor real)")
+    fac = [1.0, 1.0, 2.0, 2.0, 2.0, 1.26, 1.26, 1.26, 2.0, 2.0]
+    rows = [("000001.SZ", d.strftime("%Y%m%d"), f) for d, f in zip(dates, fac, strict=True)]
+    rows.append(rows[1])  # 第 2 天重复
+    con.executemany("insert into astock_price_adj_factor values (?,?,?)", rows)
+    con.commit()
+    con.close()
+    monkeypatch.setenv("QUANTMAN_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("QUANTMAN_MARKET", str(market))
+    monkeypatch.setenv("QUANTMAN_DB", str(db))
+    return tmp_path
+
+
+def test_kline_adjusted_returns_split_glitches_and_duplicate_factor_rows(tmp_path, monkeypatch):
+    from quantman.lab import marketdata as M
+
+    _stock_hub(tmp_path, monkeypatch)
+    rec = M.run({"action": "kline", "market": "cn_stock", "codes": ["000001.SZ"], "start": "2024-01-01", "end": "2024-01-31",
+                 "columns": ["time", "code", "close"], "adjusted": True, "out": "work/adj.parquet"}, tmp_path)
+    df = pd.read_parquet(tmp_path / "work/adj.parquet").reset_index(drop=True)
+    assert rec["rows"] == 10 == len(df), "因子表有重复日期也不能让行数翻倍"
+    assert rec["adjusted"]["factor_glitches_neutralized"] == 3 and rec["adjusted"]["rows_missing_adj_factor"] == 0
+    # 第 3 天 10 送 10：原始价腰斩，复权收益是正常的一天；坏点那三天不再出现 ±38% / +59% 的假收益
+    assert df.loc[2, "close"] == 5.05 and df.loc[2, "ret"] == pytest.approx(5.05 * 2.0 / (10.1 * 1.0) - 1, abs=1e-12)
+    assert df["ret"].abs().max() < 0.10 and df.loc[5:7, "adj_factor"].round(6).eq(2.0).all()
+    caches = list((tmp_path / "home" / "data").glob("adj_factor-*.parquet"))
+    assert len(caches) == 1, "因子缓存落在 QuantMan 数据根，文件名带数据中枢路径的哈希"
+    raw = M.run({"action": "kline", "market": "cn_stock", "codes": ["000001.SZ"], "start": "2024-01-01", "end": "2024-01-31"}, tmp_path)
+    assert raw["head"][2]["close"] == 5.05 and "ret" not in raw["columns"], "不传 adjusted 就还是原始价"
+    with pytest.raises(LabError, match="只支持 cn_stock"):
+        M.run({"action": "kline", "market": "cn_index", "codes": ["000300.SH"], "start": "2024-01-01", "adjusted": True}, tmp_path)
+
+
+def test_adjust_factors_keeps_confirmed_ex_dates_and_neutralizes_glitches():
+    from quantman.lab.marketdata import adjust_factors
+
+    close = np.array([10, 10, 5, 5, 5, 5, 5, 5, 5], dtype=float)       # 第 3 行 10 送 10
+    factor = np.array([1, 1, 2, 2, 2, 1.26, 1.26, 1.26, 2], dtype=float)  # 第 6~8 行坏点
+    fixed, n = adjust_factors(np.array(["a"] * 9), close, factor)
+    assert n == 3 and np.allclose(fixed, [1, 1, 2, 2, 2, 2, 2, 2, 2])
+    fixed, n = adjust_factors(np.array(["a"] * 9), close, np.array([1, 1, 2, 2, 2, 2, 2, 2, 2], dtype=float))
+    assert n == 0 and np.allclose(fixed[2:], 2), "真除权不动"
+    fixed, n = adjust_factors(np.array(["a", "a", "b", "b"]), np.array([1.0, 1.0, 1.0, 1.0]), np.array([1.0, 1.0, 3.0, 3.0]))
+    assert n == 0, "跨代码不串：b 的开头水平当锚点"
 
 
 def test_missing_market_root_is_reported(tmp_path, monkeypatch):

@@ -17,11 +17,13 @@ QuantMan 数据根 ``data/options/``。
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import time
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
@@ -195,6 +197,142 @@ def _counts(names: list[str], budget_s: float = 20.0, workers: int = 8) -> dict[
     return out
 
 
+def _adj_cache() -> Path:
+    """缓存文件名带上数据中枢 sqlite 路径的哈希：换一个库（比如测试里的合成库）绝不会读到别的库的因子。"""
+    import hashlib
+
+    from .paths import home
+
+    tag = hashlib.sha1(str(db_path()).encode("utf-8")).hexdigest()[:8] if db_path() is not None else "none"
+    return home() / "data" / f"adj_factor-{tag}.parquet"
+
+
+def ensure_adj_cache() -> Path | None:
+    """A 股复权因子落到 QuantMan 数据根的 parquet 缓存（按交易日排序，读取时按日期下推）。
+
+    行情目录与面板里的 ``close`` 都是**未复权**价（2026-12-13 三因子实跑时被研究员量化：送转 / 除权被当成亏损，
+    SMB 年化被虚增约 5 个百分点）。sqlite 的复权因子表 1,900 万行、只在日期上有索引，按代码查要全表扫——所以全量导出一次，
+    之后按日期范围读 parquet。数据中枢有新交易日（缓存过期）就整体重建（约半分钟）。没有 sqlite 返回 None。
+    """
+    if db_path() is None:
+        return None
+    cache = _adj_cache()
+    con = _connect()
+    try:
+        db_max = str(con.execute("select max(trade_date) from astock_price_adj_factor").fetchone()[0] or "")
+    finally:
+        con.close()
+    if cache.is_file():
+        try:
+            cached_max = str(pq.read_table(cache, columns=["trade_date"]).column("trade_date").to_pandas().max())
+        except Exception:  # noqa: BLE001 — 缓存坏了就重建
+            cached_max = ""
+        if cached_max and db_max and cached_max >= db_max:
+            return cache
+    import pyarrow as pa
+
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cache.with_suffix(".tmp.parquet")
+    writer: pq.ParquetWriter | None = None
+    con = _connect()
+    try:
+        for chunk in pd.read_sql_query("select ts_code, trade_date, adj_factor from astock_price_adj_factor", con,
+                                       chunksize=2_000_000):
+            chunk = chunk.sort_values("trade_date")
+            table = pa.Table.from_pandas(chunk, preserve_index=False)
+            if writer is None:
+                writer = pq.ParquetWriter(tmp, table.schema, compression="zstd")
+            writer.write_table(table)
+    finally:
+        con.close()
+        if writer is not None:
+            writer.close()
+    if not tmp.is_file():
+        raise LabError("复权因子表读出来是空的")
+    os.replace(tmp, cache)
+    return cache
+
+
+def adjust_factors(code: np.ndarray, close: np.ndarray, factor: np.ndarray, *, big: float = 0.35,
+                   flat: float = 0.10, back: float = 0.25) -> tuple[np.ndarray, int]:
+    """识别并抹平复权因子的「坏点」：因子单日跳变、复权收益超过 ``big``，而原始价几乎没动（|原始收益| < ``flat``）。
+
+    真除权日原始价会按同一比例反向跳变（10 送 10：价格减半、因子翻倍，复权收益≈0），是「价格确认过」的可信锚点。
+    数据中枢的因子表确有坏点（抽样 728 只 × 12 年、155 万行里 4 行：如 000001.SZ 2018-08-16 起 9 个交易日因子掉到
+    0.63 倍、8-28 又跳回）——坏点与其后「因子没再变」的行一直持续到下一个可信锚点为止，全部按坏点之前的可信水平抹平；
+    跳回到可信水平附近（±``back``）的那一行视为恢复正常，保留它的因子。返回 (修正后的因子, 抹平的行数)。
+    """
+    code = np.asarray(code)
+    close = np.asarray(close, dtype=float)
+    f = np.array(factor, dtype=float, copy=True)
+    if len(f) < 2:
+        return f, 0
+    first = np.r_[True, code[1:] != code[:-1]]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        fr = f / np.roll(f, 1) - 1.0          # 因子的变化
+        pr = close / np.roll(close, 1) - 1.0  # 原始价的变化
+    fr[first] = 0.0
+    pr[first] = 0.0
+    approx = (1.0 + fr) * (1.0 + pr) - 1.0    # 复权收益的近似（相邻两行）
+    changed = np.abs(fr) > 0.05
+    with np.errstate(invalid="ignore"):
+        confirmed = changed & (np.abs(approx) <= big)                       # 价格同向确认：真除权，可信锚点
+        suspect = changed & (np.abs(approx) > big) & (np.abs(pr) < flat)    # 因子跳了、价格没动：可疑
+    level = np.where(confirmed, f, np.nan)
+    level[first] = np.where(np.isnan(level[first]), f[first], level[first])  # 开头的水平当锚点
+    reject = np.zeros(len(f), dtype=bool)
+    accept = confirmed.copy()
+    sane: dict = {}
+    for i in np.flatnonzero(suspect):
+        c = code[i]
+        s = sane.get(c)
+        if s is None:
+            j = i - 1
+            while j >= 0 and code[j] == c and np.isnan(level[j]):
+                j -= 1
+            s = level[j] if (j >= 0 and code[j] == c) else f[i]
+        if np.isfinite(s) and s > 0 and abs(f[i] / s - 1.0) <= back:
+            sane[c] = f[i]        # 回到可信水平附近：恢复正常，保留
+            level[i] = f[i]
+            accept[i] = True
+        else:
+            reject[i] = True      # 坏点开始：从这里到下一个可信锚点之前都按 s 抹平
+    grp = pd.Series(code)
+    filled = pd.Series(level).groupby(grp).ffill().groupby(grp).bfill().to_numpy()
+    # 坏点区间：从坏点那一行起，到下一个「可信锚点」（价格确认的真除权日，或回到可信水平的恢复行）之前
+    closing = accept | confirmed
+    delta = np.where(reject, 1, 0) + np.where(closing, -1, 0)
+    cum = pd.Series(delta).groupby(grp).cumsum().to_numpy()
+    rej_count = pd.Series(reject.astype(int)).groupby(grp).cumsum().to_numpy()
+    first_rej = reject & (rej_count == 1)
+    # 第一个坏点之前的锚点不该把计数压成负数：按代码把起点校正到第一个坏点处为 1
+    base = pd.Series(np.where(first_rej, cum - 1.0, np.nan)).groupby(grp).ffill().groupby(grp).bfill().to_numpy()
+    depth = cum - np.nan_to_num(base, nan=0.0)
+    inside = (depth > 0) & ~closing
+    fixed = np.where(inside, filled, f)
+    n_fixed = int((inside & (f != fixed)).sum())
+    return np.array(fixed, dtype=float, copy=True), n_fixed
+
+
+def adj_factors(codes, start: str, end: str) -> pd.DataFrame | None:
+    """指定代码与日期区间内的复权因子：[code, date(YYYY-MM-DD), adj_factor]；没有数据中枢返回 None。"""
+    cache = ensure_adj_cache()
+    if cache is None:
+        return None
+    s, e = str(start).replace("-", ""), str(end).replace("-", "")
+    t = pq.read_table(cache, columns=["ts_code", "trade_date", "adj_factor"],
+                      filters=[("trade_date", ">=", s), ("trade_date", "<=", e)])
+    df = t.to_pandas()
+    df = df[df["ts_code"].isin(set(map(str, codes)))]
+    if not len(df):
+        return pd.DataFrame(columns=["code", "date", "adj_factor"])
+    # 数据中枢有过整日重复入库（如 2026-10-28）：因子表同一天同一条目可能出现两次，合并前必须去重，否则行数会翻倍
+    df = df.drop_duplicates(subset=["ts_code", "trade_date"], keep="last")
+    dates = pd.to_datetime(df["trade_date"].astype(str)).dt.strftime("%Y-%m-%d")
+    return pd.DataFrame({"code": df["ts_code"].to_numpy(), "date": dates.to_numpy(),
+                         "adj_factor": df["adj_factor"].to_numpy(dtype=float)})
+
+
 def _parquet_rows(p: Path) -> int | None:
     return pq.ParquetFile(p).metadata.num_rows if p.is_file() else None
 
@@ -206,6 +344,8 @@ def kline(params: dict, cwd: Path) -> dict:
     freq = str(params.get("freq") or "1d")
     if freq not in ("1d", "1m"):
         raise LabError("freq 只支持 1d / 1m")
+    if params.get("adjusted") and (market != "cn_stock" or freq != "1d"):
+        raise LabError("adjusted 只支持 cn_stock 的日线——数据中枢只有 A 股的复权因子表（指数 / ETF 不需要，港股美股没有）")
     root = market_root()
     if root is None:
         raise LabError("找不到行情目录（设 QUANTMAN_MARKET）；期权请用 quantman data fetch-options 采集")
@@ -256,6 +396,31 @@ def kline(params: dict, cwd: Path) -> dict:
     df = df.sort_values(["code", "time"], kind="stable").reset_index(drop=True)
     if freq == "1d":
         df.insert(0, "date", df["time"].dt.strftime("%Y-%m-%d"))
+    adjusted: dict = {}
+    if params.get("adjusted"):
+        if not len(df):
+            raise LabError("区间里没有行情，无从复权")
+        adj = adj_factors(df["code"].unique().tolist(), str(df["date"].min()), str(df["date"].max()))
+        if adj is None:
+            raise LabError("找不到复权因子（数据中枢 sqlite）；设 QUANTMAN_DB 指向它")
+        n_before = len(df)
+        df = df.merge(adj, on=["code", "date"], how="left")
+        if len(df) != n_before:  # 合并复权因子不该改变行数（因子表有重复日期时会）——保命检查
+            df = df.drop_duplicates(subset=["code", "time"], keep="first")
+            if len(df) != n_before:
+                raise LabError("合并复权因子后行数对不上：因子表与行情的 (代码, 日期) 不是一一对应")
+        missing = int(df["adj_factor"].isna().sum())
+        # 因子在两次除权之间恒定：缺失的按代码前后填充（停牌 / 因子表缺日）
+        df["adj_factor"] = df.groupby("code")["adj_factor"].ffill().bfill()
+        fixed_fac, glitches = adjust_factors(df["code"].to_numpy(), df["close"].to_numpy(dtype=float),
+                                            df["adj_factor"].to_numpy(dtype=float))
+        df["adj_factor"] = fixed_fac
+        df["adj_close"] = df["close"].to_numpy(dtype=float) * df["adj_factor"].to_numpy(dtype=float)
+        df["ret"] = df.groupby("code")["adj_close"].pct_change()
+        adjusted = {"price": "close 是未复权价；adj_close = close × adj_factor；ret 是复权后的简单收益（同一代码相邻两行）",
+                    "rows_missing_adj_factor": missing, "factor_glitches_neutralized": glitches,
+                    "note": "停牌期间的收益会并到复牌日；首行 ret 为空。行情目录与面板的 close 都未复权——个股收益别直接用 close 算；"
+                            "因子表的坏点（因子跳变而价格没动）已按前值抹平，行数见 factor_glitches_neutralized"}
     rec: dict = {"market": market, "freq": freq, "rows": int(len(df)), "duplicates_removed": dup,
                  "sources": [sources[0], sources[-1]] if sources else [], "n_files": len(sources),
                  "columns": list(map(str, df.columns))}
@@ -273,6 +438,8 @@ def kline(params: dict, cwd: Path) -> dict:
         rec["head"] = _records(df.head(preview))
         if len(df) > preview:
             rec["head_truncated"] = f"只回前 {preview} 行；要完整数据请传 out 落盘"
+    if adjusted:
+        rec["adjusted"] = adjusted
     return rec
 
 

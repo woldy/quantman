@@ -86,24 +86,47 @@ def test_factors_build_two_by_three_sorts_on_long_table(tmp_path, monkeypatch):
         A.run({"action": "factors_build", "file": "long.parquet", "specs": ["MAGIC"]}, tmp_path)
 
 
-def test_panel_source_derives_mv_bm_and_momentum(tmp_path, monkeypatch):
+def test_panel_source_derives_mv_bm_and_momentum_with_adjusted_returns(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    import sqlite3
+
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     dates = pd.bdate_range("2021-01-01", periods=1000)  # 动量要回看 12 个月，数据得早于 start 一年以上
+    split = 700  # 000001.SZ 在这一天 10 送 10：面板里的 close 是未复权价，会直接腰斩
     rows = []
     for i, d in enumerate(dates):
         for c in ("000001.SZ", "000002.SZ"):
-            rows.append({"time": d, "code": c, "close": 10 * 1.001 ** i, "totalMv_0": 1e6 + i, "pb_0": 1.5})
+            close = 10 * 1.001 ** i
+            if c == "000001.SZ" and i >= split:
+                close /= 2
+            rows.append({"time": d, "code": c, "close": close, "totalMv_0": 1e6 + i, "pb_0": 1.5})
     pq.write_table(pa.Table.from_pylist(rows), "panel.parquet")
+    db = tmp_path / "tushare.sqlite"
+    con = sqlite3.connect(db)
+    con.execute("create table astock_price_adj_factor (ts_code text, trade_date text, adj_factor real)")
+    con.executemany("insert into astock_price_adj_factor values (?,?,?)",
+                    [("000001.SZ", d.strftime("%Y%m%d"), 1.0 if i < split else 2.0) for i, d in enumerate(dates)]
+                    + [("000002.SZ", d.strftime("%Y%m%d"), 1.0) for d in dates])
+    con.commit()
+    con.close()
     monkeypatch.setenv("QUANTMAN_PANEL", str(tmp_path / "panel.parquet"))
+    monkeypatch.setenv("QUANTMAN_DB", str(db))
+    monkeypatch.setenv("QUANTMAN_HOME", str(tmp_path / "home"))  # 因子缓存落在测试自己的数据根
+    monkeypatch.setenv("QUANTMAN_MARKET", str(tmp_path / "no_market"))  # 不许回落到本机真实的数据中枢
     df = A._read_table({"panel": {"start": "2023-06-01", "end": "2023-12-31"}}, tmp_path)
     assert set(df.columns) == {"date", "code", "ret", "mv", "bm", "mom"} and df["date"].min() == "2023-06-01"
     assert df["bm"].round(6).eq(round(1 / 1.5, 6)).all() and df["mom"].notna().mean() > 0.99
+    assert df.attrs["adjusted"] is True and df["ret"].abs().max() < 0.01, "复权后 10 送 10 那天的收益不是 −50%"
+    raw = A._read_table({"panel": {"start": "2023-06-01", "end": "2023-12-31", "adjusted": False}}, tmp_path)
+    assert raw.attrs["adjusted"] is False
     with pytest.raises(LabError, match="至少 30"):  # 只有两只股票：分位数分组没有意义，如实拒绝
         A.run({"action": "factors_build", "panel": {"start": "2023-06-01", "end": "2023-12-31"}, "specs": ["SMB"],
                "rebalance": "M"}, tmp_path)
+    monkeypatch.delenv("QUANTMAN_DB")  # 没有因子表：退回未复权，并在结果里写明
+    df = A._read_table({"panel": {"start": "2023-06-01", "end": "2023-12-31"}}, tmp_path)
+    assert df.attrs["adjusted"] is False and df["ret"].min() < -0.4
 
 
 def test_rolling_beta_fama_macbeth_event_study_and_replicate(wide, tmp_path, monkeypatch):

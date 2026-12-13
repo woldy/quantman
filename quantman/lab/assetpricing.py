@@ -67,6 +67,8 @@ def _from_panel(params: dict, cwd: Path) -> pd.DataFrame:
         raise LabError("找不到面板 parquet（设 QUANTMAN_PANEL）")
     lookback = int(spec.get("lookback_days") or 420)  # 动量要回看 12 个月
     first_ts = pd.Timestamp(start) - pd.Timedelta(days=lookback)
+    first = str(first_ts)[:10]
+    mom = bool(spec.get("mom", True))
     cols = ["time", "code", "close", "totalMv_0", "pb_0"]
     # 过滤值用 datetime 而不是字符串：分片里的 time 是带时区的 timestamp，字符串比较没有对应内核
     t = pq.read_table(pp, columns=cols, filters=[("time", ">=", first_ts.to_pydatetime()),
@@ -74,21 +76,45 @@ def _from_panel(params: dict, cwd: Path) -> pd.DataFrame:
     df = t.to_pandas().reset_index()
     df = df.rename(columns={"time": "date"})
     df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
-    df["ret"] = df.groupby("code")["close"].pct_change()
     df["mv"] = df["totalMv_0"]
     df["bm"] = 1.0 / df["pb_0"].where(df["pb_0"] > 0)
     df = df.drop(columns=["totalMv_0", "pb_0"])
-    mom = spec.get("mom", True)
+    # 收益必须用复权价：面板的 close 是未复权价，送转 / 除权会被当成亏损（小盘、低 PB 股送转更多，因子被系统性高估）
+    adjusted = bool(spec.get("adjusted", True))
+    if adjusted:
+        from .marketdata import adj_factors
+
+        adj = adj_factors(df["code"].unique().tolist(), first, end)
+        if adj is None:
+            adjusted = False
+        else:
+            from .marketdata import adjust_factors
+
+            n_before = len(df)
+            df = df.merge(adj, on=["code", "date"], how="left")
+            if len(df) != n_before:
+                df = df.drop_duplicates(subset=["code", "date"], keep="first")
+            df["adj_factor"] = df.groupby("code")["adj_factor"].ffill().bfill()
+            fixed, glitches = adjust_factors(df["code"].to_numpy(), df["close"].to_numpy(dtype=float),
+                                             df["adj_factor"].to_numpy(dtype=float))
+            df["adj_factor"], df["adj_close"] = fixed, df["close"].to_numpy(dtype=float) * fixed
+            df.attrs["factor_glitches"] = glitches
+    if not adjusted:
+        df["adj_close"] = df["close"]
+    df = df.sort_values(["code", "date"]).reset_index(drop=True)
+    df["ret"] = df.groupby("code")["adj_close"].pct_change()
+    df.attrs["adjusted"] = adjusted
+    df.attrs["factor_glitches"] = int(df.attrs.get("factor_glitches", 0))
     if mom:
-        df = df.sort_values(["code", "date"])
         lag = int(spec.get("mom_skip") or 21)
         look = int(spec.get("mom_lookback") or 252)
-        # 12-1 动量：t-lag 收盘 / t-lag-look 收盘 - 1（只用过去的价格）
-        p_lag = df.groupby("code")["close"].shift(lag)
-        p_old = df.groupby("code")["close"].shift(lag + look)
+        # 12-1 动量：t-lag 收盘 / t-lag-look 收盘 - 1（只用过去的复权价）
+        p_lag = df.groupby("code")["adj_close"].shift(lag)
+        p_old = df.groupby("code")["adj_close"].shift(lag + look)
         df["mom"] = p_lag / p_old - 1.0
     keep = ["date", "code", "ret", "mv", "bm"] + (["mom"] if mom else [])
     df = df[keep]
+    df.attrs["adjusted"] = adjusted
     return df[(df["date"] >= start) & (df["date"] <= end)].reset_index(drop=True)  # 回看段只用于算动量，不进输出
 
 
@@ -292,6 +318,10 @@ def factors_build(params: dict, cwd: Path) -> dict:
                  "columns": list(fac.columns), "weight": weight, "rebalance": rebalance, "pct": [lo, hi],
                  "avg_stocks_per_formation": round(sum(x["stocks"] for x in leg_counts) / max(len(leg_counts), 1), 1),
                  "non_null": {c: int(fac[c].notna().sum()) for c in fac.columns},
+                 "returns_adjusted": bool(df.attrs.get("adjusted", "file")),
+                 "returns_note": ("收益用复权价（close × adj_factor）" if df.attrs.get("adjusted", True) is True
+                                  else "收益未复权——个股送转 / 除权会被当成亏损，因子可能被系统性高估"),
+                 "factor_glitches_neutralized": int(df.attrs.get("factor_glitches", 0)),
                  "notes": ["因子在该期没有足够股票形成分组的记 NaN（不是 0）——回归时会自动去掉这些期",
                            "特征必须按公告日之后才可用对齐；本模块不做前视检查",
                            "缺失收益按 0 处理（停牌 / 退市当日的收益未知，属幸存者 / 退市偏差来源）",

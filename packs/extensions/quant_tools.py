@@ -313,7 +313,9 @@ class QuantMarketDataTool(Tool):
         "freq=1d、out=工作区相对路径落盘 csv/parquet）；table 查 sqlite 基础表（params：table、where=[\"ts_code='AU2512.SHF'\"…]"
         "只接受「列 运算符 字面量」、columns、order_by、limit、out）——合约乘数 futures_basic、转债条款 cb_basic、基金净值 fund_nav、"
         "财务 astock_finance_*、宏观 econo_* 都在；contracts 速查合约 / 转债 / 基金条款（params：kind=futures|cb|fund、code）。"
-        "K 线读取会按 (time, code) 去重并把时间戳归一成交易所本地时间；日线带 date 列。")
+        "K 线读取会按 (time, code) 去重并把时间戳归一成交易所本地时间；日线带 date 列。"
+        "A 股个股收益必须复权：params 加 adjusted=true 会多给 adj_close 与 ret（close × 复权因子，因子表坏点已抹平）——"
+        "行情目录与面板的 close 都是未复权价，直接相减会把送转 / 除权当成亏损。")
     input_schema = {"type": "object",
                     "properties": {"action": {"type": "string", "enum": ["catalog", "kline", "table", "contracts"]},
                                    "params": {"type": "object", "description": "该 action 的参数（见工具说明）"},
