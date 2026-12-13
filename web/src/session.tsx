@@ -7,6 +7,7 @@ import {
   get,
   post,
   subscribe,
+  upload,
   type Approval,
   type Artifact,
   type EventHandler,
@@ -644,6 +645,7 @@ export function SessionView({ sid, onBack }: { sid: string; onBack?: () => void 
             )}
           </div>
           <form className="composer" onSubmit={(e) => void send(e)}>
+            <UploadButton sid={sid} onDone={(m) => setNotice(m)} />
             <textarea
               rows={1}
               value={text}
@@ -673,5 +675,42 @@ export function SessionView({ sid, onBack }: { sid: string; onBack?: () => void 
       </div>
       {preview && <PreviewPane preview={preview} onClose={() => setPreview(null)} />}
     </section>
+  )
+}
+
+/** 上传文件到会话工作区：研究员在下一轮就能读到（落在 inputs/，兄弟任务共读）。
+ *
+ *  控制面的 /api/sessions/{sid}/upload 一直是现成的，只是前端没接——用户想把一份 CSV 或
+ *  一份研报丢给它时，只能自己想办法放进工作区。 */
+function UploadButton({ sid, onDone }: { sid: string; onDone: (msg: string) => void }): ReactNode {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const onPick = async (file: File | undefined) => {
+    if (!file) return
+    setBusy(true)
+    setErr('')
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const r = await upload<{ path: string; kb: number }>(`/api/sessions/${encodeURIComponent(sid)}/upload`, fd)
+      onDone(`已上传 ${file.name}（${r.kb} KB）到 ${r.path}，研究员下一轮就能读到。`)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+      if (inputRef.current) inputRef.current.value = ''
+    }
+  }
+  return (
+    <>
+      <input ref={inputRef} type="file" style={{ display: 'none' }}
+        onChange={(e) => void onPick(e.target.files?.[0])} />
+      <button type="button" className="ghost" disabled={busy} title="上传文件到会话工作区（CSV / 研报 / 图片）"
+        onClick={() => inputRef.current?.click()}>
+        {busy ? '上传中…' : '上传'}
+      </button>
+      {err && <span className="error small">{err}</span>}
+    </>
   )
 }

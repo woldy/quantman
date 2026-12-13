@@ -62,12 +62,16 @@ export function LineChart({ series, height = 260 }: { series: Series; height?: n
   const X = (v: number) => padL + ((v - xMin) / (xMax - xMin)) * iw
   const Y = (v: number) => padT + (1 - (v - yMin) / (yMax - yMin)) * ih
   const xLabel = (v: number) => {
-    const raw = xIdx >= 0 ? (rows[Math.round(v)]?.[xIdx] as number | string | undefined) : v
+    // 首列不是数值时（日期 / 代码），用它当类目标签——否则横轴只剩 0/1/2，读不出时间
+    const raw = xIdx >= 0
+      ? (rows[Math.round(v)]?.[xIdx] as number | string | undefined)
+      : (rows[Math.round(v)]?.[0] as number | string | undefined)
     if (typeof raw === 'number') {
       // 年份样式的数值（如 2015.0）直接显示成整数；其它按 fmt
       return Number.isInteger(raw) && raw > 1900 && raw < 2200 ? String(raw) : fmt(raw)
     }
-    return raw == null ? String(v) : String(raw).slice(0, 10)
+    if (raw == null || raw === '') return String(v)
+    return String(raw).slice(0, 10)
   }
   return (
     <>
@@ -110,7 +114,7 @@ export function LineChart({ series, height = 260 }: { series: Series; height?: n
     {(hidden > 0 || xIdx < 0) && (
       <p className="muted small" style={{ marginTop: 4 }}>
         {hidden > 0 && `只画了前 ${MAX_SERIES} 条，还有 ${hidden} 列没画。`}
-        {xIdx < 0 && ' 首列不是数值，x 轴按行序号。'}
+        {xIdx < 0 && ' 首列不是数值，x 轴按类目（首列）等距排列。'}
       </p>
     )}
     </>

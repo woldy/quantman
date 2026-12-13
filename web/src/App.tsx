@@ -11,6 +11,8 @@ import { DataTable, JsonView } from './views'
 import { Empty, ErrorNote, PageHead, isSystemSession, useApi, useHashRoute, usePolling, useTheme } from './ui'
 import type { Launch } from './types'
 import { RunPage } from './runs'
+import { CostPage } from './cost'
+import { SchedulesPage } from './schedules'
 import { SettingsPage } from './settings'
 import { ComparePage } from './compare'
 import { StudiesPage } from './studies'
@@ -167,6 +169,8 @@ const NAV: { to: string; label: string; icon: string; group?: string }[] = [
   { to: '/backtests', label: '回测', icon: 'table', group: 'finhack 原始数据' },
   { to: '/factors', label: '因子', icon: 'sigma' },
   { to: '/data', label: '数据源', icon: 'database' },
+  { to: '/cost', label: '成本', icon: 'activity', group: '系统' },
+  { to: '/schedules', label: '定时任务', icon: 'clock', group: '系统' },
   { to: '/settings', label: '设置', icon: 'shield', group: '系统' },
 ]
 
@@ -199,9 +203,10 @@ export default function App(): ReactNode {
           </span>
         </div>
         <nav className="nav">
-          {NAV.map((n) => (
+          {NAV.map((n, i) => (
             <div key={n.to}>
-              {n.group && <div className="group">{n.group}</div>}
+              {/* 分组标题只在变化时渲染一次：同一个组里有三个条目时，此前会重复三遍 */}
+              {n.group && n.group !== NAV[i - 1]?.group && <div className="group">{n.group}</div>}
               <a href={`#${n.to}`} className={(page ?? lastPage) === n.to ? 'active' : ''}>
                 <Icon name={n.icon} size={16} />
                 {n.label}
@@ -261,6 +266,10 @@ export default function App(): ReactNode {
           <FinhackPage title="因子" intro="已计算的因子与覆盖情况（只读）。" path="/api/qm/finhack/factors" />
         ) : page === '/data' ? (
           <FinhackPage title="数据源" intro="行情与基础数据的覆盖情况（只读）。各市场有什么、多少行，见「它能做什么 → 数据地图」。" path="/api/qm/finhack/data_coverage" />
+        ) : page === '/cost' ? (
+          <CostPage />
+        ) : page === '/schedules' ? (
+          <SchedulesPage />
         ) : page === '/settings' ? (
           <SettingsPage />
         ) : (

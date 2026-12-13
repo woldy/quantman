@@ -56,6 +56,13 @@ export function del<T>(path: string): Promise<T> {
   return request<T>('DELETE', path)
 }
 
+/** 上传文件：不能走 request()——它会把 body JSON 化，而 multipart 的 boundary 必须由浏览器设。 */
+export async function upload<T>(path: string, form: FormData): Promise<T> {
+  const r = await fetch(path, { method: 'POST', headers: authHeaders(), body: form })
+  if (!r.ok) await fail(r)
+  return (await r.json()) as T
+}
+
 /** 带访问令牌取二进制内容（产物预览 / 下载）：令牌走请求头，不拼进 URL。 */
 export async function fetchBlob(path: string): Promise<{ blob: Blob; type: string }> {
   const r = await fetch(path, { headers: authHeaders() })
