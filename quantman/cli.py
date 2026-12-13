@@ -138,9 +138,119 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--finhack-bin", help="finhack 可执行文件路径（缺省自动探测）")
     p.add_argument("--finhack-server", default=DEFAULT_FINHACK_SERVER)
 
+    p = sub.add_parser("lab", help="数值栈配方：market-data / pricing / asset-pricing / portfolio / volatility / options"
+                                   "（数字员工与脚本走这个入口；研究员侧是同名 Quant* 工具）")
+    p.add_argument("recipe", help="配方名")
+    p.add_argument("--json", dest="params_json", help='参数 JSON 对象，如 \'{"action":"price","kind":"call","S":2.6,"K":2.7,'
+                                                   '"T":0.25,"r":0.02,"q":0,"sigma":0.2}\'')
+    p.add_argument("--params-file", help="参数 JSON 文件（与 --json 二选一）")
+    p.add_argument("--cwd", help="工作目录（配方的 out / file 相对它；缺省当前目录）")
+    p.add_argument("--home", help="数据根")
+    p.add_argument("--timeout", type=float, default=600.0, help="墙钟上限（秒），缺省 %(default)s")
+    p.add_argument("--lab-python", help="数值解释器（缺省 QUANTMAN_LAB_PYTHON 或自动探测）")
+
+    p = sub.add_parser("data", help="数据管理：期权行情的采集 / 导入 / 现状（多资产 K 线与基础表用 quantman lab market-data）")
+    dsub = p.add_subparsers(dest="dcmd")
+    f = dsub.add_parser("fetch-options", help="从 tushare 增量采集期权日线与合约表到 QuantMan 数据根（不进共享行情目录）")
+    f.add_argument("--exchanges", default="SSE", help="逗号分隔：SSE,SZSE,CFFEX,SHFE,DCE,CZCE,INE,GFEX（缺省 %(default)s）")
+    f.add_argument("--start", default="2015-02-09", help="起始交易日（缺省 %(default)s，50ETF 期权上市日）")
+    f.add_argument("--end", help="结束交易日（缺省今天）")
+    f.add_argument("--pause", type=float, default=0.15, help="两次请求之间的间隔秒数（缺省 %(default)s）")
+    f.add_argument("--home", help="数据根")
+    f.add_argument("--tushare-conf", help="含 [ts] token=… 的 ini 路径（缺省读数据根 config.yaml 的 tushare_conf，"
+                                          "或环境变量 TUSHARE_TOKEN / QUANTMAN_TUSHARE_CONF；令牌不落盘不打印）")
+    f.add_argument("--timeout", type=float, default=6 * 3600.0, help="墙钟上限（秒），缺省 %(default)s")
+    i = dsub.add_parser("import-options", help="导入 tushare 口径的期权 CSV / parquet 到 QuantMan 数据根")
+    i.add_argument("--file", required=True, help="tushare opt_daily / opt_basic 口径的文件")
+    i.add_argument("--kind", default="daily", choices=["daily", "basic"], help="缺省 %(default)s")
+    i.add_argument("--exchange", default="SSE", help="缺省 %(default)s")
+    i.add_argument("--home", help="数据根")
+    st = dsub.add_parser("options-status", help="已采集的期权行情：交易所、日期范围、合约数")
+    st.add_argument("--home", help="数据根")
+
     for name, step in PLANNED.items():
         sub.add_parser(name, help=f"尚未实现（计划步骤 {step}）")
     return ap
+
+
+def _lab_cmd(args: argparse.Namespace) -> int:
+    """quantman lab <recipe>：在数值解释器里执行配方，结果 JSON 打到 stdout；失败时错误打到 stderr、退出码 1。"""
+    from pathlib import Path
+
+    from .lab import LabUnavailable, runtime
+    from .lab.__main__ import RECIPES
+
+    if args.recipe not in RECIPES:
+        print(f"quantman lab：配方须是 {sorted(RECIPES)} 之一", file=sys.stderr)
+        return 2
+    try:
+        if bool(args.params_json) == bool(args.params_file):
+            raise ValueError("--json 与 --params-file 二选一")
+        text = Path(args.params_file).read_text(encoding="utf-8") if args.params_file else args.params_json
+        params = json.loads(text)
+        if not isinstance(params, dict):
+            raise ValueError("参数须是 JSON 对象")
+    except (ValueError, OSError) as e:
+        print(f"quantman lab：参数不对——{e}", file=sys.stderr)
+        return 2
+    home = _home(args)
+    try:
+        res = runtime.run(args.recipe, params, cwd=Path(args.cwd or "."), python=args.lab_python,
+                          timeout=args.timeout, home=home if home is not None else data_root())
+    except LabUnavailable as e:
+        print(f"quantman lab：{e}", file=sys.stderr)
+        return 1
+    print(json.dumps(res.data, ensure_ascii=False, indent=2, default=str))
+    if not res.ok:
+        print(f"quantman lab：{res.data.get('error', '未知错误')}（退出码 {res.returncode}，{res.duration_s}s）",
+              file=sys.stderr)
+        return 1
+    return 0
+
+
+def _data_cmd(args: argparse.Namespace) -> int:
+    """quantman data：期权行情采集 / 导入 / 现状（都经数值解释器执行）。"""
+    home = _home(args) or data_root()
+    if args.dcmd == "options-status":
+        params: dict = {"action": "status"}
+    elif args.dcmd == "import-options":
+        params = {"action": "import", "file": args.file, "kind": args.kind, "exchange": args.exchange}
+    else:
+        conf = args.tushare_conf
+        if not conf and not (os.environ.get("TUSHARE_TOKEN") or os.environ.get("QUANTMAN_TUSHARE_CONF")):
+            from .bootstrap import read_config
+
+            whole = read_config(home, whole=True)
+            conf = str(read_config(home).get("tushare_conf") or (whole.get("tushare_conf") if isinstance(whole, dict) else "")
+                        or "").strip()
+        env_extra = {"QUANTMAN_TUSHARE_CONF": conf} if conf else {}
+        params = {"action": "fetch", "exchanges": [x.strip().upper() for x in args.exchanges.split(",") if x.strip()],
+                  "start": args.start, "pause_s": args.pause}
+        if args.end:
+            params["end"] = args.end
+        from pathlib import Path
+
+        from .lab import LabUnavailable, runtime
+
+        try:
+            res = runtime.run("options", params, cwd=Path.cwd(), timeout=args.timeout, home=home, env_extra=env_extra)
+        except LabUnavailable as e:
+            print(f"quantman data：{e}", file=sys.stderr)
+            return 1
+        print(json.dumps(res.data, ensure_ascii=False, indent=2, default=str))
+        return 0 if res.ok else 1
+    from pathlib import Path
+
+    from .lab import LabUnavailable, runtime
+
+    try:
+        res = runtime.run("options", params, cwd=Path.cwd(), timeout=max(args.timeout, 3600.0) if hasattr(args, "timeout")
+                          else 3600.0, home=home)
+    except LabUnavailable as e:
+        print(f"quantman data：{e}", file=sys.stderr)
+        return 1
+    print(json.dumps(res.data, ensure_ascii=False, indent=2, default=str))
+    return 0 if res.ok else 1
 
 
 def _home(args: argparse.Namespace) -> Path | None:
@@ -506,6 +616,10 @@ def main(argv: list[str] | None = None) -> int:
         return _task_cmd(args)
     if args.cmd in ("sessions", "cost", "status"):
         return _overview_cmd(args)
+    if args.cmd == "lab":
+        return _lab_cmd(args)
+    if args.cmd == "data":
+        return _data_cmd(args)
     print(f"quantman {args.cmd}：尚未实现（计划步骤 {PLANNED.get(args.cmd, '?')}）", file=sys.stderr)
     return 2
 

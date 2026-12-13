@@ -21,11 +21,11 @@ jobs:
           pip install --upgrade pip
           pip install "loadn[webui]>=0.7.94" \
             || pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@2b585c8"
-      - name: 安装 QuantMan
-        run: pip install -e ".[dev]"
+      - name: 安装 QuantMan（含数值栈：定价 / 资产定价 / 组合 / 波动率 / 期权的用例要真算）
+        run: pip install -e ".[dev,lab,lab-quantlib]"
       - name: ruff
         run: ruff check .
-      - name: pytest（LLM 侧零 token；finhack / qlib / playwright 相关用例在缺环境时自动跳过）
+      - name: pytest（LLM 侧零 token；finhack / qlib / playwright / 数值栈相关用例在缺环境时自动跳过）
         run: python -m pytest tests/ -q -p no:cacheprovider
 
   web:

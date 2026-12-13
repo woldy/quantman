@@ -1,0 +1,497 @@
+"""资产定价：多因子构建（市场规模 / 价值 / 动量 / 盈利 / 投资）、时序回归（Newey-West）、Fama-MacBeth、
+滚动 beta、事件研究、收益复制。
+
+约定：收益率都是**简单收益的小数**（0.01 = 1%），按交易日；年化用 252（可改）。因子按 Fama-French 的 2×3
+分组：规模按市值 30/70 分位，特征按 30/70 分位，组内按市值加权（缺市值的按等权），持有到下一调仓日
+（组内买入持有，权重随收益漂移）。财务特征必须由调用方按**公告日之后才可用**对齐好（``bm`` / ``op`` / ``inv``
+列）——本模块不替你做前视检查，但会在输出里写明这一点，门禁据此追问。
+
+统计口径：t 值一律 Newey-West（Bartlett 核，缺省滞后 floor(4·(T/100)^(2/9))）。
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from . import LabError
+from .paths import in_cwd, read_input
+
+TRADING_DAYS = 252
+
+
+# ------------------------------------------------------------------ 数据装载
+def _read_table(params: dict, cwd: Path) -> pd.DataFrame:
+    """收益表：宽表（index=日期，列=资产/因子）或长表（date, code, ret…）；或从面板现取。"""
+    if params.get("file"):
+        p = read_input(str(params["file"]), cwd)
+        df = pd.read_parquet(p) if str(p).endswith(".parquet") else pd.read_csv(p)
+        cols = {str(c).lower(): c for c in df.columns}
+        if {"date", "code", "ret"} <= set(cols):
+            df = df.rename(columns={v: k for k, v in cols.items()})
+            return df[["date", "code", "ret", *[c for c in ("mv", "bm", "op", "inv", "mom") if c in df.columns]]]
+        if isinstance(df.index, pd.MultiIndex):
+            df = df.reset_index()
+            if {"time", "code"} <= set(df.columns):
+                df = df.rename(columns={"time": "date"})
+                return df
+        if "date" in cols and "code" in cols and "close" in cols:
+            df = df.rename(columns={v: k for k, v in cols.items()})
+            df["ret"] = df.groupby("code")["close"].pct_change()
+            return df.drop(columns=["close"])
+        # 宽表：第一列若是日期则设为索引
+        first = df.columns[0]
+        if pd.api.types.is_datetime64_any_dtype(df[first]) or "date" in str(first).lower():
+            df = df.set_index(first)
+        df.index = pd.to_datetime(df.index)
+        return df.sort_index()
+    if params.get("panel"):
+        return _from_panel(params, cwd)
+    raise LabError("收益数据要给 file（宽表或长表）或 panel: {start, end, …}（从面板现取）")
+
+
+def _from_panel(params: dict, cwd: Path) -> pd.DataFrame:
+    """从面板（含退市股）取长表：收盘价算收益，市值取 totalMv_0，账面市值比取 1/pb_0，动量按 12-1 自算。"""
+    import pyarrow.parquet as pq
+
+    from .paths import panel_path
+
+    spec = params["panel"] or {}
+    start, end = str(spec.get("start") or ""), str(spec.get("end") or "")
+    if not (start and end):
+        raise LabError("panel 需要 start 与 end（YYYY-MM-DD）")
+    pp = panel_path()
+    if pp is None:
+        raise LabError("找不到面板 parquet（设 QUANTMAN_PANEL）")
+    lookback = int(spec.get("lookback_days") or 420)  # 动量要回看 12 个月
+    first_ts = pd.Timestamp(start) - pd.Timedelta(days=lookback)
+    cols = ["time", "code", "close", "totalMv_0", "pb_0"]
+    # 过滤值用 datetime 而不是字符串：分片里的 time 是带时区的 timestamp，字符串比较没有对应内核
+    t = pq.read_table(pp, columns=cols, filters=[("time", ">=", first_ts.to_pydatetime()),
+                                                 ("time", "<=", pd.Timestamp(end).to_pydatetime())])
+    df = t.to_pandas().reset_index()
+    df = df.rename(columns={"time": "date"})
+    df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
+    df["ret"] = df.groupby("code")["close"].pct_change()
+    df["mv"] = df["totalMv_0"]
+    df["bm"] = 1.0 / df["pb_0"].where(df["pb_0"] > 0)
+    df = df.drop(columns=["totalMv_0", "pb_0"])
+    mom = spec.get("mom", True)
+    if mom:
+        df = df.sort_values(["code", "date"])
+        lag = int(spec.get("mom_skip") or 21)
+        look = int(spec.get("mom_lookback") or 252)
+        # 12-1 动量：t-lag 收盘 / t-lag-look 收盘 - 1（只用过去的价格）
+        p_lag = df.groupby("code")["close"].shift(lag)
+        p_old = df.groupby("code")["close"].shift(lag + look)
+        df["mom"] = p_lag / p_old - 1.0
+    keep = ["date", "code", "ret", "mv", "bm"] + (["mom"] if mom else [])
+    df = df[keep]
+    return df[(df["date"] >= start) & (df["date"] <= end)].reset_index(drop=True)  # 回看段只用于算动量，不进输出
+
+
+# ------------------------------------------------------------------ 统计工具
+def nw_lags(n: int, lags) -> int:
+    if lags is None or lags == "auto":
+        return int(math.floor(4 * (n / 100.0) ** (2.0 / 9.0)))
+    return int(lags)
+
+
+def ols_nw(y: np.ndarray, X: np.ndarray, lags=None, add_const: bool = True) -> dict:
+    """OLS + Newey-West 标准误。返回系数、t 值、R²、样本数。"""
+    y = np.asarray(y, dtype=float)
+    X = np.asarray(X, dtype=float)
+    if X.ndim == 1:
+        X = X[:, None]
+    m = np.isfinite(y) & np.all(np.isfinite(X), axis=1)
+    y, X = y[m], X[m]
+    n = len(y)
+    if n < X.shape[1] + 5:
+        raise LabError(f"有效样本太少（{n}）")
+    if add_const:
+        X = np.column_stack([np.ones(n), X])
+    XtX_inv = np.linalg.pinv(X.T @ X)
+    b = XtX_inv @ X.T @ y
+    e = y - X @ b
+    L = nw_lags(n, lags)
+    S = (X * e[:, None]).T @ (X * e[:, None])
+    Xe = X * e[:, None]
+    for lag in range(1, min(L, n - 1) + 1):
+        w = 1.0 - lag / (L + 1.0)
+        G = Xe[lag:].T @ Xe[:-lag]
+        S += w * (G + G.T)
+    V = XtX_inv @ S @ XtX_inv
+    se = np.sqrt(np.clip(np.diag(V), 0, None))
+    tstat = np.divide(b, se, out=np.full_like(b, np.nan), where=se > 0)
+    ss_res = float(e @ e)
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    return {"beta": b, "se": se, "t": tstat, "r2": 1 - ss_res / ss_tot if ss_tot > 0 else float("nan"),
+            "n": n, "lags": L}
+
+
+def _wide(df: pd.DataFrame, names: list[str] | None) -> pd.DataFrame:
+    """宽表：只留数值列、去掉全空列；按列名取子集。"""
+    num = df.select_dtypes(include=[np.number])
+    num = num.dropna(axis=1, how="all")
+    if names:
+        missing = [n for n in names if n not in num.columns]
+        if missing:
+            raise LabError(f"收益表里没有列 {missing}；现有：{list(num.columns)[:20]}")
+        num = num[names]
+    return num
+
+
+# ------------------------------------------------------------------ 配方
+def regress(params: dict, cwd: Path) -> dict:
+    df = _read_table(params, cwd)
+    if {"date", "code"} <= set(df.columns):
+        w = df.pivot_table(index="date", columns="code", values="ret").sort_index()
+        w.index = pd.to_datetime(w.index)
+    else:
+        w = df
+    factors = [str(x) for x in (params.get("factors") or [])]
+    assets = params.get("assets") or params.get("asset")
+    if assets is None:
+        assets = [c for c in w.columns if c not in factors]
+    assets = [assets] if isinstance(assets, str) else [str(a) for a in assets]
+    if not factors:
+        raise LabError("factors 不能为空（至少给市场因子）")
+    sub = _wide(w, factors + assets)
+    X = sub[factors].to_numpy(dtype=float)
+    out = {"assets": {}, "factors": factors, "n": int(len(sub)), "lags": None, "se": "Newey-West（Bartlett）",
+           "annualization": TRADING_DAYS}
+    for a in assets:
+        r = ols_nw(sub[a].to_numpy(dtype=float), X, params.get("lags"))
+        out["lags"] = r["lags"]
+        rec = {"alpha": float(r["beta"][0]), "alpha_t": float(r["t"][0]),
+               "alpha_annual": float(r["beta"][0] * TRADING_DAYS), "r2": float(r["r2"]), "n": r["n"], "betas": {}}
+        for f, b, t in zip(factors, r["beta"][1:], r["t"][1:], strict=True):
+            rec["betas"][f] = {"beta": float(b), "t": float(t)}
+        out["assets"][a] = rec
+    return out
+
+
+def _formation_dates(dates: np.ndarray, rebalance: str) -> list[pd.Timestamp]:
+    s = pd.Series(pd.to_datetime(dates))
+    if rebalance == "J":  # 每年 6 月末
+        key = s.dt.year.where(s.dt.month == 6)
+        g = s.groupby(key).max()
+        return [d for d in g.dropna().tolist()]
+    per = s.dt.to_period("M")
+    return s.groupby(per).max().tolist()
+
+
+def _leg_returns(period: pd.DataFrame, codes: np.ndarray, init_w: np.ndarray) -> pd.Series | None:
+    """一组股票在持有期内的组合日收益：期初权重 = init_w，组内买入持有（权重随收益漂移），缺失收益按 0。"""
+    if len(codes) == 0:
+        return None
+    pr = period[period["code"].isin(codes)].pivot_table(index="date", columns="code", values="ret")
+    pr = pr.reindex(columns=codes)
+    if pr.empty:
+        return None
+    gross = 1.0 + pr.fillna(0.0).to_numpy(dtype=float)
+    w = init_w / init_w.sum()
+    vals = []
+    for g in gross:
+        vals.append(float((w * g).sum() - 1.0))
+        w = w * g
+        w = w / w.sum()
+    return pd.Series(vals, index=pr.index.to_numpy())
+
+
+def factors_build(params: dict, cwd: Path) -> dict:
+    df = _read_table(params, cwd)
+    need = {"date", "code", "ret", "mv"}
+    if not need <= set(df.columns):
+        raise LabError(f"因子构建需要长表列 {sorted(need)}；现有 {list(df.columns)}")
+    specs = [str(s).upper() for s in (params.get("specs") or ["SMB", "HML", "MOM"])]
+    char_of = {"HML": "bm", "MOM": "mom", "RMW": "op", "CMA": "inv"}
+    for sp in specs:
+        if sp != "SMB" and sp not in char_of:
+            raise LabError(f"不认识的因子 {sp}：SMB / HML / MOM / RMW / CMA")
+        if sp in char_of and char_of[sp] not in df.columns:
+            raise LabError(f"因子 {sp} 需要列 {char_of[sp]}（按公告日对齐后），长表里没有")
+    lo, hi = (float(x) for x in (params.get("pct") or [30, 70]))
+    weight = str(params.get("weight") or "vw")
+    rebalance = str(params.get("rebalance") or "M")
+    if rebalance not in ("M", "J"):
+        raise LabError("rebalance 须是 M（月末）或 J（每年 6 月末，FF 的做法）")
+    df = df.copy()
+    df["date"] = pd.to_datetime(df["date"])
+    df = df[df["code"].notna()].sort_values(["date", "code"])
+    all_dates = df["date"].unique()
+    forms = [d for d in _formation_dates(all_dates, rebalance) if d < all_dates.max()]
+    chars = [char_of[sp] for sp in specs if sp in char_of]
+    rows, leg_counts = [], []
+
+    def weights_of(sub: pd.DataFrame) -> np.ndarray:
+        w = sub["mv"].to_numpy(dtype=float) if weight == "vw" else np.ones(len(sub))
+        w = np.where(np.isfinite(w) & (w > 0), w, 0.0)
+        return w if w.sum() > 0 else np.ones(len(sub))
+
+    for i, f in enumerate(forms):
+        nxt = forms[i + 1] if i + 1 < len(forms) else None
+        period = df[(df["date"] > f) & ((df["date"] <= nxt) if nxt is not None else True)]
+        cs = df[(df["date"] == f) & (df["mv"] > 0)].dropna(subset=["mv"])
+        if period.empty or len(cs) < 30:
+            continue
+        s_lo, s_hi = np.percentile(cs["mv"], [lo, hi])
+        is_small, is_big = cs["mv"] <= s_lo, cs["mv"] >= s_hi
+        mkt = _leg_returns(period, cs["code"].to_numpy(), weights_of(cs))
+        port: dict[str, pd.Series] = {}
+        size_spreads = []
+        for c in chars:
+            sub = cs.dropna(subset=[c])
+            if len(sub) < 30:
+                continue
+            c_lo, c_hi = np.percentile(sub[c], [lo, hi])
+            v = sub[c].to_numpy(dtype=float)
+            three = c == "bm" and "SMB" in specs  # FF 的 SMB 用账面市值比的三分组
+            groups = {"L": v <= c_lo, "H": v >= c_hi}
+            if three:
+                groups["M"] = (v > c_lo) & (v < c_hi)
+            w = weights_of(sub)
+            legs = {}
+            for sid, smask in (("S", sub["mv"] <= s_lo), ("B", sub["mv"] >= s_hi)):
+                for cid, cmask in groups.items():
+                    sel = (smask.to_numpy() & cmask)
+                    legs[(sid, cid)] = _leg_returns(period, sub["code"].to_numpy()[sel], w[sel])
+            hl = [legs.get(("S", "H")), legs.get(("B", "H"))]
+            ll = [legs.get(("S", "L")), legs.get(("B", "L"))]
+            if all(x is not None for x in hl + ll):
+                port[{"bm": "HML", "mom": "MOM", "op": "RMW", "inv": "CMA"}[c]] = (hl[0] + hl[1]) / 2 - (ll[0] + ll[1]) / 2
+            s_legs = [x for (sid, _), x in legs.items() if sid == "S" and x is not None]
+            b_legs = [x for (sid, _), x in legs.items() if sid == "B" and x is not None]
+            if s_legs and b_legs:
+                size_spreads.append(sum(s_legs) / len(s_legs) - sum(b_legs) / len(b_legs))
+        if "SMB" in specs:
+            if size_spreads:
+                port["SMB"] = sum(size_spreads) / len(size_spreads)
+            else:
+                a, b = _leg_returns(period, cs["code"].to_numpy()[is_small.to_numpy()], weights_of(cs)[is_small.to_numpy()]), \
+                    _leg_returns(period, cs["code"].to_numpy()[is_big.to_numpy()], weights_of(cs)[is_big.to_numpy()])
+                if a is not None and b is not None:
+                    port["SMB"] = a - b
+        if mkt is None:
+            continue
+        frame = pd.DataFrame({"MKT": mkt, **port})
+        rows.append(frame)
+        leg_counts.append({"formation": str(f.date()), "stocks": int(len(cs))})
+    if not rows:
+        raise LabError("没有形成任何调仓期：每个调仓日的股票数至少 30（2×3 分组），且市值列要有值；检查日期范围")
+    fac = pd.concat(rows).sort_index()
+    fac = fac[~fac.index.duplicated(keep="last")].fillna(0.0)
+    fac = fac[["MKT", *[c for c in ("SMB", "HML", "MOM", "RMW", "CMA") if c in fac.columns]]]  # 列序固定，便于复现
+    fac.index.name = "date"
+    rec: dict = {"rows": int(len(fac)), "periods": len(rows),
+                 "range": [str(fac.index.min().date()), str(fac.index.max().date())],
+                 "columns": list(fac.columns), "weight": weight, "rebalance": rebalance, "pct": [lo, hi],
+                 "avg_stocks_per_formation": round(sum(x["stocks"] for x in leg_counts) / max(len(leg_counts), 1), 1),
+                 "notes": ["特征必须按公告日之后才可用对齐；本模块不做前视检查",
+                           "缺失收益按 0 处理（停牌 / 退市当日的收益未知，属幸存者 / 退市偏差来源）",
+                           "组内买入持有、权重随收益漂移；市值为负或缺失的剔除"],
+                 "summary": {}}
+    for c in fac.columns:
+        x = fac[c].to_numpy(dtype=float)
+        if len(x) < 10:
+            continue
+        r = ols_nw(x, np.zeros((len(x), 0)))
+        sd = float(x.std(ddof=1))
+        rec["summary"][c] = {"mean_annual": float(x.mean() * TRADING_DAYS), "vol_annual": float(sd * math.sqrt(TRADING_DAYS)),
+                             "t": float(r["t"][0]), "sharpe": float(x.mean() / sd * math.sqrt(TRADING_DAYS)) if sd > 0 else None}
+    out = params.get("out")
+    if out:
+        dest = in_cwd(str(out), cwd)
+        if str(dest).endswith(".parquet"):
+            fac.reset_index().to_parquet(dest, index=False)
+        else:
+            fac.reset_index().to_csv(dest, index=False)
+        rec["written"] = str(dest.relative_to(cwd)) if dest.is_relative_to(cwd) else str(dest)
+    else:
+        rec["head"] = fac.head(8).astype(str).reset_index().astype(str).to_dict("records")
+    return rec
+
+
+def rolling_beta(params: dict, cwd: Path) -> dict:
+    df = _read_table(params, cwd)
+    w = df.pivot_table(index="date", columns="code", values="ret") if "code" in df.columns else df
+    w.index = pd.to_datetime(w.index)
+    factors = [str(x) for x in (params.get("factors") or [])]
+    asset = str(params.get("asset") or "")
+    window, step = int(params.get("window") or 252), int(params.get("step") or 21)
+    if not factors or not asset or asset not in w.columns:
+        raise LabError("rolling_beta 需要 asset 与 factors（且都在收益表里）")
+    sub = _wide(w, factors + [asset]).dropna()
+    recs = []
+    for end in range(window, len(sub) + 1, step):
+        chunk = sub.iloc[end - window:end]
+        r = ols_nw(chunk[asset].to_numpy(dtype=float), chunk[factors].to_numpy(dtype=float), add_const=True)
+        recs.append({"date": sub.index[end - 1], **{f: float(b) for f, b in zip(factors, r["beta"][1:], strict=True)},
+                     "alpha_annual": float(r["beta"][0] * TRADING_DAYS), "r2": float(r["r2"])})
+    ser = pd.DataFrame(recs).set_index("date")
+    rec: dict = {"asset": asset, "factors": factors, "window": window, "step": step, "points": int(len(ser))}
+    if len(ser):
+        rec["last"] = {k: float(v) for k, v in ser.iloc[-1].items()}
+        rec["stats"] = {f: {"mean": float(ser[f].mean()), "min": float(ser[f].min()), "max": float(ser[f].max()),
+                            "std": float(ser[f].std())} for f in factors + ["alpha_annual", "r2"]}
+    out = params.get("out")
+    if out:
+        dest = in_cwd(str(out), cwd)
+        ser.reset_index().to_parquet(dest, index=False) if str(dest).endswith(".parquet") else ser.reset_index().to_csv(dest, index=False)
+        rec["written"] = str(dest.relative_to(cwd)) if dest.is_relative_to(cwd) else str(dest)
+    else:
+        rec["head"] = ser.head(20).astype(str).reset_index().astype(str).to_dict("records")
+    return rec
+
+
+def fama_macbeth(params: dict, cwd: Path) -> dict:
+    df = _read_table(params, cwd)
+    w = df.pivot_table(index="date", columns="code", values="ret") if "code" in df.columns else df
+    w.index = pd.to_datetime(w.index)
+    factors = [str(x) for x in (params.get("factors") or [])]
+    assets = params.get("assets")
+    assets = [str(a) for a in assets] if assets else [c for c in w.columns if c not in factors]
+    window, step = int(params.get("window") or 252), int(params.get("step") or 21)
+    if not factors or not assets:
+        raise LabError("fama_macbeth 需要 factors 与 assets")
+    sub = _wide(w, factors + assets)
+    lambdas = []
+    for end in range(window, len(sub) + 1, step):
+        chunk = sub.iloc[end - window:end]
+        betas, future = [], sub.index[end] if end < len(sub) else None
+        if future is None:
+            break
+        r_next = sub.loc[future]
+        for a in assets:
+            pair = chunk[[a] + factors].dropna()
+            if len(pair) < window * 0.8:
+                continue
+            b = np.linalg.lstsq(np.column_stack([np.ones(len(pair)), pair[factors].to_numpy(dtype=float)]),
+                                pair[a].to_numpy(dtype=float), rcond=None)[0]
+            if np.isfinite(r_next[a]):
+                betas.append([1.0, *b[1:]])
+        if len(betas) < 15:
+            continue
+        X = np.array(betas)
+        y = np.array([r_next[a] for a in assets if np.isfinite(r_next[a])][: len(betas)])
+        try:
+            lam = np.linalg.lstsq(X, y, rcond=None)[0]
+            lambdas.append({"date": future, **{("const" if i == 0 else factors[i - 1]): float(v) for i, v in enumerate(lam)}})
+        except np.linalg.LinAlgError:
+            continue
+    if not lambdas:
+        raise LabError("Fama-MacBeth 没有得到任何一期的横截面回归结果")
+    ser = pd.DataFrame(lambdas).set_index("date")
+    rec: dict = {"points": int(len(ser)), "window": window, "step": step, "factors": factors, "assets": len(assets),
+                 "risk_premium": {}}
+    for c in ser.columns:
+        r = ols_nw(ser[c].to_numpy(dtype=float), np.zeros((len(ser), 0)))
+        rec["risk_premium"][c] = {"mean_per_period": float(ser[c].mean()), "t": float(r["t"][0]),
+                                  "mean_annual": float(ser[c].mean() * (TRADING_DAYS / step))}
+    out = params.get("out")
+    if out:
+        dest = in_cwd(str(out), cwd)
+        ser.reset_index().to_parquet(dest, index=False) if str(dest).endswith(".parquet") else ser.reset_index().to_csv(dest, index=False)
+        rec["written"] = str(dest.relative_to(cwd)) if dest.is_relative_to(cwd) else str(dest)
+    return rec
+
+
+def event_study(params: dict, cwd: Path) -> dict:
+    df = _read_table(params, cwd)
+    w = df.pivot_table(index="date", columns="code", values="ret") if "code" in df.columns else df
+    w.index = pd.to_datetime(w.index)
+    market = str(params.get("market") or "")
+    events = params.get("events") or []
+    if not market or market not in w.columns or not events:
+        raise LabError("event_study 需要 market（列名）与 events: [{code, date}]")
+    win, est = int(params.get("window") or 5), int(params.get("est_window") or 250)
+    idx = w.index
+    rows = []
+    for ev in events:
+        code, date = str(ev.get("code", "")), pd.Timestamp(str(ev.get("date", "")))
+        if code not in w.columns:
+            continue
+        pos = idx.searchsorted(date)
+        if pos >= len(idx) or pos - est - 1 < 0 or pos + win >= len(idx):
+            continue
+        chunk = w.iloc[pos - est - 1:pos - 1][[code, market]].dropna()
+        if len(chunk) < est * 0.6:
+            continue
+        b = np.linalg.lstsq(np.column_stack([np.ones(len(chunk)), chunk[market].to_numpy(dtype=float)]),
+                            chunk[code].to_numpy(dtype=float), rcond=None)[0]
+        win_df = w.iloc[pos - win:pos + win + 1][[code, market]]
+        ar = win_df[code] - (b[0] + b[1] * win_df[market])
+        rows.append({"code": code, "date": str(date.date()), "beta": float(b[1]), "ar_window": [float(x) for x in ar],
+                     "car": float(ar.sum()), "car_0": float(ar.iloc[win])})
+    if not rows:
+        raise LabError("事件都被跳过：代码不在收益表里，或事件日前后数据不足")
+    cars = np.array([r["car"] for r in rows])
+    car0 = np.array([r["car_0"] for r in rows])
+    rec = {"events": len(rows), "window": win, "est_window": est, "market": market,
+           "car_mean": float(cars.mean()), "car_t": float(cars.mean() / (cars.std(ddof=1) / math.sqrt(len(cars))))
+           if len(cars) > 2 and cars.std() > 0 else None,
+           "ar0_mean": float(car0.mean()), "events_detail": rows[: int(params.get("preview") or 30)]}
+    out = params.get("out")
+    if out:
+        dest = in_cwd(str(out), cwd)
+        flat = pd.DataFrame([{k: v for k, v in r.items() if k != "ar_window"} for r in rows])
+        flat.to_csv(dest, index=False)
+        rec["written"] = str(dest.relative_to(cwd)) if dest.is_relative_to(cwd) else str(dest)
+    return rec
+
+
+def replicate(params: dict, cwd: Path) -> dict:
+    from scipy.optimize import minimize
+
+    df = _read_table(params, cwd)
+    if "code" in df.columns:
+        w = df.pivot_table(index="date", columns="code", values="ret")
+        w.index = pd.to_datetime(w.index)
+    else:
+        w = df
+    target = str(params.get("target") or "")
+    assets = params.get("assets")
+    assets = [str(a) for a in assets] if assets else [c for c in w.columns if c != target]
+    if not target or target not in w.columns:
+        raise LabError("replicate 需要 target（收益表的列）")
+    sub = _wide(w, [target] + assets).dropna()
+    R, y = sub[assets].to_numpy(dtype=float), sub[target].to_numpy(dtype=float)
+    long_only = bool(params.get("long_only", True))
+    n = len(assets)
+    x0 = np.full(n, 1.0 / n)
+    cons = [{"type": "eq", "fun": lambda x: x.sum() - 1.0}] if params.get("sum_to_one", True) else []
+    bounds = [(0.0, None)] * n if long_only else [(None, None)] * n  # 载荷可以大于 1：不设上下限
+    # 逐期收益的平方损失量级只有 1e-5：放大后 SLSQP 才收敛得稳（实测不放大会停在次优解）
+    scale = 1.0 / max(float(np.mean(y ** 2)), 1e-12)
+    res = minimize(lambda x: float(np.mean((y - R @ x) ** 2)) * scale, x0, bounds=bounds, constraints=cons,
+                   method="SLSQP", options={"maxiter": 2000, "ftol": 1e-12})
+    if not res.success:
+        raise LabError(f"复制优化未收敛：{res.message}")
+    wts = res.x
+    track = y - R @ wts
+    r = ols_nw(y, R @ wts)
+    rec = {"target": target, "assets": {a: round(float(v), 6) for a, v in zip(assets, wts, strict=True) if abs(v) > 1e-6},
+           "r2": float(r["r2"]), "tracking_error_annual": float(track.std(ddof=1) * math.sqrt(TRADING_DAYS)),
+           "alpha_annual": float(r["beta"][0] * TRADING_DAYS), "alpha_t": float(r["t"][0]), "n": int(len(sub)),
+           "long_only": long_only, "sum_to_one": bool(params.get("sum_to_one", True)),
+           "note": "用收益率做约束最小二乘（收益归因 / 风格分析），权重是历史平均暴露，不是持仓"}
+    return rec
+
+
+def run(params: dict, cwd: Path) -> dict:
+    action = str(params.get("action") or "")
+    if action == "regress":
+        return regress(params, cwd)
+    if action == "factors_build":
+        return factors_build(params, cwd)
+    if action == "rolling_beta":
+        return rolling_beta(params, cwd)
+    if action == "fama_macbeth":
+        return fama_macbeth(params, cwd)
+    if action == "event_study":
+        return event_study(params, cwd)
+    if action == "replicate":
+        return replicate(params, cwd)
+    raise LabError("action 须是 regress / factors_build / rolling_beta / fama_macbeth / event_study / replicate")

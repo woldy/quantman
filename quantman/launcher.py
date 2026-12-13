@@ -105,6 +105,12 @@ def launches(root: Path | None = None) -> list[Launch]:
         except TypeError:
             continue
         rec0.running = _is_running(rec0)
+        proc = _procs.get(rec0.token)
+        if proc is not None and rec0.exit_code is None:
+            rc = proc.poll()  # 本进程拉起的子进程：顺手收尸并拿退出码（原来只记结束时间、不记退出码）
+            if rc is not None:
+                rec0.exit_code = rc
+                rec0.running = False
         if not rec0.finished_at and not rec0.running:
             rec0.finished_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
             try:

@@ -6,6 +6,34 @@
 
 ## [Unreleased]
 
+### Added — 2026-12-13：不止股票——数值栈与多品种工具
+
+- 数值栈 `quantman/lab/`（可选依赖 `[lab]`：numpy / pandas / scipy / pyarrow / statsmodels / arch / cvxpy；
+  `[lab-quantlib]`：QuantLib）：统一在「数值解释器」里以子进程执行配方（JSON 进 JSON 出），解释器定位与执行环境白名单
+  跟 qlib 适配器、loadn 起引擎同一个思路。
+- 六个研究员工具与命令行入口 `quantman lab <recipe> --json`：
+  - `QuantMarketData`：多资产数据——期货 / 可转债 / 场内基金 / 指数 / A 股 / 港美股 / 外汇 / 加密的 K 线（按年份分片、
+    去重、时区归一）与数据中枢 sqlite 基础表（合约乘数、转债条款、基金净值、财务、宏观），`catalog` 给数据地图；
+  - `QuantPricing`：期权与固收定价——Black-Scholes-Merton、CRR 二项树（欧式 / 美式）、Heston、几何布朗运动蒙特卡洛、
+    隐含波动率（无套利区间与贴边界状态）、曲面、SABR 标定、债券（价格 / 到期收益率 / 久期 / 凸性）、
+    Nelson-Siegel / Svensson / bootstrap 曲线、到期损益表；纯 Python 引擎与 QuantLib 引擎对欧式期权一致到 1e-9；
+  - `QuantAssetPricing`：Fama-French 2×3 因子构建（SMB / HML / MOM / RMW / CMA，面板现取或长表）、时序回归
+    （Newey-West）、Fama-MacBeth、滚动 beta、事件研究、约束最小二乘收益复制；
+  - `QuantPortfolio`：等权 / 最小方差 / 均值方差 / 最大夏普 / 风险平价 / 最大分散 / HRP / Black-Litterman，绩效指标
+    与按调仓频率走样本外的回测（换手成本、权重历史）；
+  - `QuantVol`：五种已实现波动率、EWMA、HAR-RV、GARCH(1,1)（arch 优先，否则自带正态极大似然）、预测评价
+    （MSE / QLIKE / Mincer-Zarnowitz / Diebold-Mariano）、波动率目标策略；
+  - `QuantOptions`：tushare 期权日线增量采集（按交易所分页、按实际行数推进 offset、令牌不落盘不打印）、CSV 导入、
+    期权链（标的价、剩余期限、隐含波动率）、希腊字母、十种策略的逐日盯市回测（备兑 / 领口 / 跨式 / 价差……）。
+- `quantman data fetch-options | import-options | options-status`：期权行情落到 QuantMan 数据根 `data/options/`，
+  不进共享行情目录；令牌来源 `TUSHARE_TOKEN` 或 `QUANTMAN_TUSHARE_CONF`（ini 路径，可写在数据根 `config.yaml` 的
+  `tushare_conf`）。
+- 工具注册表新增 `quantlab` / `quantlib` / `tushare` 三项与体检；四个技能（衍生品定价、资产定价模型、组合构建、多品种研究）；
+  任务库 18 → 29（期权隐含波动率曲面、备兑与领口、期货 CTA、期货期限结构、三因子、风险平价、GARCH 目标波动、
+  可转债双低、基金风格分析、跨资产相关性、收益率曲线）。
+- 测试：数值栈各配方的用例用「真值已知」的合成数据核对（因子载荷、GARCH 持续性、策略记账恒等式、分页与增量），
+  外加真实数据上的行情读取（含重复入库与两种时区写法）；缺数值栈的环境自动跳过。
+
 ### Added — 2026-12-12
 
 - 仓库骨架与许可：GPL-3.0-or-later；NOTICE 写明 loadn（Apache-2.0）与 finhack（GPL-3.0 / 商业双授权）的归属；

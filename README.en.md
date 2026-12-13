@@ -42,8 +42,17 @@ Deployment: `cp .env.example .env && docker compose up -d --build` — see [docs
 
 ## What you get
 
-- **Research sessions.** loadn drives the research; the agent has seven domain tools (`FinhackCLI`, `FinhackAPI`,
-  `QuantPanel`, `QuantBacktest`, `QuantReport`, `QuantTrade` and the optional `QuantQlib`), five skills and five digital employees.
+- **Research sessions.** loadn drives the research; the agent has thirteen domain tools — the finhack set
+  (`FinhackCLI`, `FinhackAPI`, `QuantPanel`, `QuantBacktest`, `QuantReport`, `QuantTrade`, optional `QuantQlib`) and
+  the numerical set (`QuantMarketData`, `QuantPricing`, `QuantAssetPricing`, `QuantPortfolio`, `QuantVol`,
+  `QuantOptions`) — nine skills and five digital employees.
+- **Beyond equities.** The numerical stack (`[lab]` extras: numpy / pandas / scipy / statsmodels / arch / cvxpy,
+  optional QuantLib) covers derivatives and fixed income (Black-Scholes / binomial / Heston / Monte Carlo, implied-vol
+  surfaces, SABR, duration, Nelson-Siegel curves), asset pricing (FF3/FF5 construction, Newey-West, Fama-MacBeth,
+  event studies, return replication), portfolio construction (mean-variance / risk parity / HRP / Black-Litterman with
+  walk-forward backtests), volatility (GARCH / HAR / EWMA / vol targeting) and option strategy backtests. It reads the
+  data hub's futures, convertible bonds, funds, indices, FX, crypto and HK/US equities plus contract terms, NAV,
+  financials and macro tables directly. CLI: `quantman lab`. See [Multi-asset quant](docs/multi-asset.md).
 - **Guarded execution.** Commands that would write the shared market directory (`collector`, `kline cache`) are
   refused; backtests default to `FINHACK_RULE_MODE=versioned`; every run leaves a record.
 - **Deterministic research gates.** `quantman gate check <workspace>` verifies attestations, rule mode, a
@@ -61,7 +70,7 @@ and a deterministic gate delivers the verdict. A task library ships with the rep
 it under `<data root>/tasks/`):
 
 ```bash
-quantman task list                     # 18 built-ins: data health · backtests · factors · index & timing · DCA · calendar & breadth · survivorship …
+quantman task list                     # 29 built-ins: data health · backtests · factors · index & timing · DCA · calendar & breadth · survivorship · options · futures CTA & carry · FF3 · risk parity · GARCH · convertible bonds · fund style · cross-asset · yield curves …
 quantman task show low-vol-factor      # the task text handed to the researcher
 quantman task run data-health --yolo   # run it; tasks that write files need --yolo (no platform policy layer underneath)
 ```
@@ -86,7 +95,7 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 
 ## Documentation
 
-- [Give it a task](docs/tasks.md) · [Deployment](docs/deploy.md) · [Tool integration](docs/tool-integration.md) · [Compatibility matrix](docs/compatibility.md) · [finhack environment](docs/finhack-environment.md)
+- [Give it a task](docs/tasks.md) · [Multi-asset quant](docs/multi-asset.md) · [Deployment](docs/deploy.md) · [Tool integration](docs/tool-integration.md) · [Compatibility matrix](docs/compatibility.md) · [finhack environment](docs/finhack-environment.md)
 
 ## License and trademark
 

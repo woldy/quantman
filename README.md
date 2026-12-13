@@ -40,8 +40,15 @@ cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantm
 
 ## 你得到什么
 
-- **研究会话**：loadn 驱动研究；agent 有七个领域工具（FinhackCLI、FinhackAPI、QuantPanel、QuantBacktest、
-  QuantReport、QuantTrade，以及可选的 QuantQlib）、五个技能与五个数字员工。
+- **研究会话**：loadn 驱动研究；agent 有十三个领域工具——finhack 系（FinhackCLI、FinhackAPI、QuantPanel、
+  QuantBacktest、QuantReport、QuantTrade，以及可选的 QuantQlib）与数值栈系（QuantMarketData、QuantPricing、
+  QuantAssetPricing、QuantPortfolio、QuantVol、QuantOptions），九个技能与五个数字员工。
+- **不止股票**：数值栈（`[lab]` extras：numpy / pandas / scipy / statsmodels / arch / cvxpy，可选 QuantLib）覆盖
+  期权与固收定价（BS / 二项树 / Heston / 蒙特卡洛、隐含波动率曲面、SABR、债券久期、Nelson-Siegel 曲线）、
+  资产定价（三因子五因子构建、Newey-West、Fama-MacBeth、事件研究、收益复制）、组合优化（均值方差 / 风险平价 / HRP /
+  Black-Litterman 与走样本外回测）、波动率（GARCH / HAR / EWMA / 目标波动）与期权策略回测；数据侧直读数据中枢的
+  期货、可转债、基金、指数、外汇、加密与港美股行情及合约条款、净值、财务、宏观等基础表。命令行入口 `quantman lab`。
+  见 [多品种量化](docs/multi-asset.md)。
 - **带守卫的执行**：会写共享行情目录的命令（`collector`、`kline cache`）一律拒绝；回测默认
   `FINHACK_RULE_MODE=versioned`；每次执行都留运行记录。
 - **确定性研究门禁**：`quantman gate check <工作区>` 核对声明、规则模式、股票池含退市、前视写法，
@@ -72,6 +79,7 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 | 能力 | 状态 |
 |---|---|
 | `doctor`、`init`、`serve`（`web` 为别名）、`research`、`task`、`finhack --`、`loadn --`、`gate check`、`tools`、`sessions` / `cost` / `status` | 已实现 |
+| `lab`（定价 / 资产定价 / 组合 / 波动率 / 期权 / 多资产数据）与 `data`（期权行情采集 / 导入 / 现状）：数值栈各配方两套引擎互验（纯 Python 对 QuantLib 到 1e-9） | 已实现，合成数据与真实数据两套用例 |
 | dashboard：概览、研究会话（新建 + 实时流 + 发消息 + **历史回看** + 任务清单 + **计划卡** + **审批卡** + **产物预览**）、研究任务（任务库下发 / 运行记录与取消 / 门禁结论 / **研究产物预览**）、回测、因子、数据源 | 已实现 |
 | 内置任务用真实模型实跑（数据体检 / 买入持有回测 / 低波动因子 / 独立复核 / 账户快照） | 已实跑，见 [给它任务](docs/tasks.md#实跑记录2026-12-12) |
 | dashboard：控制面其余面板（会话改名 / 删除、定时唤醒、文件浏览与上传、成本面板等）——接口现成，前端未接 | 未实现 |
@@ -80,7 +88,7 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 
 ## 文档
 
-[给它任务](docs/tasks.md) · [部署](docs/deploy.md) · [工具接入](docs/tool-integration.md) · [版本兼容矩阵](docs/compatibility.md) ·
+[给它任务](docs/tasks.md) · [多品种量化](docs/multi-asset.md) · [部署](docs/deploy.md) · [工具接入](docs/tool-integration.md) · [版本兼容矩阵](docs/compatibility.md) ·
 [finhack 环境准备](docs/finhack-environment.md) · [变更记录](CHANGELOG.md)
 
 ## 许可与商标

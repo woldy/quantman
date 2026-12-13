@@ -82,6 +82,27 @@ def test_launches_tidy_dead_records_and_skip_broken_ones(tmp_path):
     assert launches(tmp_path / "empty") == []
 
 
+def test_launches_capture_exit_code_of_finished_children(tmp_path):
+    """子进程退了：列表时顺手收尸并记下退出码（2026-12-13 实跑暴露：只记了结束时间，退出码一直是空）。"""
+    holder: dict = {}
+
+    def runner(cmd, **kw):
+        holder["p"] = _P(99999998)
+        return holder["p"]
+
+    rec = launch("a", yolo=True, root=tmp_path, allowed_ids=["a"], runner=runner)
+    try:
+        ls = launches(tmp_path)
+        assert ls[0].exit_code is None and not ls[0].finished_at, "还在跑：不写结束"
+        holder["p"].returncode = 7
+        ls = launches(tmp_path)
+        assert ls[0].exit_code == 7 and ls[0].finished_at and ls[0].running is False
+        saved = json.loads((tmp_path / "var" / "task-runs" / f"{rec.token}.json").read_text(encoding="utf-8"))
+        assert saved["exit_code"] == 7 and saved["finished_at"]
+    finally:
+        launcher._procs.pop(rec.token, None)
+
+
 def test_tail_is_bounded_and_tolerates_missing_file(tmp_path):
     f = tmp_path / "x.log"
     f.write_text("y" * 100, encoding="utf-8")

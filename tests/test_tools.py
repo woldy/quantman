@@ -16,7 +16,8 @@ def _yaml(tmp_path: Path, text: str) -> Path:
 
 def test_real_registry_loads_and_names_are_unique():
     entries = t.load_registry()
-    assert [e["name"] for e in entries] == ["finhack", "finhack-server", "panel", "unitrader", "qlib"]
+    assert [e["name"] for e in entries] == ["finhack", "finhack-server", "panel", "unitrader", "qlib",
+                                             "quantlab", "quantlib", "tushare"]
     assert entries[0]["required"] is True and all(e.get("required") is False for e in entries[1:])
     assert t.probe(entries[0]).name == "finhack"
 

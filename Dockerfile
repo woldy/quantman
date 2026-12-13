@@ -31,7 +31,9 @@ COPY pyproject.toml README.md LICENSE NOTICE ./
 COPY quantman/ quantman/
 COPY packs/ packs/
 # editable 安装：包外的 packs/ 与 web/dist 才找得到（QUANTMAN_PACKS / QUANTMAN_WEB_DIST 已在 ENV 指路）
+# 数值栈随镜像走（定价 / 资产定价 / 组合 / 波动率 / 期权）：[lab] 是 numpy 系，[lab-quantlib] 是 Heston / 美式 / 债券日程
 RUN pip install --no-cache-dir --no-deps -e . \
+    && pip install --no-cache-dir ".[lab,lab-quantlib]" \
     && useradd --create-home --uid 10001 quantman \
     && mkdir -p /data && chown quantman:quantman /data
 COPY --from=web /src/dist /app/web/dist

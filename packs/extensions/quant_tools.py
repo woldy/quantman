@@ -287,8 +287,163 @@ class QuantQlibTool(Tool):
         return "\n".join(lines)
 
 
+def _lab_call(recipe: str, args: dict, ctx: ToolContext, *, timeout_s: float = 900.0, preview: int = 3500) -> str:
+    """在数值解释器里执行一个 lab 配方：参数原样透传，结果 JSON 回给模型（长的截断并提示落盘）。"""
+    from quantman.lab import LabUnavailable, runtime
+
+    params = {k: v for k, v in args.items() if k != "timeout_s"}  # 各工具已把 action 与 params 摊平
+    try:
+        res = runtime.run(recipe, params, cwd=Path(ctx.cwd), timeout=float(args.get("timeout_s") or timeout_s),
+                          home=_root())
+    except LabUnavailable as e:
+        return _fail(str(e), "数值栈是可选依赖：pip install -e '.[lab]'；`quantman tools doctor` 可核对")
+    if not res.ok:
+        err = res.data.get("error", "未知错误")
+        tail = (res.data.get("output_tail") or res.output_tail or "")[-800:]
+        return _fail(f"{recipe}：{err}", ("解释器输出：" + tail) if tail else "")
+    return _preview(res.data, n=preview)
+
+
+class QuantMarketDataTool(Tool):
+    name = "QuantMarketData"
+    description = (
+        "多资产数据（只读）：期货 cn_future、可转债 cn_cb、场内基金 / ETF cn_fund、指数 cn_index、A 股 cn_stock、"
+        "港股 hk_stock、美股 us_stock、外汇与全球品种 global_fx、加密现货 / 永续 global_cryptospot / global_cryptoswap。"
+        "params.action=catalog 看数据地图（各市场年份与行数、sqlite 表）；kline 读 K 线（params：market、codes、start、end、"
+        "freq=1d、out=工作区相对路径落盘 csv/parquet）；table 查 sqlite 基础表（params：table、where=[\"ts_code='AU2512.SHF'\"…]"
+        "只接受「列 运算符 字面量」、columns、order_by、limit、out）——合约乘数 futures_basic、转债条款 cb_basic、基金净值 fund_nav、"
+        "财务 astock_finance_*、宏观 econo_* 都在；contracts 速查合约 / 转债 / 基金条款（params：kind=futures|cb|fund、code）。"
+        "K 线读取会按 (time, code) 去重并把时间戳归一成交易所本地时间；日线带 date 列。")
+    input_schema = {"type": "object",
+                    "properties": {"action": {"type": "string", "enum": ["catalog", "kline", "table", "contracts"]},
+                                   "params": {"type": "object", "description": "该 action 的参数（见工具说明）"},
+                                   "timeout_s": {"type": "integer", "description": "超时秒数，缺省 900"}},
+                    "required": ["action", "params"]}
+    timeout_s = 960
+
+    async def execute(self, args: dict, ctx: ToolContext) -> str:
+        return _lab_call("market-data", {"action": args.get("action"), **(args.get("params") or {}),
+                                         "timeout_s": args.get("timeout_s")}, ctx)
+
+
+class QuantPricingTool(Tool):
+    name = "QuantPricing"
+    description = (
+        "衍生品与固收定价（JSON 进 JSON 出；口径都显式写出）。params.action："
+        "price（期权定价：kind=call|put、style=european|american、S、K、T 年化或 valuation+expiry 日期、r、q、sigma；"
+        "model=bs|binomial|heston|mc；engine=auto|python|quantlib（Heston 与美式近似需要 QuantLib））；"
+        "implied_vol（price、S、K、T、r、q、kind → 隐含波动率，价格越出无套利区间会如实报）；"
+        "surface（期权链文件 → 逐合约 iv：file、date_col、expiry_col、cp_col、strike_col、price_col、underlying_col、r、q、out）；"
+        "sabr（F、K 列表、T、iv 列表 → 标定 alpha/beta/rho/nu）；"
+        "bond（settlement、maturity、coupon、frequency、face，ytm 与 price 二选一 → 价格 / 到期收益率 / 久期 / 凸性）；"
+        "curve（points=[[年限,利率]…]、model=nelson_siegel|svensson|bootstrap|linear、tenors → 零息 / 远期 / 贴现因子）；"
+        "payoff（legs=[{kind,K,qty,premium}] → 到期损益表、盈亏平衡点）。利率与波动率都是小数。")
+    input_schema = {"type": "object",
+                    "properties": {"action": {"type": "string",
+                                              "enum": ["price", "implied_vol", "surface", "sabr", "bond", "curve", "payoff"]},
+                                   "params": {"type": "object", "description": "该 action 的参数（见工具说明）"},
+                                   "timeout_s": {"type": "integer", "description": "超时秒数，缺省 900"}},
+                    "required": ["action", "params"]}
+    timeout_s = 960
+
+    async def execute(self, args: dict, ctx: ToolContext) -> str:
+        return _lab_call("pricing", {"action": args.get("action"), **(args.get("params") or {}),
+                                     "timeout_s": args.get("timeout_s")}, ctx)
+
+
+class QuantAssetPricingTool(Tool):
+    name = "QuantAssetPricing"
+    description = (
+        "资产定价（收益都是逐期简单收益的小数，年化 252）。收益数据给 params.file（宽表：日期索引 + 资产/因子列；或长表 "
+        "date,code,ret[,mv,bm,op,inv,mom]），或 params.panel={start,end} 从面板现取（含退市股、自动算 mv / bm / 12-1 动量）。"
+        "params.action：factors_build（specs=[SMB,HML,MOM,RMW,CMA]、rebalance=M|J、weight=vw|ew、pct=[30,70]、out → 因子日收益 "
+        "与年化均值 / t 值）；regress（factors、assets、lags → alpha、beta、Newey-West t、R²）；"
+        "rolling_beta（asset、factors、window、step、out）；fama_macbeth（factors、window、step → 风险溢价与 t 值）；"
+        "event_study（market、events=[{code,date}]、window、est_window → AR / CAR）；replicate（target、assets → 约束最小二乘权重）。"
+        "财务特征必须已按公告日对齐——本工具不做前视检查，attestations 里要写清。")
+    input_schema = {"type": "object",
+                    "properties": {"action": {"type": "string", "enum": ["factors_build", "regress", "rolling_beta",
+                                                                          "fama_macbeth", "event_study", "replicate"]},
+                                   "params": {"type": "object", "description": "该 action 的参数（见工具说明）"},
+                                   "timeout_s": {"type": "integer", "description": "超时秒数，缺省 1800"}},
+                    "required": ["action", "params"]}
+    timeout_s = 1860
+
+    async def execute(self, args: dict, ctx: ToolContext) -> str:
+        return _lab_call("asset-pricing", {"action": args.get("action"), **(args.get("params") or {}),
+                                           "timeout_s": args.get("timeout_s")}, ctx, timeout_s=1800)
+
+
+class QuantPortfolioTool(Tool):
+    name = "QuantPortfolio"
+    description = (
+        "组合构建与风险（收益为逐期简单收益的小数，periods_per_year 缺省 252，rf 年化小数）。收益数据给 params.file（宽表）"
+        "或 cov / mu 直接给矩阵。params.action：optimize（method=equal|min_variance|mean_variance|max_sharpe|risk_parity|"
+        "max_diversification|hrp|black_litterman；lb / ub 权重上下限；risk_aversion；lookback；bl={P,Q,tau,delta,q_annual} → "
+        "权重、风险贡献、分散化比、样本内指标）；backtest（method、lookback、rebalance=M|Q|Y|天数、cost_bps、out、out_weights → "
+        "走样本外净值、与等权 / 最佳单资产对比、换手）；metrics（assets → 年化收益 / 波动 / 夏普 / 索提诺 / 最大回撤 / "
+        "VaR / CVaR）。样本内指标不等于预测，要看样本外用 backtest。")
+    input_schema = {"type": "object",
+                    "properties": {"action": {"type": "string", "enum": ["optimize", "backtest", "metrics"]},
+                                   "params": {"type": "object", "description": "该 action 的参数（见工具说明）"},
+                                   "timeout_s": {"type": "integer", "description": "超时秒数，缺省 900"}},
+                    "required": ["action", "params"]}
+    timeout_s = 960
+
+    async def execute(self, args: dict, ctx: ToolContext) -> str:
+        return _lab_call("portfolio", {"action": args.get("action"), **(args.get("params") or {}),
+                                       "timeout_s": args.get("timeout_s")}, ctx)
+
+
+class QuantVolTool(Tool):
+    name = "QuantVol"
+    description = (
+        "波动率建模（输出一律年化、小数）。数据给 params.file（含 close，可带 open/high/low）与 asset（列名）。"
+        "params.action：realized（window → 收盘对收盘 / Parkinson / Garman-Klass / Rogers-Satchell / Yang-Zhang）；"
+        "ewma（lam 缺省 0.94 → 条件波动率序列与一步预测评价）；har（HAR-RV：日 / 周 / 月均值，样本内 t 值 + 样本外评价）；"
+        "garch（engine=auto 优先 arch 包、dist=normal|t、horizon → omega/alpha/beta、持续性、半衰期、 Term 预测）；"
+        "evaluate（realized、forecasts=[列…] → MSE / QLIKE / Mincer-Zarnowitz，两两 DM 检验）；"
+        "target_vol（target、cap、lam → 波动率目标策略与未管理对比）。")
+    input_schema = {"type": "object",
+                    "properties": {"action": {"type": "string",
+                                              "enum": ["realized", "ewma", "har", "garch", "evaluate", "target_vol"]},
+                                   "params": {"type": "object", "description": "该 action 的参数（见工具说明）"},
+                                   "timeout_s": {"type": "integer", "description": "超时秒数，缺省 900"}},
+                    "required": ["action", "params"]}
+    timeout_s = 960
+
+    async def execute(self, args: dict, ctx: ToolContext) -> str:
+        return _lab_call("volatility", {"action": args.get("action"), **(args.get("params") or {}),
+                                        "timeout_s": args.get("timeout_s")}, ctx)
+
+
+class QuantOptionsTool(Tool):
+    name = "QuantOptions"
+    description = (
+        "期权（行情在 QuantMan 数据根 data/options/，不在共享行情目录）。params.action："
+        "status（已采集的交易所 / 日期范围 / 合约数）；fetch（exchanges=[SSE,SZSE,CFFEX…]、start、end → 增量采集 tushare 期权日线，"
+        "需要 TUSHARE_TOKEN 或 QUANTMAN_TUSHARE_CONF；慢，一次别超过一年）；import（file、kind=daily|basic、exchange → 导入同口径 CSV）；"
+        "chain（exchange=SSE、underlying=510050、start、end、out → 期权链：标的收盘价、剩余期限 T、隐含波动率 iv、iv_status）；"
+        "greeks（file → 逐合约 delta/gamma/vega/theta/rho）；"
+        "strategy（file、strategy=covered_call|protective_put|collar|long_call|long_put|long_straddle|short_straddle|"
+        "bull_call_spread|bear_put_spread|risk_reversal、target_dte、min_dte、per_unit=10000、fee_per_contract、capital、out → "
+        "逐日盯市的权益、逐笔交易、年化指标与标的买入持有对比）。定价与曲线分析用 QuantPricing。")
+    input_schema = {"type": "object",
+                    "properties": {"action": {"type": "string",
+                                              "enum": ["status", "fetch", "import", "chain", "greeks", "strategy"]},
+                                   "params": {"type": "object", "description": "该 action 的参数（见工具说明）"},
+                                   "timeout_s": {"type": "integer", "description": "超时秒数，缺省 3600"}},
+                    "required": ["action", "params"]}
+    timeout_s = 3700
+
+    async def execute(self, args: dict, ctx: ToolContext) -> str:
+        return _lab_call("options", {"action": args.get("action"), **(args.get("params") or {}),
+                                     "timeout_s": args.get("timeout_s")}, ctx, timeout_s=3600)
+
+
 TOOLS = (FinhackCLITool, FinhackAPITool, QuantPanelTool, QuantBacktestTool, QuantReportTool, QuantTradeTool,
-         QuantQlibTool)
+         QuantQlibTool, QuantMarketDataTool, QuantPricingTool, QuantAssetPricingTool, QuantPortfolioTool, QuantVolTool,
+         QuantOptionsTool)
 
 
 def load(ext) -> None:

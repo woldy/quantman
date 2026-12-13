@@ -11,6 +11,12 @@ QuantMan 的「集成很多工具」不靠给每个工具写一层包装，而�
 | **QuantMan 适配器** | 有自己 Python 包的工作流型工具 | `quantman/adapters/<name>.py`：定位解释器、转发命令、不换算口径 | qlib 工作流（路径 B，默认） |
 | **MCP 服务** | 以 MCP 形式提供能力的工具 | 在会话或全局 `.mcp.json` 声明；配置要过 `quantman.trade.guard_mcp_config` 这类守卫 | unitrader（只读工具面） |
 
+| **数值栈配方** | 有自己的 Python 包、但不需要独立运行环境的计算库 | `quantman/lab/<recipe>.py`：在「数值解释器」（装了 `[lab]` extras）里以子进程执行，JSON 进 JSON 出；包一个 `loadn.ext` 工具 | 定价 / 资产定价 / 组合 / 波动率 / 期权（QuantLib、cvxpy、arch 都是可选依赖） |
+
+数值栈是「适配器」路径的变体：解释器由 `quantman.lab.runtime` 定位（`QUANTMAN_LAB_PYTHON` > QuantMan 自己的解释器 >
+finhack 的解释器），每个配方是一个 `run(params, cwd) -> dict` 函数，统一经 `python -m quantman.lab <recipe>` 执行；
+研究员侧是 `QuantPricing` 这类工具，数字员工与脚本走 `quantman lab <recipe> --json '{…}'`。细节见 [多品种量化](multi-asset.md)。
+
 ## 治理规则（对所有路径一致）
 
 1. **行为在代码里，配置只管话术与开关。** 面板或注册表改不了工具的执行逻辑。
@@ -27,7 +33,13 @@ QuantMan 的「集成很多工具」不靠给每个工具写一层包装，而�
 ```
 [✓] finhack         cli     rw 必需  /root/anaconda3/envs/finhack-dev/bin/finhack → finhack 0.0.3.dev2
 [!] finhack-server  http    r  可选  http://127.0.0.1:5000/api/vendors 不可达 …
+[✓] quantlab        adapter rw 可选  /opt/py312/bin/python3 → numpy 2.5.5 / pandas 3.1.2 / scipy / statsmodels / cvxpy / arch
+[✓] quantlib        adapter r  可选  适配器可用：quantman.adapters.quantlib → QuantLib 1.44
+[!] tushare          adapter r  可选  适配器在，但本机未配置它对接的工具（tushare）——跳过并如实标注
 ```
+
+`quantlab` / `quantlib` / `tushare` 三项是数值栈的体检：数值解释器在哪、装了哪些可选库（没装的会点名——对应的高级配方
+不可用，其余照常）、期权行情源的令牌配了没有（只报「配了 / 没配」，不显示令牌）。
 
 必需项失败退出码为 1；可选项只告警。
 

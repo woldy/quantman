@@ -31,6 +31,21 @@ quantman task run data-health --yolo # 下发
 | `market-breadth` | 市场宽度看未来：站上均线比例、新高比例、成交额趋势与下月收益 | 行情、分析解释器 | 研究工作区 | **必须通过** |
 | `stock-beta-stability` | 六只代表性个股对沪深 300 的滚动 beta：稳不稳、可不可预测 | 行情、分析解释器 | 研究工作区 | **必须通过** |
 | `buyhold-duel` | 宁德时代 vs 招商银行三年买入持有；跟踪误差 / 信息比率口径复核 | finhack | 自建 finhack 项目 | **必须通过** |
+| `option-iv-surface` | 50ETF 期权隐含波动率：平值期限结构、微笑 / 偏斜、两段大波动期对比 | 行情、分析解释器、期权数据 | 研究工作区 | **必须通过** |
+| `option-covered-call` | 备兑开券 / 领口 / 保护性认沽相对持有 50ETF：收益、回撤、保险费与敏感性 | 行情、分析解释器、期权数据 | 研究工作区 | **必须通过** |
+| `futures-trend-following` | 商品期货时序动量 CTA：自建持仓量换月的连续合约、成本、分年分品种 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `futures-term-structure` | 商品期货期限结构与展期收益（carry）：横截面与时序两种口径、IC、分腿归因 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `factor-model-ff3` | A 股三因子（市场 / 规模 / 价值）+ 动量：2×3 构建、指数与组合的时序回归、多重检验 | panel、分析解释器 | 研究工作区 | **必须通过** |
+| `portfolio-risk-parity` | 股 / 债 / 金 / 商四类 ETF 的风险平价 vs 等权 / 最小方差 / HRP：走样本外与敏感性 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `volatility-garch-targeting` | GARCH / EWMA / HAR 的波动率预测评价与 10% 目标波动策略 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `convertible-bond-double-low` | 可转债双低策略：转股溢价率、过滤条件、分年与敏感性；转股价历史值缺口 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `fund-style-analysis` | 三只主动基金的收益归因、滚动风格暴露与风格复制组合 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `cross-asset-correlation` | 股 / 债 / 金 / 美元 / 比特币的相关性：平时与压力期、分块 bootstrap 置信区间 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `yield-curve-ns` | 美债收益率曲线的 Nelson-Siegel / Svensson 拟合、形态时序与债券久期风险 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+
+标了「期权数据」的任务依赖 QuantMan 数据根 `data/options/` 里已采集的期权行情（共享行情目录里只有零星几条）：
+`quantman data fetch-options --exchanges SSE`（需要 tushare 令牌），或 `quantman data import-options` 导入同口径的 CSV；
+`quantman data options-status` 看现状。数值栈工具的用法见 [多品种量化](multi-asset.md)。
 
 「行情」指只读挂接的行情目录（`quantman.finhack_market_readonly`，经自建 finhack 项目的 `data/market` 访问），「分析解释器」指带 pandas / pyarrow 的 `$QUANTMAN_PYTHON`。标「研究工作区」的任务不跑 finhack 回测，研报里的 `rule_mode` 声明须明写「未回测」。
 

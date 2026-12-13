@@ -50,3 +50,28 @@ tools:
     write_scope: 研究工作区
     provides: [QuantQlib]
     required: false
+
+  - name: quantlab
+    type: adapter
+    description: 数值栈（numpy / pandas / scipy / statsmodels / arch / cvxpy）：期权与固收定价、资产定价、组合优化、波动率、期权策略、多资产数据
+    module: quantman.adapters.quantlab
+    access: rw
+    write_scope: 研究工作区（out 文件）；期权行情写 QuantMan 数据根 data/options/
+    provides: [QuantMarketData, QuantPricing, QuantAssetPricing, QuantPortfolio, QuantVol, QuantOptions]
+    required: false
+
+  - name: quantlib
+    type: adapter
+    description: QuantLib（可选）：Heston、美式近似、日历日程债券与收益率曲线等高级定价；没装则这些配方如实报不可用
+    module: quantman.adapters.quantlib
+    access: r
+    provides: [QuantPricing]
+    required: false
+
+  - name: tushare
+    type: adapter
+    description: tushare 期权行情源（可选）：需要令牌——TUSHARE_TOKEN 环境变量，或 QUANTMAN_TUSHARE_CONF 指向含 [ts] token=… 的 ini
+    module: quantman.adapters.tushare
+    access: r
+    provides: [QuantOptions]
+    required: false

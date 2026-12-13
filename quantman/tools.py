@@ -146,15 +146,15 @@ def probe(entry: dict[str, Any], *, finhack_bin: str | None = None) -> ToolStatu
                     ok, where = resolved()
                     if ok:
                         st.status = "ok"
-                        st.detail = f"适配器可用：{mod} → 工具解释器 {where}"
+                        st.detail = f"适配器可用：{mod} → {where}"
                     else:
                         st.status = "warn"
-                        st.detail = "适配器在，但本机未安装它对接的工具（qlib）——跳过并如实标注"
+                        st.detail = f"适配器在，但本机未配置 / 未安装它对接的工具（{entry['name']}）——跳过并如实标注"
                 else:
                     avail = getattr(m, "available", None)
                     if callable(avail) and not avail():
                         st.status = "warn"
-                        st.detail = "适配器在，但本机未安装它对接的工具（qlib）——跳过并如实标注"
+                        st.detail = f"适配器在，但本机未配置 / 未安装它对接的工具（{entry['name']}）——跳过并如实标注"
                     else:
                         st.status = "ok"
                         st.detail = f"适配器可用：{mod}"

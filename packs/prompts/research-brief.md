@@ -15,8 +15,13 @@
 - 面板数据（A 股，含退市股）：`{{PANEL}}`——QuantMan 的只读挂接点，`QuantPanel` 工具可直接看概况与切片；
   不要去原目录或别人的研究目录里翻脚本与笔记（口径验证不了就标「待确认」）。
 - finhack 自带 HTTP 服务：`{{FINHACK_SERVER}}`——`FinhackAPI` 工具只读查询。
-- 带 pandas / pyarrow 的分析解释器：`{{PYTHON}}`
+- 带 numpy / pandas / pyarrow / scipy / statsmodels（装了数值栈时还有 arch / cvxpy / QuantLib）的分析解释器：`{{PYTHON}}`
   用法：`PYTHONDONTWRITEBYTECODE=1 "$QUANTMAN_PYTHON" work/<脚本>.py`（脚本与产物只写本工作区）。
+- 数值栈（期权与固收定价、资产定价、组合优化、波动率、期权策略、多资产数据）：研究员侧是 `QuantPricing` /
+  `QuantAssetPricing` / `QuantPortfolio` / `QuantVol` / `QuantOptions` / `QuantMarketData` 六个工具；
+  命令行等价入口 `quantman lab <recipe> --json '{…}'`（recipe：pricing / asset-pricing / portfolio / volatility /
+  options / market-data）。口径与坑见 `derivatives-pricing`、`asset-pricing-models`、`portfolio-construction`、
+  `multi-asset-research` 四个技能。期权行情的现状：`quantman data options-status`。
 - 命令行（已在 PATH）：`quantman finhack -- …`（带守卫与运行记录）、`quantman gate check .`、`quantman doctor`。
 
 ## 完成判据

@@ -55,11 +55,14 @@ def _agents() -> list[Path]:
     return sorted((root / "agents").glob("*.md"))
 
 
-def test_five_skills_with_valid_frontmatter():
+def test_all_skills_with_valid_frontmatter():
     from loadn.util import parse_frontmatter
 
     skills = _skills()
-    assert len(skills) == 5
+    assert {p.parent.name for p in skills} == {
+        "backtest-validity", "factor-mining", "finhack-operations", "quant-research-playbook", "risk-review",
+        # 多品种（2026-12-13）
+        "derivatives-pricing", "asset-pricing-models", "portfolio-construction", "multi-asset-research"}
     for p in skills:
         meta, body = parse_frontmatter(p.read_text(encoding="utf-8"))
         assert meta.get("name") == p.parent.name, p

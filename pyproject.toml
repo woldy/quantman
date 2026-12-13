@@ -36,6 +36,20 @@ dev = [
   "pytest>=8",
   "ruff>=0.4",
 ]
+# 数值栈（quantman/lab）：期权与固收定价、资产定价、组合优化、波动率、期权策略。
+# 都是可选依赖——不装时工具如实报「数值栈是可选依赖」，不静默降级成别的算法。
+lab = [
+  "numpy>=1.26,<3",
+  "pandas>=2.1,<4",
+  "scipy>=1.11,<2",
+  "pyarrow>=14",
+  "statsmodels>=0.14,<1",
+  "arch>=7,<10",
+  "cvxpy>=1.5,<2",
+]
+lab-quantlib = [
+  "QuantLib>=1.30",
+]
 
 [project.scripts]
 quantman = "quantman.cli:main"

@@ -1,0 +1,388 @@
+"""多资产数据读取（只读）：行情目录的 K 线、数据中枢 sqlite 的基础表与合约信息、数据地图。
+
+QuantMan 不只做股票投研——数据中枢里有国内期货、可转债、场内基金与净值、股指、外汇、加密现货与永续、
+港美股；期权行情不在共享行情目录里（那里只有零星几条），由 ``quantman data fetch-options`` 采到
+QuantMan 数据根 ``data/options/``。
+
+配方（``action``）：
+
+- ``catalog``：数据地图——各市场的年份范围与行数、sqlite 表与行数、期权数据概况；
+- ``kline``：读某个市场的日线 / 分钟线（按年份分片的 parquet；或按合约的 CSV），去重（time, code）、
+  时间戳归一成交易所本地时间，可落盘到研究工作区；
+- ``table``：只读查 sqlite 基础表（合约条款、净值、财务、宏观……），条件只接受「列 运算符 字面量」；
+- ``contracts``：期货 / 可转债 / 基金的合约与条款速查。
+
+硬规则：行情目录与 sqlite 只读（sqlite 以 immutable 打开）；配方只往研究工作区写 ``out`` 文件。
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import time
+from pathlib import Path
+
+import pandas as pd
+import pyarrow.parquet as pq
+
+from . import LabError
+from .paths import db_path, in_cwd, market_root, options_dir
+
+_MARKET_TZ = {
+    "cn_stock": "Asia/Shanghai", "cn_index": "Asia/Shanghai", "cn_fund": "Asia/Shanghai",
+    "cn_cb": "Asia/Shanghai", "cn_future": "Asia/Shanghai", "cn_option": "Asia/Shanghai",
+    "hk_stock": "Asia/Hong_Kong", "us_stock": "America/New_York", "global_fx": "UTC",
+    "global_cryptospot": "UTC", "global_cryptoswap": "UTC",
+}
+MARKETS = {
+    "cn_stock": "A 股个股（日线 2000 起，含 1 分钟线）",
+    "cn_index": "境内股指（000300.SH 这类宽基与行业指数，含指数成分见 sqlite）",
+    "cn_fund": "场内基金 / ETF（日线行情；场外基金净值见 sqlite fund_nav）",
+    "cn_cb": "可转债（条款见 sqlite cb_basic）",
+    "cn_future": "国内期货（逐合约 + 数据源给的主力连续合约，代码形如 AU.SHF；乘数与交割日见 sqlite futures_basic）",
+    "cn_option": "境内期权（共享行情目录里只有零星几条——完整行情用 quantman data fetch-options 采到 QuantMan 数据根）",
+    "hk_stock": "港股",
+    "us_stock": "美股（日线 2015 起）",
+    "global_fx": "外汇与全球品种报价（FXCM 口径，含指数、商品、个股的差价报价，代码形如 USDCNH.FXCM）",
+    "global_cryptospot": "加密现货（币安口径，日线 2022 起）",
+    "global_cryptoswap": "加密永续合约（币安 U 本位，日线 2022 起）",
+}
+# sqlite 基础表里最常用的几类（说明给模型看；不在表里的也能查，只要表存在）
+TABLE_HINTS = {
+    "futures_basic": "期货合约：乘数、交易单位、上市 / 退市日、交割月份、最后交割日",
+    "futures_daily": "期货日线：结算价、持仓量（oi）、成交与额",
+    "futures_holding": "期货会员持仓排名（成交量 / 多头 / 空头持仓及其变化）",
+    "futures_trade_cal": "期货交易日历",
+    "cb_basic": "可转债条款：转股价、转换期、赎回与利率条款、正股代码",
+    "cb_daily": "可转债日线", "cb_call": "可转债赎回公告", "cb_issue": "可转债发行", "cb_share": "可转债转股结果",
+    "fund_basic": "基金基本信息：类型、基准、管理人与费率", "fund_nav": "基金净值（单位 / 累计 / 复权）",
+    "fund_daily": "场内基金日线", "fund_portfolio": "基金持仓", "fund_share": "基金份额",
+    "fx_daily": "外汇日线（买卖价）", "fx_basic": "外汇品种信息",
+    "astock_index_basic": "境内指数基本信息", "astock_index_member": "指数成分（进出日期）",
+    "astock_index_weight": "指数成分权重", "astock_index_daily": "指数日线", "astock_index_dailybasic": "指数估值",
+    "astock_price_daily_basic": "A 股每日指标（市值、换手、估值、量比）",
+    "astock_finance_indicator": "A 股财务指标（ROE、毛利率、周转……按公告日）",
+    "astock_finance_balancesheet": "A 股资产负债表", "astock_finance_income": "A 股利润表",
+    "astock_finance_cashflow": "A 股现金流量表", "astock_finance_dividend": "分红送股",
+    "astock_finance_forecast": "业绩预告", "astock_finance_express": "业绩快报",
+    "astock_market_margin_detail": "融资融券明细", "astock_market_top10_floatholders": "十大流通股东",
+    "astock_trade_cal": "A 股交易日历", "astock_price_adj_factor": "复权因子",
+    "econo_cn_cpi": "CPI", "econo_cn_ppi": "PPI", "econo_cn_m": "货币供应量（M0/M1/M2）", "econo_gdp": "GDP",
+    "econo_shibor": "Shibor", "econo_shibor_lpr": "LPR", "econo_gz_index": "国债指数",
+    "econo_us_tbr": "美债利率（短端）", "econo_us_trycr": "美债收益率曲线（各期限）",
+}
+_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_COND = [
+    re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\s*(=|!=|<>|>=|<=|>|<|LIKE|like)\s*('[^']*'|[A-Za-z0-9_.+-]+)$"),
+    re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\s+(NOT\s+)?IN\s*\(\s*('[^']*'|[A-Za-z0-9_.+-]+)"
+               r"(\s*,\s*('[^']*'|[A-Za-z0-9_.+-]+))*\s*\)$"),
+    re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\s+IS\s+(NOT\s+)?NULL$"),
+    re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\s+BETWEEN\s+('[^']*'|[A-Za-z0-9_.+-]+)\s+AND\s+('[^']*'|[A-Za-z0-9_.+-]+)$"),
+]
+_INTERNAL = re.compile(r"^(_vip_|sqlite_)")
+DEFAULT_LIMIT = 500
+MAX_LIMIT = 50_000
+
+
+def _connect() -> sqlite3.Connection:
+    p = db_path()
+    if p is None:
+        raise LabError("找不到数据中枢的 sqlite（行情目录下 ../db/tushare.sqlite）；设 QUANTMAN_DB 指向它")
+    return sqlite3.connect(f"file:{p}?mode=ro&immutable=1", uri=True)
+
+
+def _tables(con: sqlite3.Connection) -> list[str]:
+    rows = con.execute("select name from sqlite_master where type='table' order by name").fetchall()
+    return [r[0] for r in rows if not _INTERNAL.match(r[0])]
+
+
+def _records(df: pd.DataFrame) -> list[dict]:
+    if df.empty:
+        return []
+    return json.loads(df.to_json(orient="records", date_format="iso", force_ascii=False))
+
+
+def _local_time(s: pd.Series, market: str) -> pd.Series:
+    """时间戳归一成交易所本地时间（去时区、保留墙上时间）；无时区的按该市场时区理解后同样去时区。
+
+    逐文件做：同一市场不同年份的分片时区写法可能不同（港股 2010 年代是 +08:00、近年是 Asia/Hong_Kong），
+    先拼表再转换会因 schema 不一致直接失败。
+    """
+    if isinstance(s.dtype, pd.DatetimeTZDtype):
+        return s.dt.tz_localize(None)
+    try:
+        t = pd.to_datetime(s)
+    except ValueError:  # object 列里混着带时区的 datetime（港股分片就是这种写法）
+        t = pd.to_datetime(s, utc=True)
+    if isinstance(t.dtype, pd.DatetimeTZDtype):
+        return t.dt.tz_convert(_MARKET_TZ.get(market, "UTC")).dt.tz_localize(None)
+    return t
+    return s
+
+
+def catalog(_: dict, __: Path) -> dict:
+    root = market_root()
+    out: dict = {"market_root": str(root) if root else None,
+                 "db": str(db_path()) if db_path() else None, "markets": [], "tables": []}
+    if root is not None:
+        for name, desc in MARKETS.items():
+            base = root / "kline" / "codebased" / name
+            entry: dict = {"name": name, "desc": desc, "freqs": {}}
+            for freq in ("1d", "1m"):
+                d = base / freq
+                if not d.is_dir():
+                    continue
+                years = sorted(p.stem for p in d.glob("*.parquet") if p.stem.isdigit())
+                info: dict = {"yearly_parquet": [years[0], years[-1]] if years else None}
+                if freq == "1d" and years:
+                    rows = 0
+                    for y in years:
+                        try:
+                            rows += pq.ParquetFile(d / f"{y}.parquet").metadata.num_rows
+                        except Exception:  # noqa: BLE001 — 单个分片坏了不该让整张地图失败
+                            pass
+                    info["rows"] = rows
+                csv_years = sorted(p.name for p in d.iterdir() if p.is_dir() and p.name.isdigit())
+                if csv_years:
+                    info["per_code_csv_years"] = [csv_years[0], csv_years[-1]]
+                if not years and not csv_years:
+                    continue
+                entry["freqs"][freq] = info
+            if entry["freqs"]:
+                out["markets"].append(entry)
+    odb = options_dir()
+    quotes = odb / "opt_daily.parquet"
+    basic = odb / "opt_basic.parquet"
+    out["options"] = {"dir": str(odb), "daily_quotes": _parquet_rows(quotes), "basic": _parquet_rows(basic),
+                      "note": "期权行情不在共享行情目录里；`quantman data fetch-options` 采集后落在这里"}
+    if db_path() is not None:
+        con = _connect()
+        try:
+            names = _tables(con)
+            cols_by = {t: [r[1] for r in con.execute(f"pragma table_info({t})")] for t in names}
+        finally:
+            con.close()
+        counts = _counts(names)
+        out["tables"] = [{"name": t, "rows": counts.get(t), "cols": len(cols_by[t]), "desc": TABLE_HINTS.get(t, "")}
+                         for t in names]
+    return out
+
+
+def _counts(names: list[str], budget_s: float = 20.0, workers: int = 8) -> dict[str, int]:
+    """各表行数（多连接并行数，带墙钟预算）；超时没数出来的表不写 rows——地图不该被一张大表拖住。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(t: str) -> tuple[str, int] | None:
+        try:
+            con = _connect()
+            try:
+                return t, int(con.execute(f"select count(*) from {t}").fetchone()[0])
+            finally:
+                con.close()
+        except sqlite3.Error:
+            return None
+
+    t0 = time.monotonic()
+    out: dict[str, int] = {}
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = [ex.submit(one, t) for t in names]
+        for f in futs:
+            if time.monotonic() - t0 > budget_s:
+                break
+            r = f.result()
+            if r:
+                out[r[0]] = r[1]
+    return out
+
+
+def _parquet_rows(p: Path) -> int | None:
+    return pq.ParquetFile(p).metadata.num_rows if p.is_file() else None
+
+
+def kline(params: dict, cwd: Path) -> dict:
+    market = str(params.get("market") or "")
+    if market not in MARKETS:
+        raise LabError(f"market 须是 {sorted(MARKETS)} 之一：{market!r}")
+    freq = str(params.get("freq") or "1d")
+    if freq not in ("1d", "1m"):
+        raise LabError("freq 只支持 1d / 1m")
+    root = market_root()
+    if root is None:
+        raise LabError("找不到行情目录（设 QUANTMAN_MARKET）；期权请用 quantman data fetch-options 采集")
+    codes = [str(c) for c in (params.get("codes") or [])]
+    start, end = str(params.get("start") or ""), str(params.get("end") or "")
+    cols = [str(c) for c in (params.get("columns") or [])] or None
+    preview = int(params.get("preview") or 12)
+    base = root / "kline" / "codebased" / market / freq
+    if not base.is_dir():
+        raise LabError(f"行情目录里没有这个市场 / 频率：{base}")
+    y0 = int(start[:4]) if len(start) >= 4 else 0
+    y1 = int(end[:4]) if len(end) >= 4 else 9999
+    frames: list[pd.DataFrame] = []
+    sources: list[str] = []
+    yearly = sorted(p for p in base.glob("*.parquet") if p.stem.isdigit() and y0 <= int(p.stem) <= y1)
+    for p in yearly:
+        try:
+            filters = [("code", "in", codes)] if codes else None
+            t = pq.read_table(p, columns=cols, filters=filters)
+        except Exception as e:  # noqa: BLE001 — 分片 schema 不齐等，如实报
+            raise LabError(f"读取 {p.name} 失败：{e!r}") from e
+        df = t.to_pandas()
+        if len(df):
+            frames.append(df)
+            sources.append(p.name)
+    if not yearly and codes:  # 没有年度分片时退到逐合约 CSV
+        for code in codes:
+            for y in sorted(d for d in base.iterdir() if d.is_dir() and d.name.isdigit() and y0 <= int(d.name) <= y1):
+                f = y / f"{code}.csv"
+                if f.is_file():
+                    frames.append(pd.read_csv(f))
+                    sources.append(str(f.relative_to(base)))
+    if not frames:
+        return {"market": market, "freq": freq, "rows": 0, "sources": [],
+                "note": "该区间没有数据（或没有这些代码）；合约是否存在可用 action=contracts 核对"}
+    df = pd.concat(frames, ignore_index=True)
+    if "time" not in df.columns or "code" not in df.columns:
+        raise LabError(f"分片里没有 time / code 列：{list(df.columns)[:12]}")
+    if cols is None or "time" in cols:
+        df["time"] = _local_time(df["time"], market)
+    dup = int(df.duplicated(subset=["time", "code"]).sum())
+    if dup:
+        df = df.drop_duplicates(subset=["time", "code"], keep="last")
+    if start:
+        df = df[df["time"] >= pd.Timestamp(start)]
+    if end:
+        df = df[df["time"] <= pd.Timestamp(end) + pd.Timedelta(hours=23, minutes=59)]
+    df = df.sort_values(["code", "time"], kind="stable").reset_index(drop=True)
+    if freq == "1d":
+        df.insert(0, "date", df["time"].dt.strftime("%Y-%m-%d"))
+    rec: dict = {"market": market, "freq": freq, "rows": int(len(df)), "duplicates_removed": dup,
+                 "sources": [sources[0], sources[-1]] if sources else [], "n_files": len(sources),
+                 "columns": list(map(str, df.columns))}
+    if len(df):
+        per = df.groupby("code")["time"].agg(["min", "max", "count"])
+        rec["codes"] = int(len(per))
+        rec["time_range"] = [str(df["time"].min()), str(df["time"].max())]
+        rec["by_code"] = [{**{"code": i}, **{k: str(v) for k, v in r.items()}} for i, r in per.head(30).iterrows()]
+    out = params.get("out")
+    if out:
+        dest = in_cwd(str(out), cwd)
+        df.to_parquet(dest, index=False) if str(dest).endswith(".parquet") else df.to_csv(dest, index=False)
+        rec["written"] = str(dest.relative_to(cwd)) if dest.is_relative_to(cwd) else str(dest)
+    else:
+        rec["head"] = _records(df.head(preview))
+        if len(df) > preview:
+            rec["head_truncated"] = f"只回前 {preview} 行；要完整数据请传 out 落盘"
+    return rec
+
+
+def _where(conds: list) -> tuple[str, list]:
+    parts, args = [], []
+    for c in conds:
+        c = str(c).strip()
+        if not any(r.match(c) for r in _COND):
+            raise LabError(f"查询条件只接受「列 运算符 字面量」：{c!r}")
+        parts.append(c)
+    return (" where " + " and ".join(parts)) if parts else "", args
+
+
+def table(params: dict, cwd: Path) -> dict:
+    name = str(params.get("table") or "")
+    if not _IDENT.match(name):
+        raise LabError("table 须是表名（字母、数字、下划线）")
+    con = _connect()
+    try:
+        names = _tables(con)
+        if name not in names:
+            raise LabError(f"sqlite 里没有表 {name!r}；相近的：{[n for n in names if name[:4] in n][:8]}")
+        cols = [str(c) for c in (params.get("columns") or [])]
+        if cols and not all(_IDENT.match(c) for c in cols):
+            raise LabError("columns 只接受列名")
+        all_cols = [r[1] for r in con.execute(f"pragma table_info({name})")]
+        bad = [c for c in cols if c not in all_cols]
+        if bad:
+            raise LabError(f"表 {name} 没有列 {bad}；可用列：{all_cols[:40]}")
+        where, _ = _where(list(params.get("where") or []))
+        order = str(params.get("order_by") or "")
+        if order and not _IDENT.match(order):
+            raise LabError("order_by 只接受单个列名")
+        limit = int(params.get("limit") or DEFAULT_LIMIT)
+        limit = max(1, min(limit, MAX_LIMIT))
+        sql = f"select {', '.join(cols) if cols else '*'} from {name}{where}"
+        if order:
+            sql += f" order by {order}"
+        sql += f" limit {limit}"
+        df = pd.read_sql_query(sql, con)
+    finally:
+        con.close()
+    rec: dict = {"table": name, "rows": int(len(df)), "columns": list(map(str, df.columns)), "sql": sql}
+    out = params.get("out")
+    if out:
+        dest = in_cwd(str(out), cwd)
+        df.to_parquet(dest, index=False) if str(dest).endswith(".parquet") else df.to_csv(dest, index=False)
+        rec["written"] = str(dest.relative_to(cwd)) if dest.is_relative_to(cwd) else str(dest)
+        rec["head"] = _records(df.head(5))
+    else:
+        rec["records"] = _records(df.head(int(params.get("preview") or 40)))
+        if len(df) > int(params.get("preview") or 40):
+            rec["records_truncated"] = "只回前若干行；要完整数据请传 out 落盘"
+    if len(df) >= limit:
+        rec["limit_hit"] = f"结果达到上限 {limit}（可能被截断）——加条件、加 order_by，或传 out 落盘（上限 {MAX_LIMIT}）"
+    return rec
+
+
+def contracts(params: dict, __: Path) -> dict:
+    kind = str(params.get("kind") or "")
+    code = str(params.get("code") or "").strip()
+    if not code:
+        raise LabError("contracts 需要 code（如 AU.SHF、AU、113050.SH、510050.SH）")
+    con = _connect()
+    try:
+        names = _tables(con)
+        if kind in ("futures", "cb", "fund") or kind == "":
+            tbl = {"futures": "futures_basic", "cb": "cb_basic", "fund": "fund_basic"}.get(kind)
+            if tbl is None:  # 按代码形态猜
+                if re.fullmatch(r"[A-Za-z]{1,3}(\d{3,4})?\.(SHF|DCE|ZCE|INE|GFE|CFFEX)", code) or (
+                        code[:-4].isalpha() and code.endswith((".SHF", ".DCE", ".ZCE", ".INE", ".GFE"))):
+                    tbl = "futures_basic"
+                elif code.endswith((".SH", ".SZ")) and code[:2] in ("11", "12", "51", "15", "16", "18", "50", "58"):
+                    tbl = "cb_basic" if code.startswith(("11", "12")) else "fund_basic"
+                else:
+                    tbl = "fund_basic"
+            if tbl not in names:
+                raise LabError(f"sqlite 里没有表 {tbl}")
+            key = {"futures_basic": "ts_code", "cb_basic": "ts_code", "fund_basic": "ts_code"}[tbl]
+            if tbl == "futures_basic" and not re.search(r"\d{3,4}\.", code):
+                variety = code.split(".")[0].upper()
+                df = pd.read_sql_query(
+                    "select * from futures_basic where upper(fut_code)=? order by list_date", con, params=[variety])
+            else:
+                df = pd.read_sql_query(f"select * from {tbl} where {key}=?", con, params=[code])
+                if df.empty and tbl == "fund_basic":
+                    df = pd.read_sql_query(f"select * from fund_basic where {key}=?", con, params=[code])
+        else:
+            raise LabError("kind 只支持 futures / cb / fund")
+    finally:
+        con.close()
+    rec: dict = {"kind": kind or "auto", "code": code, "rows": int(len(df))}
+    if len(df) and kind == "futures" and len(df) > 1:
+        rec["summary"] = {"first_list": str(df["list_date"].min()), "last_list": str(df["list_date"].max()),
+                          "multipliers": sorted(set(map(str, df["multiplier"].dropna())))[:8]}
+        rec["recent"] = _records(df.tail(int(params.get("preview") or 8)))
+    else:
+        rec["records"] = _records(df)
+    return rec
+
+
+def run(params: dict, cwd: Path) -> dict:
+    action = str(params.get("action") or "")
+    if action == "catalog":
+        return catalog(params, cwd)
+    if action == "kline":
+        return kline(params, cwd)
+    if action == "table":
+        return table(params, cwd)
+    if action == "contracts":
+        return contracts(params, cwd)
+    raise LabError("action 须是 catalog / kline / table / contracts")
+

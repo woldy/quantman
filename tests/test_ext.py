@@ -31,14 +31,21 @@ def _run(tool, args: dict, cwd: Path) -> str:
     return asyncio.run(tool.execute(args, ToolContext(cwd=cwd)))
 
 
-def test_registers_seven_tools_with_readonly_flags(tools):
+def test_registers_all_tools_with_readonly_flags(tools):
+    lab_tools = {"QuantMarketData", "QuantPricing", "QuantAssetPricing", "QuantPortfolio", "QuantVol", "QuantOptions"}
     assert set(tools) == {"FinhackCLI", "FinhackAPI", "QuantPanel", "QuantBacktest",
-                          "QuantReport", "QuantTrade", "QuantQlib"}
+                          "QuantReport", "QuantTrade", "QuantQlib"} | lab_tools
     assert {n: t.read_only for n, t in tools.items()} == {
         "FinhackCLI": False, "FinhackAPI": True, "QuantPanel": False,
-        "QuantBacktest": True, "QuantReport": False, "QuantTrade": True, "QuantQlib": False}
+        "QuantBacktest": True, "QuantReport": False, "QuantTrade": True, "QuantQlib": False,
+        # 数值栈工具都会往研究工作区写 out 文件（期权采集还写数据根），所以不是只读
+        **{n: False for n in lab_tools}}
     for name, tool in tools.items():
         assert tool.description and tool.input_schema.get("type") == "object", name
+    for name in lab_tools:  # 数值栈工具的参数面统一：action 枚举 + params 对象
+        props = tools[name].input_schema["properties"]
+        assert set(props["action"]["enum"]) >= {props["action"]["enum"][0]} and props["params"]["type"] == "object", name
+        assert tools[name].input_schema["required"] == ["action", "params"], name
 
 
 def test_tool_data_root_follows_the_engine_data_root(monkeypatch):
