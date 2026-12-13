@@ -1,6 +1,7 @@
 ---
 id: account-snapshot
 title: 账户与持仓快照（只读）
+domain: ops
 needs: [unitrader]
 gate: none
 writes: read-only

@@ -32,7 +32,20 @@ for sub in ("artifacts", "notes", "work"):
     encoding="utf-8")
 (ws / "artifacts" / "equity.png").write_bytes(b"\x89PNGfake")
 (ws / "notes" / "review.md").write_text("# 复核意见\n", encoding="utf-8")
-(ws / "work" / "stream.jsonl").write_text("{}\n", encoding="utf-8")
+# 一轮已结束的会话记录（研究结果要出现在 dashboard 的「研究运行」里）+ 事件流里的一步工具调用
+(ws / "work" / "session.json").write_text(json.dumps({
+    "session_id": "probe-session", "idea": "探针研究", "started_at": "2026-01-01T00:00:00",
+    "finished_at": "2026-01-01T00:10:00", "turns": 3}), encoding="utf-8")
+(ws / "work" / "stream.jsonl").write_text(
+    '{"type": "assistant", "message": {"id": "msg_20260101000005aaaa", "role": "assistant", "content": '
+    '[{"type": "tool_use", "id": "call_1", "name": "Bash", "input": {"command": "ls -la", "description": "看目录"}}]}}\n'
+    '{"type": "stream_event", "event": {"type": "content_block_delta"}}\n'
+    '{"type": "result", "subtype": "success", "num_turns": 3, "duration_ms": 600000, "usage": {"input_tokens": 1200, "output_tokens": 300}}\n',
+    encoding="utf-8")
+(ws / "work" / "verdict.json").write_text(json.dumps({
+    "verdict": "pass", "code": 0, "at": "2026-01-01T00:11:00+0800",
+    "gates": [{"gate": "attestations", "passed": True, "detail": "三项声明齐全"},
+              {"gate": "numbers", "passed": True, "detail": "核对 1 份研报"}]}), encoding="utf-8")
 (ws / "secrets.yaml").write_text("token: nope\n", encoding="utf-8")
 (ws / "attestations.json").write_text("{}", encoding="utf-8")
 (ws / "artifacts" / "evil.md").symlink_to(ws / "secrets.yaml")
@@ -148,6 +161,27 @@ with TestClient(app, base_url="http://127.0.0.1:8793") as c:
     rs = r.json()
     out["research"] = [r.status_code, isinstance(rs.get("total"), int), [x.get("name") for x in rs.get("runs", [])],
                        all("gate" in x and "slug" in x for x in rs.get("runs", []))]
+    # dashboard 的展示对象：研究运行（任务标题 / 领域 / 头条结论 / 门禁）、一次研究的过程与证据、能力页
+    r = c.get("/api/qm/runs?limit=5")
+    rl = r.json()
+    out["runs"] = [r.status_code, isinstance(rl.get("total"), int), isinstance(rl.get("runs"), list),
+                   sorted(rl["runs"][0].keys()) if rl.get("runs") else []]
+    r = c.get("/api/qm/runs/20260101-000000-demo")
+    rd = r.json()
+    out["run_detail"] = [r.status_code, rd.get("slug"), rd.get("has_report"), rd.get("report"),
+                         isinstance(rd.get("steps"), list), isinstance(rd.get("gates"), list),
+                         sorted(x["path"] for x in rd.get("files", [])), rd.get("attestations")]
+    out["runs_first"] = rl["runs"][0] if rl.get("runs") else {}
+    out["runs_steps"] = rd.get("steps")
+    out["runs_gates"] = [[g["gate"], g["passed"]] for g in rd.get("gates", [])]
+    out["run_detail_bad"] = [c.get("/api/qm/runs/nope").status_code, c.get("/api/qm/runs/..%2f..%2fetc").status_code,
+                             c.get("/api/qm/runs/20260101-000000-demo", headers={"Host": "evil.example"}).status_code]
+    r = c.get("/api/qm/capabilities")
+    cp = r.json()
+    out["capabilities"] = [r.status_code, [t["name"] for t in cp.get("tools", [])], len(cp.get("workflow", [])),
+                           [g["gate"] for g in cp.get("gates", [])], isinstance(cp.get("skills"), list),
+                           isinstance(cp.get("agents"), list), cp.get("data", {}).get("status"),
+                           cp.get("env", {}).get("status")]
 import quantman.api as qa
 paths = [getattr(x, "path", None) for x in app.routes]
 i_spa = paths.index("/{full_path:path}")
@@ -194,6 +228,7 @@ def test_qm_health_is_mounted_ahead_of_spa_fallback(wired):
         "/api/qm/health", "/api/qm/config", "/api/qm/finhack/{path:path}",
         "/api/qm/tasks", "/api/qm/tasks/{task_id}/run", "/api/qm/task-runs",
         "/api/qm/task-runs/{token}/cancel", "/api/qm/research",
+        "/api/qm/runs", "/api/qm/runs/{slug}", "/api/qm/capabilities",
         "/api/qm/research/{slug}/files", "/api/qm/research/{slug}/file"]
     assert wired["order"]["qm_before_spa"] is True, "第三方路由必须早于 SPA 通配兜底，否则永远 404"
     assert wired["order"]["root_before_qm"] is True, "内建 GET / 必须先于第三方路由（遮蔽不了内建面）"
@@ -207,6 +242,22 @@ def test_qm_health_is_mounted_ahead_of_spa_fallback(wired):
     assert wired["cancel"][0] == 200, "取消要幂等：进程已自己结束也算成功"
     assert wired["cancel_bad"] == [404, True], "token 只许安全字符"
     assert wired["research"][0] == 200 and wired["research"][1] is True and wired["research"][3] is True
+    assert "domain" in wired["tasks"][2], "任务库条目要带领域（dashboard 分组用）"
+    assert wired["runs"][0] == 200 and wired["runs"][1] is True
+    assert {"slug", "task_id", "title", "domain", "headline", "verdict", "running", "points", "invalidated"} <= set(wired["runs"][3])
+    d = wired["run_detail"]
+    assert d[0] == 200 and d[1:3] == ["20260101-000000-demo", True] and d[3] == "artifacts/report.md"
+    assert d[4:6] == [True, True] and d[6] == ["artifacts/equity.png", "artifacts/report.md", "notes/review.md"]
+    assert wired["runs_steps"] == [{"kind": "tool", "name": "Bash", "summary": "看目录", "ts": "00:00:05"}], "逐 token 的流事件不进时间线"
+    assert wired["runs_gates"] == [["attestations", True], ["numbers", True]]
+    first = wired["runs_first"]
+    assert first["slug"] == "20260101-000000-demo" and first["verdict"] == "通过" and first["task_id"] == "demo"
+    assert first["turns"] == 3 and first["input_tokens"] == 1200 and first["has_report"] is True
+    assert first["title"] == "探针研究" and first["domain"] == "ops" and first["running"] is False
+    assert wired["run_detail_bad"] == [404, 404, 403], "不合法 / 不存在的 slug 404，伪造 Host 403"
+    cap = wired["capabilities"]
+    assert cap[0] == 200 and len(cap[1]) == 13 and cap[2] == 4 and cap[3] == ["attestations", "rule_mode", "universe", "lookahead", "numbers"]
+    assert cap[4] and cap[5] and cap[6] in ("loading", "ready", "unavailable", "error") and cap[7] in ("loading", "ready")
 
 
 def test_host_guard_still_covers_third_party_routes(wired):

@@ -1,6 +1,7 @@
 ---
 id: liquidity-premium
 title: 流动性溢价：越「难交易」的股票收益越高吗
+domain: equity-factor
 needs: [market, analysis-python]
 gate: required
 writes: workspace

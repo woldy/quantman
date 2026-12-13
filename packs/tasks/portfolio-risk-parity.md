@@ -1,6 +1,7 @@
 ---
 id: portfolio-risk-parity
 title: 股 / 债 / 金 / 商四类 ETF 的风险平价配置走样本外表现如何
+domain: portfolio
 needs: [market, analysis-python]
 gate: required
 writes: workspace

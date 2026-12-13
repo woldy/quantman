@@ -1,6 +1,7 @@
 ---
 id: fund-style-analysis
 title: 三只主动基金的收益归因与风格复制
+domain: funds
 needs: [market, analysis-python]
 gate: required
 writes: workspace

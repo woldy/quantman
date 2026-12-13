@@ -1,6 +1,7 @@
 ---
 id: cross-asset-correlation
 title: 跨资产相关性：股 / 债 / 金 / 美元 / 比特币在压力期还分散吗
+domain: cross-asset
 needs: [market, analysis-python]
 gate: required
 writes: workspace

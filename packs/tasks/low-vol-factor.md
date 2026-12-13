@@ -1,6 +1,7 @@
 ---
 id: low-vol-factor
 title: 低波动异象在 A 股还成立吗
+domain: equity-factor
 needs: [panel, analysis-python]
 gate: required
 writes: workspace

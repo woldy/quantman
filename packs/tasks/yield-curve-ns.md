@@ -1,6 +1,7 @@
 ---
 id: yield-curve-ns
 title: 美债收益率曲线的 Nelson-Siegel 拟合与关键期限的久期风险
+domain: macro
 needs: [market, analysis-python]
 gate: required
 writes: workspace

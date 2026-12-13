@@ -1,0 +1,372 @@
+"""给 dashboard 的「运行 / 案例 / 能力」视图：把研究工作区、下发记录、任务库拼成一眼能看懂的东西。
+
+用户看 dashboard 要回答三个问题：这是什么、它正在做什么、做出来了什么。所以这里不只给「会话列表 + 日志」，
+而是给每次研究一个有标题、有领域、有头条结论、有门禁结论、有过程时间线的对象。全部只读、不调模型。
+
+- ``runs()``：最近的研究运行（ enriched：任务标题 / 领域 / 头条结论 / 是否作废 / 在跑的下发信息 ）
+- ``run_detail()``：一次研究的过程时间线（事件流里的工具调用与文字）、声明与证据、各道门的结果、产物清单
+- ``headline()``：研报里「结论先行」那一节的前几条（卡片上直接看结论，不用点开）
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from . import research_files as rf
+from .paths import data_root
+from .sessions import RunInfo, load_runs
+
+# 领域：任务书 front-matter 的 domain；dashboard 的分组与筛选用
+DOMAINS: dict[str, tuple[str, str]] = {
+    "options": ("期权", "定价、隐含波动率、备兑 / 领口等策略"),
+    "futures": ("期货与 CTA", "时序动量、期限结构、协整配对"),
+    "equity-factor": ("股票因子", "因子模型、异象、IC 与分层"),
+    "equity-timing": ("择时与市场", "均线择时、日历效应、回撤、指数与定投"),
+    "portfolio": ("组合与配置", "风险平价、均值方差、Black-Litterman"),
+    "volatility": ("波动率", "GARCH / HAR / EWMA、目标波动"),
+    "funds": ("基金与可转债", "风格归因、双低策略"),
+    "macro": ("宏观与固收", "收益率曲线、久期"),
+    "cross-asset": ("跨资产", "股 / 债 / 金 / 比特币的相关性"),
+    "ops": ("数据与复核", "数据体检、独立复核、账户快照"),
+}
+GATE_LABELS = {
+    "attestations": "声明齐全", "rule_mode": "规则模式", "universe": "股票池含退市",
+    "lookahead": "前视偏差扫描", "numbers": "数字可溯源",
+}
+_INVALID_MARK = "【作废"
+_HEADLINE_MAX = 420
+
+
+def domain_of(task: Any) -> str:
+    """任务的领域键：front-matter 的 domain；没有就按 id 猜一个（老的 / 用户自己写的任务书）。"""
+    dom = str(getattr(task, "domain", "") or "")
+    if dom in DOMAINS:
+        return dom
+    tid = str(getattr(task, "id", "") or "")
+    for key, words in (("options", ("option",)), ("futures", ("futures", "fut-", "stat-arb", "carry")),
+                       ("portfolio", ("portfolio", "allocation")), ("volatility", ("volatility", "garch")),
+                       ("funds", ("fund", "convertible")), ("macro", ("yield", "curve", "bond")),
+                       ("cross-asset", ("cross-asset", "correlation")), ("ops", ("data-health", "review", "account"))):
+        if any(w in tid for w in words):
+            return key
+    return "equity-factor" if any(w in tid for w in ("factor", "alpha", "momentum", "beta", "survivor", "low-vol", "liquidity")) \
+        else "equity-timing"
+
+
+def task_index(root: Path | None = None) -> dict[str, Any]:
+    from . import tasks as tk
+
+    return {t.id: t for t in tk.load_tasks(root)}
+
+
+def _task_for(r: RunInfo, tasks: dict[str, Any]) -> Any | None:
+    """这次研究对应的任务书：按 tag（下发时写的任务 id），否则按工作区名里的那段前缀匹配（slug 会截到 27 字符）。"""
+    name = r.name
+    if name in tasks:
+        return tasks[name]
+    stem = r.slug.split("-", 2)[2] if len(r.slug.split("-", 2)) == 3 else r.slug
+    cands = [t for k, t in tasks.items() if k.startswith(stem[:24])]
+    return cands[0] if len(cands) == 1 else None
+
+
+# ------------------------------------------------------------------ 研报与头条结论
+def _main_report(ws: Path) -> Path | None:
+    """主研报：artifacts/ 下最大的那份 markdown（图多表多的那份）；被作废的也算（由调用方标记）。"""
+    arts = ws / "artifacts"
+    if not arts.is_dir():
+        return None
+    mds = [p for p in arts.glob("*.md") if p.is_file() and not p.is_symlink()]
+    return max(mds, key=lambda p: p.stat().st_size) if mds else None
+
+
+_HEAD = re.compile(r"^#+\s*.*(结论|摘要|TL;?DR).*?$", re.M)
+_BULLET = re.compile(r"^\s*[\\*]*\s*(?:\d+[.、)\]]|[-*•])\s*[\\*]*\s*(.+)$")
+_POINT_MAX = 260
+
+
+def _clean(text: str) -> str:
+    text = re.sub(r"`([^`]*)`", r"\1", text)
+    text = re.sub(r"\*\*([^*]*)\*\*", r"\1", text)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = text.replace("\\.", ".").replace("\\", "")
+    return re.sub(r"[*\s]+", " ", text).strip()
+
+
+def headline(ws: Path) -> dict[str, Any]:
+    """研报的头条结论：优先「结论先行」一节的前 2 条，否则开头的非标题段落。带是否作废。"""
+    p = _main_report(ws)
+    if p is None:
+        return {"text": "", "points": [], "report": None, "invalidated": False}
+    try:
+        txt = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {"text": "", "points": [], "report": p.name, "invalidated": False}
+    invalidated = _INVALID_MARK in txt[:600]
+    m = _HEAD.search(txt)
+    body = txt[m.end():] if m else txt
+    points: list[str] = []
+    for ln in body.splitlines()[1:] if m else body.splitlines():
+        s = ln.strip()
+        if s.startswith("#") and points:
+            break
+        b = _BULLET.match(s)
+        if b:
+            pt = _clean(b.group(1))
+            if len(pt) >= 8:
+                points.append(pt)
+        if len(points) >= 2 or (points and len(points[0]) > _HEADLINE_MAX):
+            break
+    if not points and not m:
+        paras = [_clean(x) for x in body.split("\n\n") if len(_clean(x)) > 30 and not _clean(x).startswith(("#", ">", "|", "!", "---"))]
+        if paras:
+            points = [paras[0]]
+    cut = [pt if len(pt) <= _POINT_MAX else pt[:_POINT_MAX - 1] + "…" for pt in points]
+    return {"text": cut[0] if cut else "", "points": cut, "report": f"artifacts/{p.name}", "invalidated": invalidated}
+
+
+# ------------------------------------------------------------------ 过程时间线
+def _ts(message: dict) -> str:
+    """消息 id 里带时间戳（msg_20261213191615…）→ HH:MM:SS；没有就空。"""
+    mid = str(message.get("id") or "")
+    m = re.match(r"msg_(\d{14})", mid)
+    return f"{m.group(1)[8:10]}:{m.group(1)[10:12]}:{m.group(1)[12:14]}" if m else ""
+
+
+def _tool_summary(name: str, inp: dict) -> str:
+    """工具调用的一句话摘要：让人一眼看出它在干什么（命令取说明、文件取路径、数值工具取 action）。"""
+    inp = inp if isinstance(inp, dict) else {}
+    n = name
+    if n in ("Bash",):
+        s = str(inp.get("description") or "")
+        if not s:
+            cmd = str(inp.get("command") or "").replace("\n", " ")
+            s = cmd[:90] + ("…" if len(cmd) > 90 else "")
+        return s
+    if n in ("Write", "Edit", "MultiEdit", "Read", "NotebookEdit"):
+        return str(inp.get("file_path") or inp.get("notebook_path") or "")
+    if n in ("QuantMarketData", "QuantPricing", "QuantAssetPricing", "QuantPortfolio", "QuantVol", "QuantOptions"):
+        a = str(inp.get("action") or "")
+        p = inp.get("params") if isinstance(inp.get("params"), dict) else {}
+        bits = [str(p.get(k)) for k in ("market", "underlying", "method", "strategy", "action", "file") if p.get(k)]
+        return " ".join([a, *bits]).strip()
+    if n == "FinhackCLI":
+        return " ".join(str(x) for x in (inp.get("args") or []))[:100]
+    if n == "Task":
+        return str(inp.get("description") or inp.get("subagent_type") or "")
+    if n == "Skill":
+        return str(inp.get("command") or "")
+    return json.dumps(inp, ensure_ascii=False)[:80] if inp else ""
+
+
+def steps(ws: Path, cap: int = 600) -> list[dict]:
+    """研究过程时间线：工具调用与研究员的文字（去掉逐 token 的流事件）。超过 cap 时保留开头与结尾。"""
+    p = ws / "work" / "stream.jsonl"
+    if not p.is_file():
+        return []
+    out: list[dict] = []
+    try:
+        with p.open(encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if '"stream_event"' in line[:60] or len(line) > 400_000:
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                t = e.get("type")
+                msg = e.get("message") if isinstance(e.get("message"), dict) else {}
+                content = msg.get("content")
+                if t == "assistant" and isinstance(content, list):
+                    for it in content:
+                        if not isinstance(it, dict):
+                            continue
+                        if it.get("type") == "tool_use":
+                            out.append({"kind": "tool", "name": str(it.get("name")), "summary": _tool_summary(str(it.get("name")), it.get("input")),
+                                        "ts": _ts(msg)})
+                        elif it.get("type") == "text" and str(it.get("text") or "").strip():
+                            out.append({"kind": "text", "name": "研究员", "summary": str(it["text"]).strip()[:240],
+                                        "ts": _ts(msg)})
+                elif t == "user" and isinstance(content, list):
+                    for it in content:
+                        if isinstance(it, dict) and it.get("type") == "tool_result" and it.get("is_error"):
+                            c = it.get("content")
+                            txt = c if isinstance(c, str) else json.dumps(c, ensure_ascii=False)
+                            out.append({"kind": "error", "name": "工具报错", "summary": txt.strip()[:200], "ts": ""})
+                elif t == "plan":
+                    plan = e.get("plan") or e.get("plan_text") or ""
+                    txt = json.dumps(plan, ensure_ascii=False)[:200] if not isinstance(plan, str) else plan[:200]
+                    if txt.strip().strip('"'):
+                        out.append({"kind": "plan", "name": "计划", "summary": txt, "ts": ""})
+    except OSError:
+        return out
+    if len(out) > cap:
+        half = cap // 2
+        return out[:half] + [{"kind": "marker", "name": f"… 中间省略 {len(out) - cap} 步 …", "summary": "", "ts": ""}] + out[-half:]
+    return out
+
+
+# ------------------------------------------------------------------ 列表与详情
+def _attestations(ws: Path) -> dict:
+    p = ws / "attestations.json"
+    if not p.is_file():
+        return {}
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _gates(ws: Path) -> list[dict]:
+    p = ws / "work" / "verdict.json"
+    if not p.is_file():
+        return []
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out = []
+    for g in d.get("gates") or []:
+        if isinstance(g, dict):
+            out.append({"gate": str(g.get("gate") or ""), "label": GATE_LABELS.get(str(g.get("gate")), str(g.get("gate"))),
+                        "passed": bool(g.get("passed")), "detail": str(g.get("detail") or "").strip()})
+    return out
+
+
+def _live_turns(ws: Path) -> int:
+    p = ws / "work" / "stream.jsonl"
+    if not p.is_file():
+        return 0
+    n = 0
+    try:
+        with p.open("rb") as fh:
+            for line in fh:
+                if line.startswith(b'{"type": "assistant"'):
+                    n += 1
+    except OSError:
+        return n
+    return n
+
+
+def last_step(ws: Path) -> dict[str, str]:
+    """在跑的研究最新一步：只读事件流的末尾 512KB（文件可能有几十 MB），取最后一次工具调用的名字与摘要。"""
+    p = ws / "work" / "stream.jsonl"
+    if not p.is_file():
+        return {}
+    try:
+        size = p.stat().st_size
+        with p.open("rb") as fh:
+            fh.seek(max(0, size - 524288))  # 末尾 512KB：模型长输出时逐 token 的事件能占满几十 KB
+            chunk = fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return {}
+    for line in reversed(chunk.split("\n")):
+        if '"tool_use"' not in line or not line.startswith("{"):
+            continue
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        msg = e.get("message") if isinstance(e.get("message"), dict) else {}
+        items = msg.get("content") if isinstance(msg.get("content"), list) else []
+        for it in reversed(items):  # 一条消息里可能并排几个工具调用：最后一个才是最新的
+            if isinstance(it, dict) and it.get("type") == "tool_use":
+                return {"name": str(it.get("name")), "summary": _tool_summary(str(it.get("name")), it.get("input")), "ts": _ts(msg)}
+    return {}
+
+
+def enrich(r: RunInfo, tasks: dict[str, Any], launches: list[Any]) -> dict[str, Any]:
+    task = _task_for(r, tasks)
+    ws = r.workspace
+    head = headline(ws)
+    rec = next((x for x in launches if x.task_id == r.name and not x.finished_at), None)
+    d = {
+        "slug": r.slug, "task_id": r.name, "title": task.title if task else (r.idea[:60] or r.name),
+        "domain": domain_of(task) if task else "ops",
+        "started_at": r.started_at, "finished_at": r.finished_at, "result": r.subtype or "",
+        "rounds": r.rounds, "turns": r.turns, "duration_s": r.duration_s,
+        "input_tokens": r.input_tokens, "output_tokens": r.output_tokens,
+        "headline": head["text"], "points": head["points"], "invalidated": head["invalidated"],
+        "has_report": head["report"] is not None,
+        "verdict": r.gate or "", "verdict_at": r.verdict_at,
+        "running": bool(rec), "live_turns": _live_turns(ws) if rec else None,
+        "last_step": last_step(ws) if rec else None,
+        "launch": {"token": rec.token, "started_at": rec.started_at, "args": list(rec.args or [])} if rec else None,
+        "has_attestations": bool(_attestations(ws)),
+        "workspace": str(ws),
+    }
+    return d
+
+
+def _unfinished_workspaces(ls: list[Any], known: set[Path], base: Path) -> list[RunInfo]:
+    """在跑但还没写会话记录的研究（work/session.json 要等这一轮结束才落盘）：
+    按下发记录的时间戳找它的工作区（工作区名 = <YYYYMMDD-HHMMSS>-<slug>，与下发令牌同戳），补一条进行中的运行。"""
+    out: list[RunInfo] = []
+    research = base / "research"
+    for rec in ls:
+        if not rec.running or not rec.started_at:
+            continue
+        # 2026-12-13T21:18:05+0800 → 20261213-211805（与工作区目录名、下发令牌同一个时间戳）
+        try:
+            stamp = f"{rec.started_at[:10].replace('-', '')}-{rec.started_at[11:19].replace(':', '')}"
+        except (TypeError, ValueError):
+            continue
+        if len(stamp) != 15:
+            continue
+        cands = sorted(p for p in research.glob(f"{stamp}-*") if p.is_dir()) if research.is_dir() else []
+        cands = [p for p in cands if p not in known]
+        if not cands:
+            continue
+        ws = cands[-1]
+        out.append(RunInfo(workspace=ws, slug=ws.name, tag=rec.task_id, started_at=rec.started_at))
+    return out
+
+
+def runs(limit: int = 40, root: Path | None = None) -> dict[str, Any]:
+    base = Path(root) if root is not None else data_root()
+    from .launcher import launches as list_launches
+
+    tasks = task_index(base)
+    ls = list_launches(base)
+    rs = load_runs(limit=max(1, min(int(limit), 200)), root=base)
+    rs = _unfinished_workspaces(ls, {r.workspace for r in rs}, base) + rs
+    return {"total": len(load_runs(root=base)) + len(_unfinished_workspaces(ls, {r.workspace for r in load_runs(root=base)}, base)),
+            "runs": [enrich(r, tasks, ls) for r in rs[:max(1, min(int(limit), 200))]]}
+
+
+def run_detail(slug: str, root: Path | None = None) -> dict | None:
+    base = Path(root) if root is not None else data_root()
+    ws = rf.workspace(base / "research", slug)
+    if ws is None:
+        return None
+    rs = [r for r in load_runs(root=base) if r.workspace == ws]
+    from .launcher import launches as list_launches
+
+    tasks = task_index(base)
+    ls = list_launches(base)
+    d = enrich(rs[0], tasks, ls) if rs else {
+        "slug": slug, "task_id": slug.split("-", 2)[-1], "title": slug, "domain": "ops", "started_at": "", "finished_at": "",
+        "result": "", "rounds": 0, "turns": 0, "duration_s": 0, "input_tokens": 0, "output_tokens": 0,
+        "headline": headline(ws)["text"], "points": headline(ws)["points"], "invalidated": headline(ws)["invalidated"],
+        "has_report": headline(ws)["report"] is not None, "verdict": "", "verdict_at": "", "running": False,
+        "live_turns": None, "launch": None, "has_attestations": bool(_attestations(ws)), "workspace": str(ws)}
+    task = _task_for(rs[0], tasks) if rs else None
+    files = rf.list_files(ws)
+    report = headline(ws)["report"]
+    d.update({
+        "brief": task.body if task else (rs[0].idea if rs else ""),
+        "steps": steps(ws),
+        "attestations": _attestations(ws),
+        "gates": _gates(ws),
+        "files": files[:rf.MAX_FILES],
+        "report": report,
+        "figures": [f["path"] for f in files if f.get("kind") == "image" and f["path"].startswith("artifacts/")][:12],
+    })
+    rec = next((x for x in ls if x.task_id == d["task_id"] and (not x.finished_at or x.token == (d.get("launch") or {}).get("token"))), None)
+    if rec is not None:
+        from .launcher import tail
+
+        d["log_tail"] = tail(rec.log, 6000)
+    return d

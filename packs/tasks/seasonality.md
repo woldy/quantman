@@ -1,6 +1,7 @@
 ---
 id: seasonality
 title: A 股的日历效应：月份、星期与长假前后
+domain: equity-timing
 needs: [market, analysis-python]
 gate: required
 writes: workspace

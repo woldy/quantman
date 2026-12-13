@@ -39,6 +39,7 @@ class Task:
     writes: str
     body: str
     source: str = ""
+    domain: str = ""          # 领域（dashboard 的分组与筛选；见 quantman.runs.DOMAINS）
 
     def summary(self) -> str:
         needs = "、".join(self.needs) or "—"
@@ -73,8 +74,11 @@ def parse_task(text: str, source: str = "") -> Task:
     gate = str(meta.get("gate") or "").strip()
     writes = str(meta.get("writes") or "").strip()
     needs = [str(x).strip() for x in (meta.get("needs") or []) if str(x).strip()]
+    domain = str(meta.get("domain") or "").strip()
     body = m.group(2).strip()
     problems = []
+    if domain and not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", domain):
+        problems.append(f"domain 须是小写字母 / 数字 / 连字符：{domain!r}")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", tid):
         problems.append("id 须是小写字母/数字/连字符")
     if not title:
@@ -87,7 +91,7 @@ def parse_task(text: str, source: str = "") -> Task:
         problems.append("正文（任务书）为空")
     if problems:
         raise TaskError(f"{source}：" + "；".join(problems))
-    return Task(id=tid, title=title, needs=needs, gate=gate, writes=writes, body=body, source=source)
+    return Task(id=tid, title=title, needs=needs, gate=gate, writes=writes, body=body, source=source, domain=domain)
 
 
 def load_tasks(root: Path | None = None) -> list[Task]:

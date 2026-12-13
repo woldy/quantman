@@ -1,6 +1,7 @@
 ---
 id: volatility-garch-targeting
 title: GARCH 波动率预测与波动率目标策略在沪深 300 上有没有用
+domain: volatility
 needs: [market, analysis-python]
 gate: required
 writes: workspace

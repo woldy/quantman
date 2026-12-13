@@ -1,6 +1,7 @@
 ---
 id: market-breadth
 title: 市场宽度看未来：站上均线的股票比例能预示指数涨跌吗
+domain: equity-timing
 needs: [market, analysis-python]
 gate: required
 writes: workspace

@@ -1,111 +1,25 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { ApiError, type Health, type RuntimeConfig, type Session, get, post, setToken, token } from './api'
+// 外壳：侧栏导航 + 路由（hash）。页面：概览 / 研究任务 / 案例 / 能力 / 研究会话 / finhack 原始数据页；研究详情走抽屉（#/runs/<slug>）。
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { ApiError, type Health, type Session, post, setToken, token } from './api'
 import { SessionView } from './session'
+import { CasesPage } from './cases'
+import { CapabilitiesPage } from './capabilities'
+import { HomePage } from './home'
+import { Icon } from './icons'
 import { TasksPage } from './tasks'
-import { DataTable } from './views'
+import { DataTable, JsonView } from './views'
+import { Empty, ErrorNote, PageHead, useApi, useHashRoute, usePolling, useTheme } from './ui'
+import type { Launch } from './types'
+import { RunDrawer, type Tab } from './runs'
 
-// ---------------------------------------------------------------- 路由（hash）
-function useHashRoute(): [string, (p: string) => void] {
-  const [path, setPath] = useState(() => location.hash.replace(/^#/, '') || '/')
-  useEffect(() => {
-    const h = () => setPath(location.hash.replace(/^#/, '') || '/')
-    window.addEventListener('hashchange', h)
-    return () => window.removeEventListener('hashchange', h)
-  }, [])
-  return [path, (p) => void (location.hash = p)]
-}
-
-function useApi<T>(path: string | null, deps: unknown[] = []): { data: T | null; error: string } {
-  const [data, setData] = useState<T | null>(null)
-  const [error, setError] = useState('')
-  const seq = useRef(0)
-  useEffect(() => {
-    if (!path) return
-    const n = ++seq.current
-    let alive = true
-    get<T>(path)
-      .then((d) => alive && n === seq.current && (setData(d), setError('')))
-      .catch((e: unknown) => alive && n === seq.current && setError(e instanceof ApiError ? e.message : String(e)))
-    return () => {
-      alive = false
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, ...deps])
-  return { data, error }
-}
-
-function ErrorNote({ error }: { error: string }): ReactNode {
-  return error ? <p className="error">请求失败：{error}</p> : null
-}
-
-// ---------------------------------------------------------------- 各页
-function Overview(): ReactNode {
-  const health = useApi<Health>('/api/qm/health')
-  const cfg = useApi<RuntimeConfig>('/api/qm/config')
-  const finhack = useApi<unknown>('/api/qm/finhack/vendors')
-  return (
-    <section>
-      <h1>概览</h1>
-      <ErrorNote error={health.error || cfg.error} />
-      <div className="cards">
-        <div className="card">
-          <h2>服务</h2>
-          <dl>
-            <dt>产品</dt>
-            <dd>
-              {health.data?.name ?? '…'} {health.data?.version}
-            </dd>
-            <dt>agent 框架</dt>
-            <dd>loadn {health.data?.loadn ?? '…'}（唯一底层框架）</dd>
-            <dt>交易边界</dt>
-            <dd>
-              <span className="badge">{cfg.data?.trading ?? '…'}</span> 一期只读
-            </dd>
-            <dt>数据根</dt>
-            <dd className="mono">
-              {cfg.data?.data_root ?? '…'}
-            </dd>
-          </dl>
-        </div>
-        <div className="card">
-          <h2>量化投研框架</h2>
-          <p className="muted">finhack 经命令行与自带 HTTP 接口接入，不分发、不 import。</p>
-          <dl>
-            <dt>HTTP 服务</dt>
-            <dd className="mono">
-              {cfg.data?.finhack_server ?? '…'}
-            </dd>
-            <dt>状态</dt>
-            <dd>
-              {finhack.data ? (
-                <span className="badge ok">在线</span>
-              ) : finhack.error ? (
-                <span className="badge warn">不可达</span>
-              ) : (
-                '…'
-              )}
-            </dd>
-          </dl>
-          {finhack.error && (
-            <p className="muted">
-              在 finhack 项目目录执行 <code>finhack server run</code> 后，回测与因子页面才有数据。
-            </p>
-          )}
-        </div>
-        <div className="card">
-          <h2>怎么开始</h2>
-          <ol>
-            <li>到「研究会话」新建一个任务，写清研究想法。</li>
-            <li>研究员用 FinhackCLI / QuantPanel / QuantBacktest 做数据体检、因子与回测。</li>
-            <li>研报写进 artifacts/，再跑 quantman gate check 过门禁。</li>
-          </ol>
-        </div>
-      </div>
-    </section>
-  )
-}
-
-const PROFILES = ['quant-researcher', 'researcher', 'coder', 'assistant', 'chat']
+// ---------------------------------------------------------------- 研究会话（自由对话）
+const PROFILES = [
+  ['quant-researcher', '量化研究员（缺省：带 QuantMan 的研究工作流与 13 个工具）'],
+  ['researcher', '通用研究员'],
+  ['coder', '工程师'],
+  ['assistant', '助理'],
+  ['chat', '纯聊天'],
+]
 // 规划档：留空=跟随平台设置；0=不规划直接执行；1=一律先出计划（会话页出计划卡，批准后才执行）
 const PLAN_MODES: [string, string][] = [
   ['', '跟随平台设置（缺省）'],
@@ -115,6 +29,7 @@ const PLAN_MODES: [string, string][] = [
 
 function Sessions({ onOpen }: { onOpen: (id: string) => void }): ReactNode {
   const list = useApi<{ sessions: Session[] }>('/api/sessions')
+  const [creating, setCreating] = useState(false)
   const [title, setTitle] = useState('')
   const [profile, setProfile] = useState('quant-researcher')
   const [planMode, setPlanMode] = useState('')
@@ -143,147 +58,200 @@ function Sessions({ onOpen }: { onOpen: (id: string) => void }): ReactNode {
   }
   const rows = list.data?.sessions ?? []
   return (
-    <section>
-      <h1>研究会话</h1>
-      <form className="card form" onSubmit={(e) => void submit(e)}>
-        <label>
-          标题
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="检验低波动因子在 A 股 2023 年的表现" />
-        </label>
-        <label>
-          角色档案
-          <select value={profile} onChange={(e) => setProfile(e.target.value)}>
-            {PROFILES.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          规划
-          <select value={planMode} onChange={(e) => setPlanMode(e.target.value)}>
-            {PLAN_MODES.map(([v, label]) => (
-              <option key={v || 'default'} value={v}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          首条消息（可选）
-          <textarea value={first} onChange={(e) => setFirst(e.target.value)} rows={3} placeholder="先做数据体检，再给出研究计划" />
-        </label>
-        {error && <p className="error">创建失败：{error}</p>}
-        <button type="submit" disabled={busy || !title.trim()}>
-          {busy ? '创建中…' : '新建研究会话'}
-        </button>
-      </form>
-      <ErrorNote error={list.error} />
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>标题</th>
-              <th>角色</th>
-              <th>状态</th>
-              <th>会话</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((s) => (
-              <tr key={s.id} className="clickable" onClick={() => onOpen(s.id)}>
-                <td>{s.title}</td>
-                <td>{s.profile}</td>
-                <td>
-                  {s.active_turn ? <span className="badge ok">执行中</span> : s.status}
-                </td>
-                <td className="mono">{s.id}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+    <div>
+      <PageHead
+        title="研究会话"
+        sub="任务库之外的问题，直接跟研究员说。它用同一套工具，过程实时流式显示，产物在右侧预览。"
+        right={<button type="button" onClick={() => setCreating((x) => !x)}><Icon name="chat" size={14} /> 新建研究会话</button>}
+      />
+      <ErrorNote error={error || list.error} />
+      {creating && (
+        <form className="card form" onSubmit={(e) => void submit(e)} style={{ marginBottom: 16 }}>
+          <div className="grid cols-2">
+            <label>
+              标题
+              <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="检验沪金期权的隐含波动率微笑" autoFocus />
+            </label>
+            <label>
+              角色
+              <select value={profile} onChange={(e) => setProfile(e.target.value)}>
+                {PROFILES.map(([v, label]) => (
+                  <option key={v} value={v}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label>
+            规划
+            <select value={planMode} onChange={(e) => setPlanMode(e.target.value)}>
+              {PLAN_MODES.map(([v, label]) => (
+                <option key={v || 'default'} value={v}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            首条消息（可选）
+            <textarea value={first} onChange={(e) => setFirst(e.target.value)} rows={3} placeholder="先做数据体检，再给出研究计划" />
+          </label>
+          <div className="chips">
+            <button type="submit" disabled={busy || !title.trim()}>
+              {busy ? '创建中…' : '新建并进入'}
+            </button>
+            <button type="button" className="ghost" onClick={() => setCreating(false)}>
+              取消
+            </button>
+          </div>
+        </form>
+      )}
+      {!creating && !list.data && !list.error && <p className="skel">加载中…</p>}
+      {rows.length === 0 && list.data && (
+        <Empty title="还没有研究会话">点右上角「新建研究会话」，写清你想让它研究什么。</Empty>
+      )}
+      <div className="grid cols-2">
+        {rows.map((s) => (
+          <div key={s.id} className="card case" role="button" tabIndex={0} onClick={() => onOpen(s.id)} onKeyDown={(e) => e.key === 'Enter' && onOpen(s.id)}>
+            <div className="chips">
+              {s.active_turn ? <span className="badge run"><span className="dot pulse" /> 执行中</span> : <span className="badge neutral">{s.status}</span>}
+              <span className="badge neutral">{s.profile}</span>
+            </div>
+            <h3>{s.title}</h3>
+            <div className="foot">
+              <span className="mono">{s.id}</span>
+            </div>
+          </div>
+        ))}
       </div>
-    </section>
+    </div>
   )
 }
 
 function FinhackPage({ title, intro, path }: { title: string; intro: string; path: string }): ReactNode {
   const q = useApi<unknown>(path)
   return (
-    <section>
-      <h1>{title}</h1>
-      <p className="muted">{intro}</p>
+    <div>
+      <PageHead title={title} sub={intro} />
       <ErrorNote error={q.error} />
-      {q.error && (
-        <p className="muted">
-          数据取自 finhack 自带 HTTP 服务；不可达时在 finhack 项目目录执行 <code>finhack server run</code>。
-        </p>
-      )}
+      {q.error && <p className="muted">数据取自 finhack 自带 HTTP 服务；不可达时在 finhack 项目目录执行 <code>finhack server run</code>。</p>}
       {q.data !== null && <DataTable data={q.data} />}
-    </section>
+      {q.data === null && !q.error && <JsonView data={null} />}
+    </div>
   )
 }
 
 // ---------------------------------------------------------------- 外壳
-const NAV: [string, string][] = [
-  ['/', '概览'],
-  ['/sessions', '研究会话'],
-  ['/tasks', '研究任务'],
-  ['/backtests', '回测'],
-  ['/factors', '因子'],
-  ['/data', '数据源'],
+const NAV: { to: string; label: string; icon: string; group?: string }[] = [
+  { to: '/', label: '概览', icon: 'home' },
+  { to: '/tasks', label: '研究任务', icon: 'tasks' },
+  { to: '/cases', label: '案例', icon: 'cases' },
+  { to: '/capabilities', label: '它能做什么', icon: 'spark' },
+  { to: '/sessions', label: '研究会话', icon: 'chat', group: '直接对话' },
+  { to: '/backtests', label: '回测', icon: 'table', group: 'finhack 原始数据' },
+  { to: '/factors', label: '因子', icon: 'sigma' },
+  { to: '/data', label: '数据源', icon: 'database' },
 ]
 
 export default function App(): ReactNode {
   const [path, navigate] = useHashRoute()
+  const [theme, toggleTheme] = useTheme()
   const [tok, setTok] = useState(token())
-  const session = path.match(/^\/session\/(.+)$/)
+  const [lastPage, setLastPage] = useState('/')
+  const health = useApi<Health>('/api/qm/health')
+  const live = usePolling<{ runs: Launch[] }>('/api/qm/task-runs', 15000)
+  const running = (live.data?.runs ?? []).filter((x) => x.running).length
+  const runRoute = path.match(/^\/runs\/([A-Za-z0-9_-]{1,80})$/)
+  const page = runRoute ? lastPage : path
+  useEffect(() => {
+    if (!runRoute) setLastPage(path)
+  }, [path, runRoute])
+  const session = page.match(/^\/session\/(.+)$/)
+  const openRun = (slug: string, tab?: Tab) => {
+    ;(window as unknown as { __qmTab?: Tab }).__qmTab = tab
+    navigate(`/runs/${encodeURIComponent(slug)}`)
+  }
+  const closeRun = () => navigate(lastPage)
+  const drawerTab = (window as unknown as { __qmTab?: Tab }).__qmTab
   return (
     <div className="shell">
       <aside>
-        <div className="brand">
-          <span className="logo">QM</span> QuantMan
+        <div className="brand" role="button" tabIndex={0} onClick={() => navigate('/')} onKeyDown={(e) => e.key === 'Enter' && navigate('/')} style={{ cursor: 'pointer' }}>
+          <span className="logomark">Q</span>
+          <span>
+            <b>QuantMan</b>
+            <span className="tag">量化研究智能体</span>
+          </span>
         </div>
-        <nav>
-          {NAV.map(([p, label]) => (
-            <a key={p} href={`#${p}`} className={path === p ? 'active' : ''}>
-              {label}
-            </a>
+        <nav className="nav">
+          {NAV.map((n) => (
+            <div key={n.to}>
+              {n.group && <div className="group">{n.group}</div>}
+              <a href={`#${n.to}`} className={page === n.to ? 'active' : ''}>
+                <Icon name={n.icon} size={16} />
+                {n.label}
+                {n.to === '/tasks' && running > 0 && <span className="count">{running} 在跑</span>}
+              </a>
+            </div>
           ))}
         </nav>
-        <form
-          className="token"
-          onSubmit={(e) => {
-            e.preventDefault()
-            setToken(tok)
-            location.reload()
-          }}
-        >
-          <input value={tok} onChange={(e) => setTok(e.target.value)} placeholder="访问令牌（远程访问时填写）" type="password" />
-        </form>
-        <p className="muted small">
-          量化研究智能体 · <span className="powered">powered by loadn</span>
-        </p>
+        <div className="side-foot">
+          <div className="row">
+            <span>
+              v{health.data?.version ?? '…'} · powered by <span className="powered">loadn</span>
+            </span>
+            <button type="button" className="ghost small" onClick={toggleTheme} title="切换明暗主题">
+              <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={14} />
+            </button>
+          </div>
+          <details>
+            <summary className="muted" style={{ cursor: 'pointer' }}>
+              访问令牌
+            </summary>
+            <form
+              className="token"
+              onSubmit={(e) => {
+                e.preventDefault()
+                setToken(tok)
+                location.reload()
+              }}
+            >
+              <input value={tok} onChange={(e) => setTok(e.target.value)} placeholder="远程访问时填写" type="password" style={{ width: '100%', marginTop: 6 }} />
+            </form>
+          </details>
+        </div>
       </aside>
       <main>
         {session ? (
           <SessionView key={session[1]} sid={decodeURIComponent(session[1])} />
-        ) : path === '/' ? (
-          <Overview />
-        ) : path === '/sessions' ? (
+        ) : page === '/' ? (
+          <HomePage onNavigate={navigate} onOpen={openRun} />
+        ) : page === '/tasks' ? (
+          <TasksPage onOpen={openRun} />
+        ) : page === '/cases' ? (
+          <CasesPage onOpen={openRun} />
+        ) : page === '/capabilities' ? (
+          <CapabilitiesPage />
+        ) : page === '/sessions' ? (
           <Sessions onOpen={(id) => navigate(`/session/${encodeURIComponent(id)}`)} />
-        ) : path === '/tasks' ? (
-          <TasksPage />
-        ) : path === '/backtests' ? (
-          <FinhackPage title="回测" intro="自建 finhack 项目里的回测结果（只读）。" path="/api/qm/finhack/backtests" />
-        ) : path === '/factors' ? (
+        ) : page === '/backtests' ? (
+          <FinhackPage title="回测" intro="自建 finhack 项目里的回测结果（只读，finhack 自带服务的原始返回）。" path="/api/qm/finhack/backtests" />
+        ) : page === '/factors' ? (
           <FinhackPage title="因子" intro="已计算的因子与覆盖情况（只读）。" path="/api/qm/finhack/factors" />
-        ) : path === '/data' ? (
-          <FinhackPage title="数据源" intro="行情与基础数据的覆盖情况（只读）。" path="/api/qm/finhack/data_coverage" />
+        ) : page === '/data' ? (
+          <FinhackPage title="数据源" intro="行情与基础数据的覆盖情况（只读）。各市场有什么、多少行，见「它能做什么 → 数据地图」。" path="/api/qm/finhack/data_coverage" />
         ) : (
-          <p className="error">页面不存在：{path}</p>
+          <div>
+            <PageHead title="页面不存在" sub={page} />
+            <Empty title="没有这个页面">
+              <button type="button" className="secondary" onClick={() => navigate('/')}>
+                回概览
+              </button>
+            </Empty>
+          </div>
         )}
+        {runRoute && <RunDrawer slug={runRoute[1]} onClose={closeRun} tab={drawerTab} />}
       </main>
     </div>
   )

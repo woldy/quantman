@@ -1,0 +1,232 @@
+// 共用的小件：取数与路由的 hook、主题、领域标签、门禁徽标、时间与数字的格式、页面头、空状态、模态。
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { ApiError, get } from './api'
+import type { RunSummary } from './types'
+
+// ---------------------------------------------------------------- hook
+export function useHashRoute(): [string, (p: string) => void] {
+  const [path, setPath] = useState(() => location.hash.replace(/^#/, '') || '/')
+  useEffect(() => {
+    const h = () => setPath(location.hash.replace(/^#/, '') || '/')
+    window.addEventListener('hashchange', h)
+    return () => window.removeEventListener('hashchange', h)
+  }, [])
+  return [path, (p) => void (location.hash = p)]
+}
+
+export function useApi<T>(path: string | null, deps: unknown[] = []): { data: T | null; error: string } {
+  const [data, setData] = useState<T | null>(null)
+  const [error, setError] = useState('')
+  const seq = useRef(0)
+  useEffect(() => {
+    if (!path) return
+    const n = ++seq.current
+    let alive = true
+    get<T>(path)
+      .then((d) => alive && n === seq.current && (setData(d), setError('')))
+      .catch((e: unknown) => alive && n === seq.current && setError(e instanceof ApiError ? e.message : String(e)))
+    return () => {
+      alive = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, ...deps])
+  return { data, error }
+}
+
+/** 定时重取（轮询）。首次立即取；组件卸载时停。 */
+export function usePolling<T>(path: string | null, ms: number): { data: T | null; error: string } {
+  const [data, setData] = useState<T | null>(null)
+  const [error, setError] = useState('')
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    if (!path) return
+    let timer: number | undefined
+    const tick = async () => {
+      try {
+        const d = await get<T>(path)
+        if (alive.current) {
+          setData(d)
+          setError('')
+        }
+      } catch (e: unknown) {
+        if (alive.current) setError(e instanceof ApiError ? e.message : String(e))
+      } finally {
+        if (alive.current) timer = window.setTimeout(() => void tick(), ms)
+      }
+    }
+    void tick()
+    return () => {
+      alive.current = false
+      if (timer) window.clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path])
+  return { data, error }
+}
+
+// ---------------------------------------------------------------- 主题
+const THEME_KEY = 'quantman.theme'
+
+export function useTheme(): [string, () => void] {
+  const [theme, setTheme] = useState(() => {
+    const saved = localStorage.getItem(THEME_KEY)
+    return saved === 'dark' || saved === 'light' ? saved : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  })
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem(THEME_KEY, theme)
+  }, [theme])
+  return [theme, () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))]
+}
+
+// ---------------------------------------------------------------- 领域与徽标
+export const DOMAIN_LABELS: Record<string, string> = {
+  options: '期权',
+  futures: '期货与 CTA',
+  'equity-factor': '股票因子',
+  'equity-timing': '择时与市场',
+  portfolio: '组合与配置',
+  volatility: '波动率',
+  funds: '基金与可转债',
+  macro: '宏观与固收',
+  'cross-asset': '跨资产',
+  ops: '数据与复核',
+}
+export const DOMAIN_ORDER = Object.keys(DOMAIN_LABELS)
+
+export const NEED_LABELS: Record<string, string> = {
+  market: '行情目录',
+  'analysis-python': '分析解释器',
+  panel: 'A 股面板',
+  finhack: 'finhack',
+  unitrader: '账户网关',
+  'options-data': '期权行情库',
+}
+export const WRITE_LABELS: Record<string, string> = {
+  workspace: '只写研究工作区',
+  'finhack-project': '会写自建 finhack 项目',
+  'read-only': '只读',
+}
+
+export function domainLabel(key: string): string {
+  return DOMAIN_LABELS[key] ?? key
+}
+
+export function DomainChip({ domain }: { domain: string }): ReactNode {
+  return <span className={`chip ${domain}`}>{domainLabel(domain)}</span>
+}
+
+export function VerdictBadge({ run }: { run: Pick<RunSummary, 'verdict' | 'running' | 'invalidated'> }): ReactNode {
+  if (run.invalidated) return <span className="badge fail">已作废</span>
+  if (run.running) return <span className="badge run">进行中</span>
+  const v = run.verdict || ''
+  if (v.startsWith('通过')) return <span className="badge pass">门禁通过</span>
+  if (v.startsWith('不通过')) return <span className="badge fail" title={v}>未过门禁</span>
+  return <span className="badge neutral" title="旧工作区没落盘门禁记录；可在「研究任务」页现算">未记录门禁</span>
+}
+
+// ---------------------------------------------------------------- 格式
+export function ago(iso: string, now: number = Date.now()): string {
+  if (!iso) return ''
+  const t = Date.parse(iso)
+  if (Number.isNaN(t)) return iso
+  const s = Math.max(0, (now - t) / 1000)
+  if (s < 45) return '刚刚'
+  if (s < 3600) return `${Math.round(s / 60)} 分钟前`
+  if (s < 86400) return `${Math.round(s / 3600)} 小时前`
+  if (s < 86400 * 2) return '昨天'
+  if (s < 86400 * 30) return `${Math.round(s / 86400)} 天前`
+  return iso.slice(5, 16).replace('T', ' ')
+}
+
+export function when(iso: string): string {
+  return iso ? iso.slice(5, 16).replace('T', ' ') : '—'
+}
+
+export function fmtDur(sec: number): string {
+  if (!sec || sec < 1) return '—'
+  if (sec < 60) return `${Math.round(sec)} 秒`
+  const m = Math.floor(sec / 60)
+  if (m < 60) return `${m} 分 ${Math.round(sec % 60)} 秒`
+  return `${Math.floor(m / 60)} 小时 ${m % 60} 分`
+}
+
+export function fmtTokens(n: number): string {
+  if (!n) return '0'
+  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n)
+}
+
+export function fmtRows(n: number | null | undefined): string {
+  if (n === null || n === undefined) return '—'
+  if (n >= 1e8) return `${(n / 1e8).toFixed(1)} 亿`
+  if (n >= 1e4) return `${(n / 1e4).toFixed(n >= 1e6 ? 0 : 1)} 万`
+  return String(n)
+}
+
+/** 任务书正文的第一句「研究问题」给卡片当简介。 */
+export function briefOf(body: string, max = 110): string {
+  const m = body.match(/研究问题[:：]\s*([\s\S]*?)(?:\n\n|$)/)
+  const s = (m ? m[1] : body).replace(/\s+/g, ' ').trim()
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s
+}
+
+// ---------------------------------------------------------------- 版面小件
+export function PageHead({ title, sub, right }: { title: string; sub?: string; right?: ReactNode }): ReactNode {
+  return (
+    <div className="page-head">
+      <div>
+        <h1>{title}</h1>
+        {sub && <p>{sub}</p>}
+      </div>
+      {right && <div className="chips">{right}</div>}
+    </div>
+  )
+}
+
+export function Section({ title, sub, children, right }: { title: string; sub?: string; children: ReactNode; right?: ReactNode }): ReactNode {
+  return (
+    <section className="section">
+      <div className="section-head">
+        <h2>
+          {title}
+          {sub && <span className="sub"> · {sub}</span>}
+        </h2>
+        {right}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+export function Empty({ title, children }: { title: string; children?: ReactNode }): ReactNode {
+  return (
+    <div className="empty">
+      <b>{title}</b>
+      {children && <div>{children}</div>}
+    </div>
+  )
+}
+
+export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }): ReactNode {
+  return (
+    <div className="modal" onClick={onClose}>
+      <div className="box" style={wide ? { width: 'min(920px, 100%)' } : undefined} onClick={(e) => e.stopPropagation()}>
+        <h2>{title}</h2>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+export function ErrorNote({ error }: { error: string }): ReactNode {
+  return error ? <p className="error">请求失败：{error}</p> : null
+}
+
+/** 拦截表单提交的默认行为（页面不刷新）。 */
+export function submitOf(fn: () => void) {
+  return (e: FormEvent) => {
+    e.preventDefault()
+    fn()
+  }
+}

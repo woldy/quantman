@@ -1,6 +1,7 @@
 ---
 id: data-health
 title: A 股数据体检
+domain: ops
 needs: [finhack, panel]
 gate: none
 writes: read-only

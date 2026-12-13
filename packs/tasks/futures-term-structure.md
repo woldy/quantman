@@ -1,6 +1,7 @@
 ---
 id: futures-term-structure
 title: 商品期货的期限结构与展期收益（carry）能不能预测收益
+domain: futures
 needs: [market, analysis-python]
 gate: required
 writes: workspace

@@ -1,6 +1,7 @@
 ---
 id: option-iv-surface
 title: 50ETF 期权隐含波动率的期限结构、微笑与偏斜
+domain: options
 needs: [market, analysis-python, options-data]
 gate: required
 writes: workspace

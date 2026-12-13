@@ -1,6 +1,7 @@
 ---
 id: alpha191-screen
 title: 49 个 alpha191 因子初筛：谁的 IC 最稳
+domain: equity-factor
 needs: [panel, analysis-python]
 gate: required
 writes: workspace

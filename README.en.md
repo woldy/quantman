@@ -54,6 +54,10 @@ Deployment: `cp .env.example .env && docker compose up -d --build` — see [docs
   data hub's futures, convertible bonds, funds, indices, FX, crypto and HK/US equities plus contract terms, NAV,
   financials and macro tables directly. CLI: `quantman lab`. See [Multi-asset quant](docs/multi-asset.md) and the
   runnable real-data tour under `examples/lab/`.
+- **A dashboard you can read at a glance.** Overview (what it is / what is running / what came out), Research tasks (grouped by
+  domain, live progress, launch, run log), Cases (each report's headline conclusions on the card), What it can do
+  (workflow, gates, tool matrix, skills, digital employees, data map, environment), and a drawer per study — Result (full report),
+  Process (timeline of every tool call), Evidence (per-gate verdicts, declarations, registered evidence files), Files. Light and dark themes.
 - **Guarded execution.** Commands that would write the shared market directory (`collector`, `kline cache`) are
   refused; backtests default to `FINHACK_RULE_MODE=versioned`; every run leaves a record.
 - **Deterministic research gates.** `quantman gate check <workspace>` verifies attestations, rule mode, a

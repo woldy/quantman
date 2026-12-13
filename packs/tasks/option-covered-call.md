@@ -1,6 +1,7 @@
 ---
 id: option-covered-call
 title: 备兑开券与领口相对持有 50ETF 值不值
+domain: options
 needs: [market, analysis-python, options-data]
 gate: required
 writes: workspace

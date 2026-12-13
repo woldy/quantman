@@ -1,6 +1,7 @@
 ---
 id: buyhold-benchmark
 title: 买入持有招商银行（600036.SH）的 2023 年：回测与研报
+domain: equity-timing
 needs: [finhack]
 gate: required
 writes: finhack-project

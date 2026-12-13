@@ -1,6 +1,7 @@
 ---
 id: survivorship-bias
 title: 幸存者偏差有多大：只看现在还在的股票，收益会被高估多少
+domain: equity-factor
 needs: [market, analysis-python]
 gate: required
 writes: workspace

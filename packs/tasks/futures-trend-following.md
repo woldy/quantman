@@ -1,6 +1,7 @@
 ---
 id: futures-trend-following
 title: 商品期货时序动量（CTA）在 2016 年以后还赚钱吗
+domain: futures
 needs: [market, analysis-python]
 gate: required
 writes: workspace

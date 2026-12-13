@@ -1,6 +1,7 @@
 ---
 id: index-trend-timing
 title: 均线趋势择时在沪深 300 上还有用吗
+domain: equity-timing
 needs: [market, analysis-python]
 gate: required
 writes: workspace

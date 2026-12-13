@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+import re
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
@@ -118,7 +119,7 @@ def list_tasks() -> dict[str, Any]:
     running = sorted({x.task_id for x in launches() if x.running})
     return {"tasks": [
         {"id": t.id, "title": t.title, "needs": t.needs, "gate": t.gate, "writes": t.writes, "body": t.body,
-         "running": t.id in running} for t in ts]}
+         "domain": t.domain, "running": t.id in running} for t in ts]}
 
 
 @router.post("/tasks/{task_id}/run", status_code=202)
@@ -193,6 +194,38 @@ def research_runs(limit: int = 8, gate: int = 0) -> dict[str, Any]:
             "verdict_at": recorded_verdict(r.workspace)[1],
         } for r in runs],
     }
+
+
+@router.get("/runs")
+def list_runs(limit: int = 40) -> dict[str, Any]:
+    """研究运行（给 dashboard 的「研究任务 / 案例」视图）：任务标题、领域、头条结论、门禁结论、是否在跑。
+
+    与 ``/research`` 的区别：那边是原始的会话记账（给 CLI 与核对用），这边是拼好的展示对象。全部只读。
+    """
+    from . import runs as rw
+
+    return rw.runs(limit=limit)
+
+
+@router.get("/runs/{slug}")
+def run_detail(slug: str) -> dict[str, Any]:
+    """一次研究的过程时间线、声明与证据、各道门的结果、产物清单。slug 不合法或不存在返回 404。"""
+    from . import runs as rw
+
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", slug):
+        raise HTTPException(status_code=404, detail="没有这个研究工作区")
+    d = rw.run_detail(slug)
+    if d is None:
+        raise HTTPException(status_code=404, detail="没有这个研究工作区")
+    return d
+
+
+@router.get("/capabilities")
+def capabilities() -> dict[str, Any]:
+    """QuantMan 会什么：工具矩阵、工作流与门禁、技能、数字员工、数据地图、运行环境（慢的两块首屏可能「加载中」）。"""
+    from . import capabilities as cap
+
+    return cap.capabilities()
 
 
 @router.get("/research/{slug}/files")

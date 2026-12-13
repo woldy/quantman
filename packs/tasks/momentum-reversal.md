@@ -1,6 +1,7 @@
 ---
 id: momentum-reversal
 title: 动量与反转：12-1 月动量和 1 月反转在 A 股的横截面表现
+domain: equity-factor
 needs: [market, analysis-python]
 gate: required
 writes: workspace

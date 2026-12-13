@@ -1,0 +1,192 @@
+"""给 dashboard 的「能力」视图：QuantMan 会什么、靠什么会、数据在哪、环境是否就绪。
+
+用户的第一印象是「能力黑盒」——所以把工具、技能、数字员工、数据地图、运行环境摆在一页上，每一条都用人话说它干什么。
+全部只读。慢的两块（数据地图要数几十张表的行数、环境体检要起子进程）放后台线程算并缓存，首屏先回「加载中」。
+"""
+from __future__ import annotations
+
+import re
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .paths import data_root, packs_dir
+
+TOOL_CATEGORIES: dict[str, str] = {
+    "data": "数据", "backtest": "回测与执行", "pricing": "定价", "models": "资产定价与组合", "delivery": "交付与交易",
+}
+
+# 工具矩阵：name → (分类, 一句话, 只读?, 典型用法)。与 packs/extensions/quant_tools.py 的工具面一致（13 个）。
+TOOLS: list[tuple[str, str, str, bool, str]] = [
+    ("QuantMarketData", "data", "多品种数据：期货 / 可转债 / 基金 / 指数 / 外汇 / 加密 / 港美股的 K 线与数据中枢的基础表（合约乘数、转债条款、净值、财务、宏观）",
+     False, "螺纹钢主力 2016 年以来的日线；沪金合约的乘数"),
+    ("QuantPanel", "data", "A 股面板（含退市股，2014 起）：概况、按时间切片、算因子", False, "面板有哪些列；切 2023 年的收盘价与市值"),
+    ("FinhackAPI", "data", "finhack 自带服务的只读查询：因子覆盖、回测列表、数据覆盖", True, "已经算过哪些因子"),
+    ("QuantPricing", "pricing", "期权与固收定价：BS / 二项树 / Heston / 蒙特卡洛、希腊字母、隐含波动率、SABR、债券久期、收益率曲线",
+     False, "50ETF 平值认购的 delta；10 年期国债 +100bp 的损失"),
+    ("QuantOptions", "pricing", "期权行情与策略：采集期权日线、拼期权链、算希腊字母、备兑 / 领口 / 跨式等策略逐日盯市回测",
+     False, "备兑开券相对持有 50ETF 的收益与回撤"),
+    ("QuantAssetPricing", "models", "资产定价：三因子五因子构建、时序回归（Newey-West）、Fama-MacBeth、事件研究、收益复制、协整配对",
+     False, "A 股 2015 年以来 SMB / HML 的溢价与 t 值"),
+    ("QuantPortfolio", "models", "组合优化：均值方差 / 最小方差 / 最大夏普 / 风险平价 / HRP / Black-Litterman，走样本外回测",
+     False, "股债金商四类 ETF 的风险平价样本外表现"),
+    ("QuantVol", "models", "波动率：GARCH / HAR / EWMA、预测评价、目标波动策略", False, "沪深 300ETF 的 GARCH 参数与 10% 目标波动"),
+    ("FinhackCLI", "backtest", "在自建 finhack 项目里跑命令：数据体检、因子计算、训练、回测（自动留运行记录）",
+     False, "买入持有 600036.SH 的 2023 年回测"),
+    ("QuantBacktest", "backtest", "读回测结果：年化收益、夏普、回撤、超额、跟踪误差等结构化指标", True, "这次回测的夏普与最大回撤"),
+    ("QuantQlib", "backtest", "用 qlib（微软开源量化框架）自己的解释器跑工作流：Alpha158 + LightGBM 的预测与组合", False,
+     "用 LightGBM 预测未来 20 日收益"),
+    ("QuantReport", "delivery", "把研报导出为自包含的 HTML / Word", False, "把这份研报导出 HTML"),
+    ("QuantTrade", "delivery", "只读查账户：资金、持仓、委托、成交、最新价（一期不做下单）", True, "现在各账户的资金与持仓"),
+]
+
+WORKFLOW: list[dict[str, str]] = [
+    {"title": "任务书", "desc": "内置 30 个任务书（也可以自己写）：研究问题、数据口径、评价方法、要交什么。每个任务是一个可核查的问题，不是一句话。"},
+    {"title": "研究员自主研究", "desc": "loadn 引擎驱动的研究员调 13 个工具：查数据、写脚本、定价、回测、出图；每一步都有事件留痕，每个数字都落盘。"},
+    {"title": "独立复核", "desc": "审稿人与风控官两个数字员工各复核一遍：结论是否被证据支持、方法是否成立、费用敏感性够不够；问题要么修、要么如实写分歧。"},
+    {"title": "确定性门禁", "desc": "五道门由代码裁决，不由模型说了算——引擎说做完了不算做完。"},
+]
+GATES: list[dict[str, str]] = [
+    {"gate": "attestations", "label": "声明齐全", "desc": "前视偏差、幸存者偏差、规则模式三项声明必须写"},
+    {"gate": "rule_mode", "label": "规则模式", "desc": "回测必须按模拟当日有效的规则版本撮合；没回测的要明写「未回测」"},
+    {"gate": "universe", "label": "股票池含退市", "desc": "研究个股必须用含退市股的股票池"},
+    {"gate": "lookahead", "label": "前视偏差扫描", "desc": "静态扫描脚本里 shift(-n) 这类把未来写进信号的写法"},
+    {"gate": "numbers", "label": "数字可溯源", "desc": "研报里每个带小数 / 百分号的数字都要能回溯到回测结果或登记的证据文件"},
+]
+
+_FM = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.S)
+
+
+def _front(path: Path) -> dict[str, str]:
+    try:
+        m = _FM.match(path.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return {}
+    out: dict[str, str] = {}
+    for ln in (m.group(1) if m else "").splitlines():
+        k, _, v = ln.partition(":")
+        if k.strip() in ("name", "description", "tools"):
+            out[k.strip()] = v.strip()
+    return out
+
+
+def skills() -> list[dict[str, str]]:
+    root = packs_dir()
+    if root is None:
+        return []
+    out = []
+    for p in sorted((root / "skills").glob("*/SKILL.md")):
+        fm = _front(p)
+        out.append({"id": p.parent.name, "name": fm.get("name") or p.parent.name, "description": fm.get("description", "")})
+    return out
+
+
+def agents() -> list[dict[str, str]]:
+    root = packs_dir()
+    if root is None:
+        return []
+    out = []
+    for p in sorted((root / "agents").glob("*.md")):
+        fm = _front(p)
+        out.append({"id": fm.get("name") or p.stem, "description": fm.get("description", ""), "tools": fm.get("tools", "")})
+    return out
+
+
+# ------------------------------------------------------------------ 慢的两块：后台算 + 缓存
+_CACHE: dict[str, tuple[float, Any]] = {}
+_LOCK = threading.Lock()
+_RUNNING: set[str] = set()
+
+
+def _background(key: str, ttl: float, fn: Callable[[], Any], now: float | None = None) -> tuple[bool, Any]:
+    """(是否就绪, 值)。没缓存或过期就在后台线程里算（同一键不重复起线程），这次先回未就绪。"""
+    t = now or time.time()
+    with _LOCK:
+        hit = _CACHE.get(key)
+        if hit and t - hit[0] < ttl:
+            return True, hit[1]
+        if key in _RUNNING:
+            return False, (hit[1] if hit else None)
+        _RUNNING.add(key)
+
+    def work() -> None:
+        try:
+            val = fn()
+            with _LOCK:
+                _CACHE[key] = (time.time(), val)
+        except Exception as e:  # noqa: BLE001 — 展示用的缓存失败不该炸请求
+            with _LOCK:
+                _CACHE[key] = (time.time(), {"error": repr(e)[:200]})
+        finally:
+            with _LOCK:
+                _RUNNING.discard(key)
+
+    threading.Thread(target=work, name=f"qm-cap-{key}", daemon=True).start()
+    return False, (hit[1] if hit else None)
+
+
+def _data_catalog() -> dict[str, Any]:
+    """数据地图：市场（行数与年份）、期权行情库、基础表数量。数值栈不可用时如实写。"""
+    from .lab import LabUnavailable, runtime
+
+    try:
+        res = runtime.run("market-data", {"action": "catalog"}, cwd=str(data_root()), home=data_root(), timeout=180)
+    except LabUnavailable as e:
+        return {"status": "unavailable", "note": str(e)}
+    if not res.ok:
+        return {"status": "error", "note": str(res.data.get("error") or "")[:200]}
+    cat = res.data
+    markets = []
+    for m in cat.get("markets") or []:
+        f = (m.get("freqs") or {}).get("1d") or {}
+        markets.append({"name": m.get("name"), "desc": m.get("desc"), "rows": f.get("rows"),
+                        "years": f.get("yearly_parquet"), "minute": "1m" in (m.get("freqs") or {})})
+    tables = cat.get("tables") or []
+    return {"status": "ready", "markets": markets, "tables": len(tables),
+            "tables_with_desc": [t for t in tables if t.get("desc")][:80],
+            "options": cat.get("options") or {}}
+
+
+def _environment() -> dict[str, Any]:
+    """运行环境：版本、工具注册表逐条体检。起几个子进程，几秒钟。"""
+    from . import __version__ as ver
+    from . import tools as t
+    from .doctor import run_all
+
+    probes = []
+    for p in run_all():
+        probes.append({"name": p.name, "status": p.status, "required": p.required, "detail": p.detail})
+    try:
+        reg = t.doctor()
+    except t.RegistryError as e:
+        reg = []
+        probes.append({"name": "tools.yaml", "status": "fail", "required": False, "detail": str(e)})
+    for s in reg:
+        probes.append({"name": s.name, "status": s.status, "required": s.required, "detail": s.detail})
+    try:
+        from importlib.metadata import PackageNotFoundError, version
+
+        loadn = version("loadn")
+    except PackageNotFoundError:
+        loadn = "?"
+    return {"version": ver, "loadn": loadn, "probes": probes}
+
+
+def capabilities() -> dict[str, Any]:
+    ready_env, env = _background("env", 300, _environment)
+    ready_data, data = _background("data", 1800, _data_catalog)
+    return {
+        "version": __version__,
+        "tools": [{"name": n, "category": c, "category_label": TOOL_CATEGORIES[c], "desc": d, "read_only": ro, "example": ex}
+                  for n, c, d, ro, ex in TOOLS],
+        "categories": TOOL_CATEGORIES,
+        "workflow": WORKFLOW,
+        "gates": GATES,
+        "skills": skills(),
+        "agents": agents(),
+        "data": {"status": ("ready" if ready_data else "loading"), **(data if isinstance(data, dict) and ready_data else {})},
+        "env": {"status": ("ready" if ready_env else "loading"), **(env if isinstance(env, dict) and ready_env else {})},
+    }

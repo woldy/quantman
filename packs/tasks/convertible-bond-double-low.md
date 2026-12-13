@@ -1,6 +1,7 @@
 ---
 id: convertible-bond-double-low
 title: 可转债双低策略 2018 年以来的表现与坑
+domain: funds
 needs: [market, analysis-python]
 gate: required
 writes: workspace

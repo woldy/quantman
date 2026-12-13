@@ -1,0 +1,187 @@
+// 「能力」页：它是什么、怎么工作、会什么（工具矩阵 / 技能 / 数字员工）、数据在哪、环境是否就绪。
+// 数据地图与环境体检在后台算，首屏可能是「加载中」——这时每 6 秒重取。
+import { type ReactNode } from 'react'
+import { categoryIcon, Icon } from './icons'
+import type { Capabilities } from './types'
+import { Empty, ErrorNote, PageHead, Section, fmtRows, usePolling } from './ui'
+
+function DataMap({ data }: { data: Capabilities['data'] }): ReactNode {
+  if (data.status === 'loading') return <p className="skel">数据地图在后台统计各市场的行数，稍等几秒…</p>
+  if (data.status !== 'ready') return <Empty title="数据地图不可用">{data.note || '数值栈没装，或数据中枢不在本机。'}</Empty>
+  const rows = data.markets ?? []
+  return (
+    <div className="grid">
+      <div className="chips">
+        <span className="badge neutral">{rows.length} 个市场</span>
+        <span className="badge neutral">{data.tables ?? '—'} 张基础表（合约条款 / 净值 / 财务 / 宏观）</span>
+        {data.options && Object.keys(data.options).length > 0 && <span className="badge neutral">期权行情库 {String((data.options as { dir?: string }).dir ?? '')}</span>}
+      </div>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>市场</th>
+              <th>内容</th>
+              <th>日线行数</th>
+              <th>年份</th>
+              <th>分钟线</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((m) => (
+              <tr key={m.name}>
+                <td className="mono">{m.name}</td>
+                <td className="wrap">{m.desc}</td>
+                <td>{fmtRows(m.rows)}</td>
+                <td className="mono">{m.years ? `${m.years[0]}–${m.years[1]}` : '—'}</td>
+                <td>{m.minute ? '有' : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!!data.tables_with_desc?.length && (
+        <details>
+          <summary className="muted" style={{ cursor: 'pointer' }}>看常用基础表（{data.tables_with_desc.length} 张有说明）</summary>
+          <div className="table-wrap" style={{ marginTop: 8 }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>表</th>
+                  <th>行数</th>
+                  <th>内容</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.tables_with_desc.map((t) => (
+                  <tr key={t.name}>
+                    <td className="mono">{t.name}</td>
+                    <td>{fmtRows(t.rows)}</td>
+                    <td className="wrap">{t.desc}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
+    </div>
+  )
+}
+
+export function CapabilitiesPage(): ReactNode {
+  const { data: c, error } = usePolling<Capabilities>('/api/qm/capabilities', 6000)
+  const cats = c ? Object.keys(c.categories) : []
+  return (
+    <div>
+      <ErrorNote error={error} />
+      <PageHead
+        title="它能做什么"
+        sub="QuantMan 是一个量化研究智能体：研究员（loadn 引擎驱动）调 13 个工具做从股票到期权、期货、可转债、组合与波动率的研究，每个结论都要过门禁。"
+        right={c && <><span className="badge neutral">{c.tools.length} 个工具</span><span className="badge neutral">{c.skills.length} 个技能</span><span className="badge neutral">{c.agents.length} 个数字员工</span></>}
+      />
+      {!c && !error && <p className="skel">加载中…</p>}
+      {c && (
+        <>
+          <Section title="一次研究是怎么走完的" sub="引擎说做完了不算做完——最后一步由代码裁决">
+            <div className="flow">
+              {c.workflow.map((w) => (
+                <div key={w.title}>
+                  <b>{w.title}</b>
+                  <p>{w.desc}</p>
+                </div>
+              ))}
+            </div>
+            <div className="chips" style={{ marginTop: 12 }}>
+              <span className="muted small">五道门：</span>
+              {c.gates.map((g) => (
+                <span key={g.gate} className="badge neutral" title={g.desc} style={{ cursor: 'help' }}>
+                  <Icon name="shield" size={12} /> {g.label}
+                </span>
+              ))}
+            </div>
+          </Section>
+          <Section title="工具矩阵" sub="研究员能调的全部工具；数字员工与脚本走同名的 quantman lab 命令行">
+            {cats.map((k) => {
+              const tools = c.tools.filter((t) => t.category === k)
+              return (
+                <div key={k} style={{ marginBottom: 18 }}>
+                  <div className="section-head" style={{ marginBottom: 8 }}>
+                    <h2 style={{ fontSize: 14.5 }}>{c.categories[k]}</h2>
+                    <span className="muted small">{tools.length} 个</span>
+                  </div>
+                  <div className="tools">
+                    {tools.map((t) => (
+                      <div key={t.name} className="card toolcard">
+                        <span className="ic">
+                          <Icon name={categoryIcon(t.category)} size={17} />
+                        </span>
+                        <div className="nm">
+                          {t.name}
+                          {t.read_only && <span className="badge neutral">只读</span>}
+                        </div>
+                        <p className="ds">{t.desc}</p>
+                        <div className="ex">{t.example}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )
+            })}
+          </Section>
+          <div className="grid cols-2 section">
+            <div className="card">
+              <h2>技能 <span className="muted small" style={{ fontWeight: 400 }}>研究员做某一类研究时遵守的手册</span></h2>
+              <ul className="list">
+                {c.skills.map((s) => (
+                  <li key={s.id}>
+                    <b className="mono">{s.name}</b>
+                    <p>{s.description}</p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="card">
+              <h2>数字员工 <span className="muted small" style={{ fontWeight: 400 }}>研究员可以派出去的子代理</span></h2>
+              <ul className="list">
+                {c.agents.map((a) => (
+                  <li key={a.id}>
+                    <b className="mono">{a.id}</b>
+                    <p>{a.description}</p>
+                    {a.tools && <p className="mono">工具：{a.tools}</p>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+          <Section title="数据地图" sub="数据中枢（只读挂接）里有什么">
+            <DataMap data={c.data} />
+          </Section>
+          <Section title="运行环境" sub="体检每 5 分钟刷新一次">
+            {c.env.status !== 'ready' ? (
+              <p className="skel">环境体检在后台跑（起几个子进程），稍等几秒…</p>
+            ) : (
+              <div className="card">
+                <div className="chips" style={{ marginBottom: 10 }}>
+                  <span className="badge neutral">QuantMan {c.env.version}</span>
+                  <span className="badge neutral">loadn {c.env.loadn}</span>
+                  <span className="badge neutral">交易一期只读</span>
+                </div>
+                {(c.env.probes ?? []).map((p) => (
+                  <div key={p.name + p.detail} className="probe">
+                    <span className={`st ${p.status}`} />
+                    <span>
+                      {p.name}
+                      {p.required && <span className="muted small"> 必需</span>}
+                    </span>
+                    <span className="dt">{p.detail}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Section>
+        </>
+      )}
+    </div>
+  )
+}

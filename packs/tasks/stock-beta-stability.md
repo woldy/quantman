@@ -1,6 +1,7 @@
 ---
 id: stock-beta-stability
 title: 个股的 beta 稳不稳：六只代表性个股对沪深 300 的滚动 beta
+domain: equity-factor
 needs: [market, analysis-python]
 gate: required
 writes: workspace

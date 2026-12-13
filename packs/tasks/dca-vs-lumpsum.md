@@ -1,6 +1,7 @@
 ---
 id: dca-vs-lumpsum
 title: 定投还是一次性买入：沪深 300 上的滚动窗口对比
+domain: equity-timing
 needs: [market, analysis-python]
 gate: required
 writes: workspace

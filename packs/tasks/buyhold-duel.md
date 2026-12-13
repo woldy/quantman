@@ -1,6 +1,7 @@
 ---
 id: buyhold-duel
 title: 买入持有两只代表性个股的三年对比：宁德时代 vs 招商银行
+domain: equity-timing
 needs: [finhack]
 gate: required
 writes: finhack-project

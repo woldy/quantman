@@ -1,6 +1,7 @@
 ---
 id: drawdown-recovery
 title: 沪深 300 跌得有多深、爬回来要多久：历史回撤事件全表
+domain: equity-timing
 needs: [market, analysis-python]
 gate: required
 writes: workspace

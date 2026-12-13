@@ -1,6 +1,7 @@
 ---
 id: factor-model-ff3
 title: A 股三因子（市场 / 规模 / 价值）2015 年以来的构建与检验
+domain: equity-factor
 needs: [market, analysis-python, panel]
 gate: required
 writes: workspace

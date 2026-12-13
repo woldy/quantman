@@ -1,6 +1,7 @@
 ---
 id: independent-review
 title: 独立复核一份研报
+domain: ops
 needs: []
 gate: none
 writes: workspace

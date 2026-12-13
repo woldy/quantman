@@ -1,6 +1,7 @@
 ---
 id: lookahead-demo
 title: 前视偏差值多少钱：同一个信号，「当天成交」与「次日成交」差多少
+domain: equity-timing
 needs: [market, analysis-python]
 gate: required
 writes: workspace

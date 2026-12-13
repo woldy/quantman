@@ -1,6 +1,7 @@
 ---
 id: stat-arb-pairs
 title: 黑色系期货的协整配对（螺纹—铁矿—焦炭等）还能不能做
+domain: futures
 needs: [market, analysis-python]
 gate: required
 writes: workspace

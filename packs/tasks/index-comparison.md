@@ -1,6 +1,7 @@
 ---
 id: index-comparison
 title: 宽基指数长什么样：五大指数的收益、风险与相关性
+domain: equity-timing
 needs: [market, analysis-python]
 gate: required
 writes: workspace
