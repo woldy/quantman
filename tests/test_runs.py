@@ -242,3 +242,48 @@ def test_trashed_runs_do_not_show_up_in_the_list(tmp_path, monkeypatch):
     api.delete_run("20261214-000000-a")
     slugs = [r["slug"] for r in runs(root=tmp_path)["runs"]]
     assert slugs == ["20261214-000000-b"], slugs
+
+
+# ---------------------------------------------------------------- 实验对比
+def _mk_run_rich(root, slug: str, idea: str, gate: bool = False, csv: str | None = None) -> None:
+    import json as _json
+    ws = root / "research" / slug
+    (ws / "work").mkdir(parents=True, exist_ok=True)
+    (ws / "artifacts").mkdir(parents=True, exist_ok=True)
+    (ws / "work" / "session.json").write_text(_json.dumps({
+        "idea": idea, "session_id": "s", "started_at": "2026-12-14T00:00:00+0800",
+        "finished_at": "2026-12-14T00:01:00+0800", "exit_code": 0}), encoding="utf-8")
+    (ws / "artifacts" / "report.md").write_text(
+        "# 结论先行\n\n1. 年化 12.3%。\n\n2. 回撤 -8.1%。\n", encoding="utf-8")
+    if gate:
+        (ws / "attestations.json").write_text("{}", encoding="utf-8")
+        (ws / "work" / "verdict.json").write_text(_json.dumps(
+            {"gates": [{"gate": "declared", "passed": True, "detail": "声明齐全"}]}), encoding="utf-8")
+    if csv:
+        (ws / "work" / "nav.csv").write_text(csv, encoding="utf-8")
+
+
+def test_compare_puts_runs_side_by_side_and_finds_common_csv(tmp_path, monkeypatch):
+    from quantman.runs import compare
+
+    monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)
+    _mk_run_rich(tmp_path, "20261214-000000-a", "参数甲", gate=True, csv="t,nav\n1,1.0\n2,1.1\n")
+    _mk_run_rich(tmp_path, "20261214-000000-b", "参数乙", gate=False, csv="t,nav\n1,1.0\n2,0.9\n")
+    out = compare(["20261214-000000-a", "20261214-000000-b"], root=tmp_path)
+    assert [r["slug"] for r in out["runs"]] == ["20261214-000000-a", "20261214-000000-b"]
+    assert out["runs"][0]["points"] and out["runs"][0]["gates"], "结论与门禁都要带出来"
+    assert out["runs"][1]["gates"] == []
+    assert out["common_files"]["csv"] == ["work/nav.csv"], "两边都有的同名 CSV 才是可比的曲线"
+    assert out["missing"] == []
+
+
+def test_compare_rejects_fewer_than_two_and_reports_missing(tmp_path, monkeypatch):
+    import pytest
+    from quantman.runs import compare
+
+    monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)
+    with pytest.raises(ValueError, match="至少要 2 次"):
+        compare(["only-one"], root=tmp_path)
+    _mk_run_rich(tmp_path, "20261214-000000-a", "x")
+    out = compare(["20261214-000000-a", "nope", "20261214-000000-a"], root=tmp_path)
+    assert out["missing"] == ["nope"] and len(out["runs"]) == 1

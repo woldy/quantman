@@ -151,3 +151,72 @@ export function SeriesCharts({ slug, paths }: { slug: string; paths: string[] })
     </section>
   )
 }
+
+/** 多次研究叠加：同一个指标在几次实验里的曲线画在同一张图上——「换参数到底改变了什么」一眼可见。 */
+export function OverlayChart({ items, height = 280 }: { items: { label: string; series: Series }[]; height?: number }): ReactNode {
+  const W = 880
+  const H = height
+  const padL = 56
+  const padR = 14
+  const padT = 30
+  const padB = 26
+  const iw = W - padL - padR
+  const ih = H - padT - padB
+  // 每条曲线取「第一列当 x、第二个数值列当 y」；x 不一致时按各自序号对齐（诚实标注为「按序号」）
+  const pts: { label: string; color: string; xy: [number, number][] }[] = []
+  let alignedByIndex = false
+  items.forEach((it, k) => {
+    const s = it.series
+    const yIdx = s.columns.findIndex((_, i) => i > 0 && s.numeric[i])
+    if (yIdx < 0) return
+    const xIdx = s.numeric[0] ? 0 : -1
+    if (xIdx < 0) alignedByIndex = true
+    const xy: [number, number][] = []
+    s.rows.forEach((r, i) => {
+      const y = r[yIdx]
+      if (typeof y !== 'number' || !Number.isFinite(y)) return
+      const x = xIdx >= 0 && typeof r[xIdx] === 'number' ? (r[xIdx] as number) : i
+      xy.push([x, y])
+    })
+    if (xy.length) pts.push({ label: it.label, color: PALETTE[k % PALETTE.length], xy })
+  })
+  if (!pts.length) return <p className="muted small">这份 CSV 里没有可画的数值列。</p>
+  const xs = pts.flatMap((p) => p.xy.map((q) => q[0]))
+  const ys = pts.flatMap((p) => p.xy.map((q) => q[1]))
+  let xMin = Math.min(...xs)
+  let xMax = Math.max(...xs)
+  if (!Number.isFinite(xMin) || xMin === xMax) { xMin = 0; xMax = 1 }
+  let yMin = Math.min(...ys)
+  let yMax = Math.max(...ys)
+  if (!Number.isFinite(yMin) || yMin === yMax) { yMin = 0; yMax = 1 }
+  const pad = (yMax - yMin) * 0.06 || 1
+  yMin -= pad; yMax += pad
+  const X = (v: number) => padL + ((v - xMin) / (xMax - xMin)) * iw
+  const Y = (v: number) => padT + (1 - (v - yMin) / (yMax - yMin)) * ih
+  return (
+    <>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" style={{ width: '100%', height: 'auto', display: 'block' }}>
+        {[0, 0.25, 0.5, 0.75, 1].map((t) => (
+          <g key={t}>
+            <line x1={padL} x2={W - padR} y1={Y(yMin + t * (yMax - yMin))} y2={Y(yMin + t * (yMax - yMin))}
+              stroke="var(--line)" strokeDasharray="2 4" />
+            <text x={padL - 8} y={Y(yMin + t * (yMax - yMin)) + 4} textAnchor="end" fontSize={11} fill="var(--muted)">
+              {fmt(yMin + t * (yMax - yMin))}
+            </text>
+          </g>
+        ))}
+        {pts.map((p) => (
+          <polyline key={p.label} points={p.xy.map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join(' ')}
+            fill="none" stroke={p.color} strokeWidth={1.8} />
+        ))}
+        {pts.map((p, k) => (
+          <g key={`l${p.label}`}>
+            <rect x={padL + 6 + (k % 3) * 200} y={padT - 20} width={10} height={10} fill={p.color} rx={2} />
+            <text x={padL + 20 + (k % 3) * 200} y={padT - 11} fontSize={11} fill="var(--fg-2)">{p.label}</text>
+          </g>
+        ))}
+      </svg>
+      {alignedByIndex && <p className="muted small">x 轴不是同一组数值（各文件首列不同），按行序号对齐——只用于看形状，别拿来比绝对水平。</p>}
+    </>
+  )
+}

@@ -253,6 +253,17 @@ def list_runs(limit: int = 40) -> dict[str, Any]:
     return rw.runs(limit=limit)
 
 
+@router.get("/runs/compare")
+def compare_runs(slugs: str) -> dict[str, Any]:
+    """实验对比：2–6 次研究并排（基本信息 / 结论 / 门禁逐关 / 同名 CSV）。``slugs`` 逗号分隔。"""
+    from .runs import compare
+
+    try:
+        return compare([x.strip() for x in slugs.split(",") if x.strip()])
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from None
+
+
 @router.get("/runs/{slug}")
 def run_detail(slug: str) -> dict[str, Any]:
     """一次研究的过程时间线、声明与证据、各道门的结果、产物清单。slug 不合法或不存在返回 404。"""

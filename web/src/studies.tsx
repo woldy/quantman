@@ -60,6 +60,7 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [renaming, setRenaming] = useState<Study | null>(null)
+  const [picked, setPicked] = useState<string[]>([])
   const [newTitle, setNewTitle] = useState('')
 
   const all = useMemo<Study[]>(() => {
@@ -141,6 +142,11 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
             <button type="button" className="secondary" onClick={() => onOpen('#/sessions')}>
               <Icon name="chat" size={14} /> 直接对话
             </button>
+            <button type="button" className="secondary" disabled={picked.length < 2}
+              onClick={() => onOpen(`#/compare?slugs=${encodeURIComponent(picked.join(','))}`)}
+              title={picked.length < 2 ? '先勾选 2 次以上的研究' : '把选中的研究并排对比'}>
+              对比选中{picked.length >= 2 ? `（${picked.length}）` : ''}
+            </button>
           </div>
         }
       />
@@ -174,9 +180,14 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
             <option value="title">按标题</option>
           </select>
         </div>
-        <div className="muted small">
-          {counts.running > 0 && <><b style={{ color: 'var(--run)' }}>{counts.running}</b> 个在跑 · </>}
-          筛出 {rows.length} 条 / 共 {counts.all} 条
+        <div className="muted small row" style={{ gap: 12 }}>
+          <span>
+            {counts.running > 0 && <><b style={{ color: 'var(--run)' }}>{counts.running}</b> 个在跑 · </>}
+            筛出 {rows.length} 条 / 共 {counts.all} 条
+          </span>
+          {picked.length > 0 && (
+            <button type="button" className="ghost small" onClick={() => setPicked([])}>清空勾选（{picked.length}）</button>
+          )}
         </div>
       </div>
 
@@ -189,6 +200,7 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
           <table>
             <thead>
               <tr>
+                <th style={{ width: 36 }}>对比</th>
                 <th style={{ width: 74 }}>类型</th>
                 <th>标题</th>
                 <th style={{ width: 120 }}>领域</th>
@@ -200,6 +212,11 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
             <tbody>
               {rows.map((s) => (
                 <tr key={s.key}>
+                  <td>
+                    <input type="checkbox" checked={picked.includes(s.id)}
+                      onChange={(e) => setPicked((p) => (e.target.checked ? [...p, s.id] : p.filter((x) => x !== s.id)))}
+                      title="勾选后可与其他研究并排对比" />
+                  </td>
                   <td>
                     <span className="badge neutral" title={s.kind === 'run' ? '由任务书驱动，无人值守，可带门禁' : '一问一答的对话'}>
                       {s.kind === 'run' ? '任务' : '对话'}

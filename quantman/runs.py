@@ -133,7 +133,9 @@ def _headline(p: Path) -> dict[str, Any]:
     m = _HEAD.search(txt)
     body = txt[m.end():] if m else txt
     points: list[str] = []
-    for ln in body.splitlines()[1:] if m else body.splitlines():
+    # 标题行本身可能带行内说明（「## 结论先行（2026-12-13）」）：m.end() 只切到行内匹配末尾，
+    # 残余的「）」或标题正文会被下一条正则当成列表项吃进来——先丢掉标题所在的那一整行。
+    for ln in (body.splitlines()[1:] if m else body.splitlines()):
         s = ln.strip()
         if s.startswith("#") and points:
             break
@@ -404,3 +406,51 @@ def run_detail(slug: str, root: Path | None = None) -> dict | None:
 
         d["log_tail"] = tail(rec.log, 6000)
     return d
+
+
+# ---------------------------------------------------------------- 实验对比
+COMPARE_MAX = 6
+
+
+def _data_files(ws: Path) -> set[str]:
+    """工作区里可供对比的数据文件（相对路径）：artifacts/ notes/ 与 work/ 下的 csv / json，一层深。"""
+    out: set[str] = set()
+    for top in ("artifacts", "notes", "work"):
+        base = ws / top
+        if not base.is_dir():
+            continue
+        for p in base.iterdir():
+            if p.is_file() and not p.is_symlink() and p.suffix.lower() in (".csv", ".json"):
+                out.add(p.relative_to(ws).as_posix())
+    return out
+
+
+def compare(slugs: list[str], root: Path | None = None) -> dict:
+    """把 2–6 次研究并排：基本信息、结论、门禁逐关，以及**各工作区里同名的 CSV**（可叠图画）。
+
+    为什么要它：同一个研究问题换参数 / 换窗口跑几次是常态，此前只能一次点开一个工作区，
+    靠脑子记数字。对比要回答的只是三件事——谁过了门禁、各自结论是什么、曲线差在哪。
+    不猜指标：只搬各自研报里已有的「结论先行」与门禁，数字不二次加工。
+    """
+    base = Path(root) if root is not None else data_root()
+    slugs = [s for s in dict.fromkeys(slugs) if s][:COMPARE_MAX]
+    if len(slugs) < 2:
+        raise ValueError(f"对比至少要 2 次研究（给了 {len(slugs)}）")
+    out, files_by_slug, missing = [], {}, []
+    for slug in slugs:
+        ws = rf.workspace(base / "research", slug)
+        if ws is None:
+            missing.append(slug)
+            continue
+        d = run_detail(slug, root=base) or {}
+        # 产物清单只扫 artifacts/ 与 notes/；研究员把中间结果落在 work/ 里的也要能比
+        files_by_slug[slug] = {f["path"] for f in d.get("files") or []} | _data_files(ws)
+        out.append({k: d.get(k) for k in (
+            "slug", "task_id", "title", "domain", "started_at", "finished_at", "verdict", "verdict_at",
+            "invalidated", "has_report", "rounds", "turns", "duration_s", "input_tokens", "output_tokens",
+            "headline", "points", "running", "workspace")} | {"gates": d.get("gates") or []})
+    common = sorted(set.intersection(*files_by_slug.values())) if len(files_by_slug) >= 2 else []
+    common_csv = [p for p in common if p.lower().endswith(".csv")][:12]
+    common_img = [p for p in common if Path(p).suffix.lower() in rf._IMAGE_TYPES][:12]
+    return {"slugs": slugs, "runs": out, "missing": missing,
+            "common_files": {"csv": common_csv, "images": common_img, "all_count": len(common)}}

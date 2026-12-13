@@ -12,6 +12,7 @@ import { Empty, ErrorNote, PageHead, useApi, useHashRoute, usePolling, useTheme 
 import type { Launch } from './types'
 import { RunPage } from './runs'
 import { SettingsPage } from './settings'
+import { ComparePage } from './compare'
 import { StudiesPage } from './studies'
 
 // ---------------------------------------------------------------- 研究会话（自由对话）
@@ -167,6 +168,7 @@ export default function App(): ReactNode {
   const live = usePolling<{ runs: Launch[] }>('/api/qm/task-runs', 15000)
   const running = (live.data?.runs ?? []).filter((x) => x.running).length
   const runRoute = path.match(/^\/runs\/([A-Za-z0-9_-]{1,80})$/)
+  const compareRoute = path.startsWith('/compare')
   const page = runRoute ? null : path
   useEffect(() => {
     if (page && page !== lastPage) setLastPage(page)
@@ -224,7 +226,9 @@ export default function App(): ReactNode {
         </div>
       </aside>
       <main>
-        {runRoute ? (
+        {compareRoute ? (
+          <ComparePage />
+        ) : runRoute ? (
           <RunPage key={runRoute[1]} slug={runRoute[1]} onBack={backFromRun} />
         ) : session ? (
           <SessionView key={session[1]} sid={decodeURIComponent(session[1])} onBack={backFromSession} />
