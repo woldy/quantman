@@ -70,7 +70,7 @@ and a deterministic gate delivers the verdict. A task library ships with the rep
 it under `<data root>/tasks/`):
 
 ```bash
-quantman task list                     # 29 built-ins: data health · backtests · factors · index & timing · DCA · calendar & breadth · survivorship · options · futures CTA & carry · FF3 · risk parity · GARCH · convertible bonds · fund style · cross-asset · yield curves …
+quantman task list                     # 30 built-ins: data health · backtests · factors · index & timing · DCA · calendar & breadth · survivorship · options · futures CTA & carry · FF3 · risk parity · GARCH · convertible bonds · fund style · cross-asset · yield curves · stat-arb pairs …
 quantman task show low-vol-factor      # the task text handed to the researcher
 quantman task run data-health --yolo   # run it; tasks that write files need --yolo (no platform policy layer underneath)
 ```

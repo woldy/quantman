@@ -128,6 +128,32 @@ def test_rolling_beta_fama_macbeth_event_study_and_replicate(wide, tmp_path, mon
         A.run({"action": "fama_macbeth", "file": "many.csv"}, tmp_path)
 
 
+def test_pairs_recovers_cointegration_and_half_life(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    pytest.importorskip("statsmodels")
+    rng = np.random.default_rng(2)
+    n = 4000  # 形成窗 2500：对冲比率的 OLS 估计在短窗里偏得厉害（随机游走对平稳价差的相关在单个实现上很大）
+    x = np.log(np.cumprod(1 + rng.normal(0.0003, 0.01, n)))
+    sp = np.zeros(n)  # 平稳的价差：AR(1) φ=0.97 → 半衰期 ln2 / 0.0305 ≈ 23 期
+    for t in range(1, n):
+        sp[t] = 0.97 * sp[t - 1] + rng.normal(0, 0.02)
+    y = 0.8 * x + 0.3 + sp
+    df = pd.DataFrame({"X": np.exp(x), "Y": np.exp(y), "Z": np.exp(x + rng.normal(0, 0.3, n).cumsum() * 0.05)},
+                      index=pd.bdate_range("2019-01-01", periods=n))
+    df.index.name = "date"
+    df.to_csv("pairs.csv")
+    r = A.run({"action": "pairs", "file": "pairs.csv", "y": "Y", "x": "X", "formation": 2500, "out": "work/pairs.csv"}, tmp_path)
+    assert r["cointegration"]["p_value"] < 0.01 and r["pair"]["hedge_beta"] == pytest.approx(0.8, abs=0.25)
+    assert r["spread"]["half_life_periods"] == pytest.approx(23, abs=10) and (tmp_path / "work/pairs.csv").is_file()
+    assert r["backtest"]["round_trips"] >= 1 and r["backtest"]["max_drawdown"] <= 0
+    r = A.run({"action": "pairs", "file": "pairs.csv", "basket": ["X", "Y", "Z"], "formation": 2500}, tmp_path)
+    assert r["pair"]["y"] != r["pair"]["x"] and r["cointegration"]["p_value"] < 0.01  # 样本内挑出来的最优对（未必是真对）
+    with pytest.raises(LabError, match="y 与 x"):
+        A.run({"action": "pairs", "file": "pairs.csv"}, tmp_path)
+    with pytest.raises(LabError, match="共同样本太短"):
+        A.run({"action": "pairs", "file": "pairs.csv", "y": "Y", "x": "X", "formation": 3950}, tmp_path)
+
+
 # ------------------------------------------------------------------ 组合
 @pytest.fixture(scope="module")
 def pf() -> pd.DataFrame:

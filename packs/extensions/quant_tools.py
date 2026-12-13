@@ -359,11 +359,12 @@ class QuantAssetPricingTool(Tool):
         "params.action：factors_build（specs=[SMB,HML,MOM,RMW,CMA]、rebalance=M|J、weight=vw|ew、pct=[30,70]、out → 因子日收益 "
         "与年化均值 / t 值）；regress（factors、assets、lags → alpha、beta、Newey-West t、R²）；"
         "rolling_beta（asset、factors、window、step、out）；fama_macbeth（factors、window、step → 风险溢价与 t 值）；"
-        "event_study（market、events=[{code,date}]、window、est_window → AR / CAR）；replicate（target、assets → 约束最小二乘权重）。"
+        "event_study（market、events=[{code,date}]、window、est_window → AR / CAR）；replicate（target、assets → 约束最小二乘权重）；"
+        "pairs（协整配对：y 与 x 两列价格，或 basket 在形成窗上选 p 值最小的一对 → Engle-Granger 检验、对冲比率、半衰期、阈值进出的回测）。"
         "财务特征必须已按公告日对齐——本工具不做前视检查，attestations 里要写清。")
     input_schema = {"type": "object",
                     "properties": {"action": {"type": "string", "enum": ["factors_build", "regress", "rolling_beta",
-                                                                          "fama_macbeth", "event_study", "replicate"]},
+                                                                          "fama_macbeth", "event_study", "replicate", "pairs"]},
                                    "params": {"type": "object", "description": "该 action 的参数（见工具说明）"},
                                    "timeout_s": {"type": "integer", "description": "超时秒数，缺省 1800"}},
                     "required": ["action", "params"]}

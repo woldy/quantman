@@ -42,6 +42,7 @@ quantman task run data-health --yolo # 下发
 | `fund-style-analysis` | 三只主动基金的收益归因、滚动风格暴露与风格复制组合 | 行情、分析解释器 | 研究工作区 | **必须通过** |
 | `cross-asset-correlation` | 股 / 债 / 金 / 美元 / 比特币的相关性：平时与压力期、分块 bootstrap 置信区间 | 行情、分析解释器 | 研究工作区 | **必须通过** |
 | `yield-curve-ns` | 美债收益率曲线的 Nelson-Siegel / Svensson 拟合、形态时序与债券久期风险 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `stat-arb-pairs` | 黑色系期货的协整配对：Engle-Granger 矩阵、走样本外的配对策略、样本内挑配对的高估 | 行情、分析解释器 | 研究工作区 | **必须通过** |
 
 标了「期权数据」的任务依赖 QuantMan 数据根 `data/options/` 里已采集的期权行情（共享行情目录里只有零星几条）：
 `quantman data fetch-options --exchanges SSE`（需要 tushare 令牌），或 `quantman data import-options` 导入同口径的 CSV；

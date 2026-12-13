@@ -74,7 +74,8 @@ quantman data fetch-options --exchanges SSE --start 2015-02-09      # 期权行�
 ### 4.2 资产定价（`asset-pricing`）
 
 `factors_build`（2×3 分组、市值或等权、月末或 6 月末调仓、组内买入持有）、`regress`（Newey-West）、`fama_macbeth`、
-`rolling_beta`、`event_study`（市场模型）、`replicate`（约束最小二乘，载荷可大于 1）。财务特征必须按公告日对齐——
+`rolling_beta`、`event_study`（市场模型）、`replicate`（约束最小二乘，载荷可大于 1）、`pairs`（Engle-Granger 协整配对：
+对冲比率、半衰期、z 分数阈值进出的回测，可在 `basket` 里按形成窗的 p 值选对——样本内挑出来的最优对会高估）。财务特征必须按公告日对齐——
 本模块不替你做前视检查，`attestations.json` 里要写清。
 
 ### 4.3 组合（`portfolio`）
@@ -115,5 +116,5 @@ quantman data fetch-options --exchanges SSE --start 2015-02-09      # 期权行�
 ## 6. 技能与任务
 
 技能：`derivatives-pricing`、`asset-pricing-models`、`portfolio-construction`、`multi-asset-research`。
-任务（`quantman task list`）：期权隐含波动率曲面、备兑与领口、期货 CTA、期货期限结构、三因子、风险平价、GARCH 目标波动、
-可转债双低、基金风格分析、跨资产相关性、收益率曲线。
+任务（`quantman task list`）：期权隐含波动率曲面、备兑与领口、期货 CTA、期货期限结构、协整配对、三因子、风险平价、
+GARCH 目标波动、可转债双低、基金风格分析、跨资产相关性、收益率曲线。

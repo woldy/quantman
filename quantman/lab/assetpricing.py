@@ -1,5 +1,5 @@
 """资产定价：多因子构建（市场规模 / 价值 / 动量 / 盈利 / 投资）、时序回归（Newey-West）、Fama-MacBeth、
-滚动 beta、事件研究、收益复制。
+滚动 beta、事件研究、收益复制、协整配对。
 
 约定：收益率都是**简单收益的小数**（0.01 = 1%），按交易日；年化用 252（可改）。因子按 Fama-French 的 2×3
 分组：规模按市值 30/70 分位，特征按 30/70 分位，组内按市值加权（缺市值的按等权），持有到下一调仓日
@@ -480,6 +480,124 @@ def replicate(params: dict, cwd: Path) -> dict:
     return rec
 
 
+def pairs(params: dict, cwd: Path) -> dict:
+    """协整配对：对数价格比价差的 Engle-Granger 协整检验、对冲比率、半衰期、z 分数，与阈值进出的事件回测。
+
+    输入：宽表里两列**价格**（`y` 与 `x`，列名；表是收益时给 `prices: false` 并先复利成净值），或 `basket`（列名列表）——
+    在形成窗（`formation`，缺省 252）上两两做检验，取 p 值最小的一对。交易：z < −entry 买 y 卖 x、z > entry 反向，
+    回到 |z| < exit 平仓；按对冲比率分配名义（每单位 x 配 β 单位 y，β 由形成窗 OLS 给定，缺省不滚动）。
+    成本 `cost_bps` 按每次换仓的单边名义计。
+    """
+    df = _read_table(params, cwd)
+    if "code" in df.columns:
+        raise LabError("pairs 需要宽表（日期索引 + 两列价格）；长表先透视成宽表")
+    formation = int(params.get("formation") or 252)
+    entry, exit_ = float(params.get("entry") or 2.0), float(params.get("exit") or 0.5)
+    cost_bps = float(params.get("cost_bps") or 0.0)
+    ppy = int(params.get("periods_per_year") or 252)
+    prices = params.get("prices", True)
+    cols = list(df.select_dtypes(include=[np.number]).columns)
+    if not prices:
+        df = (1 + df[cols]).cumprod()
+    logp = np.log(df[cols].astype(float).where(df[cols] > 0))
+    y_name, x_name = params.get("y"), params.get("x")
+    if y_name and x_name:
+        pair = (str(y_name), str(x_name))
+    elif params.get("basket"):
+        cands = [str(c) for c in params["basket"] if str(c) in logp.columns]
+        if len(cands) < 2:
+            raise LabError("basket 里至少要有两列在表里")
+        form = logp.iloc[:formation].dropna()
+        best = None
+        for i in range(len(cands)):
+            for j in range(i + 1, len(cands)):
+                r = _coint_test(form[cands[i]].to_numpy(dtype=float), form[cands[j]].to_numpy(dtype=float))
+                if r["p_value"] is not None and (best is None or r["p_value"] < best[0]):
+                    best = (r["p_value"], cands[i], cands[j])
+        if best is None:
+            raise LabError("形成窗上没有一对能完成协整检验（样本太少或价格非正）")
+        pair = (best[1], best[2])
+    else:
+        raise LabError("pairs 需要 y 与 x（两列名）或 basket（列名列表，在形成窗上选 p 值最小的一对）")
+    y, x = pair
+    sub = logp[[y, x]].dropna()
+    if len(sub) <= formation + 60:
+        raise LabError(f"{y}/{x} 的共同样本太短（{len(sub)}）：形成窗 {formation} 之外至少还要 60 期")
+    f = sub.iloc[:formation]
+    test = _coint_test(f[y].to_numpy(dtype=float), f[x].to_numpy(dtype=float))
+    beta = float(test["hedge_beta"])
+    spread = sub[y] - beta * sub[x]
+    mu, sd = float(spread.iloc[:formation].mean()), float(spread.iloc[:formation].std(ddof=1))
+    z = (spread - mu) / sd if sd > 0 else spread * np.nan
+    zt = z.iloc[formation:]
+    pos = np.zeros(len(zt))  # +1：多 y 空 x；−1：空 y 多 x
+    state = 0
+    for i, v in enumerate(zt.to_numpy(dtype=float)):
+        if not np.isfinite(v):
+            pos[i] = state
+            continue
+        if state == 0:
+            state = 1 if v < -entry else (-1 if v > entry else 0)
+        elif (state == 1 and v > -exit_) or (state == -1 and v < exit_):
+            state = 0
+        pos[i] = state
+    # 下一期才成交：信号在 t 收盘产生、t+1 起持有
+    held = pd.Series(pos, index=zt.index).shift(1).fillna(0.0)
+    ret_y = sub[y].diff().iloc[formation:]
+    ret_x = sub[x].diff().iloc[formation:]
+    gross = held * (ret_y - beta * ret_x)  # 对数价差上的对数收益近似
+    turnover = held.diff().abs().fillna(0.0)
+    net = gross - turnover * (1.0 + abs(beta)) * cost_bps / 1e4
+    half = None
+    if beta == beta:
+        ds = spread.diff().dropna()
+        lag = spread.shift(1).dropna()
+        b = np.polyfit(lag.loc[ds.index].to_numpy(dtype=float), ds.to_numpy(dtype=float), 1)[0]
+        half = float(-math.log(2) / b) if b < 0 else None
+    trades = int((turnover > 0).sum() // 2)
+    out: dict = {"pair": {"y": y, "x": x, "hedge_beta": round(beta, 6), "formation": formation},
+                 "cointegration": {k: v for k, v in test.items() if k != "hedge_beta"},
+                 "spread": {"mean": mu, "sd": sd, "half_life_periods": half},
+                 "backtest": {"entry": entry, "exit": exit_, "cost_bps": cost_bps, "round_trips": trades,
+                              "time_in_market": float((held != 0).mean()),
+                              "total_return": float((1 + net).prod() - 1.0),
+                              "annual_volatility": float(net.std(ddof=1) * math.sqrt(ppy)),
+                              "sharpe": float(net.mean() / net.std(ddof=1) * math.sqrt(ppy)) if net.std(ddof=1) > 0 else None,
+                              "max_drawdown": float(((1 + net).cumprod() / (1 + net).cumprod().cummax() - 1.0).min())},
+                 "notes": ["配对是样本内挑的（p 值最小）：样本外会衰减，别拿这组数字当预期",
+                           "对冲比率在形成窗上一次估定；z 分数的均值与标准差同样只用形成窗",
+                           "收益是对数价差上的近似（每期 y 的对数收益 − β·x 的对数收益），未计借券费用"]}
+    if params.get("out"):
+        dest = in_cwd(str(params["out"]), cwd)
+        pd.DataFrame({"spread": spread, "z": z, "position": held.reindex(spread.index)}).to_csv(dest)
+        out["written"] = str(dest.relative_to(cwd)) if dest.is_relative_to(cwd) else str(dest)
+    return out
+
+
+def _coint_test(y: np.ndarray, x: np.ndarray) -> dict:
+    """Engle-Granger：y 对 x 做 OLS 得对冲比率，残差做 ADF；p 值来自 statsmodels（缺则 None，不下结论）。"""
+    m = np.isfinite(y) & np.isfinite(x)
+    y, x = y[m], x[m]
+    if len(y) < 60:
+        return {"n": int(len(y)), "p_value": None, "adf_stat": None, "hedge_beta": float("nan")}
+    A = np.column_stack([np.ones(len(x)), x])
+    b = np.linalg.lstsq(A, y, rcond=None)[0]
+    resid = y - A @ b
+    try:
+        from statsmodels.tsa.stattools import adfuller
+
+        try:  # statsmodels 0.15 起 adfuller 的返回类型要显式声明（不声明会告警）；老版本不认这个参数
+            res = adfuller(resid, maxlag=1, autolag="AIC", result_object=False)
+        except TypeError:
+            res = adfuller(resid, maxlag=1, autolag="AIC")
+        stat, p = float(res[0]), float(res[1])
+        return {"n": int(len(y)), "adf_stat": float(stat), "adf_p_value": float(p), "p_value": float(p), "hedge_beta": float(b[1])}
+    except ImportError:  # pragma: no cover — statsmodels 是 [lab] 的一部分
+        dw = float(np.sum(np.diff(resid) ** 2) / np.sum(resid ** 2)) if np.sum(resid ** 2) > 0 else float("nan")
+        return {"n": int(len(y)), "adf_stat": None, "adf_p_value": None, "p_value": None, "hedge_beta": float(b[1]),
+                "durbin_watson": dw, "note": "未装 statsmodels：没有 ADF 的 p 值，只给了 Durbin-Watson"}
+
+
 def run(params: dict, cwd: Path) -> dict:
     action = str(params.get("action") or "")
     if action == "regress":
@@ -494,4 +612,6 @@ def run(params: dict, cwd: Path) -> dict:
         return event_study(params, cwd)
     if action == "replicate":
         return replicate(params, cwd)
-    raise LabError("action 须是 regress / factors_build / rolling_beta / fama_macbeth / event_study / replicate")
+    if action == "pairs":
+        return pairs(params, cwd)
+    raise LabError("action 须是 regress / factors_build / rolling_beta / fama_macbeth / event_study / replicate / pairs")

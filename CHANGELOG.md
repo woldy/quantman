@@ -18,7 +18,8 @@
     隐含波动率（无套利区间与贴边界状态）、曲面、SABR 标定、债券（价格 / 到期收益率 / 久期 / 凸性）、
     Nelson-Siegel / Svensson / bootstrap 曲线、到期损益表；纯 Python 引擎与 QuantLib 引擎对欧式期权一致到 1e-9；
   - `QuantAssetPricing`：Fama-French 2×3 因子构建（SMB / HML / MOM / RMW / CMA，面板现取或长表）、时序回归
-    （Newey-West）、Fama-MacBeth、滚动 beta、事件研究、约束最小二乘收益复制；
+    （Newey-West）、Fama-MacBeth、滚动 beta、事件研究、约束最小二乘收益复制、Engle-Granger 协整配对（对冲比率、半衰期、
+    z 分数阈值进出的回测）；
   - `QuantPortfolio`：等权 / 最小方差 / 均值方差 / 最大夏普 / 风险平价 / 最大分散 / HRP / Black-Litterman，绩效指标
     与按调仓频率走样本外的回测（换手成本、权重历史）；
   - `QuantVol`：五种已实现波动率、EWMA、HAR-RV、GARCH(1,1)（arch 优先，否则自带正态极大似然）、预测评价
@@ -30,7 +31,7 @@
   `tushare_conf`）。
 - 工具注册表新增 `quantlab` / `quantlib` / `tushare` 三项与体检；四个技能（衍生品定价、资产定价模型、组合构建、多品种研究）；
   任务库 18 → 29（期权隐含波动率曲面、备兑与领口、期货 CTA、期货期限结构、三因子、风险平价、GARCH 目标波动、
-  可转债双低、基金风格分析、跨资产相关性、收益率曲线）。
+  可转债双低、基金风格分析、跨资产相关性、收益率曲线、黑色系期货协整配对）。
 - 测试：数值栈各配方的用例用「真值已知」的合成数据核对（因子载荷、GARCH 持续性、策略记账恒等式、分页与增量），
   外加真实数据上的行情读取（含重复入库与两种时区写法）；缺数值栈的环境自动跳过。
 
