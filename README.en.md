@@ -61,7 +61,7 @@ and a deterministic gate delivers the verdict. A task library ships with the rep
 it under `<data root>/tasks/`):
 
 ```bash
-quantman task list                     # data-health · buyhold-benchmark · low-vol-factor · independent-review · account-snapshot
+quantman task list                     # 18 built-ins: data health · backtests · factors · index & timing · DCA · calendar & breadth · survivorship …
 quantman task show low-vol-factor      # the task text handed to the researcher
 quantman task run data-health --yolo   # run it; tasks that write files need --yolo (no platform policy layer underneath)
 ```

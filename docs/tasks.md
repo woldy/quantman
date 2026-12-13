@@ -18,6 +18,21 @@ quantman task run data-health --yolo # 下发
 | `low-vol-factor` | 低波动异象在 A 股还成立吗：IC / 分层 / 样本内外 / 稳健性 / 独立复核 | panel、分析解释器 | 研究工作区 | **必须通过** |
 | `independent-review` | 独立复核工作区里已有的研报（配合 `--workspace <已有工作区>`） | — | 研究工作区 | 无 |
 | `account-snapshot` | 账户与持仓快照（unitrader 只读查询） | unitrader | 只读 | 无 |
+| `index-comparison` | 五大宽基指数的收益、风险与相关性；等权配置 vs 单持沪深 300 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `index-trend-timing` | 均线趋势择时在沪深 300 上还有用吗：主口径、窗口敏感性、分年度 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `lookahead-demo` | 前视偏差值多少钱：同一个信号「当天成交」与「次日成交」的差 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `dca-vs-lumpsum` | 定投还是一次性买入：沪深 300 滚动 3 / 5 / 10 年 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `drawdown-recovery` | 沪深 300 历史回撤事件全表：深度、下跌与修复时长、当前位置 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `seasonality` | 日历效应：月份、星期、春节与国庆前后；样本内外对照 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `momentum-reversal` | 12-1 月动量与 1 月反转：全市场月度五分组、IC、分行情 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `liquidity-premium` | 流动性溢价：Amihud 非流动性五分组，含剔规模后的残差版 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `survivorship-bias` | 幸存者偏差有多大：含退市股的全样本 vs 只看现存股票 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `alpha191-screen` | 49 个 alpha191 因子初筛：IC / ICIR 榜单与前 10 名稳定性 | panel、分析解释器 | 研究工作区 | **必须通过** |
+| `market-breadth` | 市场宽度看未来：站上均线比例、新高比例、成交额趋势与下月收益 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `stock-beta-stability` | 六只代表性个股对沪深 300 的滚动 beta：稳不稳、可不可预测 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `buyhold-duel` | 宁德时代 vs 招商银行三年买入持有；跟踪误差 / 信息比率口径复核 | finhack | 自建 finhack 项目 | **必须通过** |
+
+「行情」指只读挂接的行情目录（`quantman.finhack_market_readonly`，经自建 finhack 项目的 `data/market` 访问），「分析解释器」指带 pandas / pyarrow 的 `$QUANTMAN_PYTHON`。标「研究工作区」的任务不跑 finhack 回测，研报里的 `rule_mode` 声明须明写「未回测」。
 
 ## 怎么跑
 

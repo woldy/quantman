@@ -56,7 +56,7 @@ QuantMan 是一个 agent：你给它具体的研究任务，它调工具去做�
 仓库自带一个任务库（`packs/tasks/`，可在数据根 `tasks/` 下增删改）：
 
 ```bash
-quantman task list                     # data-health · buyhold-benchmark · low-vol-factor · independent-review · account-snapshot
+quantman task list                     # 18 个：数据体检 · 回测 · 因子 · 指数与择时 · 定投 · 日历与宽度 · 幸存者偏差 · 独立复核 …
 quantman task show low-vol-factor      # 看任务正文（即下发给研究员的任务书）
 quantman task run data-health --yolo   # 下发；会写文件的任务要 --yolo 才能自主写（没有平台策略层兜底）
 ```
