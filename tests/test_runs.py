@@ -190,3 +190,55 @@ def test_unfinished_workspaces_are_filled_in_from_the_launch_stamp(tmp_path):
 @pytest.mark.parametrize("slug", ["..", "a b", "x/y", ""])
 def test_run_detail_rejects_unsafe_slugs_before_touching_the_disk(slug):
     assert rw.run_detail(slug, root=Path("/nonexistent")) is None
+
+
+# ---------------------------------------------------------------- 删除研究（回收站）
+def _mk_run(root, slug: str, idea: str = "测试想法") -> None:
+    import json as _json
+    ws = root / "research" / slug
+    (ws / "work").mkdir(parents=True)
+    (ws / "artifacts").mkdir(parents=True)
+    (ws / "work" / "session.json").write_text(_json.dumps({
+        "idea": idea, "session_id": "s1", "started_at": "2026-12-14T00:00:00+0800",
+        "finished_at": "2026-12-14T00:01:00+0800", "exit_code": 0}), encoding="utf-8")
+
+
+def test_delete_run_moves_workspace_to_trash_instead_of_rmtree(tmp_path, monkeypatch):
+    from quantman import api
+    from quantman.paths import data_root
+
+    monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)
+    _mk_run(tmp_path, "20261214-000000-demo")
+    assert (tmp_path / "research" / "20261214-000000-demo").is_dir()
+    out = api.delete_run("20261214-000000-demo")
+    assert out["ok"] and "moved_to" in out
+    assert not (tmp_path / "research" / "20261214-000000-demo").exists()
+    trash = list((tmp_path / "research" / ".trash").iterdir())
+    assert len(trash) == 1 and trash[0].name.startswith("20261214-000000-demo-")
+    assert (trash[0] / "artifacts").is_dir(), "整个工作区搬走，不是删文件"
+
+
+def test_delete_run_404_and_refuses_hidden_or_missing(tmp_path, monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    from quantman import api
+
+    monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)
+    (tmp_path / "research").mkdir(parents=True)
+    for bad in ("nope", "../nope", ".trash"):
+        with pytest.raises(HTTPException) as e:
+            api.delete_run(bad)
+        assert e.value.status_code == 404
+
+
+def test_trashed_runs_do_not_show_up_in_the_list(tmp_path, monkeypatch):
+    from quantman import api
+    from quantman.runs import runs
+
+    monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)
+    _mk_run(tmp_path, "20261214-000000-a")
+    _mk_run(tmp_path, "20261214-000000-b")
+    assert len(runs(root=tmp_path)["runs"]) == 2
+    api.delete_run("20261214-000000-a")
+    slugs = [r["slug"] for r in runs(root=tmp_path)["runs"]]
+    assert slugs == ["20261214-000000-b"], slugs

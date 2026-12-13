@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Response
@@ -271,6 +272,42 @@ def capabilities() -> dict[str, Any]:
     from . import capabilities as cap
 
     return cap.capabilities()
+
+
+@router.delete("/runs/{slug}")
+def delete_run(slug: str) -> dict[str, Any]:
+    """删一次研究：**移进 ``research/.trash/`` 而不是真删**（可手工捞回），在跑的拒。
+
+    「任务多了怎么管」的第一条就是能删——但量化研究的产物是证据链，真删不可逆；
+    进回收站既让列表干净，又留一条反悔的路。
+    """
+    import time as _time
+
+    from . import research_files as rf
+    from .launcher import launches as list_launches
+    from .paths import data_root
+
+    base = data_root() / "research"
+    ws = rf.workspace(base, slug)
+    if ws is None:
+        raise HTTPException(status_code=404, detail="没有这个研究工作区")
+    if any(x.running and Path(x.log).parent == base for x in list_launches()) and _ws_running(slug):
+        raise HTTPException(status_code=409, detail="这个研究还在跑，先取消再删")
+    trash = base / ".trash"
+    trash.mkdir(parents=True, exist_ok=True)
+    dest = trash / f"{slug}-{_time.strftime('%Y%m%d-%H%M%S')}"
+    os.replace(ws, dest)
+    return {"ok": True, "slug": slug, "moved_to": str(dest), "note": "已移进回收站，可手工恢复"}
+
+
+def _ws_running(slug: str) -> bool:
+    """按工作区目录名前缀找：下发记录里的工作区路径以 ``<数据根>/research/<slug>`` 结尾即在跑。"""
+    from .launcher import launches as list_launches
+    from .paths import data_root
+
+    base = str((data_root() / "research").resolve())
+    return any(x.running and str(getattr(x, "workspace", "")).startswith(f"{base}/{slug}")
+               for x in list_launches())
 
 
 @router.get("/research/{slug}/files")

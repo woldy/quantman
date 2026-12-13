@@ -14,10 +14,15 @@ export function useHashRoute(): [string, (p: string) => void] {
   return [path, (p) => void (location.hash = p)]
 }
 
-export function useApi<T>(path: string | null, deps: unknown[] = []): { data: T | null; error: string } {
+export function useApi<T>(path: string | null, deps: unknown[] = []): {
+  data: T | null
+  error: string
+  reload: () => void
+} {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState('')
   const seq = useRef(0)
+  const [tick, setTick] = useState(0)
   useEffect(() => {
     if (!path) return
     const n = ++seq.current
@@ -29,8 +34,8 @@ export function useApi<T>(path: string | null, deps: unknown[] = []): { data: T 
       alive = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, ...deps])
-  return { data, error }
+  }, [path, tick, ...deps])
+  return { data, error, reload: () => setTick((n) => n + 1) }
 }
 
 /** 定时重取（轮询）。首次立即取；组件卸载时停。 */

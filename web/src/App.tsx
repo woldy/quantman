@@ -12,6 +12,7 @@ import { Empty, ErrorNote, PageHead, useApi, useHashRoute, usePolling, useTheme 
 import type { Launch } from './types'
 import { RunPage } from './runs'
 import { SettingsPage } from './settings'
+import { StudiesPage } from './studies'
 
 // ---------------------------------------------------------------- 研究会话（自由对话）
 const PROFILES = [
@@ -61,8 +62,8 @@ function Sessions({ onOpen }: { onOpen: (id: string) => void }): ReactNode {
   return (
     <div>
       <PageHead
-        title="研究会话"
-        sub="任务库之外的问题，直接跟研究员说。它用同一套工具，过程实时流式显示，产物在右侧预览。"
+        title="直接对话"
+        sub="任务库之外的问题，直接跟研究员说：一问一答、过程实时流式、可以插话改方向。它用同一套工具，产物在右侧预览。"
         right={<button type="button" onClick={() => setCreating((x) => !x)}><Icon name="chat" size={14} /> 新建研究会话</button>}
       />
       <ErrorNote error={error || list.error} />
@@ -146,10 +147,11 @@ function FinhackPage({ title, intro, path }: { title: string; intro: string; pat
 // ---------------------------------------------------------------- 外壳
 const NAV: { to: string; label: string; icon: string; group?: string }[] = [
   { to: '/', label: '概览', icon: 'home' },
-  { to: '/tasks', label: '研究任务', icon: 'tasks' },
+  { to: '/studies', label: '研究记录', icon: 'layers' },
+  { to: '/tasks', label: '任务库', icon: 'tasks' },
   { to: '/cases', label: '案例', icon: 'cases' },
   { to: '/capabilities', label: '它能做什么', icon: 'spark' },
-  { to: '/sessions', label: '研究会话', icon: 'chat', group: '直接对话' },
+  { to: '/sessions', label: '直接对话', icon: 'chat', group: '自由研究' },
   { to: '/backtests', label: '回测', icon: 'table', group: 'finhack 原始数据' },
   { to: '/factors', label: '因子', icon: 'sigma' },
   { to: '/data', label: '数据源', icon: 'database' },
@@ -228,6 +230,8 @@ export default function App(): ReactNode {
           <SessionView key={session[1]} sid={decodeURIComponent(session[1])} onBack={backFromSession} />
         ) : page === '/' ? (
           <HomePage onNavigate={navigate} onOpen={openRun} />
+        ) : page === '/studies' ? (
+          <StudiesPage onOpen={(href) => { location.hash = href.replace(/^#/, '') }} />
         ) : page === '/tasks' ? (
           <TasksPage onOpen={openRun} />
         ) : page === '/cases' ? (

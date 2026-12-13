@@ -69,8 +69,8 @@ def goto(page, path: str):
 
 
 def open_session_form(page, title: str, plan: str | None = None, first: str | None = None):
-    page.click("nav >> text=研究会话")
-    page.wait_for_selector("h1:has-text('研究会话')", timeout=10000)
+    page.click("nav a:has-text('直接对话')")
+    page.wait_for_selector("h1:has-text('直接对话')", timeout=10000)
     page.click("button:has-text('新建研究会话')")
     page.get_by_label("标题").fill(title)
     if plan is not None:
@@ -228,8 +228,8 @@ with sync_playwright() as p:
         (ws / "work" / "verdict.json").write_text(json.dumps({
             "verdict": "pass", "code": 0, "at": "2026-01-01T00:02:00+0800",
             "gates": [{"gate": "attestations", "passed": True, "detail": "三项声明齐全"}]}), encoding="utf-8")
-    page.click("nav >> text=研究任务")
-    page.wait_for_selector("h1:has-text('研究任务')", timeout=10000)
+    page.click("nav a:has-text('任务库')")
+    page.wait_for_selector("h1:has-text('任务库')", timeout=10000)
     page.wait_for_selector(".card.task", timeout=15000)
     page.wait_for_function("document.querySelectorAll('.card.task').length >= 5", timeout=15000)
     report["task_library_listed"] = page.locator(".section-head h2").count() >= 3  # 按领域分组的小标题
@@ -264,7 +264,7 @@ with sync_playwright() as p:
         page.click(".preview-head >> button:has-text('关闭')")
         page.screenshot(path=shot.replace(".png", "-run.png"), full_page=False)
         page.click("button:has-text('返回')")
-        page.wait_for_selector("h1:has-text('研究任务')", timeout=10000)
+        page.wait_for_selector("h1:has-text('任务库')", timeout=10000)
     except Exception as e:  # noqa: BLE001
         report["research_artifacts_seen"] = False
         report["research_artifacts_error"] = str(e)[:400]
@@ -283,7 +283,7 @@ with sync_playwright() as p:
         page.click("tr:has-text('独立复核一份研报') >> button:has-text('查看')")
         page.wait_for_selector("text=带着要求续跑一轮", timeout=15000)  # 任务库里的研究：详情页能干预
         page.click("button:has-text('返回')")
-        page.wait_for_selector("h1:has-text('研究任务')", timeout=10000)
+        page.wait_for_selector("h1:has-text('任务库')", timeout=10000)
         report["launch_finished"] = True
     except Exception as e:  # noqa: BLE001
         report["launch_finished"] = False

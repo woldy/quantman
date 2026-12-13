@@ -48,6 +48,14 @@ export function post<T>(path: string, body: unknown): Promise<T> {
   return request<T>('POST', path, body)
 }
 
+export function patch<T>(path: string, body: unknown): Promise<T> {
+  return request<T>('PATCH', path, body)
+}
+
+export function del<T>(path: string): Promise<T> {
+  return request<T>('DELETE', path)
+}
+
 /** 带访问令牌取二进制内容（产物预览 / 下载）：令牌走请求头，不拼进 URL。 */
 export async function fetchBlob(path: string): Promise<{ blob: Blob; type: string }> {
   const r = await fetch(path, { headers: authHeaders() })

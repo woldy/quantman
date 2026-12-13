@@ -158,8 +158,8 @@ def load_runs(root: Path | None = None, *, limit: int | None = None) -> list[Run
     if not research.is_dir():
         return []
     for ws in sorted(research.iterdir(), reverse=True):
-        if not ws.is_dir():
-            continue
+        if not ws.is_dir() or ws.name.startswith("."):
+            continue                                  # .trash/ 是删除暂存区，不是研究
         metas = _rounds(ws)
         if not metas:
             continue

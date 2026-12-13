@@ -1,0 +1,249 @@
+// 研究记录：把「研究任务产生的运行」与「研究会话」合成一份列表。
+//
+// 为什么要有这一页：此前侧栏是「研究任务」和「研究会话」两个并列入口，用户得先搞懂区别才能点。
+// 实际的心智只有一个——「我提过一个研究问题，它现在怎么样了、结论是什么」。至于后台是
+// 任务书 + 无人值守 + 门禁，还是一问一答的对话，那是执行方式，不该让用户先做选择题。
+//
+// 任务多了怎么管：搜索、按类型/领域/状态筛、按时间排、能改名能删（会话归档、运行进回收站）。
+import { useMemo, useState, type ReactNode } from 'react'
+import { ApiError, del, patch, type Session } from './api'
+import { Icon } from './icons'
+import type { RunSummary } from './types'
+import { DomainChip, Empty, ErrorNote, Modal, PageHead, VerdictBadge, ago, useApi } from './ui'
+
+type Kind = 'run' | 'session'
+type Study = {
+  key: string
+  kind: Kind
+  id: string
+  title: string
+  domain: string
+  status: string            // running | pass | fail | invalidated | active | archived
+  updated: string
+  sub: string
+  href: string
+  raw: RunSummary | Session
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  running: '进行中', pass: '已过门禁', fail: '门禁不通过', invalidated: '已作废',
+  active: '活跃', archived: '已归档', none: '无门禁',
+}
+
+function toStudy(r: RunSummary): Study {
+  const st = r.running ? 'running' : r.invalidated ? 'invalidated' : r.verdict === '通过' ? 'pass' : r.verdict === '不通过' ? 'fail' : 'none'
+  return {
+    key: `run:${r.slug}`, kind: 'run', id: r.slug, title: r.title || r.task_id || r.slug,
+    domain: r.domain, status: st, updated: r.finished_at || r.started_at,
+    sub: r.headline ? r.headline.slice(0, 90) : (r.last_step?.summary ?? ''),
+    href: `#/runs/${encodeURIComponent(r.slug)}`, raw: r,
+  }
+}
+
+function toSessionStudy(s: Session): Study {
+  return {
+    key: `session:${s.id}`, kind: 'session', id: s.id, title: s.title || '（未命名对话）',
+    domain: '', status: s.status === 'archived' ? 'archived' : 'active',
+    updated: (s as unknown as { updated_at?: string }).updated_at ?? '',
+    sub: s.profile ? `角色 ${s.profile}` : '', href: `#/session/${encodeURIComponent(s.id)}`, raw: s,
+  }
+}
+
+export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): ReactNode {
+  const runs = useApi<{ runs: RunSummary[] }>('/api/qm/runs?limit=200')
+  const sess = useApi<{ sessions: Session[] }>('/api/sessions')
+  const [q, setQ] = useState('')
+  const [kind, setKind] = useState<'' | Kind>('')
+  const [domain, setDomain] = useState('')
+  const [status, setStatus] = useState('')
+  const [sort, setSort] = useState<'time' | 'status' | 'title'>('time')
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [renaming, setRenaming] = useState<Study | null>(null)
+  const [newTitle, setNewTitle] = useState('')
+
+  const all = useMemo<Study[]>(() => {
+    const out: Study[] = []
+    for (const r of runs.data?.runs ?? []) out.push(toStudy(r))
+    for (const s of sess.data?.sessions ?? []) out.push(toSessionStudy(s))
+    return out
+  }, [runs.data, sess.data])
+
+  const domains = useMemo(() => Array.from(new Set(all.map((s) => s.domain).filter(Boolean))).sort(), [all])
+  const rows = useMemo(() => {
+    const needle = q.trim().toLowerCase()
+    let list = all.filter((s) => {
+      if (kind && s.kind !== kind) return false
+      if (domain && s.domain !== domain) return false
+      if (status && s.status !== status) return false
+      if (needle && !`${s.title} ${s.sub}`.toLowerCase().includes(needle)) return false
+      return true
+    })
+    const rank: Record<string, number> = { running: 0, pass: 1, fail: 2, invalidated: 3, active: 4, archived: 5, none: 6 }
+    list = list.sort((a, b) => {
+      if (sort === 'title') return a.title.localeCompare(b.title)
+      if (sort === 'status') return (rank[a.status] ?? 9) - (rank[b.status] ?? 9)
+      return (b.updated || '').localeCompare(a.updated || '')
+    })
+    return list
+  }, [all, q, kind, domain, status, sort])
+
+  const counts = useMemo(() => ({
+    all: all.length,
+    run: all.filter((s) => s.kind === 'run').length,
+    session: all.filter((s) => s.kind === 'session').length,
+    running: all.filter((s) => s.status === 'running').length,
+  }), [all])
+
+  const remove = async (s: Study) => {
+    if (!confirm(`删除「${s.title}」？${s.kind === 'run' ? '会移进回收站，可恢复。' : '会话会归档，消息不再出现在列表里。'}`)) return
+    setBusy(s.key)
+    setError('')
+    try {
+      if (s.kind === 'session') await del(`/api/sessions/${encodeURIComponent(s.id)}`)
+      else await del(`/api/qm/runs/${encodeURIComponent(s.id)}`)
+      // 本地先摘掉，等下一次轮询自然对齐
+      runs.reload?.()
+      sess.reload?.()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : String(err))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const rename = async () => {
+    if (!renaming || !newTitle.trim()) return
+    setBusy(renaming.key)
+    setError('')
+    try {
+      await patch(`/api/sessions/${encodeURIComponent(renaming.id)}`, { title: newTitle.trim() })
+      sess.reload?.()
+      runs.reload?.()
+      setRenaming(null)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : String(err))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return (
+    <div>
+      <PageHead
+        title="研究记录"
+        sub="你提过的每一个研究问题都在这里：任务跑的和对话聊的放在同一份列表，按领域、状态、时间找。"
+        right={
+          <div className="row" style={{ gap: 8 }}>
+            <button type="button" onClick={() => onOpen('#/tasks')}>
+              <Icon name="tasks" size={14} /> 从任务库开始
+            </button>
+            <button type="button" className="secondary" onClick={() => onOpen('#/sessions')}>
+              <Icon name="chat" size={14} /> 直接对话
+            </button>
+          </div>
+        }
+      />
+      <ErrorNote error={error || runs.error || sess.error} />
+
+      <div className="card" style={{ padding: 12, display: 'grid', gap: 10, marginBottom: 16 }}>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="搜标题、结论、任务 id…"
+            style={{ flex: '1 1 240px' }}
+            autoComplete="off"
+          />
+          <select value={kind} onChange={(e) => setKind(e.target.value as '' | Kind)}>
+            <option value="">全部类型（{counts.all}）</option>
+            <option value="run">任务运行（{counts.run}）</option>
+            <option value="session">对话（{counts.session}）</option>
+          </select>
+          <select value={domain} onChange={(e) => setDomain(e.target.value)}>
+            <option value="">全部领域</option>
+            {domains.map((d) => <option key={d} value={d}>{d}</option>)}
+          </select>
+          <select value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="">全部状态</option>
+            {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+          <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+            <option value="time">最近更新</option>
+            <option value="status">按状态</option>
+            <option value="title">按标题</option>
+          </select>
+        </div>
+        <div className="muted small">
+          {counts.running > 0 && <><b style={{ color: 'var(--run)' }}>{counts.running}</b> 个在跑 · </>}
+          筛出 {rows.length} 条 / 共 {counts.all} 条
+        </div>
+      </div>
+
+      {rows.length === 0 ? (
+        <Empty title={all.length ? '没有匹配的记录' : '还没有任何研究'}>
+          {all.length ? '换个关键词或放宽筛选。' : '从任务库挑一个开始，或者直接跟研究员说你的问题。'}
+        </Empty>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style={{ width: 74 }}>类型</th>
+                <th>标题</th>
+                <th style={{ width: 120 }}>领域</th>
+                <th style={{ width: 110 }}>状态</th>
+                <th style={{ width: 150 }}>更新</th>
+                <th style={{ width: 130 }}>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((s) => (
+                <tr key={s.key}>
+                  <td>
+                    <span className="badge neutral" title={s.kind === 'run' ? '由任务书驱动，无人值守，可带门禁' : '一问一答的对话'}>
+                      {s.kind === 'run' ? '任务' : '对话'}
+                    </span>
+                  </td>
+                  <td className="wrap" style={{ maxWidth: 520 }}>
+                    <a href={s.href} style={{ fontWeight: 600 }}>{s.title}</a>
+                    {s.sub && <div className="muted small" style={{ marginTop: 2 }}>{s.sub}</div>}
+                  </td>
+                  <td>{s.domain ? <DomainChip domain={s.domain} /> : <span className="muted">—</span>}</td>
+                  <td>
+                    {s.kind === 'run' ? <VerdictBadge run={s.raw as RunSummary} /> : (
+                      <span className={`badge ${s.status === 'archived' ? 'neutral' : 'ok'}`}>{STATUS_LABEL[s.status]}</span>
+                    )}
+                  </td>
+                  <td className="muted small">{s.updated ? ago(s.updated) : '—'}</td>
+                  <td>
+                    <div className="row" style={{ gap: 6 }}>
+                      <button type="button" className="ghost small" disabled={s.kind !== 'session'}
+                        onClick={() => { setRenaming(s); setNewTitle(s.title) }} title={s.kind === 'session' ? '改名' : '任务运行没有独立标题（跟任务书走）'}>
+                        改名
+                      </button>
+                      <button type="button" className="ghost small" onClick={() => void remove(s)} disabled={busy === s.key} title="删除">
+                        删除
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {renaming && (
+        <Modal title="改名" onClose={() => setRenaming(null)}>
+          <input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} autoFocus autoComplete="off"
+            onKeyDown={(e) => e.key === 'Enter' && void rename()} />
+          <div className="row" style={{ marginTop: 12, gap: 8 }}>
+            <button type="button" onClick={() => void rename()} disabled={!!busy}>保存</button>
+            <button type="button" className="secondary" onClick={() => setRenaming(null)}>取消</button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}

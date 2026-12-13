@@ -99,7 +99,7 @@ export function HomePage({ onNavigate, onOpen }: { onNavigate: (p: string) => vo
 
       <Section title="最近过门禁的研究" sub="结论取自研报的「结论先行」" right={<button type="button" className="ghost small" onClick={() => onNavigate('/cases')}>全部案例 <Icon name="arrow" size={13} /></button>}>
         {recent.length === 0 ? (
-          <Empty title="还没有过门禁的研究">到「研究任务」挑一个任务书下发；第一个结果通常 20–40 分钟后出现。</Empty>
+          <Empty title="还没有过门禁的研究">到「任务库」挑一个任务书下发；第一个结果通常 20–40 分钟后出现。跑过的都在「研究记录」里。</Empty>
         ) : (
           <div className="table-wrap">
             <table>
@@ -133,7 +133,7 @@ export function HomePage({ onNavigate, onOpen }: { onNavigate: (p: string) => vo
         <div className="card" style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
           <div style={{ flex: '1 1 380px' }}>
             <p className="brief" style={{ margin: 0 }}>
-              「研究会话」里写清研究想法就行，比如「检验低波动因子在 A 股 2023 年的表现」或「沪金期权的隐含波动率微笑长什么样」。
+              「直接对话」里写清研究想法就行，比如「检验低波动因子在 A 股 2023 年的表现」或「沪金期权的隐含波动率微笑长什么样」。
               研究员会先出计划（可选），再调工具去做。
             </p>
           </div>

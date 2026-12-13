@@ -281,8 +281,8 @@ export function TasksPage({ onOpen }: { onOpen: (slug: string) => void }): React
       )}
       <ErrorNote error={error} />
       <PageHead
-        title="研究任务"
-        sub="给 QuantMan 一个具体的投研任务，它调工具去做、留下可核查的产物，最后由确定性门禁裁决。引擎说做完了不算做完。"
+        title="任务库"
+        sub="这里是**模板**：30 个写好的研究任务书，点一下就能下发。跑过的结果在「研究记录」里，不在这一页堆着。"
         right={
           <>
             <span className="badge pass">{passed} 份研报过门禁</span>
