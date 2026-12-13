@@ -91,8 +91,9 @@ MAX_LIMIT = 50_000
 
 def _connect() -> sqlite3.Connection:
     p = db_path()
-    if p is None:
-        raise LabError("找不到数据中枢的 sqlite（行情目录下 ../db/tushare.sqlite）；设 QUANTMAN_DB 指向它")
+    if p is None or not p.is_file():
+        raise LabError("找不到数据中枢的 sqlite（行情目录下 ../db/tushare.sqlite）；设 QUANTMAN_DB 指向它——"
+                      "没有数据中枢的机器用开源数据（quantman data fetch-open）")
     return sqlite3.connect(f"file:{p}?mode=ro&immutable=1", uri=True)
 
 
@@ -155,12 +156,20 @@ def catalog(_: dict, __: Path) -> dict:
                 entry["freqs"][freq] = info
             if entry["freqs"]:
                 out["markets"].append(entry)
+    open_info: dict = {}
+    try:
+        from .opendata import _catalog
+
+        open_info = _catalog()
+    except Exception:  # noqa: BLE001 — 开源数据目录读不了不该影响整张地图
+        open_info = {}
     odb = options_dir()
     quotes = odb / "opt_daily.parquet"
     basic = odb / "opt_basic.parquet"
-    out["options"] = {"dir": str(odb), "daily_quotes": _parquet_rows(quotes), "basic": _parquet_rows(basic),
+    out["open_data"] = open_info
+    out["options"] = {"dir": "data/options/（QuantMan 数据根）", "daily_quotes": _parquet_rows(quotes), "basic": _parquet_rows(basic),
                       "note": "期权行情不在共享行情目录里；`quantman data fetch-options` 采集后落在这里"}
-    if db_path() is not None:
+    if db_path() is not None and db_path().is_file():  # 没有数据中枢的机器：只有开源数据，表一段为空
         con = _connect()
         try:
             names = _tables(con)
@@ -357,13 +366,32 @@ def kline(params: dict, cwd: Path) -> dict:
     cols = [str(c) for c in (params.get("columns") or [])] or None
     preview = int(params.get("preview") or 12)
     base = root / "kline" / "codebased" / market / freq
+    source = str(params.get("source") or "auto")
+    if source not in ("auto", "hub", "open"):
+        raise LabError("source 须是 auto（有数据中枢用中枢，否则用开源数据）/ hub / open")
+    from .paths import home as _home
+
+    open_base = _home() / "data" / "open" / market / freq
+    if source == "open" or (source == "auto" and not base.is_dir()):
+        base = open_base  # 开源数据（akshare 拉到 QuantMan 数据根，同一种分片格式）
+        if not base.is_dir():
+            hint = (f"先拉开源数据：quantman data fetch-open --market {market} --codes …" if source == "open"
+                    else f"本机既没有数据中枢的 {market}，也没拉过开源数据：quantman data fetch-open --market {market} --codes …")
+            raise LabError(f"行情目录里没有这个市场 / 频率：{base}；{hint}")
+    if source == "auto" and base.is_dir() and open_base.is_dir():
+        # 两边都有：开源数据是使用者自己拉的、更新，放在后面（重复的 (time, code) 以后写的为准）
+        pass
     if not base.is_dir():
         raise LabError(f"行情目录里没有这个市场 / 频率：{base}")
     y0 = int(start[:4]) if len(start) >= 4 else 0
     y1 = int(end[:4]) if len(end) >= 4 else 9999
     frames: list[pd.DataFrame] = []
     sources: list[str] = []
-    yearly = sorted(p for p in base.glob("*.parquet") if p.stem.isdigit() and y0 <= int(p.stem) <= y1)
+    yearly = sorted(p for p in base.glob("*.parquet") if p.stem.isdigit() and not p.name.endswith(".tmp.parquet")
+                    and y0 <= int(p.stem) <= y1)
+    if source == "auto" and base != open_base and open_base.is_dir():
+        yearly += sorted(p for p in open_base.glob("*.parquet") if p.stem.isdigit() and y0 <= int(p.stem) <= y1)
+    used_source = "open" if base == open_base else ("hub+open" if any(str(p).startswith(str(open_base)) for p in yearly) else "hub")
     for p in yearly:
         try:
             filters = [("code", "in", codes)] if codes else None
@@ -426,7 +454,12 @@ def kline(params: dict, cwd: Path) -> dict:
                             "因子表的坏点（因子跳变而价格没动）已按前值抹平，行数见 factor_glitches_neutralized"}
     rec: dict = {"market": market, "freq": freq, "rows": int(len(df)), "duplicates_removed": dup,
                  "sources": [sources[0], sources[-1]] if sources else [], "n_files": len(sources),
+                 "source": used_source,
                  "columns": list(map(str, df.columns))}
+    if used_source == "open":
+        rec["source_note"] = "开源数据（akshare 拉到 QuantMan 数据根 data/open/，复权与换月口径由数据源决定）"
+    elif used_source == "hub+open":
+        rec["source_note"] = "数据中枢 + 开源数据合并（重复的 (日期, 代码) 以开源数据为准）"
     if len(df):
         per = df.groupby("code")["time"].agg(["min", "max", "count"])
         rec["codes"] = int(len(per))

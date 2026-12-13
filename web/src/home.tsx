@@ -3,7 +3,7 @@ import { type ReactNode } from 'react'
 import { Icon } from './icons'
 import { RunningCard } from './tasks'
 import type { Capabilities, Launch, RunSummary, TaskItem } from './types'
-import { DomainChip, Empty, ErrorNote, Section, VerdictBadge, ago, useApi, usePolling } from './ui'
+import { DomainChip, Empty, ErrorNote, Section, VerdictBadge, ago, isPass, useApi, usePolling } from './ui'
 
 export function HomePage({ onNavigate, onOpen }: { onNavigate: (p: string) => void; onOpen: (slug: string) => void }): ReactNode {
   const runs = usePolling<{ runs: RunSummary[]; total: number }>('/api/qm/runs?limit=80', 10000)
@@ -13,7 +13,7 @@ export function HomePage({ onNavigate, onOpen }: { onNavigate: (p: string) => vo
   const error = runs.error || launches.error || tasks.error
   const list = runs.data?.runs ?? []
   const live = (launches.data?.runs ?? []).filter((x) => x.running)
-  const passed = list.filter((r) => r.verdict.startsWith('通过') && !r.invalidated)
+  const passed = list.filter((r) => isPass(r))
   const recent = passed.slice(0, 6)
   const latestByTask = new Map<string, RunSummary>()
   for (const r of list) if (!latestByTask.has(r.task_id)) latestByTask.set(r.task_id, r)
@@ -67,7 +67,7 @@ export function HomePage({ onNavigate, onOpen }: { onNavigate: (p: string) => vo
         <div className="stat">
           <div className="n">{tools}</div>
           <div className="l">个研究工具 · {skills} 个技能</div>
-          <div className="h">finhack 回测 · QuantLib 定价 · qlib 因子 · 数据中枢 11 个市场</div>
+          <div className="h">finhack 回测 · QuantLib 定价 · qlib 因子 · 开源数据（akshare）或本机数据中枢</div>
         </div>
       </div>
 

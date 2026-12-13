@@ -153,10 +153,27 @@ function turnFooter(t: TurnInfo, answered: boolean): Line | null {
 }
 
 function LineView({ l }: { l: Line }): ReactNode {
+  if (l.kind === 'tool') {
+    // 工具调用：一行摘要 + 可展开的结果（报错默认展开）
+    return (
+      <details className={`line tool ${l.isError ? 'bad' : ''}`} open={l.isError || undefined}>
+        <summary>{l.text}</summary>
+        {l.result && <pre className="tool-result">{l.result}</pre>}
+      </details>
+    )
+  }
   return (
     <div className={`line ${l.kind}`}>
-      {l.kind === 'text' ? <pre>{l.text}</pre> : <span>{l.text}</span>}
-      {l.result && <div className={`tool-result${l.isError ? ' bad' : ''}`}>{l.result}</div>}
+      {l.kind === 'text' ? (
+        <>
+          <span className="avatar" aria-hidden="true">
+            研
+          </span>
+          <pre>{l.text}</pre>
+        </>
+      ) : (
+        <span>{l.text}</span>
+      )}
     </div>
   )
 }
@@ -297,7 +314,7 @@ function ApprovalCard({ a, onDecided }: { a: Approval; onDecided: (msg: string) 
 }
 
 // ---------------------------------------------------------------- 会话页
-export function SessionView({ sid }: { sid: string }): ReactNode {
+export function SessionView({ sid, onBack }: { sid: string; onBack?: () => void }): ReactNode {
   const [title, setTitle] = useState('')
   const [tail, setTail] = useState<Msg[]>([])
   const [earlier, setEarlier] = useState<Msg[]>([])
@@ -572,10 +589,22 @@ export function SessionView({ sid }: { sid: string }): ReactNode {
 
   return (
     <section>
-      <h1>{title || <span className="mono">会话 {sid}</span>}</h1>
-      <p className="muted">
-        实时流：<span className="badge">{status}</span> {running && <span className="badge ok">执行中</span>}
-      </p>
+      <div className="chips" style={{ marginBottom: 8 }}>
+        {onBack && (
+          <button type="button" className="ghost small" onClick={onBack}>
+            ← 研究会话
+          </button>
+        )}
+        <span className={`badge ${status === '已连接' ? 'ok' : 'warn'}`}>
+          {status === '已连接' && <span className="dot pulse" />} 实时流 {status}
+        </span>
+        {running && (
+          <span className="badge run">
+            <span className="dot pulse" /> 执行中
+          </span>
+        )}
+      </div>
+      <h1 style={{ fontSize: 22, letterSpacing: '-0.015em' }}>{title || <span className="mono">会话 {sid}</span>}</h1>
       {error && <p className="error">请求失败：{error}</p>}
       {notice && <p className="muted">{notice}</p>}
       {plan && <PlanCard sid={sid} plan={plan} onDecided={(m) => (setNotice(m), setPlan(null))} />}
@@ -607,11 +636,32 @@ export function SessionView({ sid }: { sid: string }): ReactNode {
             {live.map((l) => (
               <LineView key={l.key} l={l} />
             ))}
-            {empty && !loading && <p className="muted">还没有消息。发一条开始。</p>}
+            {empty && !loading && (
+              <div className="empty" style={{ margin: 'auto' }}>
+                <b>还没有消息</b>
+                写清你想让它研究什么，例如「检验低波动因子在 A 股 2023 年的表现」。研究员会调工具去做，产物出现在右侧。
+              </div>
+            )}
           </div>
-          <form className="form inline" onSubmit={(e) => void send(e)}>
-            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="发消息给研究员…" />
-            <button type="submit" disabled={busy || !text.trim()}>
+          <form className="composer" onSubmit={(e) => void send(e)}>
+            <textarea
+              rows={1}
+              value={text}
+              autoComplete="off"
+              placeholder="发消息给研究员…（Enter 发送，Shift+Enter 换行）"
+              onChange={(e) => {
+                setText(e.target.value)
+                e.target.style.height = 'auto'
+                e.target.style.height = `${Math.min(160, e.target.scrollHeight)}px`
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  void send(e)
+                }
+              }}
+            />
+            <button type="submit" disabled={busy || !text.trim()} title="发送（Enter）">
               发送
             </button>
           </form>

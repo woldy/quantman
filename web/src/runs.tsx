@@ -1,11 +1,11 @@
 // 一次研究的抽屉：结果（头条结论 + 研报）、过程（工具调用时间线）、证据（门禁 / 声明 / 证据文件 / 日志）、文件。
 // 数据来自 /api/qm/runs/{slug}（只读）；在跑的研究每 8 秒重取。研报与文件经 preview.tsx 的沙箱预览。
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ApiError, fetchBlob, get } from './api'
+import { ApiError, fetchBlob, get, post } from './api'
 import { Icon, toolIcon } from './icons'
 import { PreviewPane, fmtSize, type Preview } from './preview'
-import type { RunDetail, RunFile, Step } from './types'
-import { DomainChip, Empty, VerdictBadge, ago, fmtDur, fmtTokens, when } from './ui'
+import type { RunDetail, RunFile, Step, TaskItem } from './types'
+import { DomainChip, Empty, VerdictBadge, ago, fmtDur, fmtTokens, useApi, when } from './ui'
 
 const KIND_LABEL: Record<string, string> = {
   md: 'Markdown', image: '图片', csv: '表格', json: 'JSON', txt: '文本', pdf: 'PDF', docx: 'Word', html: 'HTML', other: '文件',
@@ -75,7 +75,7 @@ function ReportFrame({ slug, path }: { slug: string; path: string }): ReactNode 
       </div>
       {state.kind === 'loading' && <p className="muted" style={{ padding: 16 }}>研报加载中…</p>}
       {state.kind === 'error' && <p className="error" style={{ padding: 16 }}>研报读取失败：{state.msg}</p>}
-      {state.kind === 'ok' && <iframe sandbox="" title={name} src={state.url} style={{ height: 'calc(100vh - 330px)', minHeight: 480 }} />}
+      {state.kind === 'ok' && <iframe sandbox="" title={name} src={state.url} style={{ height: 'calc(100vh - 300px)', minHeight: 520 }} />}
       {full && state.kind === 'ok' && (
         <PreviewPane
           preview={{ title: '研报', name, kind: 'md', url: state.url, download: `/api/qm/research/${encodeURIComponent(slug)}/file?path=${encodeURIComponent(path)}` }}
@@ -252,104 +252,197 @@ function Files({ slug, run }: { slug: string; run: RunDetail }): ReactNode {
   )
 }
 
-export function RunDrawer({ slug, onClose, tab: initialTab }: { slug: string | null; onClose: () => void; tab?: Tab }): ReactNode {
+/** 干预面板：在跑的可以取消；结束的可以带着补充要求续跑一轮（同一工作区），或新开一轮。
+ *
+ *  研究是命令行引擎在独立进程里跑的，跑的过程中插不了话——要改方向就取消、写清要求后续跑。
+ *  这一步对研究员是透明的：补充要求会原样进入它的任务。 */
+function Intervene({ run, onLaunched }: { run: RunDetail; onLaunched: (msg: string) => void }): ReactNode {
+  const tasks = useApi<{ tasks: TaskItem[] }>('/api/qm/tasks')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [confirmCancel, setConfirmCancel] = useState(false)
+  const task = (tasks.data?.tasks ?? []).find((t) => t.id === run.task_id)
+  const base = `/api/qm/tasks/${encodeURIComponent(run.task_id)}/run`
+  const launch = async (resume: boolean) => {
+    setBusy(resume ? 'resume' : 'fresh')
+    setError('')
+    try {
+      await post(base, { yolo: true, resume, timeout_s: 3600, max_turns: 100, note: note.trim() || null })
+      onLaunched(resume ? '已续跑：研究员接着这个工作区做，几十秒后这里会刷新成新一轮。' : '已下发新一轮：它会出现在研究任务页的「进行中」。')
+      setNote('')
+    } catch (e: unknown) {
+      setError(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setBusy('')
+    }
+  }
+  const cancel = async () => {
+    if (!run.launch) return
+    setBusy('cancel')
+    try {
+      await post(`/api/qm/task-runs/${encodeURIComponent(run.launch.token)}/cancel`, {})
+      onLaunched('已请求取消：已写出的产物留在工作区，可以带着要求续跑。')
+    } catch (e: unknown) {
+      setError(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setBusy('')
+    }
+  }
+  if (!task) return null  // 不是任务库里的研究（命令行自由研究）：没有可续跑的任务
+  return (
+    <section className="card" style={{ display: 'grid', gap: 10 }}>
+      <div className="section-head" style={{ marginBottom: 0 }}>
+        <h2>干预</h2>
+        <span className="muted small">研究在跑的时候插不了话；要改方向就取消、写清要求后续跑</span>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {run.running ? (
+        <>
+          <p className="brief" style={{ margin: 0 }}>
+            正在跑（第 {run.live_turns ?? run.turns} 步）。取消会终止整个进程组，已写出的产物留在工作区。
+          </p>
+          <div className="chips">
+            {!confirmCancel ? (
+              <button type="button" className="danger small" onClick={() => setConfirmCancel(true)}>
+                <Icon name="stop" size={13} /> 取消这次研究
+              </button>
+            ) : (
+              <>
+                <button type="button" className="danger small" disabled={busy === 'cancel'} onClick={() => void cancel()}>
+                  确认取消
+                </button>
+                <button type="button" className="ghost small" onClick={() => setConfirmCancel(false)}>
+                  不取消
+                </button>
+              </>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          <textarea
+            rows={3}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="给研究员的补充要求（可选），例如：把费用敏感性补上；只看 2021 年以后；用复权价重算……"
+          />
+          <div className="chips">
+            <button type="button" disabled={busy !== ''} onClick={() => void launch(true)}>
+              <Icon name="refresh" size={14} /> {busy === 'resume' ? '续跑中…' : '带着要求续跑一轮'}
+            </button>
+            <button type="button" className="secondary" disabled={busy !== ''} onClick={() => void launch(false)}>
+              <Icon name="play" size={14} /> {busy === 'fresh' ? '下发中…' : '新开一轮（新工作区）'}
+            </button>
+            <span className="muted small">墙钟 1 小时 · 每轮最多 100 步 · 用的是你平台密钥的额度</span>
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
+
+export function RunPage({ slug, onBack, initialTab }: { slug: string; onBack: () => void; initialTab?: Tab }): ReactNode {
   const { run, error } = useRun(slug)
   const [tab, setTab] = useState<Tab>(initialTab ?? 'result')
+  const [notice, setNotice] = useState('')
   useEffect(() => {
     if (run) document.title = `${run.title} · QuantMan`
     return () => void (document.title = 'QuantMan')
   }, [run])
-  useEffect(() => {
-    if (!slug) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [slug, onClose])
-  if (!slug) return null
   const steps = run?.steps ?? []
   const texts = steps.filter((s) => s.kind === 'text').slice(-3)
   return (
-    <>
-      <div className="overlay" onClick={onClose} />
-      <aside className="drawer" aria-label="研究详情">
-        <header className="drawer-head">
-          <div className="top">
-            {run && <DomainChip domain={run.domain} />}
-            {run && <VerdictBadge run={run} />}
-            {run?.invalidated && <span className="badge fail">口径有错，结论作废</span>}
-            <button type="button" className="ghost close" onClick={onClose} aria-label="关闭">
-              <Icon name="x" size={16} />
-            </button>
-          </div>
-          <h2>{run?.title ?? (error ? '读取失败' : '加载中…')}</h2>
-          <div className="meta">
-            {run && (
-              <>
-                <span>开始 {when(run.started_at)}</span>
-                <span>耗时 {fmtDur(run.duration_s)}</span>
-                <span>{run.rounds} 轮 · {run.running ? `${run.live_turns ?? run.turns} 步` : `${run.turns} 步`} </span>
-                <span>tokens {fmtTokens(run.input_tokens)} / {fmtTokens(run.output_tokens)}</span>
-                {run.finished_at && <span>结束 {ago(run.finished_at)}</span>}
-              </>
+    <div>
+      <div className="chips" style={{ marginBottom: 10 }}>
+        <button type="button" className="ghost small" onClick={onBack}>
+          ← 返回
+        </button>
+        {run && <DomainChip domain={run.domain} />}
+        {run && <VerdictBadge run={run} />}
+        {run?.invalidated && <span className="badge fail">口径有错，结论作废</span>}
+        {run?.running && (
+          <span className="badge run">
+            <span className="dot pulse" /> 进行中 · 每 8 秒刷新
+          </span>
+        )}
+      </div>
+      <h1 style={{ fontSize: 24, fontWeight: 750, letterSpacing: '-0.02em', margin: '0 0 6px', lineHeight: 1.25 }}>
+        {run?.title ?? (error ? '读取失败' : '加载中…')}
+      </h1>
+      <div className="muted" style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12.5, marginBottom: 6 }}>
+        {run && (
+          <>
+            <span>开始 {when(run.started_at)}</span>
+            <span>耗时 {fmtDur(run.duration_s)}</span>
+            <span>{run.rounds} 轮 · {run.running ? `${run.live_turns ?? run.turns} 步` : `${run.turns} 步`}</span>
+            <span>tokens {fmtTokens(run.input_tokens)} / {fmtTokens(run.output_tokens)}</span>
+            {run.finished_at && <span>结束 {ago(run.finished_at)}</span>}
+            {run.launch && <span className="mono">{run.launch.token}</span>}
+          </>
+        )}
+      </div>
+      {error && <p className="error">读取失败：{error}</p>}
+      {run && <Intervene run={run} onLaunched={(m) => setNotice(m)} />}
+      {notice && (
+        <p className="notice ok" onClick={() => setNotice('')} style={{ cursor: 'pointer' }}>
+          {notice}（点一下关掉）
+        </p>
+      )}
+      <nav className="tabs" style={{ marginTop: 16, borderBottom: '1px solid var(--line)' }}>
+        {(
+          [
+            ['result', '结果'],
+            ['steps', '过程'],
+            ['evidence', '证据'],
+            ['files', '文件'],
+          ] as [Tab, string][]
+        ).map(([k, label]) => (
+          <button key={k} type="button" className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
+            {label}
+            {k === 'steps' && run && <span className="n">{steps.length}</span>}
+            {k === 'files' && run && <span className="n">{run.files.length}</span>}
+          </button>
+        ))}
+      </nav>
+      <div className="drawer-body" style={{ padding: '20px 0 32px' }}>
+        {!run && !error && <p className="skel">加载中…</p>}
+        {run && tab === 'result' && (
+          <div className="grid">
+            {run.invalidated && (
+              <div className="notice">这份研报的数据口径有错，结论不成立，已作废；任务书更正后会重跑。保留在这里是为了可追溯。</div>
             )}
-            {run?.launch && <span className="mono">{run.launch.token}</span>}
+            {run.points.length > 0 && (
+              <section className="card">
+                <h2>结论先行 <span className="muted small" style={{ fontWeight: 400 }}>取自研报</span></h2>
+                <ol className="points">
+                  {run.points.map((p, i) => (
+                    <li key={i}>{p}</li>
+                  ))}
+                </ol>
+              </section>
+            )}
+            {run.brief && (
+              <details>
+                <summary className="muted" style={{ cursor: 'pointer' }}>看任务书（研究员拿到的研究问题）</summary>
+                <pre className="raw" style={{ maxHeight: 320 }}>{run.brief}</pre>
+              </details>
+            )}
+            {run.report ? (
+              <ReportFrame slug={run.slug} path={run.report} />
+            ) : run.running ? (
+              <Empty title="研报还没写出来">
+                {texts.length ? texts.map((t, i) => <p key={i} className="brief" style={{ textAlign: 'left' }}>{t.summary}</p>) : '研究员正在查数据、写脚本。过程页能看到每一步。'}
+              </Empty>
+            ) : (
+              <Empty title="这次研究没有产出研报">看「过程」页的最后几步与「证据」页的日志，能知道它停在哪。</Empty>
+            )}
           </div>
-          <nav className="tabs">
-            {(
-              [
-                ['result', '结果'],
-                ['steps', '过程'],
-                ['evidence', '证据'],
-                ['files', '文件'],
-              ] as [Tab, string][]
-            ).map(([k, label]) => (
-              <button key={k} type="button" className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
-                {label}
-                {k === 'steps' && run && <span className="n">{steps.length}</span>}
-                {k === 'files' && run && <span className="n">{run.files.length}</span>}
-              </button>
-            ))}
-          </nav>
-        </header>
-        <div className="drawer-body">
-          {error && <p className="error">读取失败：{error}</p>}
-          {!run && !error && <p className="skel">加载中…</p>}
-          {run && tab === 'result' && (
-            <div className="grid">
-              {run.invalidated && (
-                <div className="notice">
-                  这份研报的数据口径有错，结论不成立，已作废；任务书更正后会重跑。保留在这里是为了可追溯。
-                </div>
-              )}
-              {run.points.length > 0 && (
-                <section className="card">
-                  <h2>结论先行 <span className="muted small" style={{ fontWeight: 400 }}>取自研报</span></h2>
-                  <ol className="points">
-                    {run.points.map((p, i) => (
-                      <li key={i}>{p}</li>
-                    ))}
-                  </ol>
-                </section>
-              )}
-              {run.report ? (
-                <ReportFrame slug={run.slug} path={run.report} />
-              ) : run.running ? (
-                <Empty title="研报还没写出来">
-                  {texts.length ? texts.map((t, i) => <p key={i} className="brief" style={{ textAlign: 'left' }}>{t.summary}</p>) : '研究员正在查数据、写脚本。过程页能看到每一步。'}
-                </Empty>
-              ) : (
-                <Empty title="这次研究没有产出研报">看「过程」页的最后几步与「证据」页的日志，能知道它停在哪。</Empty>
-              )}
-              {!run.running && !run.has_attestations && run.has_report && (
-                <p className="muted small">这次研究没有写 attestations.json，门禁不会过。</p>
-              )}
-            </div>
-          )}
-          {run && tab === 'steps' && <Timeline steps={steps} />}
-          {run && tab === 'evidence' && <Evidence run={run} />}
-          {run && tab === 'files' && <Files slug={run.slug} run={run} />}
-        </div>
-      </aside>
-    </>
+        )}
+        {run && tab === 'steps' && <Timeline steps={steps} />}
+        {run && tab === 'evidence' && <Evidence run={run} />}
+        {run && tab === 'files' && <Files slug={run.slug} run={run} />}
+      </div>
+    </div>
   )
 }

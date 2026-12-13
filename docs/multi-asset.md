@@ -17,6 +17,28 @@ pip install -e ".[lab-quantlib]"   # 可选：Heston、美式近似、日历日�
 `QUANTMAN_LAB_PYTHON` > QuantMan 自己的解释器 > finhack 的解释器（与回测同一套 pandas）。体检 `quantman tools doctor`
 会写出它实际用哪个解释器、装了哪些可选库。镜像（Dockerfile）缺省装 `[lab,lab-quantlib]`。
 
+## 1.5 没有数据中枢：开源数据
+
+QuantMan 是开源项目，缺省的数据来源是公开数据，不依赖任何私有数据中枢：
+
+```bash
+pip install -e ".[lab,open-data]"                                   # akshare 是可选依赖
+quantman data fetch-open --market cn_index --codes 000300.SH,000001.SH --start 2005-01-01
+quantman data fetch-open --market cn_fund   --codes 510300.SH --start 2012-05-01
+quantman data fetch-open --market cn_stock  --codes 600036.SH --start 2010-01-01      # 缺省前复权（--adjust hfq / none）
+quantman data fetch-open --market cn_future --codes RB.SHF,I.SHF --start 2010-01-01  # 主力连续（RB0）：换月规则由数据源决定
+quantman data open-status
+```
+
+- 两条路：**新浪优先**（不限流、一次给整段历史）、**东方财富备用**（按区间取；短时间请求多了会被限流，约 5 分钟恢复）；
+  港股 / 美股只有东财一条稳路（新浪的美股路径在本机实测不通）。两条都失败时按代码如实报错，不编数据。
+- 落盘在 `<数据根>/data/open/<市场>/1d/<年>.parquet`，列与数据中枢一致；`QuantMarketData` 的 `kline` 缺省 `source=auto`：
+  本机有数据中枢的市场优先用中枢、开源数据补缺（重复的 (日期, 代码) 以开源数据为准），没有中枢的市场自动读开源数据；
+  `source=open` / `hub` 可强制。返回里的 `source` 写明用的是哪边。
+- 口径：A 股个股缺省前复权（新浪 `adjust=qfq`）；指数、ETF（新浪）、期货主力不复权——`per_code[].source` 写明每个代码实际走的路与复权。
+  复权与换月口径由数据源决定，研报里要写明。加密 / 外汇 / 宏观 / 财务暂无开源接入（`quantman lab open-data --json '{"action":"sources"}'`）。
+- 界面上「它能做什么 → 数据」把开源数据与本机数据中枢分开展示；本机数据中枢是私有数据、只读挂接，不属于开源发布，页面不显示它的绝对路径。
+
 ## 2. 两条入口，同一套配方
 
 | 谁 | 入口 |

@@ -315,7 +315,9 @@ class QuantMarketDataTool(Tool):
         "财务 astock_finance_*、宏观 econo_* 都在；contracts 速查合约 / 转债 / 基金条款（params：kind=futures|cb|fund、code）。"
         "K 线读取会按 (time, code) 去重并把时间戳归一成交易所本地时间；日线带 date 列。"
         "A 股个股收益必须复权：params 加 adjusted=true 会多给 adj_close 与 ret（close × 复权因子，因子表坏点已抹平）——"
-        "行情目录与面板的 close 都是未复权价，直接相减会把送转 / 除权当成亏损。")
+        "行情目录与面板的 close 都是未复权价，直接相减会把送转 / 除权当成亏损。"
+        "没有数据中枢的机器用开源数据（akshare）：先 `quantman data fetch-open --market cn_index --codes 000300.SH` 拉到数据根，"
+        "kline 自动读取（params.source=open 可强制只用开源数据；返回里的 source 说明用的是哪边）。")
     input_schema = {"type": "object",
                     "properties": {"action": {"type": "string", "enum": ["catalog", "kline", "table", "contracts"]},
                                    "params": {"type": "object", "description": "该 action 的参数（见工具说明）"},

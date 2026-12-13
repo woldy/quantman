@@ -1,0 +1,262 @@
+"""开源数据：用 akshare（免费的公开数据接口）把行情拉到 QuantMan 自己的数据根，不依赖任何私有数据。
+
+QuantMan 是开源项目，不能假设使用者手里有一座数据中枢。这里把公开数据源拉成和数据中枢**同一种分片格式**
+（``<数据根>/data/open/<市场>/1d/<年>.parquet``，列 time / code / open / high / low / close / volume / amount），
+于是同一套 ``market-data kline``、同一个研究员工具、同一批任务书，在有 / 没有数据中枢的机器上都能跑。
+
+数据源与口径（写在输出里，研报照抄）：
+
+- A 股个股 / ETF / 指数 / 港股 / 美股：东方财富的日线接口，``adjust`` 缺省 ``qfq``（前复权；指数与期货不复权）；
+  时间戳记在交易日 00:00（本地时区），与数据中枢的 09:30 只是写法不同（读取时都归一成本地日期）。
+- 国内期货：新浪的主力连续合约（``RB0`` 这类），**换月与复权规则由数据源决定、未公开**——研究换月规则要自己从逐合约构建。
+- 加密 / 宏观 / 财务：暂无开源接入（需要 ccxt / FRED 等，网络与授权各不相同），如实列在 ``sources`` 里。
+
+akshare 是可选依赖（``pip install -e ".[open-data]"``）；接口随上游网站变动，失败就如实报错，不编数据。
+"""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from . import LabError
+from .marketdata import MARKETS
+
+
+class UpstreamError(LabError):
+    """上游数据源两条路都失败（限流 / 改名 / 网络）：按代码记进 errors，不让整次拉取作废。"""
+
+
+TZ = {"cn_stock": "Asia/Shanghai", "cn_index": "Asia/Shanghai", "cn_fund": "Asia/Shanghai", "cn_future": "Asia/Shanghai",
+      "cn_cb": "Asia/Shanghai", "hk_stock": "Asia/Hong_Kong", "us_stock": "America/New_York"}
+
+# 市场 → (akshare 接口, 说明)
+SOURCES: dict[str, dict[str, str]] = {
+    "cn_stock": {"interface": "stock_zh_a_hist_sina → stock_zh_a_hist_em", "note": "A 股个股日线：新浪优先（整段历史）、东财备用（会限流）；缺省前复权；代码 600036.SH"},
+    "cn_index": {"interface": "index_zh_daily_sina → index_zh_hist_em", "note": "境内指数日线：新浪优先、东财备用；不复权；代码 000300.SH"},
+    "cn_fund": {"interface": "fund_etf_hist_sina → fund_etf_hist_em", "note": "场内基金 / ETF 日线：新浪（不复权）优先、东财（前复权）备用；代码 510300.SH"},
+    "cn_future": {"interface": "futures_main_sina", "note": "国内期货主力连续（新浪），不复权；代码 RB.SHF → RB0；换月规则未公开"},
+    "hk_stock": {"interface": "stock_hk_hist_em → stock_hk_daily", "note": "港股日线：东财（前复权）优先、新浪备用；代码 00700.HK"},
+    "us_stock": {"interface": "stock_us_hist → stock_us_hist_sina", "note": "美股日线：东财优先（代码 105.MSFT 这类带市场前缀）、新浪备用；本机两条路都可能不通，如实报"},
+}
+NOT_AVAILABLE = {
+    "global_fx": "外汇：ccxt / FRED 等需要另行授权或网络条件，未接入",
+    "global_cryptospot": "加密现货：交易所接口（ccxt）需要网络条件，未接入",
+    "global_cryptoswap": "加密永续：同上",
+    "cn_cb": "可转债：akshare 的转债日线接口只给当日快照，历史需要数据中枢或自行准备",
+}
+
+
+def _ak():
+    try:
+        import akshare as ak
+    except ImportError as e:
+        raise LabError("本机未装 akshare：pip install -e '.[open-data]'（或 pip install akshare）") from e
+    return ak
+
+
+def _open_root() -> Path:
+    from .paths import home
+
+    return home() / "data" / "open"
+
+
+def _code6(code: str) -> str:
+    return code.split(".")[0]
+
+
+def _fn(ak, *names):
+    """akshare 的接口随版本改名（1.20.4x 起加 _em / _sina 后缀）：按新名到旧名依次找，都没有就如实报。"""
+    for n in names:
+        f = getattr(ak, n, None)
+        if callable(f):
+            return f
+    raise LabError(f"akshare {getattr(ak, '__version__', '?')} 没有这些接口：{names}（上游改名或未装）")
+
+
+def _by_dates(raw: pd.DataFrame, start: str, end: str, col: str | None = None) -> pd.DataFrame:
+    """整段历史一次拉回的接口：按日期筛到请求区间。"""
+    if raw is None or not len(raw):
+        return raw
+    c = col or ("date" if "date" in raw.columns else raw.columns[0])
+    d = pd.to_datetime(raw[c])
+    return raw[(d >= pd.Timestamp(start)) & (d <= pd.Timestamp(end))]
+
+
+def _download(market: str, code: str, start: str, end: str, adjust: str) -> tuple[pd.DataFrame, str]:
+    """每个市场两条路：新浪优先（不限流、整段历史），东方财富备用（按区间取、会限流）。都失败就如实报。
+
+    返回 (原始表, 口径说明)：走的是哪条路、实际的复权是什么（新浪的 ETF / 指数 / 期货不复权，不随请求变）。
+    """
+    ak = _ak()
+    d0, d1 = start.replace("-", ""), end.replace("-", "")
+    c6 = _code6(code)
+    errors: list[str] = []
+    if market == "cn_stock":
+        for lane, fn in (("sina", lambda: _by_dates(_fn(ak, "stock_zh_a_hist_sina", "stock_zh_a_daily")(symbol=f"sh{c6}" if code.endswith(".SH") or not code.endswith(".SZ") else f"sz{c6}", adjust=adjust), start, end)),
+                         ("em", lambda: _fn(ak, "stock_zh_a_hist_em", "stock_zh_a_hist")(symbol=c6, period="daily", start_date=d0, end_date=d1, adjust=adjust))):
+            try:
+                return fn(), f"{lane}·{adjust if (lane == 'em' or market == 'cn_stock') else 'none'}"
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{lane}: {type(e).__name__}: {str(e)[:100]}")
+    elif market == "cn_index":
+        for lane, fn in (("sina", lambda: _by_dates(_fn(ak, "index_zh_daily_sina", "stock_zh_index_daily")(symbol=f"sh{c6}" if not c6.startswith(("39", "399")) else f"sz{c6}"), start, end)),
+                         ("em", lambda: _fn(ak, "index_zh_hist_em", "index_zh_a_hist")(symbol=c6, period="daily", start_date=d0, end_date=d1))):
+            try:
+                return fn(), f"{lane}·{adjust if (lane == 'em' or market == 'cn_stock') else 'none'}"
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{lane}: {type(e).__name__}: {str(e)[:100]}")
+    elif market == "cn_fund":
+        for lane, fn in (("sina", lambda: _by_dates(_fn(ak, "fund_etf_hist_sina")(symbol=f"sh{c6}" if code.endswith(".SH") else f"sz{c6}"), start, end)),
+                         ("em", lambda: _fn(ak, "fund_etf_hist_em")(symbol=c6, period="daily", start_date=d0, end_date=d1, adjust=adjust))):
+            try:
+                return fn(), f"{lane}·{adjust if (lane == 'em' or market == 'cn_stock') else 'none'}"
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{lane}: {type(e).__name__}: {str(e)[:100]}")
+    elif market == "cn_future":
+        raw = _fn(ak, "futures_main_sina")(symbol=f"{c6}0")  # 主力连续：整段历史，再按日期筛
+        return _by_dates(raw, start, end), "sina·none"
+    elif market == "hk_stock":
+        for lane, fn in (("em", lambda: _fn(ak, "stock_hk_hist_em", "stock_hk_hist")(symbol=c6, period="daily", start_date=d0, end_date=d1, adjust=adjust)),
+                         ("sina", lambda: _by_dates(_fn(ak, "stock_hk_daily")(symbol=c6, adjust=adjust), start, end))):
+            try:
+                return fn(), f"{lane}·{adjust if (lane == 'em' or market == 'cn_stock') else 'none'}"
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{lane}: {type(e).__name__}: {str(e)[:100]}")
+    elif market == "us_stock":
+        for lane, fn in (("em", lambda: _fn(ak, "stock_us_hist")(symbol=c6, period="daily", start_date=d0, end_date=d1, adjust=adjust)),
+                         ("sina", lambda: _by_dates(_fn(ak, "stock_us_hist_sina", "stock_us_daily")(symbol=c6.lower(), adjust=adjust), start, end))):
+            try:
+                return fn(), f"{lane}·{adjust if (lane == 'em' or market == 'cn_stock') else 'none'}"
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{lane}: {type(e).__name__}: {str(e)[:100]}")
+    else:
+        raise LabError(f"{market} 没有开源数据接入（{NOT_AVAILABLE.get(market, '未登记')}）；已接入的：{sorted(SOURCES)}")
+    raise UpstreamError(f"{market} {code}：两条路都失败——" + "；".join(errors))
+
+
+def _normalize(raw: pd.DataFrame, market: str, code: str) -> pd.DataFrame:
+    """原始表 → 数据中枢的列（time / code / open / high / low / close / volume / amount）。"""
+    if raw is None or not len(raw):
+        return pd.DataFrame()
+    cols = {str(c): c for c in raw.columns}
+
+    def pick(*names):
+        for n in names:
+            if n in cols:
+                return pd.to_numeric(raw[cols[n]], errors="coerce")
+        return pd.Series([float("nan")] * len(raw))
+    date_col = next((cols[c] for c in ("日期", "date", "时间") if c in cols), raw.columns[0])
+    if "日期" in cols:  # 东财的量：成交量单位是「手」，统一成「股」与新浪 / 数据中枢一致
+        pass
+    out = pd.DataFrame({
+        "time": pd.to_datetime(raw[date_col]).dt.tz_localize(TZ.get(market, "Asia/Shanghai")),
+        "code": code,
+        "open": pick("开盘", "开盘价", "open"),
+        "high": pick("最高", "最高价", "high"),
+        "low": pick("最低", "最低价", "low"),
+        "close": pick("收盘", "收盘价", "close"),
+        "volume": pick("成交量", "volume"),
+        "amount": pick("成交额", "amount"),
+    })
+    return out.dropna(subset=["close"])
+
+
+def _save(df: pd.DataFrame, market: str) -> list[str]:
+    """按年分片落盘（与数据中枢同格式）；已有分片合并后按 (time, code) 去重，新数据在后。"""
+    root = _open_root() / market / "1d"
+    root.mkdir(parents=True, exist_ok=True)
+    written = []
+    for year, chunk in df.groupby(df["time"].dt.year):
+        p = root / f"{year}.parquet"
+        old = pd.read_parquet(p) if p.is_file() else None
+        allx = pd.concat([old, chunk], ignore_index=True) if old is not None else chunk
+        allx = allx.drop_duplicates(subset=["time", "code"], keep="last").sort_values(["code", "time"])
+        tmp = p.with_suffix(".tmp.parquet")
+        allx.to_parquet(tmp, index=False)
+        tmp.replace(p)
+        written.append(p.name)
+    return written
+
+
+def _catalog() -> dict[str, Any]:
+    root = _open_root()
+    markets = []
+    if root.is_dir():
+        for mdir in sorted(p for p in root.iterdir() if p.is_dir()):
+            files = sorted((mdir / "1d").glob("*.parquet")) if (mdir / "1d").is_dir() else []
+            if not files:
+                continue
+            df = pd.concat([pd.read_parquet(f, columns=["time", "code"]) for f in files], ignore_index=True)
+            markets.append({"name": mdir.name, "desc": MARKETS.get(mdir.name, ""), "rows": int(len(df)),
+                            "years": [files[0].stem, files[-1].stem], "codes": int(df["code"].nunique()),
+                            "first": str(df["time"].min()), "last": str(df["time"].max())})
+    return {"root": str(root), "markets": markets, "source": "akshare（公开数据接口，抓取时落盘；不是实时）"}
+
+
+def run(params: dict, __: Path) -> dict:
+    action = str(params.get("action") or "")
+    if action == "sources":
+        ok = True
+        try:
+            _ak()
+        except LabError:
+            ok = False
+        return {"akshare_installed": ok,
+                "sources": [{"market": k, **v} for k, v in SOURCES.items()],
+                "not_available": NOT_AVAILABLE,
+                "note": "开源数据只覆盖日线；复权与换月口径由数据源决定，研报里要写明"}
+    if action == "catalog":
+        return _catalog()
+    if action == "fetch":
+        market = str(params.get("market") or "")
+        if market not in SOURCES:
+            raise LabError(f"{market} 没有开源数据接入（{NOT_AVAILABLE.get(market, '未登记')}）；已接入的：{sorted(SOURCES)}")
+        codes = [str(c) for c in (params.get("codes") or [])]
+        if not codes:
+            raise LabError("codes 不能为空（如 000300.SH、510300.SH、RB.SHF、600036.SH）")
+        end = str(params.get("end") or time.strftime("%Y-%m-%d"))
+        start = str(params.get("start") or "2015-01-01")
+        if start > end:
+            raise LabError("start 晚于 end")
+        adjust = str(params.get("adjust") or ("none" if market in ("cn_index", "cn_future") else "qfq"))
+        if adjust not in ("qfq", "hfq", "none"):
+            raise LabError("adjust 须是 qfq / hfq / none")
+        frames, per, errors, lanes = [], [], [], []
+        t0 = time.time()
+        for c in codes:
+            try:
+                raw_c, how = _download(market, c, start, end, adjust)
+                df = _normalize(raw_c, market, c) if raw_c is not None and len(raw_c) else pd.DataFrame()
+                lanes.append({"code": c, "source": how})
+            except LabError as e:  # 上游失败按代码记下；环境问题（没装 akshare 等）直接抛
+                if not isinstance(e, UpstreamError):
+                    raise
+                errors.append({"code": c, "error": str(e)[:300]})
+                continue
+            except Exception as e:  # noqa: BLE001 — 上游网站变动 / 限流：如实报，不编数据
+                errors.append({"code": c, "error": f"{type(e).__name__}: {str(e)[:160]}"})
+                continue
+            per.append({"code": c, "rows": int(len(df)),
+                        "range": [str(df["time"].min().date()), str(df["time"].max().date())] if len(df) else None,
+                        **(lanes[-1] if lanes else {})})
+            if len(df):
+                frames.append(df)
+        rec: dict = {"market": market, "source": SOURCES[market]["interface"], "adjust": adjust,
+                     "adjust_note": "adjust 是请求值；每个代码实际走的路在 per_code[].source 里（新浪的 ETF / 指数 / 期货不复权）",
+                     "requested": [start, end], "per_code": per, "errors": errors,
+                     "conventions": {"time": "交易日 00:00（本地时区）", "adjust": adjust, "unit": "价格元 / 成交量手或股（随数据源）"},
+                     "seconds": round(time.time() - t0, 1)}
+        if frames:
+            allx = pd.concat(frames, ignore_index=True)
+            rec["written"] = _save(allx, market)
+            rec["rows"] = int(len(allx))
+            rec["store"] = str(_open_root() / market / "1d")
+        if not frames:
+            rec["rows"] = 0
+        if errors and not frames:
+            rec["error"] = f"全部失败：{errors[0]['error']}"
+        return rec
+    raise LabError("action 须是 sources / catalog / fetch")

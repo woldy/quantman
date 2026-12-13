@@ -83,6 +83,8 @@ class RunRequest(BaseModel):
     max_turns: int | None = None
     attempts: int | None = None
     timeout_s: float = 14400      # 每轮墙钟上限（秒）：缺省 4 小时，防网关挂死后进程不退
+    resume: bool = False          # 接着这个任务最近一次的工作区与会话继续
+    note: str | None = None       # 给研究员的补充要求（续跑时是这一轮的任务；首次下发时追加在任务书后面）
 
 
 def _task_ids() -> list[str]:
@@ -132,7 +134,8 @@ def run_task(task_id: str, body: RunRequest) -> dict[str, Any]:
     try:
         rec = launcher.launch(task_id, yolo=body.yolo, max_turns=body.max_turns, attempts=body.attempts,
                               allowed_ids=_task_ids(),
-                              timeout_s=min(float(body.timeout_s), 86400) if body.timeout_s else None)
+                              timeout_s=min(float(body.timeout_s), 86400) if body.timeout_s else None,
+                              resume=bool(body.resume), note=(body.note or "").strip()[:4000] or None)
     except launcher.LaunchError as e:
         raise HTTPException(status_code=409, detail=str(e)) from None
     return asdict(rec) | {"running": rec.running}

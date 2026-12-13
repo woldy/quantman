@@ -4,7 +4,7 @@ import { ApiError, get, post } from './api'
 import { Icon } from './icons'
 import type { Launch, RunSummary, TaskItem } from './types'
 import {
-  DOMAIN_LABELS, DOMAIN_ORDER, Empty, ErrorNote, NEED_LABELS, Modal, PageHead, Section, WRITE_LABELS,
+  DOMAIN_LABELS, isPass, DOMAIN_ORDER, Empty, ErrorNote, NEED_LABELS, Modal, PageHead, Section, WRITE_LABELS,
   DomainChip, VerdictBadge, ago, briefOf, fmtDur, fmtTokens, when,
 } from './ui'
 
@@ -67,7 +67,7 @@ function lastLine(log: string): string {
 }
 
 // ---------------------------------------------------------------- 进行中
-export function RunningCard({ launch, run, onOpen, onCancel }: { launch: Launch; run: RunSummary | null; onOpen: (slug: string, tab?: 'steps' | 'result') => void; onCancel: (t: Launch) => void }): ReactNode {
+export function RunningCard({ launch, run, onOpen, onCancel }: { launch: Launch; run: RunSummary | null; onOpen: (slug: string) => void; onCancel: (t: Launch) => void }): ReactNode {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000)
@@ -105,8 +105,8 @@ export function RunningCard({ launch, run, onOpen, onCancel }: { launch: Launch;
       {run?.last_step ? (
         <p className="brief" style={{ margin: 0 }}>
           最新一步 <span className="muted small mono">{run.last_step.ts}</span>：
-          {run.last_step.name.startsWith('Quant') || run.last_step.name === 'Bash' || run.last_step.name === 'Task' ? (
-            <span className="badge neutral" style={{ marginRight: 6 }}>{run.last_step.name === 'Task' ? '派复核' : run.last_step.name === 'Bash' ? '命令' : run.last_step.name}</span>
+          {run.last_step && (run.last_step.name.startsWith('Quant') || run.last_step.name === 'Bash' || run.last_step.name === 'Task') ? (
+            <span className="badge neutral" style={{ marginRight: 6 }}>{run.last_step?.name === 'Task' ? '派复核' : run.last_step?.name === 'Bash' ? '命令' : run.last_step?.name}</span>
           ) : null}
           <span className="mono">{run.last_step.summary}</span>
         </p>
@@ -114,11 +114,11 @@ export function RunningCard({ launch, run, onOpen, onCancel }: { launch: Launch;
         launch.log_tail && <p className="brief" style={{ margin: 0 }}>最新一步：{lastLine(launch.log_tail)}</p>
       )}
       <div className="chips">
-        <button type="button" className="secondary small" onClick={() => run && onOpen(run.slug, 'steps')}>
+        <button type="button" className="secondary small" onClick={() => run && onOpen(run.slug)}>
           <Icon name="activity" size={14} /> 看过程
         </button>
         {run?.has_report && (
-          <button type="button" className="secondary small" onClick={() => onOpen(run.slug, 'result')}>
+          <button type="button" className="secondary small" onClick={() => onOpen(run.slug)}>
             <Icon name="file" size={14} /> 看研报
           </button>
         )}
@@ -182,7 +182,7 @@ function TaskCard({ task, run, onBrief, onLaunch, onOpen }: { task: TaskItem; ru
 }
 
 // ---------------------------------------------------------------- 页面
-export function TasksPage({ onOpen }: { onOpen: (slug: string, tab?: 'result' | 'steps' | 'evidence' | 'files') => void }): ReactNode {
+export function TasksPage({ onOpen }: { onOpen: (slug: string) => void }): ReactNode {
   const [tasks, setTasks] = useState<TaskItem[]>([])
   const [launches, setLaunches] = useState<Launch[]>([])
   const [runs, setRuns] = useState<RunSummary[]>([])
@@ -264,7 +264,7 @@ export function TasksPage({ onOpen }: { onOpen: (slug: string, tab?: 'result' | 
     for (const t of tasks) m[t.domain] = (m[t.domain] ?? 0) + 1
     return m
   }, [tasks])
-  const passed = runs.filter((r) => r.verdict.startsWith('通过') && !r.invalidated).length
+  const passed = runs.filter((r) => isPass(r)).length
   const [allRuns, setAllRuns] = useState(false)
   const tableRuns = useMemo(() => {
     if (allRuns) return runs
@@ -307,12 +307,12 @@ export function TasksPage({ onOpen }: { onOpen: (slug: string, tab?: 'result' | 
           </button>
         ))}
         <span className="spacer" />
-        <input type="search" placeholder="搜索任务书…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" autoComplete="off" placeholder="搜索任务书…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       {DOMAIN_ORDER.filter((d) => d === domain || (domain === 'all' && shown.some((t) => t.domain === d))).map((d) => {
         const list = shown.filter((t) => t.domain === d)
         if (!list.length) return null
-        const passedHere = list.filter((t) => (latestByTask.get(t.id)?.verdict ?? '').startsWith('通过')).length
+        const passedHere = list.filter((t) => latestByTask.get(t.id) ? isPass(latestByTask.get(t.id) as RunSummary) : false).length
         return (
           <Section key={d} title={DOMAIN_LABELS[d]} sub={`${list.length} 个任务 · ${passedHere} 个有过门禁的结果`} right={<DomainChip domain={d} />}>
             <div className="task-grid">

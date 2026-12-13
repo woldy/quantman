@@ -117,10 +117,15 @@ export function DomainChip({ domain }: { domain: string }): ReactNode {
   return <span className={`chip ${domain}`}>{domainLabel(domain)}</span>
 }
 
+/** 过门禁且没被作废。verdict 字段老后端可能缺，一律按字符串兜底（页面不因为一个字段崩掉）。 */
+export function isPass(run: { verdict?: string | null; invalidated?: boolean | null }): boolean {
+  return String(run?.verdict ?? '').startsWith('通过') && !run?.invalidated
+}
+
 export function VerdictBadge({ run }: { run: Pick<RunSummary, 'verdict' | 'running' | 'invalidated'> }): ReactNode {
   if (run.invalidated) return <span className="badge fail">已作废</span>
   if (run.running) return <span className="badge run">进行中</span>
-  const v = run.verdict || ''
+  const v = String(run.verdict ?? '')
   if (v.startsWith('通过')) return <span className="badge pass">门禁通过</span>
   if (v.startsWith('不通过')) return <span className="badge fail" title={v}>未过门禁</span>
   return <span className="badge neutral" title="旧工作区没落盘门禁记录；可在「研究任务」页现算">未记录门禁</span>

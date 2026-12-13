@@ -107,6 +107,9 @@ export interface DataCatalog {
   tables?: number
   tables_with_desc?: { name: string; rows: number | null; desc: string }[]
   options?: Record<string, unknown>
+  hub_note?: string
+  open_sources?: string[]
+  open?: { root?: string; source?: string; markets?: { name: string; desc: string; rows: number; years: string[]; codes: number; first: string; last: string }[] }
 }
 
 export interface Capabilities {

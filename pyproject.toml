@@ -51,6 +51,10 @@ lab = [
 lab-quantlib = [
   "QuantLib>=1.30",
 ]
+# 开源数据（可选）：akshare 的公开数据接口——没有私有数据中枢的机器用它把日线拉到 QuantMan 数据根
+open-data = [
+  "akshare>=1.14",
+]
 
 [project.scripts]
 quantman = "quantman.cli:main"

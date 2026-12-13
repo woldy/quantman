@@ -72,19 +72,38 @@ def _rounds(ws: Path) -> list[dict]:
     return [m for m in metas if m]
 
 
+_RESULT_PREFIX = b'{"type": "result"'
+_RESULTS_CACHE: dict[tuple, list[dict]] = {}
+
+
 def _results_from_stream(ws: Path) -> list[dict]:
-    """事件流里全部 result 事件（每个会话收尾一条）：没有审计链文件的老工作区用它还原各轮。"""
+    """事件流里全部 result 事件（每个会话收尾一条）：没有审计链文件的老工作区用它还原各轮。
+
+    事件流一份几十 MB、每次请求要读几十份（dashboard 每 10 秒轮询）：按 (路径, 大小, 修改时间) 缓存；
+    扫描时只按行首字节判断、命中的才解码（逐行 decode 要多花一倍时间）。
+    """
     stream = ws / "work" / "stream.jsonl"
-    out: list[dict] = []
     if not stream.is_file():
-        return out
-    with open(stream, encoding="utf-8") as f:
+        return []
+    try:
+        st = stream.stat()
+        key = (str(stream), st.st_size, int(st.st_mtime))
+    except OSError:
+        return []
+    hit = _RESULTS_CACHE.get(key)
+    if hit is not None:
+        return hit
+    out: list[dict] = []
+    with open(stream, "rb") as f:
         for line in f:
-            if line.startswith("{") and '"type": "result"' in line[:40]:
+            if line.startswith(_RESULT_PREFIX):
                 try:
                     out.append(json.loads(line))
                 except ValueError:
                     continue
+    if len(_RESULTS_CACHE) > 500:
+        _RESULTS_CACHE.clear()
+    _RESULTS_CACHE[key] = out
     return out
 
 

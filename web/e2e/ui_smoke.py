@@ -112,7 +112,7 @@ with sync_playwright() as p:
     page.wait_for_selector("text=已连接", timeout=20000)
     # fake 引擎一轮只发一个工具调用：第一轮建任务清单，第二轮写产物
     ctrl("todos", json.dumps([{"content": "写一份研报", "status": "in_progress"}], ensure_ascii=False))
-    page.fill("input[placeholder*='研究员']", "make a todo list")
+    page.fill(".composer textarea", "make a todo list")
     page.click("button:has-text('发送')")
     page.wait_for_selector(".stream >> text=make a todo list", timeout=15000)
     try:
@@ -126,7 +126,7 @@ with sync_playwright() as p:
     ctrl("todos")
     ctrl("tools", json.dumps([{"name": "Write", "input": {"file_path": "artifacts/ui-smoke-report.md",
                                                           "content": REPORT_MD}}], ensure_ascii=False))
-    page.fill("input[placeholder*='研究员']", "write a report")
+    page.fill(".composer textarea", "write a report")
     page.click("button:has-text('发送')")
     page.wait_for_selector(".stream >> text=write a report", timeout=15000)
     try:
@@ -245,25 +245,26 @@ with sync_playwright() as p:
     try:
         page.wait_for_selector("tr:has-text('ui smoke')", timeout=20000)
         page.click("tr:has-text('ui smoke') >> button:has-text('查看')")
-        page.wait_for_selector(".drawer", timeout=15000)
-        page.wait_for_selector(".drawer >> text=预置研究的头条结论", timeout=20000)
+        page.wait_for_url("**/runs/*", timeout=15000)
+        page.wait_for_selector("h1:has-text('ui smoke')", timeout=15000)
+        page.wait_for_selector("text=预置研究的头条结论", timeout=20000)
         report["run_drawer_result"] = True
-        page.locator(".drawer .tabs button", has_text="过程").click()
-        page.wait_for_selector(".drawer .timeline >> text=artifacts/seed-report.md", timeout=15000)
+        page.locator(".tabs button", has_text="过程").click()
+        page.wait_for_selector(".timeline >> text=artifacts/seed-report.md", timeout=15000)
         report["run_drawer_steps"] = True
-        page.locator(".drawer .tabs button", has_text="证据").click()
-        page.wait_for_selector(".drawer .gate >> text=声明齐全", timeout=15000)
+        page.locator(".tabs button", has_text="证据").click()
+        page.wait_for_selector(".gate >> text=声明齐全", timeout=15000)
         report["run_drawer_evidence"] = True
-        page.locator(".drawer .tabs button", has_text="文件").click()
-        page.wait_for_selector(".drawer .artifacts >> text=artifacts/seed-report.md", timeout=15000)
-        page.click(".drawer .artifacts >> text=artifacts/seed-report.md")
+        page.locator(".tabs button", has_text="文件").click()
+        page.wait_for_selector(".artifacts >> text=artifacts/seed-report.md", timeout=15000)
+        page.click(".artifacts >> text=artifacts/seed-report.md")
         page.wait_for_selector(".preview iframe", timeout=15000)
         page.frame_locator(".preview iframe").get_by_text("冒烟用研报").wait_for(timeout=20000)
         report["research_artifacts_seen"] = True
         page.click(".preview-head >> button:has-text('关闭')")
-        page.screenshot(path=shot.replace(".png", "-drawer.png"), full_page=False)
-        page.click(".drawer-head >> button[aria-label='关闭']")
-        page.wait_for_selector(".drawer", state="detached", timeout=10000)
+        page.screenshot(path=shot.replace(".png", "-run.png"), full_page=False)
+        page.click("button:has-text('返回')")
+        page.wait_for_selector("h1:has-text('研究任务')", timeout=10000)
     except Exception as e:  # noqa: BLE001
         report["research_artifacts_seen"] = False
         report["research_artifacts_error"] = str(e)[:400]
@@ -279,6 +280,10 @@ with sync_playwright() as p:
         page.wait_for_selector(".badge.run", state="detached", timeout=120000)
         # 进度卡消失后，这次运行要出现在运行记录里（列表每 10 秒重取）
         page.wait_for_selector("tr:has-text('独立复核一份研报')", timeout=45000)
+        page.click("tr:has-text('独立复核一份研报') >> button:has-text('查看')")
+        page.wait_for_selector("text=带着要求续跑一轮", timeout=15000)  # 任务库里的研究：详情页能干预
+        page.click("button:has-text('返回')")
+        page.wait_for_selector("h1:has-text('研究任务')", timeout=10000)
         report["launch_finished"] = True
     except Exception as e:  # noqa: BLE001
         report["launch_finished"] = False

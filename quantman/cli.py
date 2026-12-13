@@ -99,6 +99,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="门禁 required 的任务最多跑几轮（缺省 2：未通过就把逐门结果回灌给同一个会话续跑）")
     k.add_argument("--resume", action="store_true",
                    help="接着这个任务最近一次的工作区与会话继续（required 任务先跑门禁，不过就把结果回灌）")
+    k.add_argument("--note", help="给研究员的补充要求：续跑时这一轮按它来；首次下发时追加在任务书后面")
     k.add_argument("--timeout", type=float, help="每轮的墙钟上限（秒）：超时终止引擎进程组并按未完成处理")
 
     p = sub.add_parser("finhack", help="在自建 finhack 项目里执行一条 finhack 命令（带守卫，透传输出）")
@@ -167,6 +168,15 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--home", help="数据根")
     st = dsub.add_parser("options-status", help="已采集的期权行情：交易所、日期范围、合约数")
     st.add_argument("--home", help="数据根")
+    o = dsub.add_parser("fetch-open", help="用 akshare 拉开源日线到 QuantMan 数据根（不需要私有数据中枢）")
+    o.add_argument("--market", required=True, help="cn_stock / cn_index / cn_fund / cn_future / hk_stock / us_stock")
+    o.add_argument("--codes", required=True, help="逗号分隔，如 000300.SH,510300.SH 或 RB.SHF")
+    o.add_argument("--start", default="2015-01-01", help="起始日期（缺省 %(default)s）")
+    o.add_argument("--end", help="结束日期（缺省今天）")
+    o.add_argument("--adjust", default=None, help="qfq / hfq / none（个股与基金缺省前复权，指数与期货缺省不复权）")
+    o.add_argument("--home", help="数据根")
+    ost = dsub.add_parser("open-status", help="已拉到的开源数据：市场、代码、行数、年份")
+    ost.add_argument("--home", help="数据根")
 
     for name, step in PLANNED.items():
         sub.add_parser(name, help=f"尚未实现（计划步骤 {step}）")
@@ -208,9 +218,32 @@ def _lab_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
+def _lab_via_cli(recipe: str, params: dict, home: Path) -> int:
+    """命令行里直接跑一个 lab 配方（数据管理用；与 quantman lab 同一条路）。"""
+    from .lab import LabUnavailable, runtime
+
+    try:
+        res = runtime.run(recipe, params, cwd=Path.cwd(), home=home, timeout=3600)
+    except LabUnavailable as e:
+        print(f"quantman data：{e}", file=sys.stderr)
+        return 1
+    print(json.dumps(res.data, ensure_ascii=False, indent=2, default=str))
+    return 0 if res.ok else 1
+
+
 def _data_cmd(args: argparse.Namespace) -> int:
     """quantman data：期权行情采集 / 导入 / 现状（都经数值解释器执行）。"""
     home = _home(args) or data_root()
+    if args.dcmd == "open-status":
+        return _lab_via_cli("open-data", {"action": "catalog"}, home)
+    if args.dcmd == "fetch-open":
+        params_open: dict = {"action": "fetch", "market": args.market,
+                             "codes": [c.strip() for c in args.codes.split(",") if c.strip()], "start": args.start}
+        if args.end:
+            params_open["end"] = args.end
+        if args.adjust:
+            params_open["adjust"] = args.adjust
+        return _lab_via_cli("open-data", params_open, home)
     if args.dcmd == "options-status":
         params: dict = {"action": "status"}
     elif args.dcmd == "import-options":
@@ -409,6 +442,7 @@ def _task_cmd(args: argparse.Namespace) -> int:
     idea = task.body
     attempt = 1
     resume: str | None = None
+    note = (getattr(args, "note", "") or "").strip()
     if args.resume:
         # 接着上一次的会话继续：required 任务先看已有产物过不过门禁，不过就把结果回灌
         cands = ([Path(args.workspace).expanduser()] if args.workspace
@@ -435,8 +469,14 @@ def _task_cmd(args: argparse.Namespace) -> int:
             idea = GATE_FEEDBACK.format(verdict=verdict)
         else:
             idea = "继续完成下面的任务（上一轮没有收尾）。先检查工作区里已有的产物，补齐缺的，再给出最终结论：\n\n" + task.body
+        if note:
+            # 用户有新的要求：这一轮以它为准（门禁结果仍要带着），别再拿上一轮的收尾话术糊过去
+            idea = (GATE_FEEDBACK.format(verdict=verdict) + "\n\n" if task.gate == "required" else "") + (
+                "用户对你上一轮的研究有新的要求。先核对工作区里已有的产物，再按下面的要求继续：\n\n" + note)
     else:
         ws = (Path(args.workspace).expanduser() if args.workspace else new_workspace(base, task.id))
+        if note:
+            idea = task.body + "\n\n---\n\n用户对本任务的补充要求：\n\n" + note
     print(f"[任务] {task.id} · {task.title}\n[写入] {task.writes}　[门禁] {task.gate}")
     if task.writes != "read-only" and not args.yolo:
         print("提示：这个任务要写文件，引擎默认会逐次请求权限；无人值守请加 --yolo。")

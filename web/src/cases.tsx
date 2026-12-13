@@ -2,7 +2,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { Icon } from './icons'
 import type { RunSummary } from './types'
-import { DOMAIN_LABELS, DOMAIN_ORDER, DomainChip, Empty, ErrorNote, PageHead, VerdictBadge, fmtDur, usePolling, when } from './ui'
+import { DOMAIN_LABELS, DOMAIN_ORDER, DomainChip, Empty, ErrorNote, PageHead, VerdictBadge, fmtDur, isPass, usePolling, when } from './ui'
 
 type VFilter = 'all' | 'pass' | 'other' | 'invalid'
 
@@ -34,13 +34,13 @@ export function CasesPage({ onOpen }: { onOpen: (slug: string) => void }): React
   const cases = useMemo(() => {
     const list = runs.filter((r) => r.has_report || r.running)
     return list.filter((r) => (domain === 'all' || r.domain === domain)
-      && (v === 'all' || (v === 'pass' ? r.verdict.startsWith('通过') && !r.invalidated : v === 'invalid' ? r.invalidated : !r.verdict.startsWith('通过') && !r.invalidated))
+      && (v === 'all' || (v === 'pass' ? isPass(r) : v === 'invalid' ? r.invalidated : !isPass(r)))
       && (!q || `${r.title} ${r.headline} ${r.task_id}`.toLowerCase().includes(q.toLowerCase())))
   }, [runs, domain, v, q])
-  const passed = runs.filter((r) => r.verdict.startsWith('通过') && !r.invalidated)
+  const passed = runs.filter((r) => isPass(r))
   const domains = new Set(passed.map((r) => r.domain))
   const count = (d: string) => runs.filter((r) => r.has_report && (d === 'all' || r.domain === d)).length
-  const vcount = (k: VFilter) => runs.filter((r) => r.has_report && (k === 'all' || (k === 'pass' ? r.verdict.startsWith('通过') && !r.invalidated : k === 'invalid' ? r.invalidated : !r.verdict.startsWith('通过') && !r.invalidated))).length
+  const vcount = (k: VFilter) => runs.filter((r) => r.has_report && (k === 'all' || (k === 'pass' ? isPass(r) : k === 'invalid' ? r.invalidated : !isPass(r)))).length
   return (
     <div>
       <ErrorNote error={error} />
@@ -74,7 +74,7 @@ export function CasesPage({ onOpen }: { onOpen: (slug: string) => void }): React
             {label} <span className="muted">{vcount(k)}</span>
           </button>
         ))}
-        <input type="search" placeholder="搜结论或任务…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" autoComplete="off" placeholder="搜结论或任务…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       {!data && !error && <p className="skel">加载中…</p>}
       {data && cases.length === 0 && <Empty title="这个筛选下还没有案例">换一个领域，或到「研究任务」下发一个。</Empty>}

@@ -58,6 +58,10 @@ Deployment: `cp .env.example .env && docker compose up -d --build` — see [docs
   domain, live progress, launch, run log), Cases (each report's headline conclusions on the card), What it can do
   (workflow, gates, tool matrix, skills, digital employees, data map, environment), and a drawer per study — Result (full report),
   Process (timeline of every tool call), Evidence (per-gate verdicts, declarations, registered evidence files), Files. Light and dark themes.
+- **Open data by default.** QuantMan is open source and does not assume a private data hub: `quantman data fetch-open`
+  (akshare: Sina first, Eastmoney as fallback) pulls A-share / index / ETF / futures main / HK & US daily bars into QuantMan's
+  own data root in the same shard format as the hub, so the same tools and task briefs run; a local hub, when present, is used
+  first (read-only mount, labelled as private data).
 - **Guarded execution.** Commands that would write the shared market directory (`collector`, `kline cache`) are
   refused; backtests default to `FINHACK_RULE_MODE=versioned`; every run leaves a record.
 - **Deterministic research gates.** `quantman gate check <workspace>` verifies attestations, rule mode, a

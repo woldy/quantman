@@ -147,7 +147,10 @@ def _data_catalog() -> dict[str, Any]:
     tables = cat.get("tables") or []
     return {"status": "ready", "markets": markets, "tables": len(tables),
             "tables_with_desc": [t for t in tables if t.get("desc")][:80],
-            "options": cat.get("options") or {}}
+            "options": {k: v for k, v in (cat.get("options") or {}).items() if k != "dir"},
+            "open": cat.get("open_data") or {},
+            "open_sources": list(SOURCES) if (SOURCES := __import__("quantman.lab.opendata", fromlist=["SOURCES"]).SOURCES) else [],
+            "hub_note": "本机数据中枢（私有数据，只读挂接）——不属于 QuantMan 的开源发布；没有它的机器用开源数据（akshare）"}
 
 
 def _environment() -> dict[str, Any]:

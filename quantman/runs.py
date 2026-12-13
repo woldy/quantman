@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,27 @@ GATE_LABELS = {
 }
 _INVALID_MARK = "【作废"
 _HEADLINE_MAX = 420
+
+# 读文件的缓存：键带 (路径, 大小, 修改时间)，文件变了自然失效。dashboard 每 10 秒轮询一次运行列表，
+# 不缓存的话每次都要重读几十份研报与在跑研究的事件流（每次 2–5 秒）。条目超过上限整体清空（够用，不做 LRU）。
+_CACHE: dict[tuple, Any] = {}
+_CACHE_MAX = 4000
+
+
+def _cached(key: tuple, fn: Callable[[], Any]) -> Any:
+    if len(_CACHE) > _CACHE_MAX:
+        _CACHE.clear()
+    if key not in _CACHE:
+        _CACHE[key] = fn()
+    return _CACHE[key]
+
+
+def _stamp(p: Path) -> tuple:
+    try:
+        st = p.stat()
+        return (str(p), st.st_size, int(st.st_mtime))
+    except OSError:
+        return (str(p), -1, -1)
 
 
 def domain_of(task: Any) -> str:
@@ -99,6 +121,10 @@ def headline(ws: Path) -> dict[str, Any]:
     p = _main_report(ws)
     if p is None:
         return {"text": "", "points": [], "report": None, "invalidated": False}
+    return _cached(("headline", _stamp(p)), lambda: _headline(p))
+
+
+def _headline(p: Path) -> dict[str, Any]:
     try:
         txt = p.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -239,6 +265,10 @@ def _live_turns(ws: Path) -> int:
     p = ws / "work" / "stream.jsonl"
     if not p.is_file():
         return 0
+    return _cached(("turns", _stamp(p)), lambda: _count_turns(p))
+
+
+def _count_turns(p: Path) -> int:
     n = 0
     try:
         with p.open("rb") as fh:
@@ -255,6 +285,10 @@ def last_step(ws: Path) -> dict[str, str]:
     p = ws / "work" / "stream.jsonl"
     if not p.is_file():
         return {}
+    return _cached(("last", _stamp(p)), lambda: _last_step(p))
+
+
+def _last_step(p: Path) -> dict[str, str]:
     try:
         size = p.stat().st_size
         with p.open("rb") as fh:

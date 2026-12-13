@@ -123,8 +123,13 @@ def launches(root: Path | None = None) -> list[Launch]:
 
 def launch(task_id: str, *, yolo: bool, root: Path | None = None, max_turns: int | None = None,
            attempts: int | None = None, provider: str | None = None, allowed_ids: list[str] | None = None,
-           timeout_s: float | None = None, runner=subprocess.Popen) -> Launch:
-    """下发任务库里的一个任务。``allowed_ids`` 给了就核对（网页端只许下发库内任务）。"""
+           timeout_s: float | None = None, runner=subprocess.Popen, resume: bool = False,
+           note: str | None = None) -> Launch:
+    """下发任务库里的一个任务。``allowed_ids`` 给了就核对（网页端只许下发库内任务）。
+
+    ``resume=True``：接着这个任务最近一次的工作区与会话继续（``task run --resume``）；
+    ``note``：用户给研究员的补充要求——续跑时就是这一轮的任务，首次下发时追加在任务书后面（``--note``）。
+    """
     root = Path(root) if root is not None else data_root()
     if allowed_ids is not None and task_id not in allowed_ids:
         raise LaunchError(f"任务库里有：{'、'.join(allowed_ids)}——没有 {task_id!r}")
@@ -145,6 +150,11 @@ def launch(task_id: str, *, yolo: bool, root: Path | None = None, max_turns: int
         extra += ["--provider", provider]
     if timeout_s:
         extra += ["--timeout", str(float(timeout_s))]
+    if resume:
+        extra.append("--resume")
+    note = (note or "").strip()
+    if note:
+        extra += ["--note", note[:4000]]
     cmd = [sys.executable, "-m", "quantman.cli", "task", "run", task_id, "--home", str(root), *extra]
     env = {**os.environ, "PYTHONUNBUFFERED": "1"}
     with open(log, "ab") as fh:

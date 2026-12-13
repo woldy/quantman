@@ -10,7 +10,7 @@ import { TasksPage } from './tasks'
 import { DataTable, JsonView } from './views'
 import { Empty, ErrorNote, PageHead, useApi, useHashRoute, usePolling, useTheme } from './ui'
 import type { Launch } from './types'
-import { RunDrawer, type Tab } from './runs'
+import { RunPage } from './runs'
 
 // ---------------------------------------------------------------- 研究会话（自由对话）
 const PROFILES = [
@@ -70,7 +70,7 @@ function Sessions({ onOpen }: { onOpen: (id: string) => void }): ReactNode {
           <div className="grid cols-2">
             <label>
               标题
-              <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="检验沪金期权的隐含波动率微笑" autoFocus />
+              <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="检验沪金期权的隐含波动率微笑" autoComplete="off" autoFocus />
             </label>
             <label>
               角色
@@ -163,17 +163,14 @@ export default function App(): ReactNode {
   const live = usePolling<{ runs: Launch[] }>('/api/qm/task-runs', 15000)
   const running = (live.data?.runs ?? []).filter((x) => x.running).length
   const runRoute = path.match(/^\/runs\/([A-Za-z0-9_-]{1,80})$/)
-  const page = runRoute ? lastPage : path
+  const page = runRoute ? null : path
   useEffect(() => {
-    if (!runRoute) setLastPage(path)
-  }, [path, runRoute])
-  const session = page.match(/^\/session\/(.+)$/)
-  const openRun = (slug: string, tab?: Tab) => {
-    ;(window as unknown as { __qmTab?: Tab }).__qmTab = tab
-    navigate(`/runs/${encodeURIComponent(slug)}`)
-  }
-  const closeRun = () => navigate(lastPage)
-  const drawerTab = (window as unknown as { __qmTab?: Tab }).__qmTab
+    if (page && page !== lastPage) setLastPage(page)
+  }, [page, lastPage])
+  const session = page ? page.match(/^\/session\/(.+)$/) : undefined
+  const openRun = (slug: string) => navigate(`/runs/${encodeURIComponent(slug)}`)
+  const backFromRun = () => navigate(lastPage)
+  const backFromSession = () => navigate('/sessions')
   return (
     <div className="shell">
       <aside>
@@ -188,7 +185,7 @@ export default function App(): ReactNode {
           {NAV.map((n) => (
             <div key={n.to}>
               {n.group && <div className="group">{n.group}</div>}
-              <a href={`#${n.to}`} className={page === n.to ? 'active' : ''}>
+              <a href={`#${n.to}`} className={(page ?? lastPage) === n.to ? 'active' : ''}>
                 <Icon name={n.icon} size={16} />
                 {n.label}
                 {n.to === '/tasks' && running > 0 && <span className="count">{running} 在跑</span>}
@@ -217,14 +214,16 @@ export default function App(): ReactNode {
                 location.reload()
               }}
             >
-              <input value={tok} onChange={(e) => setTok(e.target.value)} placeholder="远程访问时填写" type="password" style={{ width: '100%', marginTop: 6 }} />
+              <input value={tok} onChange={(e) => setTok(e.target.value)} placeholder="远程访问时填写" type="password" autoComplete="new-password" style={{ width: '100%', marginTop: 6 }} />
             </form>
           </details>
         </div>
       </aside>
       <main>
-        {session ? (
-          <SessionView key={session[1]} sid={decodeURIComponent(session[1])} />
+        {runRoute ? (
+          <RunPage key={runRoute[1]} slug={runRoute[1]} onBack={backFromRun} />
+        ) : session ? (
+          <SessionView key={session[1]} sid={decodeURIComponent(session[1])} onBack={backFromSession} />
         ) : page === '/' ? (
           <HomePage onNavigate={navigate} onOpen={openRun} />
         ) : page === '/tasks' ? (
@@ -243,7 +242,7 @@ export default function App(): ReactNode {
           <FinhackPage title="数据源" intro="行情与基础数据的覆盖情况（只读）。各市场有什么、多少行，见「它能做什么 → 数据地图」。" path="/api/qm/finhack/data_coverage" />
         ) : (
           <div>
-            <PageHead title="页面不存在" sub={page} />
+            <PageHead title="页面不存在" sub="侧栏里没有这个入口。" />
             <Empty title="没有这个页面">
               <button type="button" className="secondary" onClick={() => navigate('/')}>
                 回概览
@@ -251,7 +250,6 @@ export default function App(): ReactNode {
             </Empty>
           </div>
         )}
-        {runRoute && <RunDrawer slug={runRoute[1]} onClose={closeRun} tab={drawerTab} />}
       </main>
     </div>
   )
