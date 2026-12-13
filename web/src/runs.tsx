@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ApiError, fetchBlob, get, post } from './api'
 import { Icon, toolIcon } from './icons'
+import { SeriesCharts } from './charts'
 import { PreviewPane, fmtSize, type Preview } from './preview'
 import type { RunDetail, RunFile, Step, TaskItem } from './types'
 import { DomainChip, Empty, VerdictBadge, ago, fmtDur, fmtTokens, useApi, when } from './ui'
@@ -352,6 +353,11 @@ export function RunPage({ slug, onBack, initialTab }: { slug: string; onBack: ()
   }, [run])
   const steps = run?.steps ?? []
   const texts = steps.filter((s) => s.kind === 'text').slice(-3)
+  // 工作区里的 CSV 优先取 work/（研究员落中间结果的地方），再取 artifacts/ 的
+  const csvPaths = (run?.files ?? [])
+    .filter((f) => f.kind === 'csv')
+    .sort((a, b) => (a.path.startsWith('work/') ? -1 : 1) - (b.path.startsWith('work/') ? -1 : 1))
+    .map((f) => f.path)
   return (
     <div>
       <div className="chips" style={{ marginBottom: 10 }}>
@@ -428,6 +434,7 @@ export function RunPage({ slug, onBack, initialTab }: { slug: string; onBack: ()
                 <pre className="raw" style={{ maxHeight: 320 }}>{run.brief}</pre>
               </details>
             )}
+            {csvPaths.length > 0 && <SeriesCharts slug={run.slug} paths={csvPaths} />}
             {run.report ? (
               <ReportFrame slug={run.slug} path={run.report} />
             ) : run.running ? (

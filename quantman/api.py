@@ -289,6 +289,21 @@ def research_files(slug: str) -> dict[str, Any]:
     return {"slug": slug, "files": files[:rf.MAX_FILES], "truncated": len(files) > rf.MAX_FILES}
 
 
+@router.get("/research/{slug}/series")
+def research_series(slug: str, path: str) -> dict[str, Any]:
+    """把工作区里的一份 CSV 读成数值序列给 dashboard 画图（只读；只放行 artifacts/ notes/ work/ 下的 .csv）。"""
+    from . import research_files as rf
+    from .paths import data_root
+
+    ws = rf.workspace(data_root() / "research", slug)
+    if ws is None:
+        raise HTTPException(status_code=404, detail="没有这个研究工作区")
+    try:
+        return rf.read_series(ws, path)
+    except rf.FileError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail) from None
+
+
 @router.get("/research/{slug}/file")
 def research_file(slug: str, path: str, render: str = "") -> Response:
     """读研究工作区白名单内的一个文件；``render=html`` 把 Markdown 转成消毒过的自包含 HTML。"""

@@ -231,7 +231,7 @@ def test_qm_health_is_mounted_ahead_of_spa_fallback(wired):
         "/api/qm/tasks", "/api/qm/tasks/{task_id}/run", "/api/qm/task-runs",
         "/api/qm/task-runs/{token}/cancel", "/api/qm/research",
         "/api/qm/runs", "/api/qm/runs/{slug}", "/api/qm/capabilities",
-        "/api/qm/research/{slug}/files", "/api/qm/research/{slug}/file"]
+        "/api/qm/research/{slug}/files", "/api/qm/research/{slug}/series", "/api/qm/research/{slug}/file"]
     assert wired["order"]["qm_before_spa"] is True, "第三方路由必须早于 SPA 通配兜底，否则永远 404"
     assert wired["order"]["root_before_qm"] is True, "内建 GET / 必须先于第三方路由（遮蔽不了内建面）"
     assert wired["twice"] == 200

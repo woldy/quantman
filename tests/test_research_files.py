@@ -130,3 +130,52 @@ def test_render_html_reports_missing_renderer(ws: Path, monkeypatch):
     with pytest.raises(rf.FileError) as e:
         rf.render_html(ws, ws / "artifacts" / "report.md")
     assert e.value.status == 501
+
+
+# ---------------------------------------------------------------- CSV 序列（dashboard 画图）
+def test_read_series_parses_numeric_columns_and_keeps_text(tmp_path):
+    from quantman import research_files as rf
+
+    ws = tmp_path / "ws"
+    (ws / "work").mkdir(parents=True)
+    (ws / "work" / "nav.csv").write_text(
+        "date,nav,drawdown,code\n2024-01-01,1.0,0.0,000001\n2024-01-02,1.01,-0.01,000001\n", encoding="utf-8")
+    out = rf.read_series(ws, "work/nav.csv")
+    assert out["columns"] == ["date", "nav", "drawdown", "code"]
+    assert out["numeric"] == [False, True, True, True]
+    assert out["rows"][1][1] == 1.01 and out["rows"][0][0] == "2024-01-01"
+    assert out["truncated"] is False
+
+
+def test_read_series_refuses_paths_outside_the_series_roots(tmp_path):
+    from quantman import research_files as rf
+
+    ws = tmp_path / "ws"
+    (ws / "work").mkdir(parents=True)
+    (ws / "secret.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    (ws / "work" / "ok.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    (ws / "work" / "x.txt").write_text("a,b\n1,2\n", encoding="utf-8")
+    for bad in ("secret.csv", "work/../secret.csv", "work/x.txt", "notes/none.csv"):
+        try:
+            rf.read_series(ws, bad)
+            raise AssertionError(f"{bad} 不该被读出来")
+        except rf.FileError as e:
+            assert e.status in (404, 422)
+    assert rf.read_series(ws, "work/ok.csv")["rows"][0] == [1.0, 2.0]
+
+
+def test_read_series_rejects_header_only_and_is_truncated_over_cap(tmp_path):
+    from quantman import research_files as rf
+
+    ws = tmp_path / "ws"
+    (ws / "artifacts").mkdir(parents=True)
+    (ws / "artifacts" / "empty.csv").write_text("a,b\n", encoding="utf-8")
+    try:
+        rf.read_series(ws, "artifacts/empty.csv")
+        raise AssertionError("只有表头不该通过")
+    except rf.FileError as e:
+        assert e.status == 422
+    body = "a,b\n" + "\n".join(f"{i},{i * 2}" for i in range(rf.MAX_SERIES_ROWS + 10))
+    (ws / "artifacts" / "big.csv").write_text(body, encoding="utf-8")
+    out = rf.read_series(ws, "artifacts/big.csv")
+    assert len(out["rows"]) == rf.MAX_SERIES_ROWS and out["truncated"] is True

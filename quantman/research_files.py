@@ -14,6 +14,12 @@ import re
 from pathlib import Path
 
 ALLOWED_ROOTS = ("artifacts", "notes")
+# 数值序列的可读面：work/ 里是研究员落下的中间结果（净值、IC、拟合曲线……），dashboard 据此画图。
+# 只读、只认 .csv，路径穿越与符号链接的判定与产物读取同一套。
+SERIES_ROOTS = ("artifacts", "notes", "work")
+MAX_SERIES_ROWS = 5000
+MAX_SERIES_COLS = 12
+MAX_SERIES_BYTES = 4 * 1024 * 1024
 ALLOWED_FILES = ("attestations.json",)
 MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_MD_BYTES = 2 * 1024 * 1024
@@ -58,7 +64,7 @@ def _parts(rel: str) -> list[str]:
     return [p for p in rel.replace("\\", "/").split("/") if p not in ("", ".")]
 
 
-def resolve(ws: Path, rel: str) -> Path | None:
+def resolve(ws: Path, rel: str, roots: tuple[str, ...] = ALLOWED_ROOTS) -> Path | None:
     """白名单内的相对路径 → 真实文件；越界、缺失、目录、隐藏文件、符号链接逃逸一律 ``None``。
 
     可读面与 :func:`list_files` 的可见面一致：清单里不列的（隐藏文件、符号链接）这里也读不到。
@@ -70,7 +76,7 @@ def resolve(ws: Path, rel: str) -> Path | None:
     top, rest = parts[0], parts[1:]
     if top in ALLOWED_FILES and not rest:
         base = ws
-    elif top in ALLOWED_ROOTS and rest:
+    elif top in roots and rest:
         base = ws / top
     else:
         return None
@@ -125,6 +131,47 @@ def list_files(ws: Path) -> list[dict]:
                 out.append({"path": rel, "size": st.st_size, "mtime": st.st_mtime,
                             "kind": kind_of(rel)})
     return out
+
+
+def read_series(ws: Path, rel: str) -> dict:
+    """把一份 CSV 读成「列 + 行」给 dashboard 画图（只读、有行列上限、非数字列保留为标签）。
+
+    只放行 ``artifacts/`` ``notes/`` ``work/`` 三个子树下的 ``.csv``。第一列若是日期/整数/浮点，
+    作为 x 轴；其余列里能转数字的才当序列，转不了的（比如代码列）保留为文本。
+    """
+    path = resolve(ws, rel, roots=SERIES_ROOTS)
+    if path is None or path.suffix.lower() != ".csv":
+        raise FileError(404, "没有这个数据文件（只放行 artifacts/ notes/ work/ 下的 .csv）")
+    raw = read_bytes(path, cap=MAX_SERIES_BYTES).decode("utf-8-sig", errors="replace")
+    lines = [ln for ln in raw.splitlines() if ln.strip()]
+    if len(lines) < 2:
+        raise FileError(422, "CSV 至少要有表头和一行数据")
+    import csv as _csv
+    rows = list(_csv.reader(lines[: MAX_SERIES_ROWS + 1]))
+    header = [h.strip() for h in rows[0]][:MAX_SERIES_COLS]
+    body = [r[:MAX_SERIES_COLS] for r in rows[1:] if len(r) == len(rows[0])]
+    if not body:
+        raise FileError(422, "CSV 没有数据行")
+    # 逐列判定：全列可转数字 → 数值列；否则当文本
+    numeric = []
+    for i in range(len(header)):
+        ok = True
+        for r in body:
+            v = r[i].strip() if i < len(r) else ""
+            if v == "":
+                continue
+            try:
+                float(v.replace(",", ""))
+            except ValueError:
+                ok = False
+                break
+        numeric.append(ok)
+    out_rows = []
+    for r in body:
+        out_rows.append([float(r[i].replace(",", "")) if numeric[i] and r[i].strip() != "" else
+                         (r[i] if i < len(r) else "") for i in range(len(header))])
+    return {"path": rel, "columns": header, "numeric": numeric, "rows": out_rows,
+            "truncated": len(lines) - 1 > MAX_SERIES_ROWS}
 
 
 def kind_of(rel: str) -> str:

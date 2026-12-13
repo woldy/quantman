@@ -1,0 +1,153 @@
+// 轻量 SVG 折线图：不引第三方图表库（dashboard 目前零运行时图表依赖，保持包体小）。
+// 量化研究的结果Nearly总是「一条随时间变化的曲线」——净值、回撤、IC、拟合期限结构。
+// 没有图，研报里的数字就只能靠读；有图，一眼能看出趋势与异常。
+import { useState, type ReactNode } from 'react'
+import { get } from './api'
+
+export type Series = { path: string; columns: string[]; numeric: boolean[]; rows: (number | string)[][]; truncated: boolean }
+
+const PALETTE = ['#2563eb', '#dc2626', '#059669', '#d97706', '#7c3aed', '#0891b2', '#be185d', '#4d7c0f']
+
+function fmt(v: number): string {
+  if (!Number.isFinite(v)) return '—'
+  const a = Math.abs(v)
+  if (a >= 1e6) return `${(v / 1e6).toFixed(2)}M`
+  if (a >= 1e3) return `${(v / 1e3).toFixed(1)}k`
+  if (a >= 1) return v.toFixed(2)
+  if (a === 0) return '0'
+  return v.toPrecision(3)
+}
+
+/** 多序列折线图。x 取第一列（数值列按数值等距、文本列按序号），其余数值列各画一条。 */
+export function LineChart({ series, height = 260 }: { series: Series; height?: number }): ReactNode {
+  const cols = series.columns
+  const yIdx: number[] = []
+  cols.forEach((_, i) => {
+    if (series.numeric[i] && i > 0) yIdx.push(i)
+    else if (series.numeric[i] && i === 0 && series.numeric.filter(Boolean).length === 1) yIdx.push(i)
+  })
+  const xIdx = series.numeric[0] ? 0 : -1
+  const rows = series.rows
+  const W = 860
+  const H = height
+  const padL = 54
+  const padR = 14
+  const padT = 12
+  const padB = 26
+  const iw = W - padL - padR
+  const ih = H - padT - padB
+  const xs = rows.map((r, i) => (xIdx >= 0 && typeof r[xIdx] === 'number' ? (r[xIdx] as number) : i))
+  let xMin = Math.min(...xs)
+  let xMax = Math.max(...xs)
+  if (!Number.isFinite(xMin) || xMin === xMax) {
+    xMin = 0
+    xMax = Math.max(1, rows.length - 1)
+  }
+  const ys: number[] = []
+  rows.forEach((r) => yIdx.forEach((i) => typeof r[i] === 'number' && ys.push(r[i] as number)))
+  let yMin = Math.min(...ys)
+  let yMax = Math.max(...ys)
+  if (!Number.isFinite(yMin) || yMin === yMax) {
+    yMin = 0
+    yMax = 1
+  }
+  const pad = (yMax - yMin) * 0.06 || 1
+  yMin -= pad
+  yMax += pad
+  const X = (v: number) => padL + ((v - xMin) / (xMax - xMin)) * iw
+  const Y = (v: number) => padT + (1 - (v - yMin) / (yMax - yMin)) * ih
+  const xLabel = (v: number) => {
+    const raw = xIdx >= 0 ? (rows[Math.round(v)]?.[xIdx] as number | string | undefined) : v
+    if (typeof raw === 'number') {
+      // 年份样式的数值（如 2015.0）直接显示成整数；其它按 fmt
+      return Number.isInteger(raw) && raw > 1900 && raw < 2200 ? String(raw) : fmt(raw)
+    }
+    return raw == null ? String(v) : String(raw).slice(0, 10)
+  }
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" style={{ width: '100%', height: 'auto', display: 'block' }}>
+      {[0, 0.25, 0.5, 0.75, 1].map((t) => (
+        <g key={t}>
+          <line x1={padL} x2={W - padR} y1={Y(yMin + t * (yMax - yMin))} y2={Y(yMin + t * (yMax - yMin))}
+            stroke="var(--line)" strokeDasharray="2 4" />
+          <text x={padL - 8} y={Y(yMin + t * (yMax - yMin)) + 4} textAnchor="end" fontSize={11} fill="var(--muted)">
+            {fmt(yMin + t * (yMax - yMin))}
+          </text>
+        </g>
+      ))}
+      {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+        const xv = xMin + t * (xMax - xMin)
+        return (
+          <text key={t} x={X(xv)} y={H - 8} textAnchor={t === 0 ? 'start' : t === 1 ? 'end' : 'middle'} fontSize={11} fill="var(--muted)">
+            {xLabel(xv)}
+          </text>
+        )
+      })}
+      {yIdx.map((i, k) => {
+        const color = PALETTE[k % PALETTE.length]
+        const pts: string[] = []
+        rows.forEach((r, ri) => {
+          const v = r[i]
+          if (typeof v !== 'number' || !Number.isFinite(v)) return
+          pts.push(`${X(xs[ri]).toFixed(1)},${Y(v).toFixed(1)}`)
+        })
+        if (!pts.length) return null
+        return <polyline key={i} points={pts.join(' ')} fill="none" stroke={color} strokeWidth={1.6} />
+      })}
+      {yIdx.map((i, k) => (
+        <g key={`l${i}`}>
+          <rect x={padL + 6 + k * 132} y={padT + 2} width={10} height={10} fill={PALETTE[k % PALETTE.length]} rx={2} />
+          <text x={padL + 20 + k * 132} y={padT + 11} fontSize={11} fill="var(--fg-2)">{cols[i]}</text>
+        </g>
+      ))}
+    </svg>
+  )
+}
+
+/** 研究工作区里的 CSV → 图。研究员把中间结果落在 work/ 与 artifacts/ 里，这里让它们变成能看的曲线。 */
+export function SeriesCharts({ slug, paths }: { slug: string; paths: string[] }): ReactNode {
+  const [active, setActive] = useState(paths[0] ?? '')
+  const [data, setData] = useState<Record<string, Series | string>>({})
+  const load = async (p: string): Promise<void> => {
+    setActive(p)
+    if (data[p] !== undefined) return
+    try {
+      const s = await get<Series>(`/api/qm/research/${encodeURIComponent(slug)}/series?path=${encodeURIComponent(p)}`)
+      setData((d) => ({ ...d, [p]: s }))
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      setData((d) => ({ ...d, [p]: msg }))
+    }
+  }
+  if (!paths.length) return null
+  const cur = data[active]
+  return (
+    <section className="card" style={{ marginTop: 16 }}>
+      <h2 style={{ display: 'flex', gap: 10, alignItems: 'baseline' }}>
+        数据图表
+        <span className="muted small" style={{ fontWeight: 400 }}>工作区里的 CSV 直接画成曲线</span>
+      </h2>
+      <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+        {paths.slice(0, 12).map((p) => (
+          <button key={p} type="button" className={p === active ? '' : 'secondary'} onClick={() => void load(p)}
+            title={p} style={{ fontSize: 12, padding: '3px 9px' }}>
+            {p.split('/').pop()}
+          </button>
+        ))}
+      </div>
+      {cur === undefined ? (
+        <p className="muted small">点上面的文件名看图。</p>
+      ) : typeof cur === 'string' ? (
+        <p className="error">{cur}</p>
+      ) : (
+        <>
+          <LineChart series={cur} />
+          <p className="muted small" style={{ marginTop: 6 }}>
+            {cur.columns.length} 列 × {cur.rows.length} 行
+            {cur.truncated ? '（只画前 5000 行）' : ''}
+          </p>
+        </>
+      )}
+    </section>
+  )
+}
