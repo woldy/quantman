@@ -48,7 +48,15 @@ export interface RunFile {
   kind: string
 }
 
+export interface DataFile {
+  path: string
+  size: number
+  mtime: number
+  kind: string
+}
+
 export interface RunDetail extends RunSummary {
+  data_files?: DataFile[]
   brief: string
   steps: Step[]
   attestations: Record<string, unknown>

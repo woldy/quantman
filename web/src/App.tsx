@@ -8,7 +8,7 @@ import { HomePage } from './home'
 import { Icon } from './icons'
 import { TasksPage } from './tasks'
 import { DataTable, JsonView } from './views'
-import { Empty, ErrorNote, PageHead, useApi, useHashRoute, usePolling, useTheme } from './ui'
+import { Empty, ErrorNote, PageHead, isSystemSession, useApi, useHashRoute, usePolling, useTheme } from './ui'
 import type { Launch } from './types'
 import { RunPage } from './runs'
 import { SettingsPage } from './settings'
@@ -59,15 +59,26 @@ function Sessions({ onOpen }: { onOpen: (id: string) => void }): ReactNode {
       setBusy(false)
     }
   }
-  const rows = list.data?.sessions ?? []
+  const [showSystem, setShowSystem] = useState(false)
+  const allRows = list.data?.sessions ?? []
+  const systemCount = allRows.filter(isSystemSession).length
+  const rows = showSystem ? allRows : allRows.filter((s) => !isSystemSession(s))
   return (
     <div>
       <PageHead
         title="直接对话"
         sub="任务库之外的问题，直接跟研究员说：一问一答、过程实时流式、可以插话改方向。它用同一套工具，产物在右侧预览。"
-        right={<button type="button" onClick={() => setCreating((x) => !x)}><Icon name="chat" size={14} /> 新建研究会话</button>}
+        right={<button type="button" onClick={() => setCreating((x) => !x)}><Icon name="chat" size={14} /> 直接对话</button>}
       />
       <ErrorNote error={error || list.error} />
+      {systemCount > 0 && (
+        <p className="muted small" style={{ margin: '0 0 10px' }}>
+          已隐藏 {systemCount} 个系统会话（心跳巡检 / 定时投递）。
+          <button type="button" className="ghost small" onClick={() => setShowSystem((v) => !v)}>
+            {showSystem ? '收起' : '显示'}
+          </button>
+        </p>
+      )}
       {creating && (
         <form className="card form" onSubmit={(e) => void submit(e)} style={{ marginBottom: 16 }}>
           <div className="grid cols-2">
@@ -112,7 +123,7 @@ function Sessions({ onOpen }: { onOpen: (id: string) => void }): ReactNode {
       )}
       {!creating && !list.data && !list.error && <p className="skel">加载中…</p>}
       {rows.length === 0 && list.data && (
-        <Empty title="还没有研究会话">点右上角「新建研究会话」，写清你想让它研究什么。</Empty>
+        <Empty title="还没有研究会话">点右上角「直接对话」，写清你想让它研究什么。</Empty>
       )}
       <div className="grid cols-2">
         {rows.map((s) => (

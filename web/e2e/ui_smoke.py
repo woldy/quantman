@@ -71,7 +71,7 @@ def goto(page, path: str):
 def open_session_form(page, title: str, plan: str | None = None, first: str | None = None):
     page.click("nav a:has-text('直接对话')")
     page.wait_for_selector("h1:has-text('直接对话')", timeout=10000)
-    page.click("button:has-text('新建研究会话')")
+    page.click("button:has-text('直接对话')")
     page.get_by_label("标题").fill(title)
     if plan is not None:
         page.get_by_label("规划").select_option(plan)
@@ -103,6 +103,14 @@ with sync_playwright() as p:
     report["capabilities_tools"] = page.locator(".toolcard").count() == 14
     report["capabilities_flow"] = page.locator(".flow > div").count() == 4 and "五道门" in body and "数字可溯源" in body
     report["capabilities_brand_leak"] = leaks(body)
+
+    # ---- 研究记录：系统会话默认隐藏（本机 54 个「心跳巡检」曾把这一页变成噪声墙）
+    page.click("nav a:has-text('研究记录')")
+    page.wait_for_selector("h1:has-text('研究记录')", timeout=10000)
+    page.wait_for_timeout(800)
+    body = page.inner_text("body")
+    report["studies_system_hidden"] = "心跳巡检" not in body
+    report["studies_has_search"] = page.locator("input[placeholder*='搜标题']").count() == 1
 
     # ---- 会话 A：工具调用 / 清单 / 产物 / 历史回看 / 审批卡
     open_session_form(page, "ui smoke", plan="0")
@@ -317,6 +325,7 @@ checks = [
     "tool_line_kept_after_turn", "todos_seen", "artifact_preview_seen", "history_after_reload",
     "todos_after_reload", "artifacts_after_reload", "approval_card_seen", "approval_card_gone",
     "plan_card_seen", "plan_card_gone", "plan_exec_turn_done", "task_library_listed", "task_brief_readable",
+    "studies_system_hidden", "studies_has_search",
     "run_drawer_result", "run_drawer_steps", "run_drawer_evidence", "research_artifacts_seen",
     "launch_running_card", "launch_finished", "cases_page",
 ]

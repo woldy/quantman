@@ -397,6 +397,7 @@ def run_detail(slug: str, root: Path | None = None) -> dict | None:
         "attestations": _attestations(ws),
         "gates": _gates(ws),
         "files": files[:rf.MAX_FILES],
+        "data_files": rf.list_data_files(ws)[:40],
         "report": report,
         "figures": [f["path"] for f in files if f.get("kind") == "image" and f["path"].startswith("artifacts/")][:12],
     })

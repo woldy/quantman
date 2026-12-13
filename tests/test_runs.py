@@ -205,7 +205,6 @@ def _mk_run(root, slug: str, idea: str = "测试想法") -> None:
 
 def test_delete_run_moves_workspace_to_trash_instead_of_rmtree(tmp_path, monkeypatch):
     from quantman import api
-    from quantman.paths import data_root
 
     monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)
     _mk_run(tmp_path, "20261214-000000-demo")
@@ -221,6 +220,7 @@ def test_delete_run_moves_workspace_to_trash_instead_of_rmtree(tmp_path, monkeyp
 def test_delete_run_404_and_refuses_hidden_or_missing(tmp_path, monkeypatch):
     import pytest
     from fastapi import HTTPException
+
     from quantman import api
 
     monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)
@@ -279,6 +279,7 @@ def test_compare_puts_runs_side_by_side_and_finds_common_csv(tmp_path, monkeypat
 
 def test_compare_rejects_fewer_than_two_and_reports_missing(tmp_path, monkeypatch):
     import pytest
+
     from quantman.runs import compare
 
     monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)

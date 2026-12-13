@@ -19,6 +19,8 @@ function fmt(v: number): string {
 }
 
 /** 多序列折线图。x 取第一列（数值列按数值等距、文本列按序号），其余数值列各画一条。 */
+const MAX_SERIES = 8
+
 export function LineChart({ series, height = 260 }: { series: Series; height?: number }): ReactNode {
   const cols = series.columns
   const yIdx: number[] = []
@@ -26,6 +28,9 @@ export function LineChart({ series, height = 260 }: { series: Series; height?: n
     if (series.numeric[i] && i > 0) yIdx.push(i)
     else if (series.numeric[i] && i === 0 && series.numeric.filter(Boolean).length === 1) yIdx.push(i)
   })
+  // 列数一多图就糊：只画前 MAX_SERIES 条，其余明确说「没画」——不假装画全了
+  const hidden = yIdx.length - MAX_SERIES
+  const shown = yIdx.slice(0, MAX_SERIES)
   const xIdx = series.numeric[0] ? 0 : -1
   const rows = series.rows
   const W = 860
@@ -65,6 +70,7 @@ export function LineChart({ series, height = 260 }: { series: Series; height?: n
     return raw == null ? String(v) : String(raw).slice(0, 10)
   }
   return (
+    <>
     <svg viewBox={`0 0 ${W} ${H}`} role="img" style={{ width: '100%', height: 'auto', display: 'block' }}>
       {[0, 0.25, 0.5, 0.75, 1].map((t) => (
         <g key={t}>
@@ -83,7 +89,7 @@ export function LineChart({ series, height = 260 }: { series: Series; height?: n
           </text>
         )
       })}
-      {yIdx.map((i, k) => {
+      {shown.map((i, k) => {
         const color = PALETTE[k % PALETTE.length]
         const pts: string[] = []
         rows.forEach((r, ri) => {
@@ -94,13 +100,20 @@ export function LineChart({ series, height = 260 }: { series: Series; height?: n
         if (!pts.length) return null
         return <polyline key={i} points={pts.join(' ')} fill="none" stroke={color} strokeWidth={1.6} />
       })}
-      {yIdx.map((i, k) => (
+      {shown.map((i, k) => (
         <g key={`l${i}`}>
           <rect x={padL + 6 + k * 132} y={padT + 2} width={10} height={10} fill={PALETTE[k % PALETTE.length]} rx={2} />
           <text x={padL + 20 + k * 132} y={padT + 11} fontSize={11} fill="var(--fg-2)">{cols[i]}</text>
         </g>
       ))}
     </svg>
+    {(hidden > 0 || xIdx < 0) && (
+      <p className="muted small" style={{ marginTop: 4 }}>
+        {hidden > 0 && `只画了前 ${MAX_SERIES} 条，还有 ${hidden} 列没画。`}
+        {xIdx < 0 && ' 首列不是数值，x 轴按行序号。'}
+      </p>
+    )}
+    </>
   )
 }
 

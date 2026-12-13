@@ -359,9 +359,11 @@ def research_file(slug: str, path: str, render: str = "") -> Response:
     from .paths import data_root
 
     ws = rf.workspace(data_root() / "research", slug)
-    target = rf.resolve(ws, path) if ws is not None else None
+    # work/ 下只放行 csv/json（研究员的中间结果），脚本与事件流仍不可读
+    roots = rf.SERIES_ROOTS if path.lower().endswith((".csv", ".json")) else rf.ALLOWED_ROOTS
+    target = rf.resolve(ws, path, roots=roots) if ws is not None else None
     if target is None:
-        raise HTTPException(status_code=404, detail="文件不在可预览范围内（只放行 artifacts/、notes/ 与 attestations.json）")
+        raise HTTPException(status_code=404, detail="文件不在可预览范围内（只放行 artifacts/、notes/、work/ 下的 csv/json 与 attestations.json）")
     try:
         if render == "html" and target.suffix.lower() in (".md", ".markdown"):
             html = rf.render_html(ws, target).encode("utf-8")

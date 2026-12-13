@@ -181,6 +181,19 @@ export function briefOf(body: string, max = 110): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s
 }
 
+// ---------------------------------------------------------------- 系统会话
+/**
+ * 平台自己起的守护会话（心跳巡检、定时任务投递）不是用户的研究，混进「研究记录」和「直接对话」里
+ * 就是纯噪声——实测本机 54 个会话全是「🫀 心跳巡检」，用户点开这一页只看到一堆一模一样的卡片。
+ *
+ * 判定规则只有一条，写在这里而不是散在各页：标题命中 /心跳|heartbeat|巡检/i。
+ * 不用 `next_wake` 判——它只挂在「下一个要跑的那一个」上，其余 53 个已投递的会话没有这个字段。
+ * 页面上留「显示系统会话」的开关，规则对用户可见，不搞魔法。
+ */
+export function isSystemSession(s: { title?: string; next_wake?: unknown }): boolean {
+  return /心跳|heartbeat|巡检/i.test(s.title ?? '')
+}
+
 // ---------------------------------------------------------------- 版面小件
 export function PageHead({ title, sub, right }: { title: string; sub?: string; right?: ReactNode }): ReactNode {
   return (

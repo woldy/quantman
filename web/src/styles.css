@@ -1133,11 +1133,7 @@ td.head {
   place-items: center;
 }
 
-.points li:first-child::before {
-  content: '结论';
-  width: auto;
-  padding: 0 6px;
-}
+/* 曾经把第一条的序号换成「结论」二字，结果列表变成「结论、2、3」——不一致比装饰更糟，统一用序号 */
 
 .clamp {
   display: -webkit-box;

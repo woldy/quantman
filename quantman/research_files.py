@@ -133,6 +133,31 @@ def list_files(ws: Path) -> list[dict]:
     return out
 
 
+def list_data_files(ws: Path) -> list[dict]:
+    """工作区里可供预览/画图的数据文件（``work/`` 与 ``artifacts/`` 下的 csv/json，一层深）。
+
+    产物清单（:func:`list_files`）刻意不扫 ``work/``——那里是脚本与事件流；但研究员把中间结果落成的
+    CSV 恰恰是最该被看见的东西（净值、IC、拟合曲线），单独给一份清单。
+    """
+    out: list[dict] = []
+    for top in ("work", "artifacts", "notes"):
+        base = ws / top
+        if not base.is_dir():
+            continue
+        for p in sorted(base.iterdir()):
+            if not p.is_file() or p.is_symlink() or p.name.startswith("."):
+                continue
+            if p.suffix.lower() not in (".csv", ".json"):
+                continue
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            rel = p.relative_to(ws).as_posix()
+            out.append({"path": rel, "size": st.st_size, "mtime": st.st_mtime, "kind": "csv" if p.suffix.lower() == ".csv" else "json"})
+    return out
+
+
 def read_series(ws: Path, rel: str) -> dict:
     """把一份 CSV 读成「列 + 行」给 dashboard 画图（只读、有行列上限、非数字列保留为标签）。
 

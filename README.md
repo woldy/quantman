@@ -117,8 +117,15 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 
 ## 文档
 
-[给它任务](docs/tasks.md) · [多品种量化](docs/multi-asset.md) · [部署](docs/deploy.md) · [工具接入](docs/tool-integration.md) · [版本兼容矩阵](docs/compatibility.md) ·
-[finhack 环境准备](docs/finhack-environment.md) · [变更记录](CHANGELOG.md)
+**上手**：[模型端点配置](docs/llm.md) · [给它任务](docs/tasks.md) · [多品种量化](docs/multi-asset.md) ·
+[部署](docs/deploy.md) · [版本兼容矩阵](docs/compatibility.md)
+
+**深入**：[架构](ARCHITECTURE.md)（三层与两条硬边界 / 一次研究的数据流 / 两条执行路径为什么必须同源）·
+[工具接入](docs/tool-integration.md) · [finhack 环境准备](docs/finhack-environment.md) ·
+[变更记录](CHANGELOG.md)
+
+**参与**：[贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [治理](GOVERNANCE.md) ·
+[行为准则](CODE_OF_CONDUCT.md) · [路线图](ROADMAP.md)
 
 ## 许可与商标
 

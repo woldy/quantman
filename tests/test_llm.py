@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import json
-import os
 import stat
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,9 +21,9 @@ from quantman.llm import (
     mask_key,
     resolve,
     set_config,
-    test_endpoint as endpoint_test,
     upsert_engines_loadn,
 )
+from quantman.llm import test_endpoint as endpoint_test
 
 BASE = """\
 # QuantMan 配置

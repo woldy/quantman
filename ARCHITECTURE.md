@@ -1,0 +1,121 @@
+# QuantMan 架构
+
+> 一句话：**loadn 负责让 agent 跑起来，finhack 负责量化研究本身，QuantMan 负责把两者接成一个可交付的产品。**
+> 三层各司其职，边界由「不 import」这条硬约束守着。
+
+## 1. 三层与边界
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│  产品层  quantman/ + web/ + packs/          GPL-3.0-or-later      │
+│  命令行 · dashboard · 任务书 · 技能 · 数字员工 · 研究门禁          │
+├──────────────────────────────────────────────────────────────────┤
+│  agent 层  loadn  (Apache-2.0)  ← 唯一的底层 agent 框架           │
+│  引擎（工具调用/多轮/子代理）· Web 控制面 · 安全栈（egress/沙箱）   │
+├──────────────────────────────────────────────────────────────────┤
+│  量化投研层  finhack  (GPL-3.0 / 商业双授权)  ← 外部程序，不 import │
+│  数据采集 · 因子 · 挖掘 · 训练 · 回测（CLI + 自带 HTTP 服务）       │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+**两条硬边界，由测试守着（不是靠自觉）：**
+
+| 边界 | 规则 | 守卫 |
+|---|---|---|
+| QuantMan ↔ finhack | **绝不 `import finhack`**：只当外部程序调用（CLI / HTTP） | `tests/test_license_boundary.py::test_quantman_never_imports_finhack` |
+| 产品层 ↔ loadn | 只用 loadn 的公开缝（entry point 组 `loadn.webui.routers`、`server.frontend_dist`），不改 loadn 源码 | `tests/test_doctor.py::test_seams_present_in_installed_loadn` |
+
+为什么要这两条：finhack 是重依赖（pandas/pyarrow/一大堆），import 会把两套环境绑死；
+loadn 是上游，改它等于给自己造一个分叉，升级一次崩一次。
+
+## 2. 目录
+
+```
+quantman/
+  cli.py            命令行入口：init / serve / doctor / model / research / task / gate / lab / data / tools
+  bootstrap.py      init：建数据根、写 config.yaml、装 packs、自建 finhack 项目
+  agent.py          命令行研究：拼引擎环境、写任务书、跑 loadn、落事件流
+  llm.py            模型端点：解析 / 写入 / 验证 / 预设（CLI 与 dashboard 共用）
+  doctor.py         环境体检：模型端点 / loadn / 白标缝 / finhack / 分析解释器
+  launcher.py       任务下发：独立进程组、日志、取消、收尸
+  gates.py          确定性研究门禁（五道）
+  runs.py           研究运行与对比（读工作区，不解析事件流全文）
+  research_files.py 研究产物读取（白名单子树、防路径穿越与符号链接逃逸）
+  api.py            dashboard 的 HTTP 路由（经 entry point 挂进 loadn-web）
+  server.py         serve：把 loadn-web 控制面按 QuantMan 的数据根拉起来
+  enginewrap.py     引擎包装：控制面起引擎时补齐 QuantMan 环境
+  _proc.py          跨平台进程控制（进程组 / 存活探测 / 降级）
+  guard.py          进程内命令守卫（补引擎 Bash 规则在管道上的盲区）
+  lab/              数值栈：数据 / 定价 / 资产定价 / 组合 / 波动率 / 期权 / 归因
+  adapters/qlib     qlib 适配器
+  packs/            随包分发的内容：角色 / 技能 / 数字员工 / 工具 / 任务库 / 引擎守则
+web/                React 19 + Vite + TypeScript 的 dashboard
+tests/              单元 + 端到端（含真浏览器冒烟）
+```
+
+## 3. 一次研究的数据流
+
+```
+任务书(pack/tasks/*.md 或你的一句话)
+   │
+   ├─ CLI：quantman research / quantman task run ──┐
+   │                                              ▼
+   └─ dashboard：POST /api/qm/tasks/{id}/run → launcher（独立进程组）
+                                                  │
+                                                  ▼
+                              loadn 引擎（LOADN_HOME=<数据根>/engine_home）
+                                │  调工具：FinhackCLI / QuantPanel / QuantPortfolio …
+                                ▼
+                    <数据根>/research/<时间戳-slug>/
+                      artifacts/    研报、图（交付物）
+                      notes/        过程笔记、复核意见
+                      work/         脚本、结果文件、stream.jsonl（审计流）
+                      attestations.json  三项声明（可选）
+                                                  │
+                                                  ▼
+                              quantman gate check <工作区>
+                                五道门：声明 / 规则模式 / 股票池 / 前视 / 数字可溯源
+                                退出码即裁决 —— 引擎说做完了不算做完
+```
+
+**为什么要门禁**：agent 会「说做完了」。实测见过输出退化成乱码后以 success 收工、见过研报里
+出现追不到来源的数字。门禁是确定性的，不信任模型的自我评价。
+
+## 4. 两条执行路径必须同源
+
+| 路径 | 谁起引擎 | 端点配置从哪来 |
+|---|---|---|
+| dashboard | loadn-web 控制面（`engines.loadn` → `LOADN_*` 环境变量） | `config.yaml` |
+| 命令行 | `quantman research` 自己 `Popen` | **`bootstrap.llm_overrides` 从同一份 `config.yaml` 注入** |
+
+这条是踩过坑补的：此前命令行这条路不读配置文件，改了 `config.yaml` 命令行研究照样打不到自己的端点。
+同类问题还有 `QUANTMAN_*` 到不了引擎（loadn 起引擎走环境白名单），用 `quantman-engine` 包装在 exec 前补齐。
+
+## 5. 安全边界
+
+- **交易只读**：只查行情 / 账户 / 持仓 / 委托 / 成交；下单未实现，也没有开关。
+- **只读挂载**：行情目录与面板以符号链接只读挂接；会写共享目录的命令（`collector`、`kline cache`）在工具层直接拒绝。
+- **产物读取**：`research/` 只放行 `artifacts/`、`notes/` 与 `work/` 下的 csv/json；逐级解析后必须仍在白名单内，
+  符号链接逃逸与路径穿越一律拒；单文件有大小上限。
+- **预览沙箱**：Markdown 渲染出的 HTML 进 `sandbox=""` 的 iframe，没有脚本权限，令牌不进 URL。
+- **密钥**：`quantman model set` 写 `config.yaml`（0600），接口与页面只回指纹，永不回明文。
+
+## 6. 扩展点
+
+| 想加什么 | 加在哪 | 说明 |
+|---|---|---|
+| 一个研究任务 | `quantman/packs/tasks/*.md` | front-matter 写 `id/title/needs/gate/writes/domain`，正文即任务书 |
+| 一个技能 | `quantman/packs/skills/<name>/SKILL.md` | loadn 索引 `$LOADN_HOME/skills`，init 时装一份过去 |
+| 一个数字员工 | `quantman/packs/agents/*.md` | front-matter 声明工具面（只能是内建工具） |
+| 一个工具 | `quantman/packs/extensions/quant_tools.py` | 继承 `loadn.tools.base.Tool`，经 entry point 组注册 |
+| 一个数值配方 | `quantman/lab/<name>.py` + `RECIPES` | 统一在数值解释器里子进程执行（JSON 进 JSON 出） |
+| 一个 dashboard 页面 | `web/src/*.tsx` + `App.tsx` 的 `NAV` | 路由是 hash 路由 |
+
+## 7. 已知的设计妥协（诚实登记）
+
+- **finhack 不随镜像分发**：它是外部程序，容器里靠宿主环境同路径只读挂载（console 脚本 shebang 与
+  egg-link 都是绝对路径）。独立 finhack 镜像未提供。
+- **loadn 的环境白名单没有可配置透传清单**：只能用 `quantman-engine` 包装在 exec 前补齐，没改 loadn 源码。
+- **pip 安装形态的 dashboard 是预构建产物**：`scripts/build_wheel.sh` 先 `npm run build` 再把 `web/dist`
+  塞进 `quantman/static`；不从源码构建就只能用占位页。
+- **Windows/macOS 只有静态审计**：进程控制与符号链接都做了降级，但没有真机验证。

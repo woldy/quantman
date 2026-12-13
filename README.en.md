@@ -117,7 +117,16 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 
 ## Documentation
 
-- [Give it a task](docs/tasks.md) · [Multi-asset quant](docs/multi-asset.md) · [Deployment](docs/deploy.md) · [Tool integration](docs/tool-integration.md) · [Compatibility matrix](docs/compatibility.md) · [finhack environment](docs/finhack-environment.md)
+**Getting started**: [Model endpoint](docs/llm.md) · [Give it a task](docs/tasks.md) ·
+[Multi-asset quant](docs/multi-asset.md) · [Deployment](docs/deploy.md) ·
+[Compatibility matrix](docs/compatibility.md)
+
+**Going deeper**: [Architecture](ARCHITECTURE.md) (three layers and two hard boundaries / the data flow of one
+research run / why the two execution paths must share one config) · [Tool integration](docs/tool-integration.md) ·
+[finhack environment](docs/finhack-environment.md)
+
+**Contributing**: [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Governance](GOVERNANCE.md) ·
+[Code of conduct](CODE_OF_CONDUCT.md) · [Roadmap](ROADMAP.md)
 
 ## License and trademark
 

@@ -208,13 +208,17 @@ function Files({ slug, run }: { slug: string; run: RunDetail }): ReactNode {
     setPreview({
       title: f.path,
       name: f.path.split('/').pop() || f.path,
-      kind: f.kind === 'image' ? 'image' : md ? 'md' : f.kind === 'pdf' || f.kind === 'docx' ? 'other' : 'text',
+      kind: f.kind === 'image' ? 'image' : md ? 'md' : f.kind === 'csv' ? 'csv' : f.kind === 'json' ? 'json'
+        : f.kind === 'pdf' || f.kind === 'docx' ? 'other' : 'text',
+      hint: f.kind === 'pdf' ? 'PDF 用浏览器自带的阅读器打开更稳：先下载。' : '',
       url: `${base}/file?path=${encodeURIComponent(f.path)}${md ? '&render=html' : ''}`,
       download: `${base}/file?path=${encodeURIComponent(f.path)}`,
     })
   }
   if (!files.length) return <Empty title="工作区里还没有可预览的文件">研报、图表、复核意见写进 artifacts/ 与 notes/ 后出现在这里。</Empty>
+  const dataFiles = run.data_files ?? []
   const groups: [string, string[]][] = [
+    ['数据文件（可看表、可画图）', dataFiles.map((f) => f.path)],
     ['研报与图表', files.filter((f) => f.kind === 'md' && f.path.startsWith('artifacts/')).map((f) => f.path)],
     ['其他产物', files.filter((f) => !(f.kind === 'md' && f.path.startsWith('artifacts/')) && f.path.startsWith('artifacts/')).map((f) => f.path)],
     ['过程笔记', files.filter((f) => f.path.startsWith('notes/')).map((f) => f.path)],
@@ -229,11 +233,11 @@ function Files({ slug, run }: { slug: string; run: RunDetail }): ReactNode {
             <h2 style={{ fontSize: 15, margin: '0 0 6px' }}>{label}</h2>
             <ul className="artifacts">
               {paths.map((p) => {
-                const f = files.find((x) => x.path === p)
+                const f = files.find((x) => x.path === p) ?? dataFiles.find((x) => x.path === p)
                 return (
                   <li key={p}>
-                    <button type="button" className="link mono" onClick={() => f && open(f)}>
-                      {f?.kind === 'image' ? '🖼 ' : f?.kind === 'md' ? '📄 ' : ''}
+                    <button type="button" className="link mono" onClick={() => f && open(f as RunFile)}>
+                      {f?.kind === 'image' ? '🖼 ' : f?.kind === 'md' ? '📄 ' : f?.kind === 'csv' ? '📊 ' : f?.kind === 'json' ? '{} ' : ''}
                       {p}
                     </button>
                     {f && (

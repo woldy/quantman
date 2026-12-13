@@ -9,7 +9,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { ApiError, del, patch, type Session } from './api'
 import { Icon } from './icons'
 import type { RunSummary } from './types'
-import { DomainChip, Empty, ErrorNote, Modal, PageHead, VerdictBadge, ago, useApi } from './ui'
+import { DomainChip, Empty, ErrorNote, Modal, PageHead, VerdictBadge, ago, isSystemSession, useApi } from './ui'
 
 type Kind = 'run' | 'session'
 type Study = {
@@ -61,14 +61,19 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
   const [error, setError] = useState('')
   const [renaming, setRenaming] = useState<Study | null>(null)
   const [picked, setPicked] = useState<string[]>([])
+  const [showSystem, setShowSystem] = useState(false)
+  const [page, setPage] = useState(0)
   const [newTitle, setNewTitle] = useState('')
 
   const all = useMemo<Study[]>(() => {
     const out: Study[] = []
     for (const r of runs.data?.runs ?? []) out.push(toStudy(r))
-    for (const s of sess.data?.sessions ?? []) out.push(toSessionStudy(s))
+    for (const s of sess.data?.sessions ?? []) {
+      if (!showSystem && isSystemSession(s)) continue
+      out.push(toSessionStudy(s))
+    }
     return out
-  }, [runs.data, sess.data])
+  }, [runs.data, sess.data, showSystem])
 
   const domains = useMemo(() => Array.from(new Set(all.map((s) => s.domain).filter(Boolean))).sort(), [all])
   const rows = useMemo(() => {
@@ -88,6 +93,9 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
     })
     return list
   }, [all, q, kind, domain, status, sort])
+  const PAGE = 20
+  const pageRows = rows.slice(page * PAGE, page * PAGE + PAGE)
+  const systemCount = (sess.data?.sessions ?? []).filter(isSystemSession).length
 
   const counts = useMemo(() => ({
     all: all.length,
@@ -184,6 +192,14 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
           <span>
             {counts.running > 0 && <><b style={{ color: 'var(--run)' }}>{counts.running}</b> 个在跑 · </>}
             筛出 {rows.length} 条 / 共 {counts.all} 条
+            {systemCount > 0 && (
+              <>
+                {' · '}
+                <button type="button" className="ghost small" onClick={() => { setShowSystem((v) => !v); setPage(0) }}>
+                  {showSystem ? '隐藏' : '显示'}系统会话（{systemCount}）
+                </button>
+              </>
+            )}
           </span>
           {picked.length > 0 && (
             <button type="button" className="ghost small" onClick={() => setPicked([])}>清空勾选（{picked.length}）</button>
@@ -210,12 +226,12 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
               </tr>
             </thead>
             <tbody>
-              {rows.map((s) => (
+              {pageRows.map((s) => (
                 <tr key={s.key}>
                   <td>
-                    <input type="checkbox" checked={picked.includes(s.id)}
+                    <input type="checkbox" checked={picked.includes(s.id)} disabled={s.kind !== 'run'}
                       onChange={(e) => setPicked((p) => (e.target.checked ? [...p, s.id] : p.filter((x) => x !== s.id)))}
-                      title="勾选后可与其他研究并排对比" />
+                      title={s.kind === 'run' ? '勾选后可与其他研究并排对比' : '对话暂不支持对比（没有门禁与工作区产物）'} />
                   </td>
                   <td>
                     <span className="badge neutral" title={s.kind === 'run' ? '由任务书驱动，无人值守，可带门禁' : '一问一答的对话'}>
@@ -248,6 +264,14 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+      {rows.length > PAGE && (
+        <div className="row" style={{ gap: 8, justifyContent: 'center', marginTop: 14 }}>
+          <button type="button" className="secondary" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>上一页</button>
+          <span className="muted small">第 {page + 1} / {Math.ceil(rows.length / PAGE)} 页</span>
+          <button type="button" className="secondary" disabled={(page + 1) * PAGE >= rows.length}
+            onClick={() => setPage((p) => p + 1)}>下一页</button>
         </div>
       )}
 

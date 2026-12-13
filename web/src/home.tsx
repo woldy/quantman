@@ -138,7 +138,7 @@ export function HomePage({ onNavigate, onOpen }: { onNavigate: (p: string) => vo
             </p>
           </div>
           <button type="button" className="secondary" onClick={() => onNavigate('/sessions')}>
-            <Icon name="chat" size={15} /> 新建研究会话
+            <Icon name="chat" size={15} /> 直接对话
           </button>
         </div>
       </Section>
