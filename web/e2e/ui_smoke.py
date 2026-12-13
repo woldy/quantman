@@ -146,7 +146,13 @@ with sync_playwright() as p:
         report["approval_card_seen"] = ("ls -l" in card)
         page.click(".decision >> button:has-text('拒绝')")
         page.wait_for_selector("text=已拒绝审批", timeout=15000)
-        report["approval_card_gone"] = page.locator(".decision:has-text('请求审批')").count() == 0
+        # 卡片是裁决后重新拉取审批列表才消失的（异步）：要等它真的没了，不能在提示出现的瞬间数个数——
+        # 2026-12-13 升到 loadn 0.7.94 后这一步稳定抢跑（列表还没刷新就数了）
+        try:
+            page.wait_for_selector(".decision:has-text('请求审批')", state="detached", timeout=10000)
+            report["approval_card_gone"] = True
+        except Exception:  # noqa: BLE001
+            report["approval_card_gone"] = False
     except Exception as e:  # noqa: BLE001
         report["approval_card_seen"] = False
         report["approval_error"] = str(e)[:300]
