@@ -1,7 +1,7 @@
 """QuantMan dashboard 真浏览器冒烟（playwright + chromium，零 token：控制面以 fake provider 起引擎）。
 
 流程：
-  概览（是什么、统计、怎么工作）→「它能做什么」（工作流、门禁、13 个工具）→ 新建会话 → 发消息（fake 引擎先写产物、
+  概览（是什么、统计、怎么工作）→「它能做什么」（工作流、门禁、14 个工具）→ 新建会话 → 发消息（fake 引擎先写产物、
   建清单，再回文本）→ 实时流里看到工具调用 → 侧栏出现任务清单与产物 → 产物预览 → 刷新后历史回看仍在 →
   审批卡（拒绝）→ 另开一个「先出计划」的会话 → 计划卡（改选项、批准执行）→「研究任务」页：任务库按领域分组、
   任务书可读、预置研究在运行记录里 → 研究抽屉（结果 / 过程 / 证据 / 文件，研报可预览）→ 从页面下发一个只读任务并看到它结束
@@ -98,9 +98,9 @@ with sync_playwright() as p:
     page.click("nav >> text=它能做什么")
     page.wait_for_selector("h1:has-text('它能做什么')", timeout=10000)
     page.wait_for_selector(".toolcard", timeout=15000)
-    page.wait_for_function("document.querySelectorAll('.toolcard').length >= 13", timeout=15000)
+    page.wait_for_function("document.querySelectorAll('.toolcard').length >= 14", timeout=15000)
     body = page.inner_text("body")
-    report["capabilities_tools"] = page.locator(".toolcard").count() == 13
+    report["capabilities_tools"] = page.locator(".toolcard").count() == 14
     report["capabilities_flow"] = page.locator(".flow > div").count() == 4 and "五道门" in body and "数字可溯源" in body
     report["capabilities_brand_leak"] = leaks(body)
 

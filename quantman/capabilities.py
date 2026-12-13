@@ -19,7 +19,7 @@ TOOL_CATEGORIES: dict[str, str] = {
     "data": "数据", "backtest": "回测与执行", "pricing": "定价", "models": "资产定价与组合", "delivery": "交付与交易",
 }
 
-# 工具矩阵：name → (分类, 一句话, 只读?, 典型用法)。与 packs/extensions/quant_tools.py 的工具面一致（13 个）。
+# 工具矩阵：name → (分类, 一句话, 只读?, 典型用法)。与 packs/extensions/quant_tools.py 的工具面一致（14 个）。
 TOOLS: list[tuple[str, str, str, bool, str]] = [
     ("QuantMarketData", "data", "多品种数据：期货 / 可转债 / 基金 / 指数 / 外汇 / 加密 / 港美股的 K 线与数据中枢的基础表（合约乘数、转债条款、净值、财务、宏观）",
      False, "螺纹钢主力 2016 年以来的日线；沪金合约的乘数"),
@@ -39,13 +39,15 @@ TOOLS: list[tuple[str, str, str, bool, str]] = [
     ("QuantBacktest", "backtest", "读回测结果：年化收益、夏普、回撤、超额、跟踪误差等结构化指标", True, "这次回测的夏普与最大回撤"),
     ("QuantQlib", "backtest", "用 qlib（微软开源量化框架）自己的解释器跑工作流：Alpha158 + LightGBM 的预测与组合", False,
      "用 LightGBM 预测未来 20 日收益"),
+    ("QuantAttribution", "models", "归因：Brinson 配置 / 选股 / 交互三效应、因子贡献、逐标的已实现与未实现盈亏",
+     False, "组合相对沪深 300 的超额里，多少来自行业配置"),
     ("QuantReport", "delivery", "把研报导出为自包含的 HTML / Word", False, "把这份研报导出 HTML"),
     ("QuantTrade", "delivery", "只读查账户：资金、持仓、委托、成交、最新价（一期不做下单）", True, "现在各账户的资金与持仓"),
 ]
 
 WORKFLOW: list[dict[str, str]] = [
     {"title": "任务书", "desc": "内置 30 个任务书（也可以自己写）：研究问题、数据口径、评价方法、要交什么。每个任务是一个可核查的问题，不是一句话。"},
-    {"title": "研究员自主研究", "desc": "loadn 引擎驱动的研究员调 13 个工具：查数据、写脚本、定价、回测、出图；每一步都有事件留痕，每个数字都落盘。"},
+    {"title": "研究员自主研究", "desc": "loadn 引擎驱动的研究员调 14 个工具：查数据、写脚本、定价、回测、出图；每一步都有事件留痕，每个数字都落盘。"},
     {"title": "独立复核", "desc": "审稿人与风控官两个数字员工各复核一遍：结论是否被证据支持、方法是否成立、费用敏感性够不够；问题要么修、要么如实写分歧。"},
     {"title": "确定性门禁", "desc": "五道门由代码裁决，不由模型说了算——引擎说做完了不算做完。"},
 ]

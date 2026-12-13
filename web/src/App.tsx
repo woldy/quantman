@@ -17,7 +17,7 @@ import { StudiesPage } from './studies'
 
 // ---------------------------------------------------------------- 研究会话（自由对话）
 const PROFILES = [
-  ['quant-researcher', '量化研究员（缺省：带 QuantMan 的研究工作流与 13 个工具）'],
+  ['quant-researcher', '量化研究员（缺省：带 QuantMan 的研究工作流与 14 个工具）'],
   ['researcher', '通用研究员'],
   ['coder', '工程师'],
   ['assistant', '助理'],

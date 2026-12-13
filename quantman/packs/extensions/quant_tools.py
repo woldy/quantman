@@ -446,9 +446,32 @@ class QuantOptionsTool(Tool):
                                      "timeout_s": args.get("timeout_s")}, ctx, timeout_s=3600)
 
 
+class QuantAttributionTool(Tool):
+    name = "QuantAttribution"
+    description = (
+        "归因：把「赚了多少」拆成「从哪赚的」。params.action："
+        "brinson（weights_p / weights_b / returns_p / returns_b 四个「类别→数值」对象，或 table=长表 + "
+        "category/weight_p/weight_b/return_p/return_b 列名 → 配置 / 选股 / 交互三效应，逐类别明细，"
+        "三效应之和恒等于超额收益，残差显式给出）；"
+        "factor（returns、factors={因子:序列}、periods_per_year → 每个因子的年化贡献 beta×均值、alpha、R²；"
+        "因子完全共线会直接报错，不返回任意解）；"
+        "pnl（trades=[{code,qty,price,date}]、prices（长表或宽表）、as_of → 逐标的已实现 / 未实现盈亏，"
+        "移动加权平均成本配对，不把浮盈当已赚）。收益一律逐期简单收益的小数。")
+    input_schema = {"type": "object",
+                    "properties": {"action": {"type": "string", "enum": ["brinson", "factor", "pnl"]},
+                                   "params": {"type": "object", "description": "该 action 的参数（见工具说明）"},
+                                   "timeout_s": {"type": "integer", "description": "超时秒数，缺省 600"}},
+                    "required": ["action", "params"]}
+    timeout_s = 660
+
+    async def execute(self, args: dict, ctx: ToolContext) -> str:
+        return _lab_call("attribution", {"action": args.get("action"), **(args.get("params") or {}),
+                                         "timeout_s": args.get("timeout_s")}, ctx)
+
+
 TOOLS = (FinhackCLITool, FinhackAPITool, QuantPanelTool, QuantBacktestTool, QuantReportTool, QuantTradeTool,
          QuantQlibTool, QuantMarketDataTool, QuantPricingTool, QuantAssetPricingTool, QuantPortfolioTool, QuantVolTool,
-         QuantOptionsTool)
+         QuantOptionsTool, QuantAttributionTool)
 
 
 def load(ext) -> None:

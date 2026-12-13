@@ -32,7 +32,8 @@ def _run(tool, args: dict, cwd: Path) -> str:
 
 
 def test_registers_all_tools_with_readonly_flags(tools):
-    lab_tools = {"QuantMarketData", "QuantPricing", "QuantAssetPricing", "QuantPortfolio", "QuantVol", "QuantOptions"}
+    lab_tools = {"QuantMarketData", "QuantPricing", "QuantAssetPricing", "QuantPortfolio", "QuantVol", "QuantOptions",
+                 "QuantAttribution"}
     assert set(tools) == {"FinhackCLI", "FinhackAPI", "QuantPanel", "QuantBacktest",
                           "QuantReport", "QuantTrade", "QuantQlib"} | lab_tools
     assert {n: t.read_only for n, t in tools.items()} == {

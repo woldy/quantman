@@ -259,7 +259,7 @@ def test_qm_health_is_mounted_ahead_of_spa_fallback(wired):
     assert first["title"] == "探针研究" and first["domain"] == "ops" and first["running"] is False
     assert wired["run_detail_bad"] == [404, 404, 403], "不合法 / 不存在的 slug 404，伪造 Host 403"
     cap = wired["capabilities"]
-    assert cap[0] == 200 and len(cap[1]) == 13 and cap[2] == 4 and cap[3] == ["attestations", "rule_mode", "universe", "lookahead", "numbers"]
+    assert cap[0] == 200 and len(cap[1]) == 14 and cap[2] == 4 and cap[3] == ["attestations", "rule_mode", "universe", "lookahead", "numbers"]
     assert cap[4] and cap[5] and cap[6] in ("loading", "ready", "unavailable", "error") and cap[7] in ("loading", "ready")
 
 

@@ -20,6 +20,7 @@ RECIPES = {
     "volatility": "quantman.lab.volatility",
     "options": "quantman.lab.options",
     "open-data": "quantman.lab.opendata",
+    "attribution": "quantman.lab.attribution",
 }
 
 
