@@ -3,6 +3,9 @@
 QuantMan 不只做股票投研。数值栈（`quantman/lab/`）把期权与固收定价、资产定价、组合优化、波动率建模、期权策略回测
 做成一组可核查的配方；数据侧直接读数据中枢里的期货、可转债、基金、指数、外汇、加密与港美股行情及基础表。
 
+一条命令跑一遍六个领域的真实数据小例子（约 15 秒）：`python examples/lab/run_examples.py --home ~/.quantman --out /tmp/qm-examples`，
+输出与解读见 [examples/lab/README.md](../examples/lab/README.md)。
+
 ## 1. 装什么
 
 ```bash

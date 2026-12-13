@@ -48,7 +48,7 @@ cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantm
   资产定价（三因子五因子构建、Newey-West、Fama-MacBeth、事件研究、收益复制）、组合优化（均值方差 / 风险平价 / HRP /
   Black-Litterman 与走样本外回测）、波动率（GARCH / HAR / EWMA / 目标波动）与期权策略回测；数据侧直读数据中枢的
   期货、可转债、基金、指数、外汇、加密与港美股行情及合约条款、净值、财务、宏观等基础表。命令行入口 `quantman lab`。
-  见 [多品种量化](docs/multi-asset.md)。
+  见 [多品种量化](docs/multi-asset.md)，一条命令跑一遍六个领域的真实数据小例子：`examples/lab/run_examples.py`。
 - **带守卫的执行**：会写共享行情目录的命令（`collector`、`kline cache`）一律拒绝；回测默认
   `FINHACK_RULE_MODE=versioned`；每次执行都留运行记录。
 - **确定性研究门禁**：`quantman gate check <工作区>` 核对声明、规则模式、股票池含退市、前视写法，

@@ -52,7 +52,8 @@ Deployment: `cp .env.example .env && docker compose up -d --build` — see [docs
   event studies, return replication), portfolio construction (mean-variance / risk parity / HRP / Black-Litterman with
   walk-forward backtests), volatility (GARCH / HAR / EWMA / vol targeting) and option strategy backtests. It reads the
   data hub's futures, convertible bonds, funds, indices, FX, crypto and HK/US equities plus contract terms, NAV,
-  financials and macro tables directly. CLI: `quantman lab`. See [Multi-asset quant](docs/multi-asset.md).
+  financials and macro tables directly. CLI: `quantman lab`. See [Multi-asset quant](docs/multi-asset.md) and the
+  runnable real-data tour under `examples/lab/`.
 - **Guarded execution.** Commands that would write the shared market directory (`collector`, `kline cache`) are
   refused; backtests default to `FINHACK_RULE_MODE=versioned`; every run leaves a record.
 - **Deterministic research gates.** `quantman gate check <workspace>` verifies attestations, rule mode, a
