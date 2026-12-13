@@ -19,8 +19,8 @@ docker compose logs -f quantman
 ### loadn 的版本
 
 QuantMan 依赖 loadn 的两条白标缝（`server.frontend_dist`、entry point 组 `loadn.webui.routers`）。
-它们**计划自 loadn v0.7.94 起随 PyPI 发布**；发版前 PyPI 最新版（0.7.93）还没有这两条缝，所以镜像缺省把 loadn
-钉在源码提交 `f447907` 上（v0.7.94 + 完工自检误判修复；`pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"`，
+它们**自 loadn v0.7.94 起随 PyPI 发布**；但 v0.7.94 的完工自检有误判（交付齐全的任务被连续打回 8 次），所以镜像缺省把 loadn
+钉在源码提交 `f447907` 上（= v0.7.94 + 该修复；`pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"`，
 构建机需要能访问 github.com）。
 
 构建网络里 clone 不稳时，改用本地产出的源码包（不要反复重试 clone）：

@@ -21,8 +21,8 @@ only (general agent kernel + domain product); no ARTEX code is included.
 
 ```bash
 python3.12 -m venv .venv
-# loadn's two white-label seams are planned to ship in v0.7.94; PyPI's latest (0.7.93) does not have them yet,
-# so before that release install loadn from source (pinned to the first commit that has the seams):
+# loadn's two white-label seams ship in v0.7.94 on PyPI, but that release's completion gate mis-fires (finished work gets
+# bounced up to 8 times) — pin source commit f447907 (= v0.7.94 + the fix):
 .venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"
 .venv/bin/pip install -e ".[dev]"
 .venv/bin/quantman doctor          # read-only health check: loadn engine / seams / finhack / finhack server / analysis Python

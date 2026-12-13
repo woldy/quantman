@@ -20,7 +20,7 @@ QuantMan 不 import finhack，也不分发它：把外部安装的 finhack 当�
 
 ```bash
 python3.12 -m venv .venv
-# loadn 的白标缝计划自 v0.7.94 起随 PyPI 发布；当前 PyPI 最新版（0.7.93）还没有，发版前从源码装（钉含缝的提交）：
+# loadn 的白标缝自 v0.7.94 起随 PyPI 发布，但 v0.7.94 的完工自检有误判（交付齐全也被连续打回）——钉源码提交 f447907（= v0.7.94 + 修复）：
 .venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"
 .venv/bin/pip install -e ".[dev]"
 .venv/bin/quantman doctor                                   # 只读体检：loadn 引擎 / 白标缝 / finhack / finhack server / 分析解释器
