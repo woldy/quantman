@@ -68,6 +68,15 @@ def test_factors_build_two_by_three_sorts_on_long_table(tmp_path, monkeypatch):
     r = A.run({"action": "factors_build", "file": "long.parquet", "specs": ["SMB", "HML"], "rebalance": "M",
                "weight": "ew", "out": "work/factors.csv"}, tmp_path)
     assert r["columns"] == ["MKT", "SMB", "HML"] and r["periods"] >= 24 and r["rows"] == 760 - 23  # 首个月（23 个交易日）之后才开始持有
+    # 面板开头没有动量的回看历史：MOM 记 NaN（不是 0），有历史之后才有值
+    long["mom"] = np.nan
+    has = long["date"] >= "2019-06-01"
+    long.loc[has, "mom"] = rng.lognormal(0, 0.5, int(has.sum()))
+    long.to_parquet("long_mom.parquet", index=False)
+    rm = A.run({"action": "factors_build", "file": "long_mom.parquet", "specs": ["MOM"], "rebalance": "M", "out": "work/fm.csv"}, tmp_path)
+    fm = pd.read_csv(tmp_path / "work/fm.csv")
+    assert rm["non_null"]["MOM"] < rm["rows"] and fm.loc[fm["date"] < "2019-07-01", "MOM"].isna().all()
+    assert fm.loc[fm["date"] >= "2019-08-01", "MOM"].notna().all() and rm["summary"]["MOM"]["mean_annual"] == rm["summary"]["MOM"]["mean_annual"]
     assert r["avg_stocks_per_formation"] == pytest.approx(300) and "HML" in r["summary"]
     df = pd.read_csv(tmp_path / "work/factors.csv")
     assert len(df) == r["rows"] and df["date"].is_monotonic_increasing

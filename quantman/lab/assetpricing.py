@@ -282,19 +282,23 @@ def factors_build(params: dict, cwd: Path) -> dict:
     if not rows:
         raise LabError("没有形成任何调仓期：每个调仓日的股票数至少 30（2×3 分组），且市值列要有值；检查日期范围")
     fac = pd.concat(rows).sort_index()
-    fac = fac[~fac.index.duplicated(keep="last")].fillna(0.0)
+    # 缺特征的因子（如动量在面板开头没有回看历史）记 NaN 而不是 0：0 会被回归当成「真实的零收益」
+    fac = fac[~fac.index.duplicated(keep="last")]
+    fac = fac.dropna(subset=["MKT"])
     fac = fac[["MKT", *[c for c in ("SMB", "HML", "MOM", "RMW", "CMA") if c in fac.columns]]]  # 列序固定，便于复现
     fac.index.name = "date"
     rec: dict = {"rows": int(len(fac)), "periods": len(rows),
                  "range": [str(fac.index.min().date()), str(fac.index.max().date())],
                  "columns": list(fac.columns), "weight": weight, "rebalance": rebalance, "pct": [lo, hi],
                  "avg_stocks_per_formation": round(sum(x["stocks"] for x in leg_counts) / max(len(leg_counts), 1), 1),
-                 "notes": ["特征必须按公告日之后才可用对齐；本模块不做前视检查",
+                 "non_null": {c: int(fac[c].notna().sum()) for c in fac.columns},
+                 "notes": ["因子在该期没有足够股票形成分组的记 NaN（不是 0）——回归时会自动去掉这些期",
+                           "特征必须按公告日之后才可用对齐；本模块不做前视检查",
                            "缺失收益按 0 处理（停牌 / 退市当日的收益未知，属幸存者 / 退市偏差来源）",
                            "组内买入持有、权重随收益漂移；市值为负或缺失的剔除"],
                  "summary": {}}
     for c in fac.columns:
-        x = fac[c].to_numpy(dtype=float)
+        x = fac[c].dropna().to_numpy(dtype=float)
         if len(x) < 10:
             continue
         r = ols_nw(x, np.zeros((len(x), 0)))
