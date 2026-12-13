@@ -251,7 +251,10 @@ function Files({ slug, run }: { slug: string; run: RunDetail }): ReactNode {
             </ul>
           </div>
         ))}
-      <p className="muted small">只读工作区的 artifacts/、notes/ 与 attestations.json；脚本、回测结果与事件流不在这里。</p>
+      <p className="muted small">
+        只读工作区的 artifacts/、notes/、work/ 下的 csv/json 与 attestations.json；
+        脚本、回测结果与事件流不在这里。
+      </p>
       {preview && <PreviewPane preview={preview} onClose={() => setPreview(null)} />}
     </div>
   )
@@ -411,7 +414,7 @@ export function RunPage({ slug, onBack, initialTab }: { slug: string; onBack: ()
           <button key={k} type="button" className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
             {label}
             {k === 'steps' && run && <span className="n">{steps.length}</span>}
-            {k === 'files' && run && <span className="n">{run.files.length}</span>}
+            {k === 'files' && run && <span className="n">{run.files.length + (run.data_files?.length ?? 0)}</span>}
           </button>
         ))}
       </nav>
