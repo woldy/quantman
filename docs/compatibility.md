@@ -3,7 +3,7 @@
 | 组件 | 已验证版本 | 最低要求 | 说明 |
 |---|---|---|---|
 | QuantMan | 0.1.0.dev0 | — | 本表对应提交见 CHANGELOG |
-| loadn | 0.7.93 + 提交 `2b585c8` | v0.7.94（白标缝随版发布） | QuantMan 依赖 `server.frontend_dist` 与 entry point 组 `loadn.webui.routers`；发版前从源码装。控制面与引擎契约见 loadn `docs/PROTOCOL.md` v1 |
+| loadn | v0.7.94 + 提交 `f447907`（白标缝随版发布；该提交修完工自检两类误判） | 下一个 loadn 发版（含该修复后可去掉提交钉） | QuantMan 依赖 `server.frontend_dist` 与 entry point 组 `loadn.webui.routers`；发版前从源码装。控制面与引擎契约见 loadn `docs/PROTOCOL.md` v1 |
 | Python | 3.12.14 | 3.11 | loadn 要求 ≥ 3.11；finhack 的解释器另算 |
 | finhack | 0.0.3.dev2（`/data/ssd2/finhack-dev`，Python 3.13.5） | 以 finhack 上游为准 | 外部程序，不 import；经命令行与 HTTP 接口调用。命令与结果结构按该提交核对 |
 | finhack 自带 HTTP 服务 | 89 条路由（`/api`） | — | 只读白名单端点：markets / factors / backtests / strategies / data_coverage 等 |

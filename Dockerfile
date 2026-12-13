@@ -13,13 +13,14 @@ RUN npm run build
 FROM python:3.12-slim-bookworm AS app
 # loadn 的白标缝（server.frontend_dist / loadn.webui.routers）计划自 v0.7.94 起随 PyPI 发布；
 # 发版前 PyPI 最新版（0.7.93）还没有这两条缝，所以缺省钉在含缝的源码提交上：
-#   缺省：LOADN_SPEC="loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@2b585c8"（需要构建机能访问 github.com）
+#   缺省：LOADN_SPEC="loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"（需要构建机能访问 github.com；
+#         f447907 = v0.7.94 + 完工自检两类误判修复，发版后可换成 ">=0.7.95"）
 #   a) 构建网络 clone 不稳时用本地源码包：deploy/make-loadn-tarball.sh <commit> 生成
 #      deploy/loadn/loadn-<commit>.tar.gz，然后 .env 里写
 #      LOADN_SPEC="loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz"
 #   b) 发版后：LOADN_SPEC="loadn[webui]>=0.7.94"
 COPY deploy/loadn/ /tmp/loadn-src/
-ARG LOADN_SPEC="loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@2b585c8"
+ARG LOADN_SPEC="loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"
 # git 只在从 VCS 源装 loadn 时需要：装完即卸，不留在最终镜像
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
