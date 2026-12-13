@@ -5,7 +5,7 @@ QuantMan：开源量化研究智能体——你给它具体的投研任务（`qu
 
 - **agent 层**：loadn（引擎 + loadn-web 控制面 + 安全栈），**唯一的 agent 框架**，不引入第二套；
 - **量化投研层**：finhack（`/data/ssd2/finhack-dev`，即 `/mnt/ssd2/finhack-dev`）；
-- **产品层**：本仓库（`quantman` 命令行、`web/` dashboard、`packs/` 工具包）。
+- **产品层**：本仓库（`quantman` 命令行、`web/` dashboard、`quantman/packs/` 工具包）。
 
 ## 目录
 

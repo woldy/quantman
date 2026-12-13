@@ -20,6 +20,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from ._proc import HAS_PROCESS_GROUP, spawn_kwargs, terminate_group
 from .paths import data_root
 
 LAUNCH_DIR = "var/task-runs"
@@ -50,13 +51,8 @@ _procs: dict[str, subprocess.Popen] = {}
 
 
 def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return not _zombie(pid)
+    from ._proc import alive
+    return alive(pid) and not _zombie(pid)
 
 
 def _zombie(pid: int) -> bool:
@@ -160,7 +156,7 @@ def launch(task_id: str, *, yolo: bool, root: Path | None = None, max_turns: int
     with open(log, "ab") as fh:
         try:
             p = runner(cmd, cwd=str(root), stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
-                       env=env, start_new_session=True)
+                       env=env, **spawn_kwargs())
         except OSError as e:
             raise LaunchError(f"无法启动 quantman task run：{e}") from e
     rec = Launch(token=token, task_id=task_id, pid=p.pid, started_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -183,18 +179,22 @@ def cancel(token: str, *, root: Path | None = None) -> Launch:
     rec.cancel_requested = True
     _record(rec, root)
     pgid = rec.pid          # start_new_session=True → pgid == pid
-    try:
-        os.killpg(pgid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
-        pass
-    deadline = time.monotonic() + KILL_GRACE_S
-    while _is_running(rec) and time.monotonic() < deadline:
-        time.sleep(0.2)
-    if _is_running(rec):
-        try:
-            os.killpg(pgid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+    proc0 = _procs.get(rec.token)
+    if not HAS_PROCESS_GROUP:
+        # Windows：没有进程组，退回 terminate → kill（引擎拉起的子进程带不走，如实记录）
+        if proc0 is not None:
+            terminate_group(proc0, KILL_GRACE_S)
+    else:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(pgid, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+            deadline = time.monotonic() + KILL_GRACE_S
+            while _is_running(rec) and time.monotonic() < deadline:
+                time.sleep(0.2)
+            if not _is_running(rec):
+                break
     proc = _procs.get(rec.token)
     if proc is not None:
         try:

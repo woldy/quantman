@@ -12,7 +12,20 @@ IMPORT_RE = re.compile(r"^\s*(?:import|from)\s+finhack\b", re.MULTILINE)
 def _repo() -> Path:
     root = packs_dir()
     assert root is not None
-    return root.parent
+    return _repo_root(root)
+
+
+def _repo_root(start: Path) -> Path:
+    """从 packs 目录向上找仓库根（含 pyproject.toml 的那一层）。
+
+    packs/ 2026-12-14 起随包分发（quantman/packs），不再是「仓库根下的 packs/」——
+    不能再用 packs_dir().parent 反推仓库根。
+    """
+    for p in (start, *start.parents):
+        if (p / "pyproject.toml").is_file():
+            return p
+    raise AssertionError(f"从 {start} 向上找不到仓库根（pyproject.toml）")
+
 
 
 def test_quantman_never_imports_finhack():

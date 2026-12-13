@@ -20,7 +20,7 @@ def test_doctor_json_shape_and_exit_code(capsys):
                    "--finhack-server", "http://127.0.0.1:9"])
     data = json.loads(capsys.readouterr().out)
     assert [d["name"] for d in data] == [
-        "loadn_engine", "loadn_seams", "finhack", "finhack_server", "analysis_python"]
+        "loadn_engine", "loadn_seams", "llm", "finhack", "finhack_server", "analysis_python"]
     assert {d["status"] for d in data} <= {"ok", "warn", "fail"}
     # finhack 是必需项，此处显式给了不存在的路径 → 必须以 1 退出
     assert rc == 1
@@ -48,9 +48,15 @@ def test_configured_finhack_bin_is_honoured_by_later_commands(tmp_path, capsys, 
 
     assert doctor.resolve_finhack_bin(root=home) == str(fake)
     assert doctor.resolve_finhack_bin(root=tmp_path / "elsewhere") != str(fake), "别的数据根不读这份配置"
+    # 模型端点是必需项：这里用环境变量给一套假的，才谈得上「其余全绿 → 退出码 0」
+    monkeypatch.setenv("LOADN_PROVIDER", "openai_compat")
+    monkeypatch.setenv("LOADN_BASE_URL", "https://llm.invalid/v1")
+    monkeypatch.setenv("LOADN_API_KEY", "sk-test-not-real")
+    monkeypatch.setenv("LOADN_MODEL", "test-model")
     rc = cli.main(["doctor", "--home", str(home), "--json", "--finhack-server", "http://127.0.0.1:9"])
     data = {d["name"]: d for d in json.loads(capsys.readouterr().out)}
     assert rc == 0 and data["finhack"]["status"] == "ok" and "9.9.9" in data["finhack"]["detail"]
+    assert data["llm"]["status"] == "ok" and "llm.invalid" in data["llm"]["detail"]
     assert cli.main(["doctor", "--home", str(home), "--json", "--finhack-bin", "/nonexistent/finhack",
                      "--finhack-server", "http://127.0.0.1:9"]) == 1, "命令行显式指定仍最优先"
     # finhack 透传同样读配置

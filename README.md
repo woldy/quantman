@@ -11,24 +11,46 @@
 |---|---|---|
 | agent 层 | [loadn](https://github.com/loadn-ai/loadn)：agent 引擎 + Web 控制面 + 安全栈 | Apache-2.0 |
 | 量化投研层 | [finhack](https://github.com/FinHackCN/finhack)：数据采集、因子、挖掘、训练、回测（外部程序，CLI/HTTP 调用） | GPL-3.0 / 商业双授权 |
-| 产品层 | 本仓库：`quantman` 命令行、`web/` dashboard、`packs/` 工具包 | GPL-3.0-or-later |
+| 产品层 | 本仓库：`quantman` 命令行、`web/` dashboard、`quantman/packs/` 工具包 | GPL-3.0-or-later |
 
 QuantMan 不 import finhack，也不分发它：把外部安装的 finhack 当独立程序调用，回测写在自己建的 finhack 项目里，
 行情目录以符号链接**只读**挂接。ARTEX 只作调研借鉴（通用 agent 内核 + 领域产品），不含其任何代码。
 
-## 快速开始（开发态）
+## 快速开始（四步，约 5 分钟）
 
 ```bash
+# 1) 装进虚拟环境
 python3.12 -m venv .venv
 # loadn 的白标缝自 v0.7.94 起随 PyPI 发布，但 v0.7.94 的完工自检有误判（交付齐全也被连续打回）——钉源码提交 f447907（= v0.7.94 + 修复）：
 .venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"
 .venv/bin/pip install -e ".[dev]"
-.venv/bin/quantman doctor                                   # 只读体检：loadn 引擎 / 白标缝 / finhack / finhack server / 分析解释器
-.venv/bin/quantman init                                     # 建数据根（~/.quantman）、安装工具包、自建 finhack 项目（幂等）
-.venv/bin/quantman serve                                    # http://127.0.0.1:8793
-.venv/bin/quantman research "检验低波动因子在 A 股 2023 年的表现" --provider fake   # fake = 零 token 冒烟
-.venv/bin/quantman task list                                # 内置的量化投研任务
+
+# 2) 建数据根（~/.quantman）：配置、工具包、自建 finhack 项目（幂等）
+.venv/bin/quantman init
+
+# 3) 配模型端点——QuantMan 靠大模型做研究，这一步不做任何研究都跑不起来
+.venv/bin/quantman model presets                        # 内置 11 家：智谱 / DeepSeek / 通义 / Moonshot / OpenAI / Ollama / vLLM …
+.venv/bin/quantman model set --preset deepseek --api-key-stdin
+#   ↑ 粘贴密钥回车（不回显、不进 shell 历史）；也可以 --api-key <密钥> 或 --api-key-env DEEPSEEK_API_KEY
+.venv/bin/quantman model test                           # 真打一次端点：列模型 + 一条极短对话，401/404/超时都有人话提示
+
+# 4) 体检并启动
+.venv/bin/quantman doctor                               # 必需项：模型端点 / loadn 引擎 / 白标缝 / finhack
+.venv/bin/quantman serve                                # http://127.0.0.1:8793（设置页也能改模型端点）
 ```
+
+没配密钥也能先看个大概：`quantman research "你的问题" --provider fake` 是零 token 冒烟，
+`quantman task list` 看内置的量化投研任务。容器部署用环境变量配端点：
+`LOADN_PROVIDER / LOADN_BASE_URL / LOADN_API_KEY / LOADN_MODEL`（见 `.env.example`）。
+
+dashboard（React 19 + Vite + TypeScript）：
+
+```bash
+cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantman init 会自动指向它
+```
+
+部署：`cp .env.example .env && docker compose up -d --build`，见 [docs/deploy.md](docs/deploy.md)。
+模型端点的完整说明（预设表、协议差异、常见报错）见 [docs/llm.md](docs/llm.md)。
 
 dashboard（React 19 + Vite + TypeScript）：
 
@@ -67,7 +89,7 @@ cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantm
 ## 给它任务
 
 QuantMan 是一个 agent：你给它具体的研究任务，它调工具去做，留下可核查的产物，最后由确定性门禁裁决。
-仓库自带一个任务库（`packs/tasks/`，可在数据根 `tasks/` 下增删改）：
+仓库自带一个任务库（`quantman/packs/tasks/`，可在数据根 `tasks/` 下增删改）：
 
 ```bash
 quantman task list                     # 18 个：数据体检 · 回测 · 因子 · 指数与择时 · 定投 · 日历与宽度 · 幸存者偏差 · 独立复核 …

@@ -25,6 +25,7 @@ from .doctor import (
     resolve_loadn_bin,
     run_all,
 )
+from .llm import DEFAULT_PRESET
 from .paths import DEFAULT_FINHACK_MARKET_SRC, DEFAULT_PORT, data_root
 
 # 尚未落地的子命令 → 计划步骤（提示用，保持诚实：没实现就说没实现）。目前计划内的命令都已实现。
@@ -38,9 +39,11 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--version", action="version", version=f"quantman {__version__}")
     sub = ap.add_subparsers(dest="cmd")
 
-    p = sub.add_parser("doctor", help="环境体检（只读：loadn 引擎 / 白标缝 / finhack / finhack server）")
+    p = sub.add_parser("doctor", help="环境体检（只读：模型端点 / loadn 引擎 / 白标缝 / finhack / finhack server）")
     p.add_argument("--home", help="数据根（缺省 QUANTMAN_HOME 或 ~/.quantman）：finhack 路径与服务地址读它的 config.yaml")
     p.add_argument("--json", action="store_true", help="输出 JSON")
+    p.add_argument("--online", action="store_true",
+                   help="顺带真打一次模型端点（GET /models，6 秒超时；缺省只查配置，离线可跑）")
     p.add_argument("--finhack-bin", help="finhack 可执行文件路径（缺省读数据根配置，再缺省自动探测）")
     p.add_argument("--finhack-server", default=None,
                    help="finhack HTTP 服务地址（缺省读数据根配置，再缺省 127.0.0.1:5000）")
@@ -178,9 +181,121 @@ def build_parser() -> argparse.ArgumentParser:
     ost = dsub.add_parser("open-status", help="已拉到的开源数据：市场、代码、行数、年份")
     ost.add_argument("--home", help="数据根")
 
+    p = sub.add_parser("model", help="模型端点：show / set / test / presets（LLM 配置的唯一入口）")
+    msub = p.add_subparsers(dest="model_cmd")
+    ms = msub.add_parser("show", help="当前生效的模型端点与来源（不显示明文密钥）")
+    ms.add_argument("--home", help="数据根")
+    ms.add_argument("--json", action="store_true", help="输出 JSON")
+    mp = msub.add_parser("presets", help="列出内置的模型网关预设")
+    mp.add_argument("--json", action="store_true", help="输出 JSON")
+    mset = msub.add_parser("set", help="写入模型端点（落 config.yaml 的 engines.loadn，0600）")
+    mset.add_argument("--home", help="数据根")
+    mset.add_argument("--preset", help=f"预设名（见 quantman model presets），缺省 {DEFAULT_PRESET}")
+    mset.add_argument("--provider", help="openai_compat（多数网关）| anthropic")
+    mset.add_argument("--base-url", help="端点地址，OpenAI 兼容一般以 /v1 结尾")
+    mset.add_argument("--model", help="模型名，如 glm-4.6 / deepseek-chat")
+    _key_flags(mset)
+    mt = msub.add_parser("test", help="真打一次端点：列模型 + 发一条极短对话（零成本级）")
+    mt.add_argument("--home", help="数据根")
+    mt.add_argument("--timeout", type=float, default=12.0, help="单请求超时秒（缺省 %(default)s）")
+    mt.add_argument("--no-chat", action="store_true", help="只探 /models，不发对话")
+    mt.add_argument("--json", action="store_true", help="输出 JSON")
+
     for name, step in PLANNED.items():
         sub.add_parser(name, help=f"尚未实现（计划步骤 {step}）")
     return ap
+
+
+def _key_flags(p: argparse.ArgumentParser) -> None:
+    """密钥入参的三条路：命令行（会进 shell 历史，不推荐）/ 标准输入 / 环境变量名。"""
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--api-key", help="密钥（会留在 shell 历史里；更稳妥用 --api-key-stdin）")
+    g.add_argument("--api-key-stdin", action="store_true",
+                   help="从标准输入读一行密钥（echo 'sk-…' | quantman model set …）")
+    g.add_argument("--api-key-env", help="从该环境变量读密钥（如 DEEPSEEK_API_KEY），密钥不进命令行")
+
+
+def _read_key(args: argparse.Namespace, *, prompt: bool = True) -> str | None:
+    """按 --api-key / --api-key-stdin / --api-key-env 取密钥；交互终端没给就现场问（不回显）。"""
+    if getattr(args, "api_key", None):
+        return args.api_key.strip()
+    if getattr(args, "api_key_stdin", False):
+        line = sys.stdin.readline()
+        return line.strip() or None
+    name = getattr(args, "api_key_env", None)
+    if name:
+        val = os.environ.get(name, "").strip()
+        if not val:
+            raise ValueError(f"环境变量 {name} 不存在或为空")
+        return val
+    if prompt and sys.stdin.isatty():
+        import getpass
+        return getpass.getpass("模型 API key（输入不回显；留空跳过）: ").strip() or None
+    return None
+
+
+def _model_cmd(args: argparse.Namespace) -> int:
+    """quantman model <show|set|test|presets>：模型端点的查看 / 写入 / 验证 / 预设。"""
+    from .llm import PRESETS, render, resolve, set_config, test_endpoint
+
+    home = _home(args) or data_root()
+    if args.model_cmd == "presets":
+        if args.json:
+            print(json.dumps([p.__dict__ for p in PRESETS.values()], ensure_ascii=False, indent=2))
+        else:
+            print(f"内置预设（{len(PRESETS)}）——`quantman model set --preset <名> --api-key-stdin`：\n")
+            for p in PRESETS.values():
+                print(f"  {p.name:<12} {p.label:<24} {p.provider:<13} {p.base_url}  [{p.model}]")
+                if p.note:
+                    print(f"  {'':<12} └ {p.note}")
+        return 0
+    if args.model_cmd == "show":
+        cfg = resolve(home)
+        print(json.dumps(cfg.to_dict(), ensure_ascii=False, indent=2) if args.json else render(cfg))
+        return 0 if cfg.configured else 1
+    if args.model_cmd == "set":
+        preset = PRESETS.get((args.preset or DEFAULT_PRESET).strip().lower())
+        if args.preset and preset is None:
+            print(f"quantman model set：没有预设 {args.preset!r}（`quantman model presets` 看清单）",
+                  file=sys.stderr)
+            return 2
+        vals = dict(provider=args.provider, base_url=args.base_url, model=args.model)
+        if preset is not None:
+            for k, v in vals.items():
+                if not (v or "").strip():
+                    vals[k] = getattr(preset, k)
+        try:
+            key = _read_key(args)
+        except ValueError as e:
+            print(f"quantman model set：{e}", file=sys.stderr)
+            return 2
+        try:
+            cfg = set_config(home, provider=vals["provider"], base_url=vals["base_url"],
+                             api_key=key, model=vals["model"])
+        except FileNotFoundError as e:
+            print(f"quantman model set：{e}", file=sys.stderr)
+            return 2
+        print(f"已写入 {cfg.config_path}（权限 0600）")
+        print(render(cfg))
+        print("\n下一步：quantman model test   # 真打一次端点确认能通")
+        return 0
+    if args.model_cmd == "test":
+        cfg = resolve(home)
+        res = test_endpoint(cfg, timeout=args.timeout, chat=not args.no_chat)
+        if args.json:
+            print(json.dumps({"endpoint": cfg.to_dict(), **res.to_dict()}, ensure_ascii=False, indent=2))
+        else:
+            print(render(cfg))
+            print()
+            print(("✓ " if res.ok else "✗ ") + res.detail + (f"（{res.latency_ms} ms）" if res.latency_ms else ""))
+            if res.models:
+                shown = ", ".join(res.models[:8]) + (" …" if len(res.models) > 8 else "")
+                print(f"  可用模型（{len(res.models)}）：{shown}")
+            if res.hint:
+                print(f"  提示：{res.hint}")
+        return 0 if res.ok else 1
+    print("用法：quantman model show | set | test | presets", file=sys.stderr)
+    return 2
 
 
 def _lab_cmd(args: argparse.Namespace) -> int:
@@ -615,7 +730,8 @@ def main(argv: list[str] | None = None) -> int:
         cfg = read_config(_home(args) or data_root())
         server = (args.finhack_server or str(cfg.get("finhack_server") or "").strip()
                   or DEFAULT_FINHACK_SERVER)
-        probes = run_all(finhack_bin=args.finhack_bin, finhack_server=server, root=_home(args))
+        probes = run_all(finhack_bin=args.finhack_bin, finhack_server=server, root=_home(args),
+                         online=getattr(args, "online", False))
         print(render_json(probes) if args.json else render_text(probes))
         return exit_code(probes)
     if args.cmd == "init":
@@ -660,6 +776,8 @@ def main(argv: list[str] | None = None) -> int:
         return _lab_cmd(args)
     if args.cmd == "data":
         return _data_cmd(args)
+    if args.cmd == "model":
+        return _model_cmd(args)
     print(f"quantman {args.cmd}：尚未实现（计划步骤 {PLANNED.get(args.cmd, '?')}）", file=sys.stderr)
     return 2
 

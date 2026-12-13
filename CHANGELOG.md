@@ -6,6 +6,29 @@
 
 ## [Unreleased]
 
+### Added — 2026-12-14：模型端点配置（开源产品的第一道门槛）
+
+用户指出：「现在它连 llm 的配置功能都没有」。此前模型端点只能靠手改 `config.yaml` 里一段**根本不存在**的
+`engines.loadn`，或设四个没写进文档的环境变量；而且命令行 `quantman research` 压根不读配置文件——只有 dashboard
+那条路读。换机器、换用户就失效（它回落到 `~/.claude/settings.json`，那是别的工具的设置）。
+
+- **`quantman model` 四个子命令**：`presets`（内置 11 家网关：智谱 / DeepSeek / 通义 / Moonshot / 硅基流动 / 火山方舟 /
+  OpenAI / OpenRouter / Anthropic / Ollama / vLLM）、`set`（写 `engines.loadn`，原子写 + 0600，**定点改写不碰文件里其余内容与注释**）、
+  `show`（每个字段标来源：环境变量 / config.yaml / claude settings 回落）、`test`（真打一次端点：`GET /models` + 一条
+  `max_tokens=4` 的对话，把 401 / 404 / 连接拒绝 / 超时 / TLS 翻译成人话）。
+- **密钥三条入径**：`--api-key-stdin`（不进 shell 历史，推荐）/ `--api-key-env NAME`（CI 与容器）/ `--api-key`；
+  交互终端没给就现场问一次（不回显）。接口与页面只回指纹（`sk-a…mnop`），永不回明文。
+- **`quantman init` 的模板补上 `engines.loadn` 段**（四个字段 + 注释说明），并在收尾报告里直接写「模型端点：未配置——先跑 …」。
+- **修：命令行研究不读配置文件**。新增 `bootstrap.llm_overrides`：`engines.loadn` → `LOADN_*` 注入引擎环境，
+  与控制面同源；进程里已有的同名变量优先（容器 / CI 用环境变量时不被覆盖）。
+- **`quantman doctor` 加 `llm` 必需项**（未配置 = 退出码 1，因为它比 finhack 缺失更靠前）；`--online` 顺带真打一次 `GET /models`。
+- **dashboard「设置 · 模型端点」页**：预设一点填三项、密钥留空表示不改、「测试连接」与命令行打同一个请求；
+  未配置时首页挂红条提示。新增 `GET/POST /api/qm/llm` 与 `POST /api/qm/llm/test`。
+- **pip 安装形态终于能用**：`packs/` 从仓库根移进 `quantman/packs/` 随 wheel 分发（58 个文件 / 30 个任务 / 9 个技能）。
+  此前 `pip install` 之后 `quantman init` 只会报「未找到 packs/」，研究任务没有任何工作流——靠 `QUANTMAN_PACKS` 指路是
+  给「从仓库检出」的人的补救，普通用户根本不知道有这个变量。
+- 文档：`docs/llm.md`（预设表、两种协议、解析顺序、常见报错对照）；README 中英的快速开始改成四步并把配模型放进第 3 步。
+
 ### Changed — 2026-12-13 深夜：第二轮——详情可进入可干预、会话页重画、开源数据、接口提速
 
 - **研究详情是页面不是抽屉**（`#/runs/<slug>`）：结果 / 过程 / 证据 / 文件四个标签 + **干预面板**——在跑的可取消；结束的可带着

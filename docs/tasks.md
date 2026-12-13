@@ -88,7 +88,7 @@ quantman init --private-dir /path/to/their/research --private-dir /path/to/their
 2. **引擎拒绝规则**（`$LOADN_HOME/settings.json`，`--yolo` 也不豁免）：对登记目录的 Read / Grep / Glob / Edit / Write
    按路径拒，Bash 命令里出现该路径也拒，以「私有目录的上一级」为根的递归扫描（`grep -r` / `find` / `rg` / `tree` / `du`）
    也拒。引擎对 Bash 的规则要求每个子命令都命中才拒——管道与多段命令是它的盲区。
-3. **进程内命令守卫**（`packs/extensions/qm_guard.py`，loadn `PreToolUse` 钩子）补那道缝：逐段判命令——`find … | head`、
+3. **进程内命令守卫**（`quantman/packs/extensions/qm_guard.py`，loadn `PreToolUse` 钩子）补那道缝：逐段判命令——`find … | head`、
    `cd … && cat …`、heredoc 里的私有路径、往 `.py` / `.sh` 里写私有路径，一律阻断并说明理由。数据文件本身
    （面板）放行；finhack 源码目录不受影响。实跑里这三种写法 agent 都用过。
 
@@ -211,7 +211,7 @@ quantman init --private-dir /path/to/their/research --private-dir /path/to/their
 
 ## 自己写任务
 
-任务是一个 markdown 文件，放在数据根的 `tasks/` 下（数据根有的话以它为准，否则读仓库 `packs/tasks/`）：
+任务是一个 markdown 文件，放在数据根的 `tasks/` 下（数据根有的话以它为准，否则读仓库 `quantman/packs/tasks/`）：
 
 ```markdown
 ---

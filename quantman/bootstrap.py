@@ -73,6 +73,14 @@ server:
   frontend_dist: "{frontend_dist}"   # 白标缝：显式指定后不回落 loadn 上游界面
 engines:
   default: loadn           # loadn 是唯一的 agent 引擎
+  loadn:                   # 模型端点：`quantman model set --preset <预设> --api-key-stdin` 写这一段
+    # provider: openai_compat（GLM / DeepSeek / Qwen / OpenAI / Ollama / vLLM）| anthropic（Anthropic 形态）
+    # base_url 例：https://open.bigmodel.cn/api/paas/v4 · https://api.deepseek.com/v1 · http://127.0.0.1:11434/v1
+    # 也可留空改用环境变量 LOADN_PROVIDER / LOADN_BASE_URL / LOADN_API_KEY / LOADN_MODEL（容器部署走这条）
+    provider: ""
+    base_url: ""
+    api_key: ""
+    model: ""
 security:
   sandbox: off             # finhack 在宿主环境；要隔离改 bwrap 并为 finhack 目录配 resource_bridges
 quantman:
@@ -135,6 +143,17 @@ class InitReport:
             lines.append(f"行情挂接      {self.market_mount}")
         if self.panel_mount:
             lines.append(f"面板挂接      {self.panel_mount}（只读）")
+        # 模型端点是研究能跑起来的前提：init 之后第一件事就是配它
+        from .llm import resolve
+        cfg = resolve(self.root)
+        if not cfg.configured:
+            lines.append("模型端点      未配置——研究任务打不出去，先跑：")
+            lines.append("              quantman model set --preset deepseek --api-key-stdin")
+        elif cfg.fallback:
+            lines.append(f"模型端点      沿用 ~/.claude/settings.json（{cfg.base_url}）——"
+                         "换机器会失效，建议 `quantman model set` 显式写进配置")
+        else:
+            lines.append(f"模型端点      {cfg.provider} {cfg.base_url} [{cfg.model}]")
         for w in self.warnings:
             lines.append(f"⚠ {w}")
         return "\n".join(lines)
@@ -347,6 +366,26 @@ def config_overrides(root: Path, base_env: dict[str, str] | None = None) -> dict
     return out
 
 
+# config.yaml 的 engines.loadn 段 → 引擎环境变量。命令行 research 与 dashboard 必须是同一份配置：
+# 控制面起引擎时会自己读这一段（build_env），命令行这条路不读——在这里补齐，否则「改了配置文件，
+# 命令行研究还是打不到自己的端点」。进程里已有的同名变量优先（容器/CI 用环境变量显式配置时不被覆盖）。
+LLM_ENV_MAP = {"provider": "LOADN_PROVIDER", "base_url": "LOADN_BASE_URL",
+               "api_key": "LOADN_API_KEY", "model": "LOADN_MODEL"}
+
+
+def llm_overrides(root: Path, base_env: dict[str, str] | None = None) -> dict[str, str]:
+    base = os.environ if base_env is None else base_env
+    eng = read_config(root, whole=True).get("engines")
+    sub = eng.get("loadn") if isinstance(eng, dict) else None
+    sub = sub if isinstance(sub, dict) else {}
+    out: dict[str, str] = {}
+    for key, env_name in LLM_ENV_MAP.items():
+        val = str(sub.get(key) or "").strip()
+        if val and not (base.get(env_name) or "").strip():
+            out[env_name] = val
+    return out
+
+
 def resolve_frontend_dist(root: Path) -> Path:
     """有真实构建产物用产物；否则在数据根落占位页。绝不返回上游 loadn 的界面目录。"""
     real = web_dist()
@@ -412,7 +451,10 @@ def mount_panel(root: Path, src: str | Path) -> str:
     if link.exists():
         return ""
     link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(src)
+    try:
+        link.symlink_to(src)
+    except OSError:                          # Windows 无符号链接权限 / 文件系统不支持：如实不挂
+        return ""
     return str(link)
 
 
@@ -432,7 +474,11 @@ def mount_market(proj: Path, src: str | Path) -> tuple[str, bool]:
     if not src.is_dir():
         return f"行情源不存在，未挂接：{src}", True
     link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(src, target_is_directory=True)
+    try:
+        link.symlink_to(src, target_is_directory=True)
+    except OSError as e:                     # Windows 无符号链接权限 / 文件系统不支持
+        return (f"无法创建符号链接 {link} → {src}（{e}）；Windows 需开发者模式或管理员权限，"
+                "或直接用 --finhack-market 指向真实目录"), True
     return f"{link} -> {src}（只读挂接）", False
 
 
@@ -480,7 +526,10 @@ def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str
         if mounted:
             rep.panel_mount, panel_cfg = mounted, mounted
         else:
-            rep.warnings.append(f"面板未挂接：{root / PANEL_LINK} 已被占用，未改动（配置里仍写源路径）")
+            why = ("挂接点已被占用" if (root / PANEL_LINK).exists()
+                   else "无法创建符号链接（Windows 需开发者模式或管理员权限）")
+            rep.warnings.append(f"面板未挂接（{why}）：配置里仍写源路径 {panel_src}，"
+                                "agent 可用 --panel 指定的绝对路径")
     try:
         rep.config_written, rep.frontend_dist = ensure_config(
             root, port=port, finhack_bin=finhack_bin, finhack_server=finhack_server,
@@ -489,8 +538,14 @@ def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str
         rep.warnings.append(f"config.yaml 写入失败：{e!r}")
     rep.packs_installed, rep.packs_unchanged, rep.packs_source = install_packs(root)
     if not rep.packs_source:
-        rep.warnings.append("未找到 packs/（角色档案、技能、工具包都没装）——从仓库检出运行，或设 "
-                            "QUANTMAN_PACKS 指向仓库的 packs 目录")
+        rep.warnings.append("未找到 packs/（角色档案、技能、工具包都没装）——这是安装不完整："
+                            "pip 安装形态应随包分发，源码检出形态在仓库 quantman/packs/；"
+                            "也可用 QUANTMAN_PACKS 指向一份 packs 目录")
+    # 前端没构建时 init 会落一个占位页：必须说清楚「这不是 dashboard」，并给出两条拿到真界面的路
+    if rep.frontend_dist and Path(rep.frontend_dist).name == "web_placeholder":
+        rep.warnings.append("dashboard 未构建，当前是占位页（API 与命令行照常可用）。"
+                            "源码检出：cd web && npm ci && npm run build 后重跑 init；"
+                            "或用 Docker 镜像（已含构建产物）")
     try:
         write_engine_rules(root, private_dirs_of(root))
     except OSError as e:

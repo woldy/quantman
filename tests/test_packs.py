@@ -11,14 +11,27 @@ from quantman.paths import packs_dir
 # 围栏：finhack-dev 专利申请日前不得公开的研究主题（清单由项目所有者维护；这里是其中的可机检关键词）
 FENCE_KEYWORDS = ("规则时代", "触板", "anachronism")
 FENCE_WORDS = ("RAB",)
-PUBLIC_DIRS = ("packs", "quantman", "docs")
+PUBLIC_DIRS = ("quantman", "docs")   # packs/ 已并入 quantman/packs
 PUBLIC_FILES = ("README.md", "CLAUDE.md", "AGENTS.md", "NOTICE", "TRADEMARK.md", "pyproject.toml")
 
 
 def _repo() -> Path:
     root = packs_dir()
     assert root is not None
-    return root.parent
+    return _repo_root(root)
+
+
+def _repo_root(start: Path) -> Path:
+    """从 packs 目录向上找仓库根（含 pyproject.toml 的那一层）。
+
+    packs/ 2026-12-14 起随包分发（quantman/packs），不再是「仓库根下的 packs/」——
+    不能再用 packs_dir().parent 反推仓库根。
+    """
+    for p in (start, *start.parents):
+        if (p / "pyproject.toml").is_file():
+            return p
+    raise AssertionError(f"从 {start} 向上找不到仓库根（pyproject.toml）")
+
 
 
 def _public_texts():
@@ -98,7 +111,7 @@ def test_five_agents_with_builtin_tools_only():
 def test_reviewers_cannot_write():
     """风控官与审稿员只读：工具白名单里不得有写类工具。"""
     for stem in ("qm-risk-officer", "qm-reviewer"):
-        text = (_repo() / "packs" / "agents" / f"{stem}.md").read_text(encoding="utf-8")
+        text = (packs_dir() / "agents" / f"{stem}.md").read_text(encoding="utf-8")
         meta = next(iter(yaml.safe_load_all(text))) if text.startswith("---") else {}
         tools = {t.strip() for t in str(meta.get("tools", "")).split(",")}
         assert not (tools & {"Write", "Edit", "MultiEdit"}), stem

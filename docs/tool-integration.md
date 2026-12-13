@@ -27,7 +27,7 @@ finhack 的解释器），每个配方是一个 `run(params, cwd) -> dict` 函�
 
 ## 登记到注册表
 
-`packs/tools.yaml` 每条登记：名称、类型（`cli` / `http` / `file` / `mcp` / `adapter`）、探测方式、读写属性、
+`quantman/packs/tools.yaml` 每条登记：名称、类型（`cli` / `http` / `file` / `mcp` / `adapter`）、探测方式、读写属性、
 是否必需，以及 QuantMan 的哪个工具在用它。`quantman tools doctor` 逐条只读探测：
 
 ```
@@ -45,7 +45,7 @@ finhack 的解释器），每个配方是一个 `run(params, cwd) -> dict` 函�
 
 ## 写一个 `loadn.ext` 工具
 
-参照 `packs/extensions/quant_tools.py`：继承 `loadn.tools.base.Tool`，声明 `name` / `description` /
+参照 `quantman/packs/extensions/quant_tools.py`：继承 `loadn.tools.base.Tool`，声明 `name` / `description` /
 `input_schema` 与只读标记，实现 `async execute(args, ctx)`，最后在 `load(ext)` 里注册。
 `quantman init` 会把它装到数据根的 `engine_home/extensions/`，引擎自动加载。
 

@@ -11,11 +11,26 @@
 | qlib | 未验证 | — | 可选；适配器 `quantman.adapters.qlib`，未安装时 `quantman tools doctor` 告警 |
 | unitrader | MCP 服务脚本 `/data/code/unitrader/mcp/server.py` | — | 只读工具面；`UNITRADER_MCP_TRADE=1` 会被判违规 |
 
+## 操作系统适配（2026-12-14 静态审计 + 本机 Linux 实测）
+
+| 能力 | Linux | macOS | Windows |
+|---|---|---|---|
+| `quantman` 命令行、`init`、`doctor`、`model`、`lab`、`gate` | 已实测 | 未实测（预期可用） | 未实测（预期可用） |
+| 研究引擎（loadn 子进程） | 已实测 | 预期可用 | 预期可用 |
+| **取消 / 超时终止整个进程组**（引擎拉起的回测与分析子进程一起走） | 已实测（`setsid` + `killpg`） | 同 Linux | **降级**：无进程组，退回 `terminate` → `kill`，子进程可能残留 |
+| **进程存活探测** | `/proc` + `os.kill(pid, 0)` | `os.kill(pid, 0)` | `OpenProcess` + `GetExitCodeProcess`（**不能用 `os.kill(pid, 0)`**——CPython 在 Windows 上对非 CTRL 信号一律 `TerminateProcess`，传 0 会把进程真的杀掉） |
+| **行情 / 面板的符号链接只读挂接** | 已实测 | 预期可用 | **降级**：需要开发者模式或管理员权限；`init` 会如实告警，配置里仍写源路径 |
+| Docker 部署 | 已实测 | Docker Desktop 可用 | Docker Desktop 可用 |
+
+跨平台的进程控制收在 `quantman/_proc.py`：`spawn_kwargs()`（POSIX 开新会话，Windows 什么都不加）、
+`terminate_group()`（有进程组整组杀，没有退回单进程）、`alive()`（Windows 走 Win32 API）。
+**Windows 与 macOS 目前只有静态审计，没有真机验证**——如果你在这两个平台上跑过，欢迎把结果补进这张表。
+
 ## 已知的上游缺口
 
 - **pip 安装的 loadn 不带行为类资产**：源码树里 `prompts/` 与 `profiles/` 在仓库根，发布构建时才拷进包；
   直接 `pip install` 得到的 `loadn_webui` 没有这两个目录，建会话会 `IndexError`。QuantMan 的绕行是在数据根
-  自带这些文件（`packs/prompts/`、`packs/profiles/`）。上游修复后可删。
+  自带这些文件（`quantman/packs/prompts/`、`quantman/packs/profiles/`）。上游修复后可删。
 - **loadn 的测试在本平台的会话环境里会出假红**：会话注入的 `LOADN_*` 变量会改变引擎行为，跑 loadn 测试请用
   `env -i` 的最小环境。
 

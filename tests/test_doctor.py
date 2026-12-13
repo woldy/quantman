@@ -97,7 +97,7 @@ def test_run_all_degrades_probe_exception_to_fail(monkeypatch):
     probes = doctor.run_all(finhack_bin="/nonexistent/finhack", finhack_server="http://127.0.0.1:9")
     by = {p.name: p for p in probes}
     assert by["loadn_engine"].status == "fail" and "probe exploded" in by["loadn_engine"].detail
-    assert set(by) == {"loadn_engine", "loadn_seams", "finhack", "finhack_server", "analysis_python"}
+    assert set(by) == {"loadn_engine", "loadn_seams", "llm", "finhack", "finhack_server", "analysis_python"}
 
 
 def test_probe_subprocesses_never_write_bytecode(monkeypatch):

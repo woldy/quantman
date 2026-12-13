@@ -60,6 +60,48 @@ def runtime_config() -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------- 模型端点：查看 / 写入 / 验证
+class LLMRequest(BaseModel):
+    provider: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None      # 不传 = 保留原值；传空串 = 清空
+
+
+@router.get("/llm")
+def llm_config() -> dict[str, Any]:
+    """当前生效的模型端点（密钥只给指纹）。dashboard「设置」页与命令行 `quantman model show` 同一份。"""
+    from .llm import PRESETS, resolve
+
+    cfg = resolve()
+    return {**cfg.to_dict(), "presets": [p.__dict__ for p in PRESETS.values()]}
+
+
+@router.post("/llm")
+def llm_set(body: LLMRequest) -> dict[str, Any]:
+    """写入模型端点（落 config.yaml，0600）。写完要重启控制面才生效于已存在的会话。"""
+    from .llm import set_config
+
+    try:
+        cfg = set_config(provider=body.provider, base_url=body.base_url,
+                         api_key=body.api_key, model=body.model)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+    return {**cfg.to_dict(), "saved": True,
+            "note": "已写入 config.yaml；新起的研究会立即生效，正在跑的会话沿用旧值"}
+
+
+@router.post("/llm/test")
+def llm_test() -> dict[str, Any]:
+    """真打一次端点（列模型 + 一条极短对话）。失败时带可操作提示。"""
+    from .llm import resolve, test_endpoint
+
+    cfg = resolve()
+    res = test_endpoint(cfg)
+    return {"ok": res.ok, "detail": res.detail, "latency_ms": res.latency_ms,
+            "models": res.models[:20], "hint": res.hint, "endpoint": cfg.to_dict()}
+
+
 @router.get("/finhack/{path:path}")
 def finhack_proxy(path: str) -> Any:
     """只读反代 finhack 自带 HTTP 服务：/api/qm/finhack/vendors → finhack /api/vendors。

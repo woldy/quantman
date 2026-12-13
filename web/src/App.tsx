@@ -11,6 +11,7 @@ import { DataTable, JsonView } from './views'
 import { Empty, ErrorNote, PageHead, useApi, useHashRoute, usePolling, useTheme } from './ui'
 import type { Launch } from './types'
 import { RunPage } from './runs'
+import { SettingsPage } from './settings'
 
 // ---------------------------------------------------------------- 研究会话（自由对话）
 const PROFILES = [
@@ -152,6 +153,7 @@ const NAV: { to: string; label: string; icon: string; group?: string }[] = [
   { to: '/backtests', label: '回测', icon: 'table', group: 'finhack 原始数据' },
   { to: '/factors', label: '因子', icon: 'sigma' },
   { to: '/data', label: '数据源', icon: 'database' },
+  { to: '/settings', label: '设置', icon: 'shield', group: '系统' },
 ]
 
 export default function App(): ReactNode {
@@ -240,6 +242,8 @@ export default function App(): ReactNode {
           <FinhackPage title="因子" intro="已计算的因子与覆盖情况（只读）。" path="/api/qm/finhack/factors" />
         ) : page === '/data' ? (
           <FinhackPage title="数据源" intro="行情与基础数据的覆盖情况（只读）。各市场有什么、多少行，见「它能做什么 → 数据地图」。" path="/api/qm/finhack/data_coverage" />
+        ) : page === '/settings' ? (
+          <SettingsPage />
         ) : (
           <div>
             <PageHead title="页面不存在" sub="侧栏里没有这个入口。" />

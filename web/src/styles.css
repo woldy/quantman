@@ -1940,3 +1940,26 @@ pre.log {
   color: var(--faint);
   font-size: 13px;
 }
+
+/* ---------------------------------------------------------------- 设置页：模型端点 */
+.llm-kv th {
+  width: 108px;
+  vertical-align: top;
+}
+
+.llm-kv td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.status-ok {
+  color: var(--ok);
+}
+
+.status-warn {
+  color: var(--warn);
+}
+
+.status-bad {
+  color: var(--bad);
+}

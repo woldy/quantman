@@ -69,7 +69,9 @@ quantman = "quantman.api:router"
 include = ["quantman*"]
 
 [tool.setuptools.package-data]
-quantman = ["py.typed"]
+# packs/（角色档案 / 技能 / 数字员工 / 工具 / 任务库）随包分发：pip 安装形态才真的能用，
+# 否则 `quantman init` 只会报「未找到 packs/」、研究任务没有任何工作流。static/ 是可选的预构建 dashboard。
+quantman = ["py.typed", "packs/**/*", "static/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

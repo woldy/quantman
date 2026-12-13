@@ -83,7 +83,9 @@ def test_hook_decision_reads_env_and_blocks_with_a_reason(monkeypatch):
 
 
 def test_extension_registers_the_hook():
-    src = Path(__file__).resolve().parents[1] / "packs" / "extensions" / "qm_guard.py"
+    from quantman.paths import packs_dir
+    src = packs_dir() / "extensions" / "qm_guard.py"
+    assert src.is_file(), src
     spec = importlib.util.spec_from_file_location("qm_guard_under_test", src)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)  # type: ignore[union-attr]

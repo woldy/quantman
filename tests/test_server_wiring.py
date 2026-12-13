@@ -225,7 +225,9 @@ def test_qm_health_is_mounted_ahead_of_spa_fallback(wired):
     assert status == 200
     assert body["name"] == "QuantMan" and body["version"] == __version__ and body["loadn"]
     assert wired["order"]["qm_route_paths"] == [
-        "/api/qm/health", "/api/qm/config", "/api/qm/finhack/{path:path}",
+        "/api/qm/health", "/api/qm/config",
+        "/api/qm/llm", "/api/qm/llm", "/api/qm/llm/test",   # 模型端点：GET / POST / 验证
+        "/api/qm/finhack/{path:path}",
         "/api/qm/tasks", "/api/qm/tasks/{task_id}/run", "/api/qm/task-runs",
         "/api/qm/task-runs/{token}/cancel", "/api/qm/research",
         "/api/qm/runs", "/api/qm/runs/{slug}", "/api/qm/capabilities",

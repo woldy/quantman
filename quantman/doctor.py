@@ -244,13 +244,42 @@ def probe_finhack_server(url: str = DEFAULT_FINHACK_SERVER) -> Probe:
     return Probe("finhack_server", "warn", False, f"{endpoint} → HTTP {code}")
 
 
+def probe_llm(root: Path | None = None, *, online: bool = False) -> Probe:
+    """模型端点是否配好（必需）。没配 = 研究任务根本打不出去，比 finhack 缺失更靠前。
+
+    ``online=True`` 时再真打一次 ``GET /models``（短超时），把网络/密钥问题也查出来；
+    缺省只查配置——doctor 要能离线跑。
+    """
+    from .llm import mask_key, resolve, test_endpoint
+
+    cfg = resolve(root)
+    if not cfg.configured:
+        detail = "未配置模型端点" + ("（会回落到 ~/.claude/settings.json）" if cfg.fallback else "")
+        return Probe("llm", "fail", True, detail,
+                     "quantman model set --preset <预设> --api-key-stdin；或设 LOADN_BASE_URL / LOADN_API_KEY / LOADN_MODEL")
+    where = "，".join(f"{k}←{v}" for k, v in cfg.sources.items() if v) or "config.yaml"
+    detail = f"{cfg.provider or '未指定'} {cfg.base_url} [{cfg.model or '未指定'}] key {mask_key(cfg.api_key) or '无'}"
+    if not cfg.model:
+        return Probe("llm", "fail", True, detail, "quantman model set --model <模型名>")
+    if not cfg.api_key:
+        return Probe("llm", "warn", True, detail, "没有 api_key：公网网关都会 401；本地 Ollama/vLLM 可忽略")
+    if not online:
+        return Probe("llm", "ok", True, f"{detail}（{where}）")
+    res = test_endpoint(cfg, timeout=6.0, chat=False)
+    if not res.ok:
+        return Probe("llm", "warn", True, f"{detail}；端点不通：{res.detail}", res.hint)
+    return Probe("llm", "ok", True, f"{detail}；端点可达（{res.latency_ms} ms）")
+
+
 def run_all(finhack_bin: str | None = None,
-            finhack_server: str = DEFAULT_FINHACK_SERVER, root: Path | None = None) -> list[Probe]:
+            finhack_server: str = DEFAULT_FINHACK_SERVER, root: Path | None = None,
+            *, online: bool = False) -> list[Probe]:
     """跑全部探测，单项异常降级为 fail（探测本身不该炸）。``root`` 给了就从它的 config.yaml 取 finhack 路径。"""
     probes: list[Probe] = []
     calls = [
         ("loadn_engine", True, lambda: probe_loadn_engine()),
         ("loadn_seams", True, lambda: probe_loadn_seams()),
+        ("llm", True, lambda: probe_llm(root, online=online)),
         ("finhack", True, lambda: probe_finhack(finhack_bin, root)),
         ("finhack_server", False, lambda: probe_finhack_server(finhack_server)),
         ("analysis_python", False, probe_analysis_python),

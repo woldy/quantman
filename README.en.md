@@ -11,26 +11,39 @@
 |---|---|---|
 | Agent | loadn: agent engine + web control plane + security stack | Apache-2.0 |
 | Quant research | finhack: data, factors, mining, training, backtesting (external program, called over CLI / HTTP) | GPL-3.0 / commercial dual license |
-| Product | this repo: `quantman` CLI, `web/` dashboard, `packs/` tool packs | GPL-3.0-or-later |
+| Product | this repo: `quantman` CLI, `web/` dashboard, `quantman/packs/` tool packs | GPL-3.0-or-later |
 
 QuantMan never imports finhack and never ships it. It calls an externally installed finhack as a separate program,
 inside a finhack project it owns; market data is mounted **read-only** by symlink. ARTEX was studied for design ideas
 only (general agent kernel + domain product); no ARTEX code is included.
 
-## Quick start (development)
+## Quick start (four steps, ~5 minutes)
 
 ```bash
+# 1) install into a venv
 python3.12 -m venv .venv
 # loadn's two white-label seams ship in v0.7.94 on PyPI, but that release's completion gate mis-fires (finished work gets
 # bounced up to 8 times) — pin source commit f447907 (= v0.7.94 + the fix):
 .venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"
 .venv/bin/pip install -e ".[dev]"
-.venv/bin/quantman doctor          # read-only health check: loadn engine / seams / finhack / finhack server / analysis Python
-.venv/bin/quantman init            # data root, config, tool packs, own finhack project (idempotent)
-.venv/bin/quantman serve           # http://127.0.0.1:8793 (build the dashboard first, see below)
-.venv/bin/quantman research "test the low-volatility factor on A-shares in 2023" --provider fake   # fake = zero tokens
-.venv/bin/quantman task list       # built-in quant research tasks
+
+# 2) data root (~/.quantman): config, tool packs, own finhack project (idempotent)
+.venv/bin/quantman init
+
+# 3) configure the model endpoint — QuantMan is an agent, nothing runs without it
+.venv/bin/quantman model presets                     # 11 built-in: GLM / DeepSeek / Qwen / OpenAI / Ollama / vLLM …
+.venv/bin/quantman model set --preset deepseek --api-key-stdin
+#   ↑ paste the key (no echo, nothing in shell history); or --api-key <key> / --api-key-env DEEPSEEK_API_KEY
+.venv/bin/quantman model test                        # real call: list models + one tiny chat; plain-language errors
+
+# 4) health check and serve
+.venv/bin/quantman doctor                            # required: model endpoint / loadn engine / seams / finhack
+.venv/bin/quantman serve                             # http://127.0.0.1:8793 (the Settings page edits the endpoint too)
 ```
+
+Without a key you can still look around: `quantman research "…" --provider fake` is a zero-token smoke test and
+`quantman task list` shows the built-in tasks. Containers configure the endpoint through
+`LOADN_PROVIDER / LOADN_BASE_URL / LOADN_API_KEY / LOADN_MODEL` (see `.env.example`).
 
 Dashboard (React 19 + Vite + TypeScript):
 
@@ -75,7 +88,7 @@ Deployment: `cp .env.example .env && docker compose up -d --build` — see [docs
 ## Give it a task
 
 QuantMan is an agent: you hand it a concrete research task, it uses its tools, leaves checkable artefacts behind,
-and a deterministic gate delivers the verdict. A task library ships with the repo (`packs/tasks/`; edit or extend
+and a deterministic gate delivers the verdict. A task library ships with the repo (`quantman/packs/tasks/`; edit or extend
 it under `<data root>/tasks/`):
 
 ```bash

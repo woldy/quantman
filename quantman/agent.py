@@ -15,7 +15,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -25,7 +24,8 @@ from pathlib import Path
 from typing import Any
 
 from . import finhack as fh
-from .bootstrap import config_overrides, private_dirs_from_env, write_engine_rules
+from ._proc import spawn_kwargs
+from .bootstrap import config_overrides, llm_overrides, private_dirs_from_env, write_engine_rules
 from .doctor import (
     DEFAULT_FINHACK_SERVER,
     NO_BYTECODE_ENV,
@@ -63,6 +63,7 @@ def engine_env(root: Path) -> dict[str, str]:
     if bin_dir is not None:
         env["PATH"] = f'{bin_dir}{os.pathsep}{os.environ.get("PATH", "")}'
     env.update(config_overrides(root))
+    env.update(llm_overrides(root, os.environ))
     py = analysis_python()
     if py:
         env["QUANTMAN_PYTHON"] = py
@@ -182,23 +183,12 @@ def render_event(d: dict[str, Any], out, last_text: str = "") -> str:
 
 
 def kill_group(p: subprocess.Popen, grace_s: float = 5.0) -> None:
-    """终止子进程所在的整个进程组（它拉起的回测 / 分析子进程一起走）：SIGTERM，宽限后 SIGKILL。已退出则无操作。"""
-    if p.poll() is not None:
-        return
-    try:
-        pgid = os.getpgid(p.pid)
-    except ProcessLookupError:
-        return
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(pgid, sig)
-        except (ProcessLookupError, PermissionError):
-            return
-        try:
-            p.wait(timeout=grace_s)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+    """终止子进程所在的整个进程组（它拉起的回测 / 分析子进程一起走）：SIGTERM，宽限后 SIGKILL。已退出则无操作。
+
+    跨平台：没有进程组的平台（Windows）退回 terminate → kill，见 :mod:`quantman._proc`。
+    """
+    from ._proc import terminate_group
+    terminate_group(p, grace_s)
 
 
 def research(idea: str, *, root: Path | None = None, workspace: Path | None = None,
@@ -244,7 +234,7 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     mode = "a" if resume or (ws / STREAM_FILE).exists() else "w"   # 同一工作区的审计流只追加，绝不截断
     with open(ws / STREAM_FILE, mode, encoding="utf-8") as raw, \
             open(ws / "work" / "stderr.log", mode, encoding="utf-8") as err:
-        p = subprocess.Popen(cmd, cwd=str(ws), env=env, start_new_session=True,
+        p = subprocess.Popen(cmd, cwd=str(ws), env=env, **spawn_kwargs(),
                              stdout=subprocess.PIPE, stderr=err, text=True)
         assert p.stdout is not None
         timed_out = threading.Event()

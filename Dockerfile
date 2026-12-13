@@ -30,8 +30,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE NOTICE ./
 COPY quantman/ quantman/
-COPY packs/ packs/
-# editable 安装：包外的 packs/ 与 web/dist 才找得到（QUANTMAN_PACKS / QUANTMAN_WEB_DIST 已在 ENV 指路）
+# packs/ 已随包分发（quantman/packs），editable 安装后包内即可见；web/dist 仍在包外，由 QUANTMAN_WEB_DIST 指路
 # 数值栈随镜像走（定价 / 资产定价 / 组合 / 波动率 / 期权）：[lab] 是 numpy 系，[lab-quantlib] 是 Heston / 美式 / 债券日程
 RUN pip install --no-cache-dir --no-deps -e . \
     && pip install --no-cache-dir ".[lab,lab-quantlib]" \
@@ -41,8 +40,7 @@ COPY --from=web /src/dist /app/web/dist
 COPY deploy/entrypoint.sh /usr/local/bin/quantman-entrypoint
 RUN chmod 0755 /usr/local/bin/quantman-entrypoint
 ENV QUANTMAN_HOME=/data \
-    QUANTMAN_WEB_DIST=/app/web/dist \
-    QUANTMAN_PACKS=/app/packs
+    QUANTMAN_WEB_DIST=/app/web/dist
 VOLUME ["/data"]
 EXPOSE 8793
 USER quantman

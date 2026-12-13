@@ -1,0 +1,93 @@
+# 模型端点配置（LLM）
+
+QuantMan 是 agent：它靠大模型来读任务、调工具、写研报。**装好之后第一件事是配模型端点**——
+没配的话任何研究任务都跑不出去（`quantman doctor` 会直接判必需项失败）。
+
+配置只有一处：`$QUANTMAN_HOME/config.yaml` 的 `engines.loadn` 段（缺省 `~/.quantman/config.yaml`）。
+命令行 `quantman research` 与 dashboard 会话读的是同一份——这是 2026-12-14 补上的缺口：此前命令行这条路
+不读配置文件，只有控制面读，改了配置文件命令行研究还是打不到自己的端点。
+
+## 一条命令搞定
+
+```bash
+quantman model presets                      # 看内置预设
+quantman model set --preset deepseek --api-key-stdin
+# 粘贴密钥回车（不回显、不进 shell 历史）
+quantman model test                         # 真打一次：列模型 + 一条极短对话
+```
+
+三条密钥入径，按安全程度选：
+
+| 写法 | 说明 |
+|---|---|
+| `--api-key-stdin` | 从标准输入读一行。`echo "$KEY" \| quantman model set …` 或交互粘贴（不回显）。**推荐** |
+| `--api-key-env DEEPSEEK_API_KEY` | 从环境变量读。CI / 容器里最合适，密钥不出现在进程命令行 |
+| `--api-key sk-…` | 直接给。会留在 shell 历史里，只在一次性容器里用 |
+
+不给任何 `--api-key*` 且终端可交互时，会现场问一次（不回显）。
+
+## 预设
+
+| 预设 | 协议 | 地址 | 默认模型 | 备注 |
+|---|---|---|---|---|
+| `zhipu` | openai_compat | `https://open.bigmodel.cn/api/paas/v4` | `glm-4.6` | 国内直连，**缺省预设** |
+| `deepseek` | openai_compat | `https://api.deepseek.com/v1` | `deepseek-chat` | 国内直连；推理用 `deepseek-reasoner` |
+| `qwen` | openai_compat | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` | 兼容模式 |
+| `moonshot` | openai_compat | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` | 国内直连 |
+| `siliconflow` | openai_compat | `https://api.siliconflow.cn/v1` | `Qwen/Qwen2.5-7B-Instruct` | 聚合开源模型 |
+| `volcengine` | openai_compat | `https://ark.cn-beijing.volces.com/api/v3` | `doubao-1-5-pro-32k-250115` | 模型名可填接入点 ID |
+| `openai` | openai_compat | `https://api.openai.com/v1` | `gpt-4o-mini` | 国内需代理 |
+| `openrouter` | openai_compat | `https://openrouter.ai/api/v1` | `openai/gpt-4o-mini` | 聚合网关 |
+| `anthropic` | anthropic | `https://api.anthropic.com` | `claude-sonnet-4-5` | 国内需代理 |
+| `ollama` | openai_compat | `http://127.0.0.1:11434/v1` | `qwen2.5:7b` | 本机推理，先 `ollama pull` |
+| `vllm` | openai_compat | `http://127.0.0.1:8000/v1` | `Qwen/Qwen2.5-7B-Instruct` | 本机/内网推理 |
+
+预设只是把 `provider / base_url / model` 三个字段填好，**都可以用 `--provider / --base-url / --model` 覆盖**：
+
+```bash
+quantman model set --preset zhipu --model glm-4.5-air --api-key-stdin
+quantman model set --provider openai_compat --base-url https://my-gw.internal/v1 --model my-model --api-key-env MY_KEY
+```
+
+## 两种协议
+
+| provider | 打哪里 | 密钥怎么带 | 适用 |
+|---|---|---|---|
+| `openai_compat` | `{base_url}/chat/completions` | `Authorization: Bearer <key>` | 绝大多数网关：GLM / DeepSeek / Qwen / OpenAI / Moonshot / Ollama / vLLM |
+| `anthropic` | `{base_url}/v1/messages` | `x-api-key: <key>` + `anthropic-version` | Anthropic 官方与 Anthropic 形态网关（如智谱的 `/api/anthropic`） |
+
+`base_url` 带不带 `/v1` 都认：`openai_compat` 没带会自动补，`anthropic` 带了会自动去掉。
+
+## 解析顺序
+
+1. 环境变量 `LOADN_PROVIDER / LOADN_BASE_URL / LOADN_API_KEY / LOADN_MODEL`（容器与 CI 走这条）；
+2. `config.yaml` 的 `engines.loadn` 段（`quantman model set` 写的就是这里）；
+3. 都没有时，引擎会回落到 `~/.claude/settings.json` 的 `env` 段——**`quantman model show` 会明确标出这是回落**，
+   因为那是别的工具的设置，换机器、换用户就失效。开源部署不该依赖它。
+
+引擎另外还认 `ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN / ANTHROPIC_MODEL`（与 claude CLI 共用），
+QuantMan 把它们当环境层的一部分，命令行与 dashboard 行为一致。
+
+## dashboard 里配
+
+侧栏「设置 → 模型端点」：选预设自动填三项，密钥框留空表示不改，保存后新起的研究立即生效
+（正在跑的会话沿用旧值）。页面上「测试连接」与 `quantman model test` 打的是同一个请求。
+
+密钥**只写不读**：接口永远只回指纹（`sk-a…mnop`），文件权限 0600。
+
+## 常见报错
+
+| 现象 | 原因 | 怎么办 |
+|---|---|---|
+| `HTTP 401 / 403` | 密钥无效、带多了前缀或空格 | 重新粘贴；注意有些网关要 `Bearer ` 前缀有的不要——QuantMan 统一加 `Bearer`，别自己再写 |
+| `HTTP 404` | 地址不对 | OpenAI 兼容一般以 `/v1` 结尾；Anthropic 形态**不要**带 `/v1` |
+| `连接被拒绝` | 服务没起 / 端口错 | 本地 Ollama 默认 11434、vLLM 默认 8000；容器里要用宿主地址而不是 127.0.0.1 |
+| `连接超时` | 网络不通 / 需要代理 | 设 `HTTPS_PROXY`；国内访问 OpenAI、Anthropic 需要出海 |
+| `HTTP 429` | 限流或余额不足 | 查账户额度与速率限制；长任务并发别超过 2 |
+| `TLS 失败` | 证书 / 公司网关 | 设 `SSL_CERT_FILE` 或 `HTTPS_PROXY` |
+
+## 与 loadn 的关系
+
+`engines.loadn` 段是 loadn-web 控制面的原生配置：它起引擎时会把这一段翻译成 `LOADN_*` 环境变量注入子进程。
+QuantMan 做的两件事是：①把这一段**生成**到 `init` 的模板里并给出 `model set/test` 这样的命令行入口；
+②在命令行研究这条路上**补齐同样的注入**（loadn 自己不管这条路）。两边同源，不会出现「dashboard 能跑、命令行不能跑」。
