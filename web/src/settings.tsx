@@ -89,7 +89,8 @@ export function SettingsPage(): ReactNode {
     }
   }
 
-  const status = !cfg ? null : cfg.configured ? (cfg.usable ? 'ok' : 'warn') : 'bad'
+  // 只填了 provider / 只填了地址都算没配好：研究一样跑不起来
+  const status = !cfg ? null : cfg.usable ? 'ok' : 'bad'
 
   return (
     <div>
@@ -106,7 +107,10 @@ export function SettingsPage(): ReactNode {
 
       {status === 'bad' && (
         <div className="card" style={{ borderColor: 'var(--bad)', marginBottom: 16 }}>
-          <b>还没有配置模型端点。</b> 没有它，任何研究任务都跑不起来。
+          <b>{cfg?.configured ? '模型端点还差字段。' : '还没有配置模型端点。'}</b>{' '}
+          {cfg?.configured
+            ? '地址与模型名都要有，研究才跑得起来。'
+            : '没有它，任何研究任务都跑不起来。'}
           {cfg?.fallback && ' 现在引擎会回落到 ~/.claude/settings.json——那是别的工具的设置，换机器就失效。'}
           <div className="muted" style={{ marginTop: 6 }}>
             命令行等价操作：<code>quantman model set --preset deepseek --api-key-stdin</code>
@@ -213,5 +217,5 @@ export function SettingsPage(): ReactNode {
 function SourceTag({ s }: { s?: string }): ReactNode {
   if (!s) return null
   const label = s === 'config.yaml' ? 'config.yaml' : s.includes('.claude') ? 'claude settings' : s
-  return <span className="tag" title={s}>{label}</span>
+  return <span className="tag" title={s} style={{ marginLeft: 6 }}>{label}</span>
 }
