@@ -235,6 +235,23 @@ def test_black_litterman_tilts_toward_the_view_and_walk_forward_backtest(pf, tmp
         P.run({"action": "optimize", "file": f, "method": "max_sharpe_x"}, tmp_path)
 
 
+def test_metrics_infers_frequency_so_monthly_is_not_over_annualized():
+    """缺省年化 252 会把月度收益放大二十多倍且不报错——必须按索引频率推断。"""
+    idx = pd.date_range("2020-01-31", periods=24, freq="ME")
+    r = pd.Series([0.01] * 24, index=idx)
+    m = P.metrics(r)
+    assert m["periods_per_year"] == 12 and m["periods_per_year_inferred"] is True
+    assert m["annual_return"] == pytest.approx(1.01 ** 12 - 1, rel=1e-9)
+    # 显式给 252 仍然尊重调用方（老行为不变）
+    assert P.metrics(r, 252)["annual_return"] == pytest.approx(1.01 ** 252 - 1, rel=1e-6)
+    # 非时间索引：推不出就回落 252 并如实标注
+    m2 = P.metrics(pd.Series([0.01] * 24))
+    assert m2["periods_per_year"] == 252 and m2["periods_per_year_inferred"] is False
+    assert P.infer_periods_per_year(pd.bdate_range("2020-01-01", periods=10)) == 252
+    assert P.infer_periods_per_year(pd.date_range("2020-01-01", periods=10, freq="W")) == 52
+    assert P.infer_periods_per_year(pd.RangeIndex(10)) is None
+
+
 def test_metrics_known_series():
     m = P.metrics(pd.Series([0.01] * 252), 252, 0.0)
     assert m["total_return"] == pytest.approx(1.01 ** 252 - 1) and m["annual_return"] == pytest.approx(1.01 ** 252 - 1)

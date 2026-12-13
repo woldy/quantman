@@ -19,31 +19,65 @@ from .paths import in_cwd
 
 
 # ------------------------------------------------------------------ 指标
-def metrics(rets, periods_per_year: int = 252, rf: float = 0.0) -> dict:
+def infer_periods_per_year(index) -> int | None:
+    """从时间索引推断年化因子（日 252 / 周 52 / 月 12 / 季 4 / 年 1）。
+
+    为什么要推断：`metrics()` 缺省年化 252——月度收益按 252 年化会把年化收益放大二十多倍，
+    而且**不会报错**，数字看着还挺像样。这里按相邻两期的中位间隔猜频率，猜不出（非时间索引 /
+    点太少）返回 None，由调用方决定兜底值。
+    """
+    if not isinstance(index, pd.DatetimeIndex) or len(index) < 3:
+        return None
+    d = pd.Series(index).sort_values().diff().dropna()
+    if d.empty:
+        return None
+    days = float(d.dt.days.median())
+    if days <= 3:
+        return 252
+    if days <= 10:
+        return 52
+    if days <= 45:
+        return 12
+    if days <= 120:
+        return 4
+    return 1
+
+
+def metrics(rets, periods_per_year: int | None = None, rf: float = 0.0) -> dict:
+    """绩效指标。``periods_per_year`` 不给就按索引频率推断（推断不出回落 252）。"""
     r = pd.Series(rets, dtype=float).dropna()
+    inferred = infer_periods_per_year(r.index)
+    ppy = int(periods_per_year) if periods_per_year else (inferred or 252)
     n = int(len(r))
     if n < 2:
         raise LabError("收益序列太短（至少 2 期）")
     nav = (1 + r).cumprod()
     total = float(nav.iloc[-1] - 1.0)
-    ann = float(nav.iloc[-1] ** (periods_per_year / n) - 1.0) if nav.iloc[-1] > 0 else -1.0
-    vol = float(r.std(ddof=1) * math.sqrt(periods_per_year))
-    ex = r - rf / periods_per_year
-    sharpe = float(ex.mean() / r.std(ddof=1) * math.sqrt(periods_per_year)) if r.std(ddof=1) > 0 else None
+    ann = float(nav.iloc[-1] ** (ppy / n) - 1.0) if nav.iloc[-1] > 0 else -1.0
+    vol = float(r.std(ddof=1) * math.sqrt(ppy))
+    ex = r - rf / ppy
+    sharpe = float(ex.mean() / r.std(ddof=1) * math.sqrt(ppy)) if r.std(ddof=1) > 0 else None
     downside = r[ex < 0]
-    sortino = float(ex.mean() * periods_per_year / (downside.std(ddof=1) * math.sqrt(periods_per_year))) \
+    sortino = float(ex.mean() * ppy / (downside.std(ddof=1) * math.sqrt(ppy))) \
         if len(downside) > 1 and downside.std(ddof=1) > 0 else None
     dd = nav / nav.cummax() - 1.0
     mdd = float(dd.min())
     var95 = float(-np.percentile(r, 5))
-    cvar95 = float(-r[r <= -var95].mean()) if (r <= -var95).any() else None
+    # CVaR：95% 分位以外的平均损失。全为正收益时 5% 分位是正的、VaR 为负（= 该置信度下没有损失），
+    # 此时不该再报一个负的 CVaR（那是「平均收益」的负数，读起来像亏损）——记 0 并注明。
+    if var95 <= 0:
+        cvar95 = 0.0
+    else:
+        tail = r[r <= -var95]
+        cvar95 = float(-tail.mean()) if len(tail) else 0.0
     return {"total_return": total, "annual_return": ann, "annual_volatility": vol, "sharpe": sharpe, "sortino": sortino,
             "max_drawdown": mdd, "calmar": float(ann / abs(mdd)) if mdd < 0 else None,
             "max_dd_start": str(dd.idxmin().date()) if hasattr(dd.idxmin(), "date") else None,
             "var_95_per_period": var95, "cvar_95_per_period": cvar95,
+            "cvar_95_note": "全为正收益：该置信度下无损失" if var95 <= 0 else "",
             "skew": float(r.skew()), "kurtosis": float(r.kurt()), "best_period": float(r.max()),
             "worst_period": float(r.min()), "pct_positive": float((r > 0).mean()), "n_periods": n,
-            "periods_per_year": periods_per_year, "rf": rf}
+            "periods_per_year": ppy, "rf": rf, "periods_per_year_inferred": inferred is not None}
 
 
 # ------------------------------------------------------------------ 优化
