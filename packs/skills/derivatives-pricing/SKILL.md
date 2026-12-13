@@ -42,7 +42,13 @@ description: 期权与固收定价手册（QuantMan）：欧式 / 美式 / Hesto
   python 引擎按 ACT/365 + 到期日付息复利；QuantLib 引擎用中国日历的日程（付息日遇假期顺延）。
 - `curve`：`points=[[年限, 利率]…]`。`bootstrap` 把输入当平价（短端单利、长端年付息）解零息率；`nelson_siegel` / `svensson` 把输入当零息率做参数拟合；
   输出零息 / 6 个月远期 / 贴现因子，`compounding` 可切换连续 / 年 / 半年。输入是哪种利率必须在研报里写清。
-- 数据：美债短端 `econo_us_tbr`（4 周–52 周，贴现与等效收益率）、长端 `econo_us_trycr`、国内 `econo_shibor` / `econo_shibor_lpr` / `econo_gz_index`。
+- 数据（数据中枢 sqlite，单位 %，列名很省——用之前先核对口径）：
+  - `econo_us_tycr`：美债**名义**收益率曲线，m1 / m2 / m3 / m6 / y1 / y2 / y3 / y5 / y7 / y10 / y20 / y30——拟合曲线用它；
+  - `econo_us_trycr`：美债**实际利率**（TIPS）曲线，只有 y5–y30——与名义相差约一个通胀预期，不能混进同一条曲线；
+  - `econo_us_tbr`：国库券 4 周–52 周的贴现率（`*_bd`）与等效收益率（`*_ce`），用 `*_ce` 与曲线口径一致；
+  - `econo_us_tltr` / `econo_us_trltr`：长期国债利率与实际利率的月度均值，只作交叉核对；
+  - 国内：`econo_shibor` / `econo_shibor_lpr` / `econo_gz_index`。
+  **开工先做口径核对**：取几个日期的关键期限与公开历史对一遍（如美债 10 年期 2022-02-28 约 1.97%），对不上就停下来。
 
 ## 5. 研报里必须写清的口径
 

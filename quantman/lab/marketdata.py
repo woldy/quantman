@@ -71,7 +71,10 @@ TABLE_HINTS = {
     "astock_trade_cal": "A 股交易日历", "astock_price_adj_factor": "复权因子",
     "econo_cn_cpi": "CPI", "econo_cn_ppi": "PPI", "econo_cn_m": "货币供应量（M0/M1/M2）", "econo_gdp": "GDP",
     "econo_shibor": "Shibor", "econo_shibor_lpr": "LPR", "econo_gz_index": "国债指数",
-    "econo_us_tbr": "美债利率（短端）", "econo_us_trycr": "美债收益率曲线（各期限）",
+    "econo_us_tycr": "美债名义收益率曲线（m1 / m2 / m3 / m6 / y1 / y2 / y3 / y5 / y7 / y10 / y20 / y30，%）——拟合曲线用这张",
+    "econo_us_trycr": "美债实际利率（TIPS）曲线（只有 y5–y30）——与名义相差约一个通胀预期，不能混进同一条曲线",
+    "econo_us_tbr": "美国国库券 4 周–52 周：*_bd 贴现率、*_ce 等效收益率（与曲线口径一致，交叉核对用）",
+    "econo_us_tltr": "长期国债利率月度均值（ltc / cmt）", "econo_us_trltr": "长期国债实际利率月度均值",
 }
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _COND = [

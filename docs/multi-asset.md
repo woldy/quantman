@@ -48,7 +48,7 @@ quantman data fetch-options --exchanges SSE --start 2015-02-09      # 期权行�
 | `cn_index` | 1.1 万个境内指数 | `astock_index_member`（历史成分）、`astock_index_weight` |
 | `cn_stock` / `hk_stock` / `us_stock` | 个股日线与分钟线 | `astock_price_daily_basic`、财务三表与指标、分红、融资融券、十大股东 |
 | `global_fx` / `global_cryptospot` / `global_cryptoswap` | FXCM 差价报价；币安现货 / U 本位永续（2022 起） | `fx_daily` |
-| 宏观 | CPI / PPI / M2 / GDP / Shibor / LPR / 美债短端与曲线 | `econo_*` |
+| 宏观 | CPI / PPI / M2 / GDP / Shibor / LPR / 美债（名义曲线 `tycr`、实际利率曲线 `trycr`、国库券 `tbr`——三者别混） | `econo_*` |
 | 期权 | **不在共享行情目录里**，由 `quantman data fetch-options` 采到数据根 `data/options/` | — |
 
 读法的几条规则：
@@ -62,6 +62,8 @@ quantman data fetch-options --exchanges SSE --start 2015-02-09      # 期权行�
 
 - `kline` 按年份分片读取，`(time, code)` 去重（数据中枢有过重复入库），时间戳归一成交易所本地时间；日线带 `date` 列。
   港股分片有两种时区写法（`+08:00` 与 `Asia/Hong_Kong`），逐文件转换后再拼接。
+- **表名很省，口径先核对**：`econo_us_trycr` 看着像「收益率曲线」，实际是 TIPS 实际利率（10 年期 2022-02 为 −0.79%，名义是 1.97%）；
+  名义曲线是 `econo_us_tycr`。2026-12-13 有一份研报把两者拼在一起过了门禁（门禁只管数字可溯源），已作废重跑。
 - `table` 的条件只接受「列 运算符 字面量」（拒绝一切带分号、注释、OR 拼接的条件），默认 500 行、上限 5 万，超出提示 `limit_hit`。
 - 期权：tushare 的 `opt_daily` 单次最多 15000 行、`opt_basic` 单页 12000 行——按交易所取、按实际返回行数推进 offset
   （郑商所在 tushare 里叫 `CZCE`）。SSE / SZSE 的日线只覆盖每个品种约 4 个到期月、二十来档行权价，深度实值 / 虚值合约少。
