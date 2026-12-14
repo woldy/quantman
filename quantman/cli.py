@@ -291,6 +291,13 @@ def build_parser() -> argparse.ArgumentParser:
         x.add_argument("lesson_id", help="教训 id")
         x.add_argument("--home", help="数据根")
 
+    p = sub.add_parser("demo", help="示例数据：一条命令让新装的数据根里有东西可看——示例行情、三份标明「示例」的研究、两条待采纳的教训")
+    dsub = p.add_subparsers(dest="demo_cmd")
+    ds = dsub.add_parser("seed", help="落示例数据与研究（幂等；--force 重建）")
+    ds.add_argument("--home", help="数据根")
+    ds.add_argument("--force", action="store_true", help="重建示例工作区")
+    ds.add_argument("--json", action="store_true", help="输出 JSON")
+
     p = sub.add_parser("mcp", help="作为 MCP stdio 服务运行（给 Claude Code / Cursor / 自己的 agent 用）：只读 + 下发任务，不暴露取消 / 删除 / 审批")
     p.add_argument("--home", help="数据根")
 
@@ -601,6 +608,24 @@ def _tools_custom_cmd(args: argparse.Namespace) -> int:
         return 1 if problems else 0
     print(ct.render_cli(specs, problems))
     return 1 if problems else 0
+
+
+def _demo_cmd(args: argparse.Namespace) -> int:
+    """quantman demo seed：示例行情 + 示例研究 + 示例教训。"""
+    from . import demo
+
+    if args.demo_cmd != "seed":
+        print("用法：quantman demo seed [--force]", file=sys.stderr)
+        return 2
+    res = demo.seed(_home(args) or data_root(), force=args.force)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    print(f"示例数据：{res['data']}")
+    print(f"示例研究：{'新增 ' + str(len(res['studies'])) + ' 份' if res['studies'] else '已存在，未动'}（都在 research/ 下，名字以 demo- 结尾，研报顶部标明是示例）")
+    print(f"示例教训：{'新增 ' + str(res['lessons']) + ' 条（待采纳）' if res['lessons'] else '已存在，未动'}")
+    print(f"打开 dashboard 看看：quantman serve   # 数据根 {res['root']}")
+    return 0
 
 
 def _bench_cmd(args: argparse.Namespace) -> int:
@@ -1387,6 +1412,8 @@ def main(argv: list[str] | None = None) -> int:
         return _ctx_cmd(args)
     if args.cmd == "bench":
         return _bench_cmd(args)
+    if args.cmd == "demo":
+        return _demo_cmd(args)
     if args.cmd == "mcp":
         from . import mcp_server
 
