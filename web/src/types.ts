@@ -29,6 +29,8 @@ export interface RunSummary {
   waiting: AskState | null
   /** 写了但还没被引擎消费的插话条数（只在跑时有意义） */
   steer_pending: number
+  /** 这一轮引擎报了成功、其实是乱码或空转收工（session.json 的 degenerate） */
+  degenerate: { why: string; garbled: boolean; empty_run: boolean } | null
 }
 
 export interface AskState {

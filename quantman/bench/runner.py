@@ -97,12 +97,14 @@ def run_case(root: Path, case: Case, *, provider: str | None = None, max_turns: 
     required = list(case.schema)
     passed = sum(1 for k in keys if k["ok"] and k["key"] in required)
     usage = result.get("usage") or {}
-    limited = classify(read_from(stderr_p)) if rc != 0 else None
+    limited = classify(read_from(stderr_p)) if rc not in (0, 6) else None
+    deg = (_read_json(ws / "work" / "session.json") or {}).get("degenerate") or {}
     return {"case": case.id, "title": case.title, "tests": case.tests, "trap": case.trap, "domain": case.domain,
             "keys": keys, "passed": passed, "required": len(required), "all_pass": passed == len(required),
             "rc": rc, "seconds": round(time.time() - t0, 1), "turns": result.get("num_turns"),
             "usage": usage, "has_report": (ws / "artifacts" / "report.md").is_file(),
             "has_answers": answer is not None, "rate_limited": limited[0] if limited else "",
+            "degenerate": deg,          # 模型输出退化（乱码 / 空转）：是模型的抽风，不是研究方法的错——单独记
             "workspace": str(ws), "slug": ws.name, "endpoint": ep.name if ep else (provider or ""),
             "setup_notes": notes}
 
@@ -154,6 +156,8 @@ def run(cases: list[str] | None = None, *, root: Path | None = None, provider: s
                          research_fn=research_fn)
             results.append(r)
             head = "✓ 全部通过" if r["all_pass"] else f"✗ {r['passed']}/{r['required']} 键通过"
+            if r.get("degenerate"):
+                head += f"  ⚠ 模型输出退化：{str(r['degenerate'].get('why') or '')[:60]}"
             out(f"  {head}（{r['turns'] or '—'} 轮 / {r['seconds']}s / {r['workspace']}）")
             for k in r["keys"]:
                 out(f"    {'✓' if k['ok'] else '✗'} {k['key']}：期望 {k['expected']}，得到 {k['got']}（{k['note']}）")

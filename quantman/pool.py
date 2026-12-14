@@ -256,7 +256,8 @@ def classify(text: str, *, now: float | None = None) -> tuple[str, float] | None
 
 
 def describe(kind: str) -> str:
-    return {"cap": "网关用量上限（1308）", "rate": "账户速率限制（1302 / HTTP 429）"}.get(kind, kind)
+    return {"cap": "网关用量上限（1308）", "rate": "账户速率限制（1302 / HTTP 429）",
+            "degenerate": "模型输出退化（乱码 / 空转收工）"}.get(kind, kind)
 
 
 # ------------------------------------------------------------------ 写配置（定点改写，保留其余内容与注释）

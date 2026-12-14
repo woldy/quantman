@@ -313,6 +313,13 @@ def _last_step(p: Path) -> dict[str, str]:
     return {}
 
 
+def _degenerate(ws: Path) -> dict | None:
+    """这一轮引擎报了成功、其实是乱码或空转收工（session.json 的 degenerate）。"""
+    rec = _json_file(ws / "work" / "session.json")
+    d = (rec or {}).get("degenerate")
+    return d if isinstance(d, dict) and d else None
+
+
 def _ask_state(ws: Path) -> dict | None:
     """研究员停下来等人回答（work/ask.json，未被回答）。回答之后不再算等待。"""
     try:
@@ -360,6 +367,7 @@ def enrich(r: RunInfo, tasks: dict[str, Any], launches: list[Any]) -> dict[str, 
         "last_step": last_step(ws) if rec else None,
         "waiting": None if rec else _ask_state(ws),
         "steer_pending": _steer_pending(ws) if rec else 0,
+        "degenerate": _degenerate(ws),
         "launch": {"token": rec.token, "started_at": rec.started_at, "args": list(rec.args or [])} if rec else None,
         "has_attestations": bool(_attestations(ws)),
         "workspace": str(ws),
@@ -443,6 +451,7 @@ def run_detail(slug: str, root: Path | None = None) -> dict | None:
     rec = next((x for x in ls if x.task_id == d["task_id"] and (not x.finished_at or x.token == (d.get("launch") or {}).get("token"))), None)
     d.setdefault("waiting", None)
     d.setdefault("steer_pending", 0)
+    d.setdefault("degenerate", None)
     d.update({
         "ask": {"state": _ask_state(ws), "text": _ask_text(ws)} if (ws / "work" / "ASK.md").is_file() else None,
         "budget": _json_file(ws / "work" / "budget.json"),

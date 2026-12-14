@@ -40,6 +40,7 @@ _STRIP_ENV = ("LOADN_SESSION_ID", "LOADN_TURN_ID", "LOADN_STEER_FILE", "LOADN_WE
 STREAM_FILE = "work/stream.jsonl"
 SESSION_FILE = "work/session.json"
 HISTORY_FILE = "work/session.history.jsonl"   # 每一轮研究追加一行（续跑不丢上一轮）
+ENGINE_FILES = frozenset({"stream.jsonl", "stderr.log", "steer.jsonl", "session.json", "session.history.jsonl"})   # 引擎自己的记录，不算研究员写的文件
 BRIEF_FILE = "CLAUDE.md"                       # 任务书：引擎读作项目宪法
 BRIEF_TEMPLATE = "prompts/research-brief.md"   # 数据根 prompts/ 优先，其次仓库 packs/
 PROFILE_FILE = "profiles/quant-researcher.md"
@@ -191,6 +192,20 @@ def kill_group(p: subprocess.Popen, grace_s: float = 5.0) -> None:
     terminate_group(p, grace_s)
 
 
+def detect_degenerate(ws: Path, result: dict[str, Any], last_text: str = "") -> dict[str, Any] | None:
+    """引擎报了成功，这一轮到底做没做事：最后一段话是多语种乱码，或只跑了一两轮且一个文件都没写。
+    2026-12-14 基准实测七题里五题如此、result 仍是 success——门禁管不了「根本没有研究」。返回原因或 None。"""
+    from . import degenerate as dg
+
+    wrote = sum(1 for d in ("artifacts", "notes", "work") for p in (ws / d).rglob("*")
+                if p.is_file() and p.name not in ENGINE_FILES)
+    deg = dg.score(last_text or str(result.get("result") or ""))
+    empty = dg.empty_run(subtype=result.get("subtype"), turns=result.get("num_turns"), wrote_files=wrote)
+    if deg["flag"] or empty["flag"]:
+        return {"why": deg["why"] or empty["why"], "garbled": deg["flag"], "empty_run": empty["flag"]}
+    return None
+
+
 def research(idea: str, *, root: Path | None = None, workspace: Path | None = None,
              provider: str | None = None, yolo: bool = False, model: str | None = None,
              max_turns: int | None = None, session_id: str | None = None, resume: str | None = None,
@@ -282,6 +297,13 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     if timed_out.is_set():
         out(f"[超时] 引擎超过 {timeout_s:.0f}s 仍未收工，已终止其进程组——产物留在工作区，可续跑（--resume）")
         rc = 124
+    # 模型输出退化：引擎报成功，但最后一段话是多语种乱码，或者只跑了一两轮、一个文件都没写——不当作做完
+    if result.get("subtype") == "success":
+        deg = detect_degenerate(ws, result, last_text)
+        if deg:
+            meta["degenerate"] = deg
+            out(f"[退化输出] {deg['why']}——不当作做完：按异常中断处理（续跑 / 换端点）")
+            rc = 6
     meta["exit_code"] = rc
     meta["timed_out"] = timed_out.is_set()
     meta["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
@@ -295,4 +317,4 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     if not result:
         out(f"[失败] 引擎退出码 {rc}，未产生 result 事件——见 {ws / 'work' / 'stderr.log'}")
         return rc or 1, {}
-    return 0 if result.get("subtype") == "success" else 1, result
+    return rc if rc == 6 else (0 if result.get("subtype") == "success" else 1), result

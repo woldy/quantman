@@ -554,6 +554,11 @@ export function RunPage({ slug, onBack, initialTab }: { slug: string; onBack: ()
             <span className="dot pulse" /> 进行中 · 每 8 秒刷新
           </span>
         )}
+        {run?.degenerate && (
+          <span className="badge fail" data-testid="degenerate-badge" title={run.degenerate.why}>
+            输出退化
+          </span>
+        )}
         {run?.waiting && (
           <span className="badge warn" data-testid="waiting-badge">
             等你回答 · 第 {run.waiting.round ?? '—'} 轮
@@ -576,6 +581,12 @@ export function RunPage({ slug, onBack, initialTab }: { slug: string; onBack: ()
         )}
       </div>
       {error && <p className="error">读取失败：{error}</p>}
+      {run?.degenerate && (
+        <div className="notice" data-testid="degenerate-notice">
+          <b>这一轮没有做出研究。</b>{' '}{run.degenerate.why}。
+          它已被当作异常中断处理（续跑 / 换端点）；如果反复出现，是当前模型或网关的问题，换一个端点再试。
+        </div>
+      )}
       {run && <AskBanner run={run} />}
       {run && <Intervene run={run} onLaunched={(m) => setNotice(m)} />}
       {notice && (

@@ -11,6 +11,7 @@ type BenchCaseResult = {
   case: string; title: string; tests: string; trap: string; domain: string; keys: BenchKey[]
   passed: number; required: number; all_pass: boolean; rc: number; seconds: number; turns: number | null
   has_report: boolean; has_answers: boolean; rate_limited: string; workspace: string; slug: string
+  degenerate?: { why: string; garbled: boolean; empty_run: boolean } | null
 }
 type Summary = {
   at: string; cases: BenchCaseResult[]; passed_cases: number; total_cases: number
@@ -147,6 +148,7 @@ export function BenchPage({ onOpen }: { onOpen?: (slug: string) => void }): Reac
                       <DomainChip domain={c.domain} />
                       {!r ? <span className="badge neutral">未跑</span> : r.all_pass ? <span className="badge pass">全对</span> : <span className="badge fail">{r.passed}/{r.required} 键</span>}
                       {r?.rate_limited && <span className="badge warn" title="这一题被网关限流打断，得分不可信">被限流</span>}
+                      {r?.degenerate && <span className="badge fail" title={r.degenerate.why}>模型输出退化</span>}
                     </div>
                     <span className="mono small muted">{c.id}</span>
                   </div>

@@ -677,7 +677,9 @@ def _bench_cmd(args: argparse.Namespace) -> int:
     print(f"{s['at']}  {s['passed_cases']}/{s['total_cases']} 题全对  逐键 {s['passed_keys']}/{s['total_keys']}（{s['score_text']}）")
     for r in s["cases"]:
         print(f"  {'✓' if r['all_pass'] else '✗'} {r['case']:<22} {r['passed']}/{r['required']} 键  {r['turns'] or '—'} 轮 / {r['seconds']}s"
-              + (f"  ⚠ 被{r['rate_limited']}打断" if r.get("rate_limited") else "") + ("" if r["has_answers"] else "  （没有 answers.json）"))
+              + (f"  ⚠ 被{r['rate_limited']}打断" if r.get("rate_limited") else "")
+              + ("  ⚠ 模型输出退化（乱码 / 空转收工）" if r.get("degenerate") else "")
+              + ("" if r["has_answers"] else "  （没有 answers.json）"))
         for k in r["keys"]:
             if not k["ok"]:
                 print(f"      {k['key']}：期望 {k['expected']}，得到 {k['got']}")
@@ -1109,6 +1111,7 @@ def _task_cmd(args: argparse.Namespace) -> int:
         if cut or broke:
             made = sorted(str(p.relative_to(ws)) for p in (ws / "artifacts").rglob("*") if p.is_file())
             what = ("撞上墙钟上限被终止" if rc == 124 else "达到轮次上限被截停" if cut
+                    else "输出退化（乱码或空转收工：报了成功，其实没做研究）" if rc == 6
                     else f"异常中断（{str(result.get('subtype') or rc)}："
                          f"{str(result.get('error') or result.get('result') or '')[:160]}）")
             note = f"上一轮引擎{what}。"
@@ -1158,7 +1161,8 @@ def _task_cmd(args: argparse.Namespace) -> int:
             print(f"[预算] 已用 {used['total']:,} / {task.max_tokens:,} token，下一轮强制收尾", flush=True)
         # 限流：这一轮若是被网关限流打断的，给当前端点记冷却，换下一个健康端点接着同一个会话续跑
         if broke and ep is not None:
-            hit = pool_mod.classify(pool_mod.read_from(stderr_p, stderr_off))
+            hit = (("degenerate", pool_mod.RATE_COOLDOWN_S) if rc == 6
+                   else pool_mod.classify(pool_mod.read_from(stderr_p, stderr_off)))
             if hit:
                 kind, secs = hit
                 pool_mod.mark(base, ep.name, secs, reason=kind)
