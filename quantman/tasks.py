@@ -44,6 +44,8 @@ class Task:
     # 下发时当缺省上限，超了要有人知道。缺省 0 = 不限（保持向后兼容）。
     max_turns: int = 0
     max_backtests: int = 0
+    max_tokens: int = 0         # 累计 token 上限（含缓存读写）：到了就不再自动续跑，并记 work/budget.json
+    max_resumes: int = 0        # 自动续跑次数上限（任务书没写时沿用命令行的 --attempts）
     beginner: bool = False    # 新手路径（G8）：五个任务的精选，从「数据体检」到「一次完整回测」
 
     @property
@@ -54,8 +56,15 @@ class Task:
     def summary(self) -> str:
         needs = "、".join(self.needs) or "—"
         budget = ""
-        if self.max_turns or self.max_backtests:
-            budget = f"｜预算：{self.max_turns or '—'} 轮 / {self.max_backtests or '—'} 次回测"
+        parts = []
+        if self.max_turns or self.max_backtests or self.max_tokens or self.max_resumes:
+            parts.append(f"{self.max_turns or '—'} 轮")
+            if self.max_tokens:
+                parts.append(f"{self.max_tokens:,} token")
+            parts.append(f"{self.max_backtests or '—'} 次回测")
+            if self.max_resumes:
+                parts.append(f"续跑 ≤{self.max_resumes}")
+            budget = "｜预算：" + " / ".join(parts)
         return f"{self.id:22s} {self.title}（需要：{needs}｜门禁：{self.gate}｜写入：{self.writes}{budget}）"
 
 
@@ -91,9 +100,10 @@ def parse_task(text: str, source: str = "") -> Task:
     budget = meta.get("budget") if isinstance(meta.get("budget"), dict) else {}
     max_turns = int(budget.get("max_turns") or 0)
     max_backtests = int(budget.get("max_backtests") or 0)
-    if max_turns < 0 or max_backtests < 0:
-        problems_budget = "budget.max_turns / max_backtests 不能为负"
-        raise TaskError(f"{source}：{problems_budget}")
+    max_tokens = int(budget.get("max_tokens") or 0)
+    max_resumes = int(budget.get("max_resumes") or 0)
+    if min(max_turns, max_backtests, max_tokens, max_resumes) < 0:
+        raise TaskError(f"{source}：budget.max_turns / max_backtests / max_tokens / max_resumes 不能为负")
     beginner = bool(meta.get("beginner"))
     body = m.group(2).strip()
     problems = []
@@ -112,7 +122,8 @@ def parse_task(text: str, source: str = "") -> Task:
     if problems:
         raise TaskError(f"{source}：" + "；".join(problems))
     return Task(id=tid, title=title, needs=needs, gate=gate, writes=writes, body=body, source=source,
-                domain=domain, max_turns=max_turns, max_backtests=max_backtests, beginner=beginner)
+                domain=domain, max_turns=max_turns, max_backtests=max_backtests, max_tokens=max_tokens,
+                max_resumes=max_resumes, beginner=beginner)
 
 
 def load_tasks(root: Path | None = None) -> list[Task]:

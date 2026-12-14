@@ -102,12 +102,15 @@ def build_parser() -> argparse.ArgumentParser:
     k.add_argument("--yolo", action="store_true",
                    help="跳过引擎权限确认（会写文件的任务必须加；没有平台策略层兜底，后果自负）")
     k.add_argument("--no-grind", action="store_true", help="关闭引擎完工自检（缺省开）")
-    k.add_argument("--attempts", type=int, default=2,
-                   help="门禁 required 的任务最多跑几轮（缺省 2：未通过就把逐门结果回灌给同一个会话续跑）")
+    k.add_argument("--attempts", type=int,
+                   help="最多跑几轮（缺省：任务书 budget.max_resumes + 1；任务书没写就 2 轮——未通过就把逐门结果回灌给同一个会话续跑）")
     k.add_argument("--resume", action="store_true",
-                   help="接着这个任务最近一次的工作区与会话继续（required 任务先跑门禁，不过就把结果回灌）")
+                   help="接着这个任务最近一次的工作区与会话继续（required 任务先跑门禁，不过就把结果回灌；"
+                        "研究员停下来问人时，用它带上 --note 回答）")
     k.add_argument("--note", help="给研究员的补充要求：续跑时这一轮按它来；首次下发时追加在任务书后面")
     k.add_argument("--timeout", type=float, help="每轮的墙钟上限（秒）：超时终止引擎进程组并按未完成处理")
+    k.add_argument("--no-wait-endpoints", action="store_true",
+                   help="端点池里的端点都在限流冷却时不等待，直接以退出码 4 停下（缺省等到最早恢复再续跑）")
 
     p = sub.add_parser("finhack", help="在自建 finhack 项目里执行一条 finhack 命令（带守卫，透传输出）")
     p.add_argument("--home", help="数据根")
@@ -620,16 +623,22 @@ def _task_cmd(args: argparse.Namespace) -> int:
     if args.kcmd == "show":
         print(task.body)
         return 0
+    from . import lessons as lessons_mod
+    from . import pool as pool_mod
+    from . import steer as steer_mod
     from .agent import new_workspace, research
+    from .ctxstats import usage_so_far
 
     root = _home(args)
     base = root if root is not None else data_root()
     sid = str(uuid.uuid4())
-    attempts = max(1, args.attempts)
     idea = task.body
     attempt = 1
     resume: str | None = None
     note = (getattr(args, "note", "") or "").strip()
+    # 最多跑几轮：命令行给了听命令行；否则任务书的 budget.max_resumes；都没有沿用缺省 2 轮
+    attempts = (max(1, args.attempts) if args.attempts
+                else (task.max_resumes + 1 if task.max_resumes else 2))
     if args.resume:
         # 接着上一次的会话继续：required 任务先看已有产物过不过门禁，不过就把结果回灌
         cands = ([Path(args.workspace).expanduser()] if args.workspace
@@ -644,6 +653,8 @@ def _task_cmd(args: argparse.Namespace) -> int:
         sid = json.loads((ws / "work" / "session.json").read_text(encoding="utf-8"))["session_id"]
         resume = sid
         print(f"[续跑] 工作区 {ws}（会话 {sid}）")
+        ask = _read_ask(ws)
+        verdict = ""
         if task.gate == "required":
             code, verdict = _gate_verdict(ws)
             if code != 2:
@@ -657,23 +668,63 @@ def _task_cmd(args: argparse.Namespace) -> int:
         else:
             idea = "继续完成下面的任务（上一轮没有收尾）。先检查工作区里已有的产物，补齐缺的，再给出最终结论：\n\n" + task.body
         if note:
-            # 用户有新的要求：这一轮以它为准（门禁结果仍要带着），别再拿上一轮的收尾话术糊过去
-            idea = (GATE_FEEDBACK.format(verdict=verdict) + "\n\n" if task.gate == "required" else "") + (
-                "用户对你上一轮的研究有新的要求。先核对工作区里已有的产物，再按下面的要求继续：\n\n" + note)
+            feedback = GATE_FEEDBACK.format(verdict=verdict) + "\n\n" if task.gate == "required" else ""
+            if ask and not ask.get("answered"):
+                # 这是在回答研究员上一轮留下的问题（work/ASK.md）：把回答明确交给它，再让它接着做原任务
+                _answer_ask(ws, note)
+                print("[回答] 已把你的回答交给研究员，接着做原任务")
+                idea = feedback + "你上一轮停下来等用户回答（见 work/ASK.md）。回答如下：\n\n" + note + (
+                    "\n\n按这个回答继续完成原任务；还有必须由人来定的事，再写 work/ASK.md 并收尾，不要猜。")
+            else:
+                # 用户有新的要求：这一轮以它为准（门禁结果仍要带着），别再拿上一轮的收尾话术糊过去
+                idea = feedback + "用户对你上一轮的研究有新的要求。先核对工作区里已有的产物，再按下面的要求继续：\n\n" + note
+        missed = steer_mod.pending(ws)
+        if missed:
+            # 上一轮运行中插的话没赶上（那一轮已经结束）：带回任务，不能丢
+            idea += "\n\n---\n\n用户在上一轮运行中的插话（当时没赶上这一轮）：\n" + "\n".join(
+                f"- {x['text']}" for x in missed)
+            print(f"[插话] 上一轮有 {len(missed)} 条插话没被消费，已带回这一轮的任务")
     else:
         ws = (Path(args.workspace).expanduser() if args.workspace else new_workspace(base, task.id))
         if note:
             idea = task.body + "\n\n---\n\n用户对本任务的补充要求：\n\n" + note
+        blk = lessons_mod.brief_block(base, task.domain or None)
+        if blk:
+            idea += "\n\n---\n\n" + blk
+            print(f"[教训] 附上 {blk.count(chr(10) + '- [')} 条已采纳的教训（领域：{task.domain or '不限'}）")
     print(f"[任务] {task.id} · {task.title}\n[写入] {task.writes}　[门禁] {task.gate}")
     if task.writes != "read-only" and not args.yolo:
         print("提示：这个任务要写文件，引擎默认会逐次请求权限；无人值守请加 --yolo。")
+    # 端点池：fake 引擎不参与。有端点但全在限流冷却 → 等到最早恢复（缺省）或按 --no-wait-endpoints 停下
+    fake = (args.provider or "").lower() == "fake"
+    ep = None if fake else pool_mod.pick(base)
+    if not fake and ep is None and pool_mod.endpoints(base):
+        w = pool_mod.wait_seconds(base)
+        if getattr(args, "no_wait_endpoints", False):
+            print(f"[限流] 所有端点都在冷却（最早 {int(w // 60)} 分钟后恢复）——按 --no-wait-endpoints 停在这里；"
+                  "稍后 --resume 续跑", file=sys.stderr)
+            return 4
+        print(f"[限流] 所有端点都在冷却，等 {int(w // 60)} 分钟再起……", flush=True)
+        time.sleep(w)
+        ep = pool_mod.pick(base)
+    if ep is not None:
+        print(f"[端点] {ep.name}（{ep.provider} {ep.model}）")
+    round_no = 0
     while True:
+        round_no += 1
+        stderr_p = ws / "work" / "stderr.log"
+        try:
+            stderr_off = stderr_p.stat().st_size       # stderr 跨轮次追加：只判本轮新增的部分
+        except OSError:
+            stderr_off = 0
+        ask_before = _ask_stamp(ws)                   # 本轮开始前 ASK.md 的样子：变了才算这一轮新提的问题
         try:
             rc, result = research(idea, root=root, workspace=ws, provider=args.provider,
                                   yolo=args.yolo, model=args.model,
                                   max_turns=args.max_turns or (task.max_turns or None),
                                   session_id=sid, resume=resume, grind=not args.no_grind,
-                                  timeout_s=args.timeout, tag=task.id)
+                                  timeout_s=args.timeout, tag=task.id,
+                                  endpoint=ep.env() if ep else None, endpoint_name=ep.name if ep else "", steer=True)
         except ValueError as e:
             print(f"quantman task：{e}", file=sys.stderr)
             return 2
@@ -689,6 +740,14 @@ def _task_cmd(args: argparse.Namespace) -> int:
             note = f"上一轮引擎{what}。"
             print(f"[注意] 引擎{what}——退出码本身不算完成，以下面的门禁 / 续跑为准；工作区里已有的产物："
                   + ("、".join(made[:8]) if made else "（artifacts/ 为空）"), file=sys.stderr)
+        # 研究员停下来等人裁决：不跑门禁、不自动续跑——它自己定的口径可能就是错的，等人回答比让它猜着往下做划算
+        ask = _detect_ask(ws, ask_before)
+        if ask:
+            _record_ask(ws, ask, round_no)
+            print(f"[等待回答] 研究员停在一个需要你来定的问题上：{ask['excerpt']}\n"
+                  f"          全文：{ws / 'work' / 'ASK.md'}\n"
+                  f"          回答后继续：quantman task run {task.id} --home {base} --resume --note \"你的回答\"", flush=True)
+            return 3
         if task.gate == "required":
             # 裁决归门禁：引擎异常退出（如网关限流）但产物齐全且过门禁 = 完成；不过才回灌续跑
             code, verdict = _gate_verdict(ws)
@@ -710,12 +769,120 @@ def _task_cmd(args: argparse.Namespace) -> int:
             idea = (note + "请检查工作区里已有的产物（artifacts/、notes/），从中断处继续，补齐缺的，"
                     "然后给出最终结论。原始任务：\n\n" + task.body)
             why = "上一轮被截停、超时或异常中断，让它收尾"
+        # 预算：累计 token 到了任务书上限就不再自动续跑（产物留在工作区，要继续得人工 --resume）
+        used = usage_so_far(ws)
+        if task.max_tokens and used["total"] >= task.max_tokens:
+            _record_budget(ws, "max_tokens", used, task.max_tokens)
+            print(f"[预算] 累计 token {used['total']:,} 已达任务书上限 {task.max_tokens:,}——不再自动续跑；"
+                  "产物留在工作区，确认要继续就人工 --resume", file=sys.stderr)
+            return 5
+        wrap = ""
+        if task.max_tokens and used["total"] >= 0.8 * task.max_tokens:
+            # 临近上限：下一轮只许收尾，不许再开新的分析（参照 ARTEX 的 forced wrap-up）
+            wrap = (f"预算临近上限（已用 {used['total']:,} / 上限 {task.max_tokens:,} token）：这一轮只做收尾——"
+                    "核对已有产物、补齐声明与证据、给出最终结论，不要再开新的分析。\n\n")
+            print(f"[预算] 已用 {used['total']:,} / {task.max_tokens:,} token，下一轮强制收尾", flush=True)
+        # 限流：这一轮若是被网关限流打断的，给当前端点记冷却，换下一个健康端点接着同一个会话续跑
+        if broke and ep is not None:
+            hit = pool_mod.classify(pool_mod.read_from(stderr_p, stderr_off))
+            if hit:
+                kind, secs = hit
+                pool_mod.mark(base, ep.name, secs, reason=kind)
+                print(f"[限流] 端点 {ep.name} 被{pool_mod.describe(kind)}打断，冷却 {int(secs // 60)} 分钟", flush=True)
+                ep = pool_mod.pick(base)
+                if ep is None:
+                    w = pool_mod.wait_seconds(base)
+                    if getattr(args, "no_wait_endpoints", False):
+                        print(f"[限流] 所有端点都在冷却（最早 {int(w // 60)} 分钟后恢复）——停在这里；稍后 --resume 续跑",
+                              file=sys.stderr)
+                        return 4
+                    print(f"[限流] 所有端点都在冷却，等 {int(w // 60)} 分钟再续跑……", flush=True)
+                    time.sleep(w)
+                    ep = pool_mod.pick(base)
+                    if ep is None:
+                        return 4
+                else:
+                    print(f"[换端点] 改用 {ep.name} 续跑", flush=True)
         attempt += 1
+        idea = wrap + idea
         print(f"[续跑 {attempt}/{attempts}] {why}……", flush=True)
 
 
 def _failing_gates(verdict: str) -> str:
     return ", ".join(line.split()[1] for line in verdict.splitlines() if line.startswith("[✗]"))
+
+
+def _write_json(ws: Path, name: str, rec: dict) -> None:
+    """工作区 work/ 下的一个小状态文件，原子写。落盘失败不影响主流程，如实提示。"""
+    import json
+
+    try:
+        (ws / "work").mkdir(parents=True, exist_ok=True)
+        tmp = ws / "work" / f"{name}.tmp"
+        tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, ws / "work" / name)
+    except OSError as e:
+        print(f"[注意] {name} 落盘失败：{e!r}", file=sys.stderr)
+
+
+# ------------------------------------------------------------------ 研究员停下来问人（work/ASK.md）
+ASK_FILE = "work/ASK.md"
+ASK_STATE = "work/ask.json"
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def _ask_stamp(ws: Path) -> tuple[int, int] | None:
+    """ASK.md 这一轮开始前的样子（mtime_ns, 大小）；没有这个文件返回 None。"""
+    try:
+        st = (ws / ASK_FILE).stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def _detect_ask(ws: Path, before: tuple[int, int] | None) -> dict | None:
+    """这一轮里研究员有没有写下（或改写）「需要人来定」的问题。只认本轮改过的：上一轮留下的旧问题不算新问题。
+
+    比「文件时间 vs 轮次开始时刻」可靠：文件时间戳用的是内核的粗粒度时钟，比 ``time.time()`` 慢零点几毫秒，
+    刚启动就写的文件会被误判成旧的；留一秒容差又会在紧接着的续跑里把旧问题误判成新的（2026-12-14 两次实测）。
+    """
+    now = _ask_stamp(ws)
+    if now is None or now == before:
+        return None
+    try:
+        text = (ws / ASK_FILE).read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    if not text:
+        return None
+    return {"file": ASK_FILE, "excerpt": " ".join(text.split())[:300], "written_at": _now()}
+
+
+def _read_ask(ws: Path) -> dict | None:
+    import json
+
+    try:
+        rec = json.loads((ws / ASK_STATE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
+def _record_ask(ws: Path, ask: dict, round_no: int) -> None:
+    _write_json(ws, "ask.json", {**ask, "round": round_no, "at": _now(), "answered": False})
+
+
+def _answer_ask(ws: Path, answer: str) -> None:
+    rec = _read_ask(ws) or {"file": ASK_FILE}
+    _write_json(ws, "ask.json", {**rec, "answered": True, "answer": answer[:4000], "answered_at": _now()})
+
+
+def _record_budget(ws: Path, kind: str, used: dict, limit: int) -> None:
+    _write_json(ws, "budget.json", {"exceeded": kind, "used": used, "limit": limit, "at": _now(),
+                                    "note": "任务书的预算上限到了，自动续跑停在这里；要继续得人工 --resume"})
 
 
 def _record_verdict(ws: Path, code: int, verdict: str) -> None:

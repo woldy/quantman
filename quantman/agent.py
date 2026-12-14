@@ -195,6 +195,7 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
              provider: str | None = None, yolo: bool = False, model: str | None = None,
              max_turns: int | None = None, session_id: str | None = None, resume: str | None = None,
              grind: bool = True, timeout_s: float | None = None, tag: str | None = None,
+             endpoint: dict[str, str] | None = None, endpoint_name: str = "", steer: bool = True,
              out=print) -> tuple[int, dict[str, Any]]:
     """跑一次研究。返回 (退出码, result 事件)；没有 result 事件时第二个值为空字典。
 
@@ -204,6 +205,10 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     ``timeout_s``：墙钟上限。引擎在自己的进程组里跑（连同它拉起的回测与分析子进程）；超时、Ctrl-C 或
     本进程异常退出时整组终止，不留孤儿。超时返回 124——产物留在工作区，可 ``--resume`` 续跑。
     实测需要它：模型网关连续 5 次首响超时后进程会挂着不退，没有墙钟就得人工去杀。
+
+    ``endpoint``：端点池选出的端点（``quantman.pool.Endpoint.env()``），盖过配置里的缺省端点；``endpoint_name``
+    只用于落盘记录这一轮用的是谁。``steer``：给引擎设插话文件（loadn 的 ``LOADN_STEER_FILE``），运行中可经
+    ``quantman.steer.append`` 追加；命令行的自由研究关掉它（没有页面往里写）。
     """
     if not idea or not idea.strip():
         raise ValueError("想法不能为空")
@@ -213,6 +218,12 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     for sub in ("artifacts", "notes", "work"):
         (ws / sub).mkdir(parents=True, exist_ok=True)
     env = research_env(root, provider)
+    if endpoint:
+        env.update({k: v for k, v in endpoint.items() if v})       # 池里选中的端点优先于配置里的缺省端点
+    if steer:
+        from . import steer as steer_mod
+
+        env["LOADN_STEER_FILE"] = str(steer_mod.ensure(ws))      # research_env 已剔掉宿主会话的；这里给这一份工作区自己的
     if not resume:
         write_brief(ws, idea, root, env)
     # 别人的研究目录 → 引擎数据根的全局拒绝规则（引擎加载 $LOADN_HOME/settings.json；bypass 也不豁免）。
@@ -224,8 +235,9 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
                     max_turns=max_turns, yolo=yolo, grind=grind)
     sid = resume or session_id or cmd[cmd.index("--session-id") + 1]
     meta: dict[str, Any] = {"idea": idea, "session_id": sid, "workspace": str(ws),
-                            "provider": provider or os.environ.get("LOADN_PROVIDER"),
-                            "yolo": yolo, "grind": grind, "resumed": bool(resume), "tag": tag,
+                            "provider": (endpoint or {}).get("LOADN_PROVIDER") or provider or env.get("LOADN_PROVIDER"),
+                            "endpoint": endpoint_name, "yolo": yolo, "grind": grind, "resumed": bool(resume),
+                            "tag": tag, "steer": bool(steer),
                             "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     out(f"[工作区] {ws}" + (f"（续跑会话 {sid}）" if resume else ""))
     result: dict[str, Any] = {}
