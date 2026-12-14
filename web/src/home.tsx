@@ -3,7 +3,7 @@ import { type ReactNode } from 'react'
 import { Icon } from './icons'
 import { RunningCard } from './tasks'
 import type { Capabilities, Launch, RunSummary, TaskItem } from './types'
-import { DomainChip, Empty, ErrorNote, Section, VerdictBadge, ago, isPass, useApi, usePolling } from './ui'
+import { DOMAIN_LABELS, DOMAIN_ORDER, DomainChip, Empty, ErrorNote, Section, VerdictBadge, ago, isPass, useApi, usePolling } from './ui'
 
 export function HomePage({ onNavigate, onOpen }: { onNavigate: (p: string) => void; onOpen: (slug: string) => void }): ReactNode {
   const runs = usePolling<{ runs: RunSummary[]; total: number }>('/api/qm/runs?limit=80', 10000)
@@ -24,7 +24,9 @@ export function HomePage({ onNavigate, onOpen }: { onNavigate: (p: string) => vo
   return (
     <div>
       <ErrorNote error={error} />
-      <section className="card" style={{ padding: '28px 32px', background: 'linear-gradient(135deg, var(--panel) 0%, var(--accent-soft) 100%)' }}>
+      {/* hero 两栏（宽屏，见 styles.css 的 .hero）：左边定位与三个入口，右边是覆盖的研究领域——过去这张卡在宽屏上只有左半边有字 */}
+      <section className="card hero">
+        <div>
         <div className="eyebrow">QuantMan · 量化研究智能体</div>
         <h1 style={{ fontSize: 28, fontWeight: 750, letterSpacing: '-0.02em', margin: '8px 0 8px', lineHeight: 1.25, maxWidth: 720 }}>
           给它一个投研任务，
@@ -45,6 +47,16 @@ export function HomePage({ onNavigate, onOpen }: { onNavigate: (p: string) => vo
           <button type="button" className="ghost" onClick={() => onNavigate('/capabilities')}>
             它能做什么 <Icon name="arrow" size={14} />
           </button>
+        </div>
+        </div>
+        <div className="hero-side">
+          <div className="eyebrow">覆盖的研究领域</div>
+          <div className="hero-domains">
+            {DOMAIN_ORDER.map((d) => (
+              <span key={d} className={`chip ${d}`}>{DOMAIN_LABELS[d]}</span>
+            ))}
+          </div>
+          <p className="muted small">内置任务书按领域分组，也可以自己写；任务库之外的问题，直接对话。</p>
         </div>
       </section>
 
@@ -73,7 +85,7 @@ export function HomePage({ onNavigate, onOpen }: { onNavigate: (p: string) => vo
 
       {live.length > 0 && (
         <Section title="正在进行" sub="点「看过程」能实时看到研究员每一步在调什么工具">
-          <div className="grid">
+          <div className="card-grid wide">
             {live.map((l) => (
               <RunningCard key={l.token} launch={l} run={latestByTask.get(l.task_id) ?? null} onOpen={onOpen} onCancel={() => onNavigate('/tasks')} />
             ))}
@@ -132,7 +144,7 @@ export function HomePage({ onNavigate, onOpen }: { onNavigate: (p: string) => vo
       <Section title="想让它研究什么？" sub="任务库之外的问题，直接用一句话下发">
         <div className="card" style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
           <div style={{ flex: '1 1 380px' }}>
-            <p className="brief" style={{ margin: 0 }}>
+            <p className="brief" style={{ margin: 0, maxWidth: '80ch' }}>
               「直接对话」里写清研究想法就行，比如「检验低波动因子在 A 股 2023 年的表现」或「沪金期权的隐含波动率微笑长什么样」。
               研究员会先出计划（可选），再调工具去做。
             </p>

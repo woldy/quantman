@@ -63,7 +63,7 @@ function RawSection({ raw }: { raw?: RawId }): ReactNode {
           研究员做回测用的是内置的回测引擎（工具箱里的一件，可换）。它自己的运行记录、因子登记与数据覆盖放在这里，
           只在核对「引擎到底跑没跑、读了哪些数据」时用；引擎服务的接口形状随版本变化，表格只做防御性展示。
         </p>
-        <div className="grid">
+        <div className="grid cols-3">
           {RAW.map((r) => (
             <details key={r.id} className="card" data-raw={r.id} open={Boolean(open[r.id])}
               onToggle={(e) => setOpen((o) => ({ ...o, [r.id]: (e.target as HTMLDetailsElement).open }))}>
@@ -95,7 +95,8 @@ function DataMap({ data }: { data: Capabilities['data'] }): ReactNode {
   const open = data.open?.markets ?? []
   const sources = data.open_sources ?? []
   return (
-    <div className="grid">
+    // 两张卡（开源数据 / 本机数据中枢）：宽得下就并排（见 styles.css 的 .data-map-grid）
+    <div className="data-map-grid">
       <div className="card">
         <h2>开源数据 <span className="muted small" style={{ fontWeight: 400 }}>akshare 的公开数据接口，不需要任何私有数据</span></h2>
         {sources.length === 0 ? (
@@ -234,32 +235,36 @@ export function CapabilitiesPage({ raw }: { raw?: RawId }): ReactNode {
             </div>
           </Section>
           <Section title="工具矩阵" sub="研究员能调的全部工具；数字员工与脚本走同名的 quantman lab 命令行">
-            {cats.map((k) => {
-              const tools = c.tools.filter((t) => t.category === k)
-              return (
-                <div key={k} style={{ marginBottom: 18 }}>
-                  <div className="section-head" style={{ marginBottom: 8 }}>
-                    <h2 style={{ fontSize: 14.5 }}>{c.categories[k]}</h2>
-                    <span className="muted small">{tools.length} 个</span>
-                  </div>
-                  <div className="tools">
-                    {tools.map((t) => (
-                      <div key={t.name} className="card toolcard">
-                        <span className="ic">
-                          <Icon name={categoryIcon(t.category)} size={17} />
-                        </span>
-                        <div className="nm">
-                          {t.name}
-                          {t.read_only && <span className="badge neutral">只读</span>}
+            {/* 每类一块。窄屏一块占一整行（块内多列）；宽屏（见 styles.css 的 .tool-matrix）类别为列、块内纵向——
+                否则每类只有两三个工具，在宽屏上全挤在左边、右边空着大半 */}
+            <div className="tool-matrix">
+              {cats.map((k) => {
+                const tools = c.tools.filter((t) => t.category === k)
+                return (
+                  <section key={k} className="tool-cat">
+                    <div className="section-head" style={{ marginBottom: 8 }}>
+                      <h2 style={{ fontSize: 14.5 }}>{c.categories[k]}</h2>
+                      <span className="muted small">{tools.length} 个</span>
+                    </div>
+                    <div className="tools">
+                      {tools.map((t) => (
+                        <div key={t.name} className="card toolcard">
+                          <span className="ic">
+                            <Icon name={categoryIcon(t.category)} size={17} />
+                          </span>
+                          <div className="nm">
+                            {t.name}
+                            {t.read_only && <span className="badge neutral">只读</span>}
+                          </div>
+                          <p className="ds">{t.desc}</p>
+                          <div className="ex">{t.example}</div>
                         </div>
-                        <p className="ds">{t.desc}</p>
-                        <div className="ex">{t.example}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )
-            })}
+                      ))}
+                    </div>
+                  </section>
+                )
+              })}
+            </div>
           </Section>
           <div className="grid cols-2 section">
             <div className="card">

@@ -203,8 +203,9 @@ function Evidence({ run }: { run: RunDetail }): ReactNode {
   const att = run.attestations || {}
   const evidence = Array.isArray(att.evidence) ? (att.evidence as { script?: string; result?: string; note?: string }[]) : []
   const [open, setOpen] = useState<Record<string, boolean>>({ lookahead: true })
+  // 五块原来竖着損成一根长条；宽屏下两栏并排（见 styles.css 的 .evidence-grid），窄屏仍是单列
   return (
-    <div className="grid">
+    <div className="evidence-grid">
       <EvidenceActions run={run} />
       <div>
         <h2 style={{ fontSize: 15, margin: '0 0 8px' }}>
@@ -260,7 +261,7 @@ function Evidence({ run }: { run: RunDetail }): ReactNode {
         )}
       </div>
       {run.log_tail && (
-        <div>
+        <div className="span-all">
           <h2 style={{ fontSize: 15, margin: '0 0 8px' }}>运行日志（末尾）</h2>
           <pre className="log">{run.log_tail}</pre>
         </div>
@@ -295,7 +296,7 @@ function Files({ slug, run }: { slug: string; run: RunDetail }): ReactNode {
     ['声明', files.filter((f) => f.path === 'attestations.json').map((f) => f.path)],
   ]
   return (
-    <div className="grid">
+    <div className="files-grid">
       {groups
         .filter(([, paths]) => paths.length)
         .map(([label, paths]) => (
@@ -321,7 +322,7 @@ function Files({ slug, run }: { slug: string; run: RunDetail }): ReactNode {
             </ul>
           </div>
         ))}
-      <p className="muted small">
+      <p className="muted small span-all">
         只读工作区的 artifacts/、notes/、work/ 下的 csv/json 与 attestations.json；
         脚本、回测结果与事件流不在这里。
       </p>
@@ -543,114 +544,121 @@ export function RunPage({ slug, back, initialTab }: { slug: string; back: { labe
     .sort((a, b) => (a.path.startsWith('work/') ? -1 : 1) - (b.path.startsWith('work/') ? -1 : 1))
     .map((f) => f.path)
   return (
-    <div>
-      <DetailHead
-        back={back}
-        kind="run"
-        badges={run && (
-          <>
-            <DomainChip domain={run.domain} />
-            <VerdictBadge run={run} />
-            {run.invalidated && <span className="badge fail">口径有错，结论作废</span>}
-            {run.degenerate && (
-              <span className="badge fail" data-testid="degenerate-badge" title={run.degenerate.why}>
-                输出退化
-              </span>
-            )}
-            {run.waiting && (
-              <span className="badge warn" data-testid="waiting-badge">
-                等你回答 · 第 {run.waiting.round ?? '—'} 轮
-              </span>
-            )}
-          </>
-        )}
-        title={run?.title ?? (error ? '读取失败' : '加载中…')}
-        meta={run ? [
-          <>开始 {when(run.started_at)}</>,
-          <>耗时 {fmtDur(run.duration_s)}</>,
-          <>{run.rounds} 轮 · {run.running ? `${run.live_turns ?? run.turns} 步` : `${run.turns} 步`}</>,
-          <>tokens {fmtTokens(run.input_tokens)} / {fmtTokens(run.output_tokens)}</>,
-          run.finished_at ? <>结束 {ago(run.finished_at)}</> : null,
-          run.running ? <>每 8 秒刷新</> : null,
-          run.launch ? <span className="mono">{run.launch.token}</span> : null,
-        ].filter(Boolean) : undefined}
-        actions={run?.report ? (
-          <button type="button" className="secondary small" onClick={() => void exportReport(run.slug)}
-            title="自包含 HTML：图片内联、样式内嵌，发给同事双击就能看。公开分享链接需要另起 share server + 反向代理，见 docs/deploy.md">
-            <Icon name="external" size={14} /> 导出研报（HTML）
-          </button>
-        ) : undefined}
-      />
-      {error && <p className="error">读取失败：{error}</p>}
-      {run?.degenerate && (
-        <div className="notice" data-testid="degenerate-notice">
-          <b>这一轮没有做出研究。</b>{' '}{run.degenerate.why}。
-          它已被当作异常中断处理（续跑 / 换端点）；如果反复出现，是当前模型或网关的问题，换一个端点再试。
-        </div>
-      )}
-      {run && <AskBanner run={run} />}
-      {run && <Intervene run={run} onLaunched={(m) => setNotice(m)} />}
-      {notice && (
-        <p className="notice ok" onClick={() => setNotice('')} style={{ cursor: 'pointer' }}>
-          {notice}（点一下关掉）
-        </p>
-      )}
-      <nav className="tabs" style={{ marginTop: 16, borderBottom: '1px solid var(--line)' }}>
-        {(
-          [
-            ['result', '结果'],
-            ['steps', '过程'],
-            ['evidence', '证据'],
-            ['files', '文件'],
-            ['ctx', '上下文'],
-          ] as [Tab, string][]
-        ).map(([k, label]) => (
-          <button key={k} type="button" className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
-            {label}
-            {k === 'steps' && run && <span className="n">{steps.length}</span>}
-            {k === 'files' && run && <span className="n">{run.files.length + (run.data_files?.length ?? 0)}</span>}
-          </button>
-        ))}
-      </nav>
-      <div className="drawer-body" style={{ padding: '20px 0 32px' }}>
-        {!run && !error && <p className="skel">加载中…</p>}
-        {run && tab === 'result' && (
-          <div className="grid">
-            {run.invalidated && (
-              <div className="notice">这份研报的数据口径有错，结论不成立，已作废；任务书更正后会重跑。保留在这里是为了可追溯。</div>
-            )}
-            {run.points.length > 0 && (
-              <section className="card">
-                <h2>结论先行 <span className="muted small" style={{ fontWeight: 400 }}>取自研报</span></h2>
-                <ol className="points">
-                  {run.points.map((p, i) => (
-                    <li key={i}>{p}</li>
-                  ))}
-                </ol>
-              </section>
-            )}
-            {run.brief && (
-              <details>
-                <summary className="muted" style={{ cursor: 'pointer' }}>看任务书（研究员拿到的研究问题）</summary>
-                <pre className="raw" style={{ maxHeight: 320 }}>{run.brief}</pre>
-              </details>
-            )}
-            {csvPaths.length > 0 && <SeriesCharts slug={run.slug} paths={csvPaths} />}
-            {run.report ? (
-              <ReportFrame slug={run.slug} path={run.report} />
-            ) : run.running ? (
-              <Empty title="研报还没写出来">
-                {texts.length ? texts.map((t, i) => <p key={i} className="brief" style={{ textAlign: 'left' }}>{t.summary}</p>) : '研究员正在查数据、写脚本。过程页能看到每一步。'}
-              </Empty>
-            ) : (
-              <Empty title="这次研究没有产出研报">看「过程」页的最后几步与「证据」页的日志，能知道它停在哪。</Empty>
-            )}
+    <div className="run-page">
+      <div className="run-head">
+        <DetailHead
+          back={back}
+          kind="run"
+          badges={run && (
+            <>
+              <DomainChip domain={run.domain} />
+              <VerdictBadge run={run} />
+              {run.invalidated && <span className="badge fail">口径有错，结论作废</span>}
+              {run.degenerate && (
+                <span className="badge fail" data-testid="degenerate-badge" title={run.degenerate.why}>
+                  输出退化
+                </span>
+              )}
+              {run.waiting && (
+                <span className="badge warn" data-testid="waiting-badge">
+                  等你回答 · 第 {run.waiting.round ?? '—'} 轮
+                </span>
+              )}
+            </>
+          )}
+          title={run?.title ?? (error ? '读取失败' : '加载中…')}
+          meta={run ? [
+            <>开始 {when(run.started_at)}</>,
+            <>耗时 {fmtDur(run.duration_s)}</>,
+            <>{run.rounds} 轮 · {run.running ? `${run.live_turns ?? run.turns} 步` : `${run.turns} 步`}</>,
+            <>tokens {fmtTokens(run.input_tokens)} / {fmtTokens(run.output_tokens)}</>,
+            run.finished_at ? <>结束 {ago(run.finished_at)}</> : null,
+            run.running ? <>每 8 秒刷新</> : null,
+            run.launch ? <span className="mono">{run.launch.token}</span> : null,
+          ].filter(Boolean) : undefined}
+          actions={run?.report ? (
+            <button type="button" className="secondary small" onClick={() => void exportReport(run.slug)}
+              title="自包含 HTML：图片内联、样式内嵌，发给同事双击就能看。公开分享链接需要另起 share server + 反向代理，见 docs/deploy.md">
+              <Icon name="external" size={14} /> 导出研报（HTML）
+            </button>
+          ) : undefined}
+        />
+        {error && <p className="error">读取失败：{error}</p>}
+      </div>
+      {/* 提醒与干预：窄屏在页签上方；宽屏（见 styles.css 的 .run-page）挪到右栏 sticky——读研报、翻过程时插话不用滚回页顶 */}
+      <div className="run-aside">
+        {run?.degenerate && (
+          <div className="notice" data-testid="degenerate-notice">
+            <b>这一轮没有做出研究。</b>{' '}{run.degenerate.why}。
+            它已被当作异常中断处理（续跑 / 换端点）；如果反复出现，是当前模型或网关的问题，换一个端点再试。
           </div>
         )}
-        {run && tab === 'steps' && <Timeline steps={steps} />}
-        {run && tab === 'evidence' && <Evidence run={run} />}
-        {run && tab === 'files' && <Files slug={run.slug} run={run} />}
-        {run && tab === 'ctx' && <ContextTab slug={run.slug} />}
+        {run && <AskBanner run={run} />}
+        {run && <Intervene run={run} onLaunched={(m) => setNotice(m)} />}
+        {notice && (
+          <p className="notice ok" onClick={() => setNotice('')} style={{ cursor: 'pointer' }}>
+            {notice}（点一下关掉）
+          </p>
+        )}
+      </div>
+      <div className="run-main">
+        <nav className="tabs" style={{ marginTop: 16, borderBottom: '1px solid var(--line)' }}>
+          {(
+            [
+              ['result', '结果'],
+              ['steps', '过程'],
+              ['evidence', '证据'],
+              ['files', '文件'],
+              ['ctx', '上下文'],
+            ] as [Tab, string][]
+          ).map(([k, label]) => (
+            <button key={k} type="button" className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
+              {label}
+              {k === 'steps' && run && <span className="n">{steps.length}</span>}
+              {k === 'files' && run && <span className="n">{run.files.length + (run.data_files?.length ?? 0)}</span>}
+            </button>
+          ))}
+        </nav>
+        <div className="drawer-body" style={{ padding: '20px 0 32px' }}>
+          {!run && !error && <p className="skel">加载中…</p>}
+          {run && tab === 'result' && (
+            <div className="grid">
+              {run.invalidated && (
+                <div className="notice">这份研报的数据口径有错，结论不成立，已作废；任务书更正后会重跑。保留在这里是为了可追溯。</div>
+              )}
+              {run.points.length > 0 && (
+                <section className="card">
+                  <h2>结论先行 <span className="muted small" style={{ fontWeight: 400 }}>取自研报</span></h2>
+                  <ol className="points">
+                    {run.points.map((p, i) => (
+                      <li key={i}>{p}</li>
+                    ))}
+                  </ol>
+                </section>
+              )}
+              {run.brief && (
+                <details>
+                  <summary className="muted" style={{ cursor: 'pointer' }}>看任务书（研究员拿到的研究问题）</summary>
+                  <pre className="raw" style={{ maxHeight: 320 }}>{run.brief}</pre>
+                </details>
+              )}
+              {csvPaths.length > 0 && <SeriesCharts slug={run.slug} paths={csvPaths} />}
+              {run.report ? (
+                <ReportFrame slug={run.slug} path={run.report} />
+              ) : run.running ? (
+                <Empty title="研报还没写出来">
+                  {texts.length ? texts.map((t, i) => <p key={i} className="brief" style={{ textAlign: 'left' }}>{t.summary}</p>) : '研究员正在查数据、写脚本。过程页能看到每一步。'}
+                </Empty>
+              ) : (
+                <Empty title="这次研究没有产出研报">看「过程」页的最后几步与「证据」页的日志，能知道它停在哪。</Empty>
+              )}
+            </div>
+          )}
+          {run && tab === 'steps' && <Timeline steps={steps} />}
+          {run && tab === 'evidence' && <Evidence run={run} />}
+          {run && tab === 'files' && <Files slug={run.slug} run={run} />}
+          {run && tab === 'ctx' && <ContextTab slug={run.slug} />}
+        </div>
       </div>
     </div>
   )

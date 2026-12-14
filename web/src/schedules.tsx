@@ -211,7 +211,7 @@ function ScheduleForm({ onDone, onError }: { onDone: (msg: string) => void; onEr
   }
 
   return (
-    <form className="card form" onSubmit={(e) => void submit(e)} style={{ marginBottom: 16 }}>
+    <form className="card form schedules-form" onSubmit={(e) => void submit(e)} style={{ marginBottom: 16 }}>
       <div className="grid cols-2">
         <label>
           怎么触发

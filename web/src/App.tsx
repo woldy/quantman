@@ -138,7 +138,7 @@ function Sessions({ onOpen }: { onOpen: (id: string) => void }): ReactNode {
       {rows.length === 0 && list.data && (
         <Empty title="还没有对话">点右上角「直接对话」，写清你想让它研究什么。</Empty>
       )}
-      <div className="grid cols-2">
+      <div className="card-grid">
         {rows.map((s) => (
           <div key={s.id} className="card case" role="button" tabIndex={0} onClick={() => onOpen(s.id)} onKeyDown={(e) => e.key === 'Enter' && onOpen(s.id)}>
             <div className="chips">

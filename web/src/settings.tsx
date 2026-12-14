@@ -119,7 +119,7 @@ export function SettingsPage(): ReactNode {
         </div>
       )}
 
-      <div className="grid cols-2">
+      <div className="grid cols-2 settings-grid">
         <form className="card form" onSubmit={(e) => void save(e)}>
           <Section title="端点" sub="provider 决定协议：openai_compat 打 /chat/completions，anthropic 打 /v1/messages">
             <label>

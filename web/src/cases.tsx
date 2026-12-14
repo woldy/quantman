@@ -74,7 +74,7 @@ export function CasesView({ onOpen }: { onOpen: (slug: string) => void }): React
       </div>
       {!data && !error && <p className="skel">加载中…</p>}
       {data && cases.length === 0 && <Empty title="这个筛选下还没有案例">换一个领域，或到「任务库」下发一个。</Empty>}
-      <div className="grid cols-3" style={{ alignItems: 'start' }}>
+      <div className="card-grid" style={{ alignItems: 'start' }}>
         {cases.map((r) => (
           <CaseCard key={r.slug} run={r} onOpen={onOpen} />
         ))}

@@ -129,7 +129,7 @@ a {
 /* ---------------------------------------------------------------- 外壳 */
 .shell {
   display: grid;
-  grid-template-columns: 236px 1fr;
+  grid-template-columns: 236px minmax(0, 1fr);
   min-height: 100vh;
 }
 
@@ -262,10 +262,14 @@ a {
 }
 
 main {
-  padding: 26px 32px 56px;
-  max-width: 1440px;
+  /* 宽屏：内容铺到视口边。过去卡在 1440px——1920 的屏右边空 276px，2560 的屏空 916px（三分之一多的屏是空白），
+     网格的列数也永远不变。现在只在超过 2400px（带状屏）时居中限宽，免得一行横跨整块屏；
+     左右留白随宽度伸缩。要限宽的是「读的东西」（研报正文、过程时间线），不是整个页面。 */
+  padding: 26px clamp(20px, 1.5vw, 40px) 56px;
+  max-width: 2400px;
   width: 100%;
   min-width: 0;
+  justify-self: center;
 }
 
 .page-head {
@@ -412,10 +416,22 @@ main {
   letter-spacing: -0.005em;
 }
 
-.cards {
+/* 卡片墙：列数由「卡片理想宽度」决定，宽屏自动多列。用 auto-fill 不用 auto-fit——只有一两张卡时，
+   auto-fit 会把它们拉成横幅（教训页两条教训各占半屏），auto-fill 留着空轨道、卡片保持可读的宽度。 */
+.cards,
+.card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
   gap: 16px;
+}
+
+.card-grid {
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+}
+
+/* 横向的信息卡（进行中的研究）：每张自带标题行、进度条与一行「最新一步」，理想宽度比竖卡大 */
+.card-grid.wide {
+  grid-template-columns: repeat(auto-fill, minmax(560px, 1fr));
 }
 
 .grid {
@@ -454,7 +470,10 @@ main {
   }
   .grid.cols-4,
   .grid.cols-3,
-  .grid.cols-2 {
+  .grid.cols-2,
+  .cards,
+  .card-grid,
+  .card-grid.wide {
     grid-template-columns: 1fr;
   }
   main {
@@ -950,10 +969,11 @@ td.head {
   color: var(--muted);
 }
 
-/* 时间线（研究过程） */
+/* 时间线（研究过程）——读的东西限宽：宽屏上一条命令横跨两千像素没法读 */
 .timeline {
   position: relative;
   padding-left: 26px;
+  max-width: 1280px;
 }
 
 .timeline::before {
@@ -1359,7 +1379,7 @@ pre.log {
 /* 任务卡 */
 .task-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(312px, 1fr));
   gap: 14px;
 }
 
@@ -1598,6 +1618,12 @@ pre.log {
   margin-bottom: 16px;
 }
 
+/* 开头那个图层图标与选中的深色 chip 只隔 8px，看着像压在 chip 上——再让开一点 */
+.filters > svg {
+  margin-right: 6px;
+  color: var(--muted);
+}
+
 .filters .spacer {
   flex: 1;
 }
@@ -1698,10 +1724,15 @@ pre.log {
 /* ---------------------------------------------------------------- 会话页与预览（沿用类名，按新变量重画） */
 .session-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  /* 产物栏随视口加宽（320 → 460）：宽屏下右边不再是一根细条，聊天列让出富余的宽度 */
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 24vw, 460px);
   gap: 16px;
   /* 视口高减去统一详情头（返回 / 类型 / 标题 / 元信息约 100px）与页边距：聊天区自己滚，页面整体不滚 */
   height: calc(100vh - 175px);
+  /* 宽屏：聊天 + 产物栏整组居中（上限 = 1080 的聊天区 + 产物栏 + 间距），
+     而不是聊天居中、产物栏孤悬在视口最右边 */
+  max-width: 1600px;
+  margin-inline: auto;
   min-height: 520px;
 }
 
@@ -1723,6 +1754,10 @@ main:has(.session-grid) {
   gap: 10px;
   min-width: 0;
   min-height: 0;
+  /* 宽屏：一行对话别拉到两千像素宽——聊天区限宽居中，产物栏随视口加宽（见 .session-grid） */
+  width: 100%;
+  max-width: 1080px;
+  justify-self: center;
 }
 
 .side {
@@ -2042,4 +2077,215 @@ main:has(.session-grid) {
 
 .status-bad {
   color: var(--bad);
+}
+
+/* ---------------------------------------------------------------- 宽屏
+   页面本身铺到视口边（见 main），这里管的是「铺开之后怎么排」：
+   ≥1441px 首页 hero 分两栏、证据与文件页签分栏、设置页表单限宽；
+   ≥1760px 研究详情分两栏（右栏常驻提醒与干预）；
+   ≥2000px 大标题与统计数字放大一档。
+   窄于这些宽度时，布局与顺序和原来一致（单列）。 */
+
+/* 首页 hero：左边是定位与三个入口，右边是覆盖的研究领域——过去宽屏上这张卡只有左半边有字 */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px;
+  align-items: center;
+  padding: 28px 32px;
+  background: linear-gradient(135deg, var(--panel) 0%, var(--accent-soft) 100%);
+}
+
+.hero-side {
+  display: none;
+  gap: 12px;
+}
+
+.hero-domains {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hero-domains .chip {
+  font-size: 13.5px;
+  padding: 5px 12px;
+}
+
+.hero-side p {
+  margin: 0;
+}
+
+@media (min-width: 1441px) {
+  .hero {
+    grid-template-columns: minmax(0, 1.3fr) minmax(380px, 0.7fr);
+  }
+
+  .hero-side {
+    display: grid;
+  }
+}
+
+/* 研究详情：头部横跨全宽；右栏放「它在等你回答」与干预面板（插话 / 取消 / 续跑 / 记教训），
+   sticky 常驻——读研报、翻过程的时候要插话不用滚回页顶。没有可放的东西时整栏不占位。 */
+.run-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.run-aside {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.run-aside:empty {
+  display: none;
+}
+
+.run-main {
+  min-width: 0;
+}
+
+@media (min-width: 1760px) {
+  .run-page {
+    grid-template-columns: minmax(0, 1fr) clamp(340px, 22vw, 420px);
+    grid-template-areas:
+      'head head'
+      'main aside';
+    column-gap: 24px;
+    align-items: start;
+  }
+
+  .run-page > .run-head {
+    grid-area: head;
+  }
+
+  .run-page > .run-main {
+    grid-area: main;
+  }
+
+  .run-page > .run-aside {
+    grid-area: aside;
+    margin-bottom: 0;
+    position: sticky;
+    top: 16px;
+    /* 比视口高就自己滚，否则 sticky 的元素滚不到底 */
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+  }
+
+  /* 右栏没有可放的东西时（不是任务库里的研究：没有干预面板、也没有提醒）整列收起，主栏铺满——
+     否则右边空着一条四百像素的白，正文反而比窄屏还窄 */
+  .run-page:has(> .run-aside:empty) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'head'
+      'main';
+  }
+}
+
+/* 证据 / 文件页签：原来五块竖着摞成一根长条；宽屏下并排。窄屏保持单列（块的高度参差，并排反而难读） */
+.evidence-grid,
+.files-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.evidence-grid > .span-all,
+.files-grid > .span-all {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 1441px) {
+  .evidence-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .files-grid {
+    grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  }
+}
+
+/* 表单：字段不该随着页面铺到两千像素宽——一行两个输入框各占九百像素 */
+.schedules-form {
+  max-width: 1120px;
+}
+
+/* 任务库：按领域分块。窄屏一块一整行；宽得下就几块并排（auto-fit：只筛出一个领域时它自己占满）。
+   不并排的话，只有一两个任务的领域（期权 / 波动率 / 宏观）在宽屏上占一小条、右边空着大半。 */
+.task-sections {
+  display: grid;
+  gap: 24px 16px;
+  grid-template-columns: repeat(auto-fit, minmax(720px, 1fr));
+  align-items: start;
+  margin-top: 28px;
+}
+
+.task-sections .section {
+  margin-top: 0;
+}
+
+/* 工具矩阵：每类一块。窄屏一块一整行（块内 .tools 多列）；宽屏类别为列、块内纵向。
+   不这么做的话，每类只有两三个工具，在 2560 的屏上全挤在左边、右边空着大半。 */
+.tool-matrix {
+  display: grid;
+  gap: 18px 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 1441px) {
+  .tool-matrix {
+    grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+    align-items: start;
+  }
+
+  .tool-matrix .tools {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 数据地图的两张卡（开源数据 / 本机数据中枢）：宽得下就并排，各占一半（auto-fit 在 2560 下会排三条轨道、右边空一条） */
+.data-map-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 1101px) {
+  .data-map-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1201px) {
+  .settings-grid {
+    grid-template-columns: minmax(0, 880px) minmax(320px, 1fr);
+    align-items: start;
+  }
+}
+
+@media (min-width: 2000px) {
+  /* 超宽屏（2560 一类）：大标题与统计数字跟着放大一档，不然 14px 的字在 27 寸上显得很小 */
+  .page-head h1,
+  .detail-head h1 {
+    font-size: 25px;
+  }
+
+  .stat {
+    padding: 18px 22px;
+  }
+
+  .stat .n {
+    font-size: 32px;
+  }
+
+  .stat .l {
+    font-size: 13.5px;
+  }
+
+  .stat .h {
+    font-size: 12.5px;
+  }
 }

@@ -343,8 +343,37 @@ with sync_playwright() as p:
         view.wait_for(timeout=45000)
         view.click()
         page.wait_for_selector("text=带着要求续跑一轮", timeout=15000)  # 任务库里的研究：详情页能干预
+        # 宽屏（2200）：研究详情分两栏——干预面板挪到右栏 sticky 常驻，主栏铺满。过去内容区卡在 1440px，
+        # 2560 的屏右边空出 916px；现在页面铺到视口边，只有「读的东西」（研报正文 / 时间线）限宽。
+        page.set_viewport_size({"width": 2200, "height": 1300})
+        page.wait_for_timeout(500)
+        wide = page.evaluate("""() => {
+          const a = document.querySelector('.run-aside').getBoundingClientRect();
+          const m = document.querySelector('.run-main').getBoundingClientRect();
+          const page_ = document.querySelector('main').getBoundingClientRect();
+          return { asideW: Math.round(a.width), asideLeft: Math.round(a.left), mainRight: Math.round(m.right),
+                   pageW: Math.round(page_.width), sticky: getComputedStyle(document.querySelector('.run-aside')).position,
+                   blank: Math.round(window.innerWidth - page_.right) };
+        }""")
+        report["wide_detail_two_columns"] = (wide["asideW"] >= 340 and wide["sticky"] == "sticky"
+                                             and wide["asideLeft"] > wide["mainRight"] and wide["pageW"] > 1800
+                                             and wide["blank"] < 80)
+        page.set_viewport_size({"width": 1380, "height": 900})
+        page.wait_for_timeout(500)
+        # 收回窄屏：右栏回到页签上方（单列），顺序与原来一致
+        report["narrow_detail_single_column"] = page.evaluate(
+            "() => { const a = document.querySelector('.run-aside').getBoundingClientRect(); const m = document.querySelector('.run-main').getBoundingClientRect(); return a.bottom <= m.top + 1 }")
         page.click(".detail-head button.back")
         page.wait_for_selector("h1:has-text('任务库')", timeout=10000)
+        # 宽屏的任务库：领域块并排（期权只有两个任务，过去在 2560 的屏上占左边一小条、右边空着大半）
+        page.set_viewport_size({"width": 2200, "height": 1300})
+        page.wait_for_timeout(500)
+        report["wide_task_grid_columns"] = page.evaluate(
+            "() => getComputedStyle(document.querySelector('.task-sections')).gridTemplateColumns.split(' ').filter(Boolean).length") >= 2
+        page.set_viewport_size({"width": 1380, "height": 900})
+        page.wait_for_timeout(400)
+        report["narrow_task_sections_single_column"] = page.evaluate(
+            "() => getComputedStyle(document.querySelector('.task-sections')).gridTemplateColumns.split(' ').filter(Boolean).length") == 1
         report["launch_finished"] = True
     except Exception as e:  # noqa: BLE001
         report["launch_finished"] = False
@@ -487,7 +516,8 @@ checks = [
     "session_detail_head", "run_detail_head", "topic_detail_route", "topic_detail_head", "cases_view_url", "legacy_raw_routes",
     "context_tab", "ask_banner", "lessons_page", "pool_section", "bench_page", "topics_page", "evidence_verify",
     "run_drawer_result", "run_drawer_steps", "run_drawer_evidence", "research_artifacts_seen",
-    "launch_running_card", "launch_log_button", "launch_finished", "cases_page",
+    "launch_running_card", "launch_log_button", "launch_finished",
+    "wide_detail_two_columns", "narrow_detail_single_column", "wide_task_grid_columns", "narrow_task_sections_single_column", "cases_page",
 ]
 report["failed_checks"] = [c for c in checks if report.get(c) is not True]
 report["PASS"] = bool(

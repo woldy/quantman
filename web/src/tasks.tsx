@@ -292,7 +292,7 @@ export function TasksPage({ onOpen }: { onOpen: (slug: string) => void }): React
       />
       {running.length > 0 && (
         <Section title="进行中" sub={running.map((x) => latestByTask.get(x.task_id)?.title ?? x.task_id).join('、')}>
-          <div className="grid">
+          <div className="card-grid wide">
             {running.map((l) => (
               <RunningCard key={l.token} launch={l} run={latestByTask.get(l.task_id) ?? null} onOpen={onOpen} onCancel={(x) => void doCancel(x)} onLog={(x) => setLogOf(x)} />
             ))}
@@ -309,20 +309,24 @@ export function TasksPage({ onOpen }: { onOpen: (slug: string) => void }): React
         <span className="spacer" />
         <input type="search" autoComplete="off" placeholder="搜索任务书…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
-      {DOMAIN_ORDER.filter((d) => d === domain || (domain === 'all' && shown.some((t) => t.domain === d))).map((d) => {
-        const list = shown.filter((t) => t.domain === d)
-        if (!list.length) return null
-        const passedHere = list.filter((t) => latestByTask.get(t.id) ? isPass(latestByTask.get(t.id) as RunSummary) : false).length
-        return (
-          <Section key={d} title={DOMAIN_LABELS[d]} sub={`${list.length} 个任务 · ${passedHere} 个有过门禁的结果`} right={<DomainChip domain={d} />}>
-            <div className="task-grid">
-              {list.map((t) => (
-                <TaskCard key={t.id} task={t} run={latestByTask.get(t.id) ?? null} onBrief={() => setBriefTask(t)} onLaunch={() => setLaunchTask(t)} onOpen={(s) => onOpen(s)} />
-              ))}
-            </div>
-          </Section>
-        )
-      })}
+      {/* 按领域分块。窄屏一块一整行；宽屏（见 styles.css 的 .task-sections）几块并排——
+          否则只有一两个任务的领域（期权 / 波动率 / 宏观）在宽屏上占一小条、右边空着大半 */}
+      <div className="task-sections">
+        {DOMAIN_ORDER.filter((d) => d === domain || (domain === 'all' && shown.some((t) => t.domain === d))).map((d) => {
+          const list = shown.filter((t) => t.domain === d)
+          if (!list.length) return null
+          const passedHere = list.filter((t) => latestByTask.get(t.id) ? isPass(latestByTask.get(t.id) as RunSummary) : false).length
+          return (
+            <Section key={d} title={DOMAIN_LABELS[d]} sub={`${list.length} 个任务 · ${passedHere} 个有过门禁的结果`} right={<DomainChip domain={d} />}>
+              <div className="task-grid">
+                {list.map((t) => (
+                  <TaskCard key={t.id} task={t} run={latestByTask.get(t.id) ?? null} onBrief={() => setBriefTask(t)} onLaunch={() => setLaunchTask(t)} onOpen={(s) => onOpen(s)} />
+                ))}
+              </div>
+            </Section>
+          )
+        })}
+      </div>
       {tasks.length > 0 && shown.length === 0 && <Empty title="没有匹配的任务书">换个领域或清空搜索词。</Empty>}
       {tasks.length === 0 && !error && <p className="skel">任务库加载中…</p>}
 
