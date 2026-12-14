@@ -196,7 +196,7 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
              max_turns: int | None = None, session_id: str | None = None, resume: str | None = None,
              grind: bool = True, timeout_s: float | None = None, tag: str | None = None,
              endpoint: dict[str, str] | None = None, endpoint_name: str = "", steer: bool = True,
-             out=print) -> tuple[int, dict[str, Any]]:
+             env_extra: dict[str, str] | None = None, out=print) -> tuple[int, dict[str, Any]]:
     """跑一次研究。返回 (退出码, result 事件)；没有 result 事件时第二个值为空字典。
 
     续跑（``resume``）或在一个已有工作区里起新会话时，事件流与 stderr **追加**到同一份文件，每一轮的会话
@@ -218,6 +218,8 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     for sub in ("artifacts", "notes", "work"):
         (ws / sub).mkdir(parents=True, exist_ok=True)
     env = research_env(root, provider)
+    if env_extra:
+        env.update({k: v for k, v in env_extra.items() if v})       # 研究基准用它把工具层的数据指针锁进沙盒数据根
     if endpoint:
         env.update({k: v for k, v in endpoint.items() if v})       # 池里选中的端点优先于配置里的缺省端点
     if steer:

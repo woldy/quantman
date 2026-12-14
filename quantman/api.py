@@ -558,6 +558,57 @@ def lesson_add(body: LessonRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(e)) from None
 
 
+# ---------------------------------------------------------------- 问题（研究资产图）
+@router.get("/topics")
+def topics_list() -> dict[str, Any]:
+    """按研究问题聚合：每个问题几次尝试、几次过门禁、最新结论。首回可能要算几秒（后台线程），``computing`` 为真时先回上一份。"""
+    from . import topics as T
+
+    return T.snapshot()
+
+
+@router.get("/topics/detail")
+def topic_detail(key: str) -> dict[str, Any]:
+    """一个问题的全部尝试：每次的门禁 / 结论 / 花费、逐轮血缘（指令摘要）、用到的数据。"""
+    from . import topics as T
+
+    d = T.topic(key)
+    if d is None:
+        raise HTTPException(status_code=404, detail="没有这个问题（可能已被删除，或记录还没落盘）")
+    return d
+
+
+# ---------------------------------------------------------------- 研究基准
+class BenchRunRequest(BaseModel):
+    cases: list[str] | None = None     # 缺省全部
+    max_turns: int = 40
+    timeout_s: float = 1800
+
+
+@router.get("/bench")
+def bench_overview() -> dict[str, Any]:
+    """研究基准：有哪些用例、最近一轮逐键结果、历史得分、这一轮的状态。"""
+    from .bench import runner
+
+    return runner.overview()
+
+
+@router.post("/bench/run", status_code=202)
+def bench_run(body: BenchRunRequest) -> dict[str, Any]:
+    """后台起一轮基准（独立进程）。用的是你配的模型端点：七题 × 几十轮工具调用。"""
+    from .bench import runner
+
+    try:
+        for i in body.cases or []:
+            runner.C.get(i)
+        return runner.start(body.cases or [], max_turns=max(1, min(int(body.max_turns), 200)),
+                            timeout_s=max(60.0, min(float(body.timeout_s), 14400)))
+    except KeyError as e:
+        raise HTTPException(status_code=400, detail=f"没有这个用例：{e.args[0]!r}") from None
+    except runner.BenchError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+
+
 @router.post("/lessons/{lesson_id}/status")
 def lesson_status(lesson_id: str, body: LessonStatusRequest) -> dict[str, Any]:
     from . import lessons as L

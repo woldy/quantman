@@ -273,6 +273,23 @@ def build_parser() -> argparse.ArgumentParser:
         x.add_argument("lesson_id", help="教训 id")
         x.add_argument("--home", help="数据根")
 
+    p = sub.add_parser("bench", help="研究基准：七个带已知真值的合成数据用例，量「研究员的结论对不对」——list / run / report")
+    bsub = p.add_subparsers(dest="bcmd")
+    bl = bsub.add_parser("list", help="有哪些用例、各考什么")
+    bl.add_argument("--json", action="store_true", help="输出 JSON")
+    br = bsub.add_parser("run", help="跑一轮（逐题：沙盒数据根 → 真实研究流程 → 逐键判分）；用的是你配的模型端点")
+    br.add_argument("--home", help="数据根（结果落 <数据根>/bench/last.json，研究工作区落 research/）")
+    br.add_argument("--case", action="append", help="只跑点名的用例（可重复）；缺省全部")
+    br.add_argument("--provider", help="LOADN_PROVIDER（测试用 fake）")
+    br.add_argument("--max-turns", type=int, default=40, help="每题最多多少轮（缺省 %(default)s）")
+    br.add_argument("--timeout", type=float, default=1800, help="每题的墙钟上限秒（缺省 %(default)s）")
+    br.add_argument("--force", action="store_true", help="重建沙盒数据（缺省复用已生成的——数据是确定性的）")
+    br.add_argument("--background", action="store_true", help="后台跑：日志落 var/bench.log，状态在 var/bench_state.json")
+    bp = bsub.add_parser("report", help="看最近一轮的结果（或历史上每一轮的得分）")
+    bp.add_argument("--home", help="数据根")
+    bp.add_argument("--history", action="store_true", help="列历史上每一轮的得分")
+    bp.add_argument("--json", action="store_true", help="输出 JSON")
+
     p = sub.add_parser("ctx", help="一次研究的上下文构成：按轮次看工具结果 / 助手输出 / 思考各占多少（只有长度，没有内容）")
     p.add_argument("target", help="研究工作区的目录名（在数据根 research/ 下）或路径")
     p.add_argument("--home", help="数据根")
@@ -529,6 +546,63 @@ def _lesson_cmd(args: argparse.Namespace) -> int:
     except L.LessonError as e:
         print(f"quantman lesson：{e}", file=sys.stderr)
         return 1
+
+
+def _bench_cmd(args: argparse.Namespace) -> int:
+    """quantman bench <list|run|report>：研究基准。"""
+    from .bench import cases as C
+    from .bench import runner as R
+
+    home = _home(args) or data_root()
+    if args.bcmd is None:
+        print("用法：quantman bench list | run [--case id …] [--background] | report [--history]", file=sys.stderr)
+        return 2
+    if args.bcmd == "list":
+        if args.json:
+            print(json.dumps([{"id": c.id, "title": c.title, "tests": c.tests, "domain": c.domain, "keys": list(c.schema)}
+                              for c in C.CASES], ensure_ascii=False, indent=2))
+            return 0
+        last = (R.last(home) or {}).get("cases") or []
+        got = {x["case"]: x for x in last}
+        for c in C.CASES:
+            r = got.get(c.id)
+            tag = "—" if r is None else ("✓ 全对" if r["all_pass"] else f"✗ {r['passed']}/{r['required']} 键")
+            print(f"{tag:<10} {c.id:<22} {c.title}")
+            print(f"{'':<10} {'':<22} 考：{c.tests}；答案键：{'、'.join(c.schema)}")
+        print("\n跑一轮：quantman bench run（约 7 题 × 几十轮工具调用，用的是你配的模型端点）")
+        return 0
+    if args.bcmd == "run":
+        ids = args.case or []
+        if args.background:
+            st = R.start(ids, root=home, max_turns=args.max_turns, timeout_s=args.timeout)
+            print(f"已在后台启动（pid {st['pid']}）：日志 {st['log']}；进度看 quantman bench report，或 dashboard 的「基准」页")
+            return 0
+        R.run(ids, root=home, provider=args.provider, max_turns=args.max_turns, timeout_s=args.timeout, force=args.force)
+        return 0
+    if args.history:
+        rows = R.history(home)
+        if args.json:
+            print(json.dumps(rows, ensure_ascii=False, indent=2))
+            return 0
+        for r in rows:
+            print(f"{r['at']}  {r['passed_cases']}/{r['total_cases']} 题全对  逐键 {r['passed_keys']}/{r['total_keys']}（{r['score_text']}）")
+        return 0
+    s = R.last(home)
+    if s is None:
+        print("还没跑过：quantman bench run")
+        return 1
+    if args.json:
+        print(json.dumps(s, ensure_ascii=False, indent=2))
+        return 0
+    print(f"{s['at']}  {s['passed_cases']}/{s['total_cases']} 题全对  逐键 {s['passed_keys']}/{s['total_keys']}（{s['score_text']}）")
+    for r in s["cases"]:
+        print(f"  {'✓' if r['all_pass'] else '✗'} {r['case']:<22} {r['passed']}/{r['required']} 键  {r['turns'] or '—'} 轮 / {r['seconds']}s"
+              + (f"  ⚠ 被{r['rate_limited']}打断" if r.get("rate_limited") else "") + ("" if r["has_answers"] else "  （没有 answers.json）"))
+        for k in r["keys"]:
+            if not k["ok"]:
+                print(f"      {k['key']}：期望 {k['expected']}，得到 {k['got']}")
+        print(f"      {r['workspace']}")
+    return 0
 
 
 def _ctx_cmd(args: argparse.Namespace) -> int:
@@ -1228,6 +1302,8 @@ def main(argv: list[str] | None = None) -> int:
         return _lesson_cmd(args)
     if args.cmd == "ctx":
         return _ctx_cmd(args)
+    if args.cmd == "bench":
+        return _bench_cmd(args)
     print(f"quantman {args.cmd}：尚未实现（计划步骤 {PLANNED.get(args.cmd, '?')}）", file=sys.stderr)
     return 2
 

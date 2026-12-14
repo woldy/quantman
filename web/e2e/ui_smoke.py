@@ -325,6 +325,22 @@ with sync_playwright() as p:
     except Exception as e:  # noqa: BLE001
         report["context_tab"] = False
         report["context_error"] = str(e)[:300]
+    # ---- 问题页：预置研究被聚成一个问题，点进去看尝试与血缘
+    try:
+        page.click("nav a:has-text('问题')")
+        page.wait_for_selector("h1:has-text('问题')", timeout=10000)
+        page.wait_for_selector("tr:has-text('ui smoke')", timeout=45000)        # 首次要读事件流，后台线程算
+        page.click("tr:has-text('ui smoke')")
+        page.wait_for_selector("h1:has-text('ui smoke')", timeout=15000)
+        page.wait_for_selector("text=次尝试", timeout=15000)
+        import urllib.parse
+
+        report["topics_page"] = api("GET", "/api/qm/topics/detail?key=" + urllib.parse.quote("free:ui smoke"))[0] == 200
+        page.click("nav a:has-text('任务库')")
+        page.wait_for_selector("h1:has-text('任务库')", timeout=10000)
+    except Exception as e:  # noqa: BLE001
+        report["topics_page"] = False
+        report["topics_error"] = str(e)[:300]
     # ---- 研究员停下来问人：横幅 + 徽标 + 问题全文
     try:
         goto(page, "/runs/20260101-000000-ui-ask")
@@ -353,6 +369,18 @@ with sync_playwright() as p:
     except Exception as e:  # noqa: BLE001
         report["lessons_page"] = False
         report["lessons_error"] = str(e)[:300]
+    # ---- 基准页：七个用例都在，还没跑过时如实说
+    try:
+        page.click("nav a:has-text('基准')")
+        page.wait_for_selector("h1:has-text('基准')", timeout=10000)
+        page.wait_for_function("document.querySelectorAll('.card.case').length >= 7", timeout=15000)
+        page.wait_for_selector("text=还没跑过基准", timeout=15000)
+        report["bench_page"] = api("GET", "/api/qm/bench")[1]["cases"].__len__() == 7
+        page.click("nav a:has-text('任务库')")
+        page.wait_for_selector("h1:has-text('任务库')", timeout=10000)
+    except Exception as e:  # noqa: BLE001
+        report["bench_page"] = False
+        report["bench_error"] = str(e)[:300]
     # ---- 设置页：端点池（缺省只有一个端点时会提示加备用）
     try:
         page.click("nav a:has-text('设置')")
@@ -388,7 +416,7 @@ checks = [
     "tool_line_kept_after_turn", "todos_seen", "artifact_preview_seen", "history_after_reload",
     "todos_after_reload", "artifacts_after_reload", "approval_card_seen", "approval_card_gone",
     "plan_card_seen", "plan_card_gone", "plan_exec_turn_done", "task_library_listed", "task_brief_readable",
-    "studies_system_hidden", "studies_has_search", "context_tab", "ask_banner", "lessons_page", "pool_section",
+    "studies_system_hidden", "studies_has_search", "context_tab", "ask_banner", "lessons_page", "pool_section", "bench_page", "topics_page",
     "run_drawer_result", "run_drawer_steps", "run_drawer_evidence", "research_artifacts_seen",
     "launch_running_card", "launch_finished", "cases_page",
 ]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import time
 from pathlib import Path
 
 import pytest
@@ -134,3 +135,49 @@ def test_pool_endpoint_test(client, monkeypatch):
     r = client.post("/api/qm/llm/endpoints/main/test").json()
     assert r["ok"] and r["latency_ms"] == 12 and "sk-live-1234567890" not in json.dumps(r)
     assert client.post("/api/qm/llm/endpoints/ghost/test").status_code == 404
+
+
+# ------------------------------------------------------------------ 研究基准
+def test_bench_endpoints(client, monkeypatch):
+    from quantman.bench import runner
+
+    d = client.get("/api/qm/bench").json()
+    assert [c["id"] for c in d["cases"]] == [c.id for c in runner.C.CASES] and len(d["cases"]) == 7
+    assert d["last"] is None and d["history"] == [] and d["state"] == {}
+    assert client.post("/api/qm/bench/run", json={"cases": ["nope"]}).status_code == 400
+    started = {}
+
+    def fake_start(cases, *, max_turns, timeout_s):
+        started.update(cases=cases, max_turns=max_turns, timeout_s=timeout_s)
+        return {"running": True, "pid": 4242}
+
+    monkeypatch.setattr(runner, "start", fake_start)
+    r = client.post("/api/qm/bench/run", json={"cases": ["momentum-effect"], "max_turns": 999, "timeout_s": 5})
+    assert r.status_code == 202 and r.json()["pid"] == 4242
+    assert started == {"cases": ["momentum-effect"], "max_turns": 200, "timeout_s": 60.0}, "轮数与墙钟要被夹在合理范围内"
+    def busy(*a, **k):
+        raise runner.BenchError("已有一轮基准在跑，等它结束或看 var/bench.log")
+
+    monkeypatch.setattr(runner, "start", busy)
+    r = client.post("/api/qm/bench/run", json={})
+    assert r.status_code == 409 and "已有一轮" in r.json()["detail"]
+
+
+# ------------------------------------------------------------------ 问题（研究资产图）
+def test_topics_endpoints(client, tmp_path):
+    ws = tmp_path / "research" / "20260101-000000-apiq"
+    (ws / "work").mkdir(parents=True)
+    (ws / "work" / "session.history.jsonl").write_text(
+        json.dumps({"idea": "接口用的问题", "started_at": "2026-01-01T00:00:00+0800", "finished_at": "", "result": {}}) + "\n",
+        encoding="utf-8")
+    r = client.get("/api/qm/topics")
+    assert r.status_code == 200 and r.json()["computing"] in (True, False)
+    for _ in range(100):
+        d = client.get("/api/qm/topics").json()
+        if not d["computing"]:
+            break
+        time.sleep(0.05)
+    assert [t["key"] for t in d["topics"]] == ["free:接口用的问题"]
+    ok = client.get("/api/qm/topics/detail", params={"key": "free:接口用的问题"})
+    assert ok.status_code == 200 and ok.json()["attempts"][0]["slug"] == "20260101-000000-apiq"
+    assert client.get("/api/qm/topics/detail", params={"key": "free:没有"}).status_code == 404

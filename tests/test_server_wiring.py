@@ -233,6 +233,8 @@ def test_qm_health_is_mounted_ahead_of_spa_fallback(wired):
     for must in ("/api/qm/llm/pool", "/api/qm/llm/endpoints",            # 端点池：查看 / 增改
                  "/api/qm/runs/{slug}/steer", "/api/qm/runs/{slug}/context",   # 运行中插话 / 上下文构成
                  "/api/qm/lessons", "/api/qm/lessons/{lesson_id}/status",      # 教训库（影子模式）
+                 "/api/qm/bench", "/api/qm/bench/run",                        # 研究基准
+                 "/api/qm/topics", "/api/qm/topics/detail",                  # 问题（研究资产图）
                  "/api/qm/runs/{slug}/save-task", "/api/qm/research/{slug}/export"):
         assert must in mounted, must
     assert wired["order"]["qm_before_spa"] is True, "第三方路由必须早于 SPA 通配兜底，否则永远 404"

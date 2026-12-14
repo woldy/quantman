@@ -14,6 +14,8 @@ import { RunPage } from './runs'
 import { CostPage } from './cost'
 import { SchedulesPage } from './schedules'
 import { LessonsPage } from './lessons'
+import { BenchPage } from './bench'
+import { TopicsPage } from './topics'
 import { SettingsPage } from './settings'
 import { ComparePage } from './compare'
 import { StudiesPage } from './studies'
@@ -163,6 +165,7 @@ function FinhackPage({ title, intro, path }: { title: string; intro: string; pat
 const NAV: { to: string; label: string; icon: string; group?: string }[] = [
   { to: '/', label: '概览', icon: 'home' },
   { to: '/studies', label: '研究记录', icon: 'layers' },
+  { to: '/topics', label: '问题', icon: 'search' },
   { to: '/tasks', label: '任务库', icon: 'tasks' },
   { to: '/cases', label: '案例', icon: 'cases' },
   { to: '/capabilities', label: '它能做什么', icon: 'spark' },
@@ -173,6 +176,7 @@ const NAV: { to: string; label: string; icon: string; group?: string }[] = [
   { to: '/cost', label: '成本', icon: 'activity', group: '系统' },
   { to: '/schedules', label: '定时任务', icon: 'clock', group: '系统' },
   { to: '/lessons', label: '教训', icon: 'book', group: '系统' },
+  { to: '/bench', label: '基准', icon: 'sigma', group: '系统' },
   { to: '/settings', label: '设置', icon: 'shield', group: '系统' },
 ]
 
@@ -254,6 +258,8 @@ export default function App(): ReactNode {
           <HomePage onNavigate={navigate} onOpen={openRun} />
         ) : page === '/studies' ? (
           <StudiesPage onOpen={(href) => { location.hash = href.replace(/^#/, '') }} />
+        ) : page === '/topics' ? (
+          <TopicsPage onOpen={openRun} />
         ) : page === '/tasks' ? (
           <TasksPage onOpen={openRun} />
         ) : page === '/cases' ? (
@@ -274,6 +280,8 @@ export default function App(): ReactNode {
           <SchedulesPage />
         ) : page === '/lessons' ? (
           <LessonsPage onOpen={openRun} />
+        ) : page === '/bench' ? (
+          <BenchPage onOpen={openRun} />
         ) : page === '/settings' ? (
           <SettingsPage />
         ) : (
