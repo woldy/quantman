@@ -16,5 +16,10 @@ web/e2e
 deploy
 !deploy/entrypoint.sh
 !deploy/loadn/**
+!deploy/finhack/fetch-source.py
+!deploy/finhack/check-imports.py
+!deploy/finhack/entrypoint.sh
+!deploy/finhack/finhack-src.tar.gz
+!deploy/finhack/finhack-src.tar.gz.sha256
 .env
 *.key

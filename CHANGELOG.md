@@ -6,6 +6,37 @@
 
 ## [Unreleased]
 
+### Added — 2026-12-14：镜像自带 finhack（独立 finhack 镜像）
+
+「独立 finhack 镜像」一直挂在待办上：finhack 是 GPL-3.0 / 商业双授权，分发方式要项目所有者定——已定为直接打包。
+此前容器里要用 finhack，只能把宿主的 conda 环境与源码树**同路径只读挂进去**（shebang 与 egg-link 都是绝对路径），
+没有 finhack 的机器上 3 个回测类任务跑不了。
+
+- **Dockerfile 拆成三个目标**：`app`（缺省，QuantMan + finhack）、`app-slim`（只有 QuantMan，约小一半）、
+  `finhack`（独立的 finhack 镜像：finhack 0.0.3.dev2 + Python 3.12，可 `docker build --target finhack` 单独构建）。
+  finhack 装在独立环境 `/opt/fh`，与 QuantMan 的依赖互不相干——调用层不变，仍是「子进程 + 共享文件系统」，不 import。
+- **源码从哪来**：`deploy/finhack/fetch-source.py`——构建机上有本地源码包（`deploy/make-finhack-tarball.sh <commit>`
+  从你自己的 finhack 检出导出，带 `.sha256` 就核对）就优先用，否则从 GitHub 上游钉住的公开提交下载；下载失败时把三条出路
+  写清楚。本仓库不分发 finhack 源码。
+- **入口脚本**：完整镜像首次启动 `quantman init --finhack-bin /opt/fh/bin/finhack --finhack-market $QUANTMAN_FINHACK_MARKET`
+  （没挂行情就只告警，告警点名用户给的路径，不退回开发机路径）；独立镜像首次启动在数据卷里自动建项目，缺省起
+  `finhack server run`。`quantman doctor` 把 `/opt/fh/bin/finhack` 列为最后一个候选（配置与环境变量都优先）。
+- **compose**：`QUANTMAN_BUILD_TARGET`（`app` / `app-slim`）、`QUANTMAN_FINHACK_MARKET`、`QUANTMAN_PORT`（宿主端口被占时改）；
+  `deploy/finhack/compose.yaml` 给「只跑 finhack」的场景。
+- **构建期自检** `deploy/finhack/check-imports.py`：装完把环境里每个发行版的顶层模块都 import 一遍，缺系统库就地失败。
+  起因是实测：数据体检与回测都不碰 lightgbm，一路绿，到 `finhack server run` 才报 `OSError: libgomp.so.1`——
+  精简基础镜像里没有这个库。镜像现在装 `libgomp1`，再缺别的库也会在构建时暴露。自检跑两遍：finhack 阶段一遍，
+  最终的 `app` 镜像里以运行用户再跑一遍（第二遍也是实测逼出来的：`COPY --from` 只搬 `/opt/fh`，finhack 阶段装进
+  系统目录的 `libgomp1` 不跟过来，前一阶段自检全绿、拷进来的镜像照样崩）。
+- **实测** `deploy/finhack-image-smoke.sh`（零 token，三段）：完整镜像容器内 init → doctor → 数据体检 → 真实回测
+  （命令行透传与研究工具 `fh.run_cli` 两条路径）→ 结果 pkl 读指标 → finhack 服务 + 只读反代；独立镜像自动建项目、
+  `/api/vendors` 200、挂行情后数据体检；compose 一条命令起服务后三条接口 200。镜像里的 finhack 与宿主的 conda
+  finhack 跑同一笔回测数字逐位一致。按 Dockerfile 缺省从 GitHub 取公开提交的构建路径也实测通过（但那个公开提交
+  的锁文件没钉 duckdb / QuantStats / yfinance，与实测用的提交不是同一套依赖）。实测记录见 `docs/deploy.md`。
+- 测试：取源脚本 7 例（本地包优先 / 校验和不符即停 / 两种源码包目录布局 / 多顶层目录 / 越界路径拒绝 / 下载失败的三条出路）、
+  doctor 候选路径与镜像结构 2 例（候选必须可执行；镜像里 finhack 的位置在 Dockerfile、入口脚本、doctor 三处必须一致，
+  最终阶段必须装 `libgomp1` 并以运行用户重跑自检、`/opt/fh/bin` 不得进 `PATH`、镜像不得以 root 收尾）。
+
 ### Added — 2026-12-14：实验对比视图（审计报告 §4「仍未补」第 1 项）
 
 同一个研究问题换参数 / 换窗口跑几次是量化研究的常态，此前只能一次点开一个工作区、靠脑子记数字。

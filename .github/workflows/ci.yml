@@ -49,9 +49,21 @@ jobs:
         working-directory: web
 
   docker:
-    name: docker · 镜像可构建
+    name: docker · 镜像可构建（缺省目标自带 finhack）
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # 缺省目标 app = QuantMan + finhack：loadn 从源码装、finhack 从上游钉住的公开提交取源码包，都要能访问 github.com。
+      # 没有本地源码包（deploy/finhack/finhack-src.tar.gz 不入库）——这里走的正是别人 clone 下来的那条路。
       - name: docker build
         run: docker build -t quantman:ci .
+      - name: 冒烟：镜像里的 QuantMan 与 finhack 都能起（零 token，不需要行情）
+        run: |
+          docker run --rm --entrypoint quantman quantman:ci --version
+          docker run --rm --entrypoint /opt/fh/bin/finhack quantman:ci --version
+          # /opt/fh/bin 不进 PATH：引擎在同一个容器里，裸 finhack 会绕开 quantman finhack 的守卫
+          docker run --rm --entrypoint sh quantman:ci -c '! command -v finhack >/dev/null && test -x /opt/fh/bin/finhack'
+      - name: 独立 finhack 镜像（同一个构建的 finhack 阶段）
+        run: |
+          docker build --target finhack -t quantman-finhack:ci .
+          docker run --rm quantman-finhack:ci finhack --version

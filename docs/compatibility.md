@@ -5,7 +5,7 @@
 | QuantMan | 0.1.0.dev0 | — | GPL-3.0-or-later | 本表对应提交见 CHANGELOG |
 | loadn | v0.7.94 + 提交 `f447907`（白标缝随版发布；该提交修完工自检两类误判） | 下一个 loadn 发版（含该修复后可去掉提交钉） | Apache-2.0 | QuantMan 依赖 `server.frontend_dist` 与 entry point 组 `loadn.webui.routers`；发版前从源码装。控制面与引擎契约见 loadn `docs/PROTOCOL.md` v1 |
 | Python | 3.12.14 | 3.11 | PSF-2.0 | loadn 要求 ≥ 3.11；finhack 的解释器另算 |
-| finhack | 0.0.3.dev2（`/data/ssd2/finhack-dev`，Python 3.13.5） | 以 finhack 上游为准 | GPL-3.0 / 商业双授权 | 外部程序，不 import；经命令行与 HTTP 接口调用。命令与结果结构按该提交核对 |
+| finhack | 0.0.3.dev2（宿主：`/data/ssd2/finhack-dev`，Python 3.13.5；镜像：源码提交 `f06219a`，Python 3.12.16，装在 `/opt/fh`） | 以 finhack 上游为准（Python 3.11.5–3.13） | GPL-3.0 / 商业双授权 | 外部程序，不 import；经命令行与 HTTP 接口调用。命令与结果结构按该提交核对 |
 | finhack 自带 HTTP 服务 | 89 条路由（`/api`） | — | 同 finhack | 只读白名单端点：markets / factors / backtests / strategies / data_coverage 等 |
 | Node（仅构建 dashboard） | 22.21 | 20.19 | MIT（Node 本身） | Vite 8 的要求 |
 | qlib | 未验证 | — | **MIT（干净）** | 可选；适配器 `quantman.adapters.qlib`，未安装时 `quantman tools doctor` 告警 |

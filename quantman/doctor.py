@@ -8,7 +8,7 @@
    读包内源码文本判断，**不 import** ``loadn_webui.api.app``（它会读取当前
    进程环境指向的数据根配置）；只 import 无副作用的包 ``__init__``；
 3. ``finhack``（必需）——finhack 可执行文件与其解释器版本（显式指定 > 环境变量 > 数据根配置 > conda
-   环境候选 > ``PATH``）；
+   环境候选 > 镜像自带的 ``/opt/fh`` > ``PATH``）；
 4. ``finhack_server``（可选）——finhack 自带 HTTP 服务的探活，离线只告警；
 5. ``analysis_python``（可选）——带 pandas / pyarrow 的解释器（面板上的因子分析用），没有只告警。
 
@@ -32,6 +32,9 @@ from urllib.request import ProxyHandler, build_opener
 FINHACK_BIN_CANDIDATES = (
     "/root/anaconda3/envs/finhack-dev/bin/finhack",
     "/root/anaconda3/envs/finhack/bin/finhack",
+    # 镜像自带的 finhack（Dockerfile 的 finhack 阶段装在独立环境 /opt/fh）：排最后——
+    # 数据根配置与环境变量都优先，挂了宿主 finhack 环境的部署不会被它抢走
+    "/opt/fh/bin/finhack",
 )
 DEFAULT_FINHACK_SERVER = "http://127.0.0.1:5000"
 FINHACK_BIN_ENV = "QUANTMAN_FINHACK_BIN"

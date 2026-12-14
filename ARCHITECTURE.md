@@ -113,8 +113,13 @@ tests/              单元 + 端到端（含真浏览器冒烟）
 
 ## 7. 已知的设计妥协（诚实登记）
 
-- **finhack 不随镜像分发**：它是外部程序，容器里靠宿主环境同路径只读挂载（console 脚本 shebang 与
-  egg-link 都是绝对路径）。独立 finhack 镜像未提供。
+- **finhack 打进镜像，但不进 QuantMan 的环境**：完整镜像（Dockerfile 缺省目标 `app`）在构建时把 finhack 从上游钉住的
+  提交装进独立环境 `/opt/fh`，与 QuantMan 的依赖装在两套环境里互不相干；调用层不变（子进程 + 共享文件系统，不 import）。
+  没有「另起一个 finhack 容器给 QuantMan 用」——跨容器要再造一层远程执行协议（命令、环境、超时、取消、取回结果），
+  换来的只是镜像小一点；独立镜像（`--target finhack`）只给单独跑 finhack 的场景。`/opt/fh/bin` 不进 `PATH`：
+  引擎在同一个容器里，裸 `finhack` 会绕开 `quantman finhack` 的守卫。
+- **镜像里的 finhack 版本钉死**：finhack 源码提交写死在 Dockerfile（`FINHACK_REF`），升级靠重建；缺系统库这类
+  「装得上、跑不起来」的问题靠构建期全量 import 自检（`deploy/finhack/check-imports.py`）拦在构建时。
 - **loadn 的环境白名单没有可配置透传清单**：只能用 `quantman-engine` 包装在 exec 前补齐，没改 loadn 源码。
 - **pip 安装形态的 dashboard 是预构建产物**：`scripts/build_wheel.sh` 先 `npm run build` 再把 `web/dist`
   塞进 `quantman/static`；不从源码构建就只能用占位页。

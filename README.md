@@ -13,8 +13,9 @@
 | 量化投研层 | [finhack](https://github.com/FinHackCN/finhack)：数据采集、因子、挖掘、训练、回测（外部程序，CLI/HTTP 调用） | GPL-3.0 / 商业双授权 |
 | 产品层 | 本仓库：`quantman` 命令行、`web/` dashboard、`quantman/packs/` 工具包 | GPL-3.0-or-later |
 
-QuantMan 不 import finhack，也不分发它：把外部安装的 finhack 当独立程序调用，回测写在自己建的 finhack 项目里，
-行情目录以符号链接**只读**挂接。ARTEX 只作调研借鉴（通用 agent 内核 + 领域产品），不含其任何代码。
+QuantMan 不 import finhack：把它当独立程序调用（命令行 + HTTP），回测写在自己建的 finhack 项目里，
+行情目录以符号链接**只读**挂接。本仓库不分发 finhack 源码；Docker 镜像在构建时从 finhack 上游钉住的提交把它装进
+独立环境（见 [部署](docs/deploy.md)）。ARTEX 只作调研借鉴（通用 agent 内核 + 领域产品），不含其任何代码。
 
 ## 快速开始（四步，约 5 分钟）
 
@@ -49,7 +50,7 @@ dashboard（React 19 + Vite + TypeScript）：
 cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantman init 会自动指向它
 ```
 
-部署：`cp .env.example .env && docker compose up -d --build`，见 [docs/deploy.md](docs/deploy.md)。
+部署：`cp .env.example .env && docker compose up -d --build`（缺省镜像自带 finhack，不需要宿主上另装），见 [docs/deploy.md](docs/deploy.md)。
 模型端点的完整说明（预设表、协议差异、常见报错）见 [docs/llm.md](docs/llm.md)。
 
 dashboard（React 19 + Vite + TypeScript）：
@@ -58,7 +59,7 @@ dashboard（React 19 + Vite + TypeScript）：
 cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantman init 会自动指向它
 ```
 
-部署：`cp .env.example .env && docker compose up -d --build`，见 [docs/deploy.md](docs/deploy.md)。
+部署：`cp .env.example .env && docker compose up -d --build`（缺省镜像自带 finhack，不需要宿主上另装），见 [docs/deploy.md](docs/deploy.md)。
 
 ## 你得到什么
 
@@ -112,7 +113,8 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 | dashboard：概览（是什么 / 统计 / 怎么工作）、研究任务（按领域分组 / 进行中进度 / 下发 / 运行记录）、案例（研报结论先行）、它能做什么（工具矩阵 / 技能 / 数字员工 / 数据地图 / 运行环境）、研究抽屉（结果 / 过程 / 证据 / 文件）、研究会话（新建 + 实时流 + 发消息 + **历史回看** + 任务清单 + **计划卡** + **审批卡** + **产物预览**）、finhack 原始数据页；明暗主题 | 已实现 |
 | 内置任务用真实模型实跑：股票研究 13 个 + 多品种 11 个，全部过门禁（期权隐含波动率曲面、备兑与领口、期货 CTA、期货期限结构、协整配对、三因子、风险平价、基金风格、GARCH 目标波动、可转债双低、跨资产、收益率曲线） | 已实跑，见 [给它任务](docs/tasks.md#实跑记录2026-12-12) |
 | dashboard：控制面其余面板（会话改名 / 删除、定时唤醒、文件浏览与上传、成本面板等）——接口现成，前端未接 | 未实现 |
-| 容器内的 finhack（宿主环境只读挂进容器）：建自建项目、数据体检、真实回测、自带 HTTP 服务与 dashboard 取数 | 已实测，一条命令 `deploy/finhack-smoke.sh`；独立 finhack 镜像未提供 |
+| **镜像自带 finhack**（缺省镜像，不需要宿主上的 finhack 环境）：首次启动自动建自建项目、数据体检、真实回测（命令行透传与研究工具两条路径）、finhack 服务与 dashboard 取数、compose 一条命令 | 已实测，一条命令 `deploy/finhack-image-smoke.sh`；另有可单独构建的 finhack 镜像（`docker build --target finhack`） |
+| 宿主 finhack 环境只读挂进容器：建自建项目、数据体检、真实回测、自带 HTTP 服务与 dashboard 取数 | 已实测，一条命令 `deploy/finhack-smoke.sh` |
 | qlib（可选工具）端到端：finhack 日线 → qlib 小样本 → `qrun` LightGBM 工作流 → 预测 / IC / 组合指标 | 已实测（pyqlib 0.9.7），样例在 `examples/qlib/`；容器内未验证 |
 
 ## 文档

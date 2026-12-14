@@ -1,0 +1,30 @@
+# 独立 finhack 容器（不带 QuantMan）：finhack 命令行 + 自带 HTTP 接口与 /dashboard 页面。
+#   docker compose -f deploy/finhack/compose.yaml up -d --build     # 从仓库根执行；镜像 = Dockerfile 的 finhack 目标
+#   打开 http://127.0.0.1:5000/dashboard
+#   docker compose -f deploy/finhack/compose.yaml exec finhack finhack check --target=data
+# 数据落在命名卷 finhack_finhack-data（容器内 /data，项目目录 /data/finhack_project，首次启动自动建）。
+# 与 QuantMan 的关系：QuantMan 的完整镜像（Dockerfile 缺省目标 app）已自带同一套 finhack，不需要另起这个容器；
+# 这里只给「只想单独跑 finhack」的场景。行情目录按需只读挂进 /mnt/market，再到项目里配置。
+
+services:
+  finhack:
+    build:
+      context: ../..
+      target: finhack
+      args:
+        # 源码：本地源码包优先（deploy/make-finhack-tarball.sh），否则从 GitHub 取这个公开提交
+        FINHACK_REF: ${FINHACK_REF:-71e16e1cd56717284c8b32ff9e9debed68f3ac48}
+    image: quantman-finhack:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${FINHACK_HOST_PORT:-5000}:5000"   # 只绑本机（宿主端口被占时设 FINHACK_HOST_PORT）；finhack 自带接口含触发类端点、没有鉴权，不要直接对外
+    environment:
+      FINHACK_PROJECT_DIR: /data/finhack_project
+      FINHACK_PORT: "5000"
+    volumes:
+      - finhack-data:/data
+      # 行情目录只读挂载（按需取消注释）
+      # - /data/ssd2/finhack-dev/demo_project/data/market:/mnt/market:ro
+
+volumes:
+  finhack-data:

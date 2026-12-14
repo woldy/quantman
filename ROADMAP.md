@@ -12,6 +12,7 @@
 - [x] dashboard 能把工作区 CSV 画成曲线；CSV 表格↔图表、JSON 树形预览
 - [x] 数值正确性：年化按数据频率推断（月度收益曾被年化成 1127%）、CVaR 不再报负损失
 - [x] 跨平台进程层：Windows 的 `os.kill(pid,0)` 会杀进程，改走 Win32 API
+- [x] 镜像自带 finhack（独立环境 `/opt/fh`）+ 可单独构建的 finhack 镜像（`--target finhack`）；容器内实测到真实回测
 
 ## 进行中 / 下一批
 
@@ -23,12 +24,14 @@
 ## 需要用户裁决（不自行推进）
 
 - [ ] Windows / macOS 真机验证（当前只有静态审计）
-- [ ] 独立 finhack 镜像
 - [ ] 走 PyPI / GitHub 真实下载路径的发布前验证
-- [ ] 把线上密钥显式写进 `config.yaml`（当前仍是 `fallback:true`）
+- [ ] finhack 的待推提交：镜像实测用的 finhack 源码提交 `f06219a` 还没推到上游 GitHub（领先 `origin/new` 19 个提交）——
+      别人按 Dockerfile 复现的是公开提交 `71e16e1`（能构建、能跑，但锁文件没钉 duckdb / QuantStats / yfinance）；
+      要复现实测过的那个，得先推上去再改 `FINHACK_REF`，或分发 `docker save` 的镜像包
 
 ## 不会做
 
 - 下单与实盘交易（一期只读是产品决定）
-- 分发 finhack（它是外部程序，GPL-3-0 / 商业双授权）
+- 在源码仓库里内置 finhack 源码（它是外部程序，GPL-3.0 / 商业双授权；镜像构建时从上游钉住的提交取）
+- 让 QuantMan 容器去指挥另一个 finhack 容器（跨容器要再造一层远程执行协议，收益不如隔离装进同一个镜像）
 - 用「QuantMan」商标授权他人发布修改版

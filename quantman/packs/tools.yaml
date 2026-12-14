@@ -2,7 +2,7 @@
 #
 # 每条登记：它是什么、怎么探测、读写属性、QuantMan 的哪个工具用它。`quantman tools doctor` 逐条体检。
 # access：r = 只读；rw = 会写，但只写 QuantMan 自己的目录（finhack_project / 研究工作区）。
-# finhack 不随 QuantMan 分发，也不被 import——它是外部程序（CLI + HTTP）。
+# finhack 不被 import——它是外部程序（CLI + HTTP）。完整 Docker 镜像把它装在独立环境 /opt/fh（本仓库不分发其源码）。
 
 tools:
   - name: finhack

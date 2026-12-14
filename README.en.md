@@ -13,9 +13,10 @@
 | Quant research | finhack: data, factors, mining, training, backtesting (external program, called over CLI / HTTP) | GPL-3.0 / commercial dual license |
 | Product | this repo: `quantman` CLI, `web/` dashboard, `quantman/packs/` tool packs | GPL-3.0-or-later |
 
-QuantMan never imports finhack and never ships it. It calls an externally installed finhack as a separate program,
-inside a finhack project it owns; market data is mounted **read-only** by symlink. ARTEX was studied for design ideas
-only (general agent kernel + domain product); no ARTEX code is included.
+QuantMan never imports finhack. It calls finhack as a separate program (CLI / HTTP), inside a finhack project it
+owns; market data is mounted **read-only** by symlink. This repository does not vendor finhack: the Docker image
+installs it at build time from a pinned upstream commit into an isolated environment (see [deployment](docs/deploy.md)).
+ARTEX was studied for design ideas only (general agent kernel + domain product); no ARTEX code is included.
 
 ## Quick start (four steps, ~5 minutes)
 
@@ -51,7 +52,8 @@ Dashboard (React 19 + Vite + TypeScript):
 cd web && npm ci && npm run lint && npm run build   # output: web/dist; `quantman init` picks it up
 ```
 
-Deployment: `cp .env.example .env && docker compose up -d --build` — see [docs/deploy.md](docs/deploy.md).
+Deployment: `cp .env.example .env && docker compose up -d --build` (the default image ships finhack — nothing to
+install on the host) — see [docs/deploy.md](docs/deploy.md).
 
 ## What you get
 
@@ -112,7 +114,8 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 | dashboard: overview, sessions (create + live stream + messages + **history** + todo list + **plan card** + **approval card** + **artefact preview**), research tasks (launch from the library / runs & cancel / gate verdicts / **research artefact preview**), backtests, factors, data | implemented |
 | built-in tasks run with a real model — 13 equity studies and 11 multi-asset studies (option IV surface, covered call & collar, futures CTA, term structure, cointegration pairs, FF3, risk parity, fund style, GARCH targeting, convertible double-low, cross-asset, yield curves), all through the gate | run for real — see [Give it a task](docs/tasks.md) |
 | dashboard: the rest of the control plane's panels (rename / delete sessions, scheduled wake-ups, file browser and upload, cost panel…) — the API exists, the UI does not wire it | not implemented |
-| finhack inside a container (host environment mounted read-only): own project, data check, real backtest, built-in HTTP service, dashboard data | verified — `deploy/finhack-smoke.sh`; a standalone finhack image is not provided |
+| **finhack inside the image** (the default image; no host finhack needed): first start creates the own project, data check, real backtests over both the CLI pass-through and the research-tool path, finhack service + dashboard data, one-command compose | verified — `deploy/finhack-image-smoke.sh`; a standalone finhack image is available too (`docker build --target finhack`) |
+| host finhack environment mounted read-only into the container: own project, data check, real backtest, built-in HTTP service, dashboard data | verified — `deploy/finhack-smoke.sh` |
 | qlib (optional tool) end to end: finhack daily bars → small qlib dataset → `qrun` LightGBM workflow → predictions / IC / portfolio metrics | verified (pyqlib 0.9.7), sample under `examples/qlib/`; not verified inside a container |
 
 ## Documentation

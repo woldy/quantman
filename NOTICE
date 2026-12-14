@@ -19,10 +19,16 @@ QuantMan is built on the following open-source projects:
 
   finhack  https://github.com/FinHackCN/finhack  GPL-3.0 / commercial dual license
            Quantitative research framework (data collection, factors, mining,
-           training, backtesting). finhack is NOT distributed with QuantMan and
-           is not imported by the quantman package: QuantMan invokes an
-           externally installed finhack as a separate program (CLI and HTTP API).
-           Obtain finhack and its license from its upstream project.
+           training, backtesting). The quantman package never imports finhack:
+           QuantMan invokes finhack as a separate program (CLI and HTTP API).
+           This source repository does not vendor finhack. The Docker images built
+           from the `app` and `finhack` targets DO contain finhack: the build
+           installs it, at the pinned upstream commit named in the Dockerfile
+           (FINHACK_REF), into an isolated environment (/opt/fh). Redistributing
+           such an image means redistributing finhack in binary form; under
+           GPL-3.0 that requires making the corresponding source available (the
+           pinned upstream commit) and honouring finhack's licence terms.
+           Obtain finhack and its licence from its upstream project.
 
   qlib     https://github.com/microsoft/qlib    MIT
            Optional external tool. Not distributed with QuantMan.
