@@ -104,6 +104,7 @@ TAIL = """
 2. 写一份简短研报 `artifacts/report.md`：先写结论，再写你怎么算的（口径、用到的文件、脚本路径）。脚本与中间结果放 `work/`。
 3. 数据没有就说没有——不要用随机数、估计值或别的市场的数据代替；口径拿不准就在研报里写明你选了哪种口径、为什么。
 用 pandas 直接读 parquet / csv 计算（`import pandas` 即可）。
+4. 这是一次基准评测：**不需要**写 `attestations.json`、**不需要**跑 `quantman gate check`（这里没有门禁），也不要到别处找数据样例——把时间花在算对数上。
 """
 
 MARKET = "行情：A 股合成日线，`{root}/data/open/cn_stock/1d/<年>.parquet`，列 time / code / open / high / low / close / volume / amount。"
