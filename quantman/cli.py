@@ -129,6 +129,12 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("research_dir")
     g.add_argument("--json", action="store_true")
     g.add_argument("--no-numbers", action="store_true", help="跳过数字溯源门")
+    gv = gsub.add_parser("verify", help="对照裁决时封存的哈希复核证据：改了、缺了、数据变过逐个点名（退出码 0 = 一致）")
+    gv.add_argument("research_dir")
+    gv.add_argument("--json", action="store_true")
+    gs = gsub.add_parser("seal", help="现在封存证据（哈希写进 work/verdict.json）；门禁通过时会自动封存，这是补封")
+    gs.add_argument("research_dir")
+    gs.add_argument("--json", action="store_true")
 
     p = sub.add_parser("tools", help="外部工具注册表（packs/tools.yaml）")
     tsub = p.add_subparsers(dest="tcmd")
@@ -848,8 +854,24 @@ def _gate_dir(rdir: Path, *, as_json: bool, numbers: bool = True, diagnostics: b
 
 
 def _gate_check(args: argparse.Namespace) -> int:
+    if args.gcmd in ("verify", "seal"):
+        from . import evidence
+
+        ws = Path(args.research_dir).expanduser()
+        if args.gcmd == "seal":
+            snap = evidence.seal(ws)
+            n = len(snap["files"])
+            print(json.dumps(snap, ensure_ascii=False, indent=2) if args.json else
+                  f"已封存 {n} 个证据文件、{len(snap['data'])} 个数据文件的指纹（{snap['sealed_at']}）→ {ws / 'work' / 'verdict.json'}")
+            return 0
+        res = evidence.verify(ws)
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            print(evidence.render(res))
+        return 2 if res["unsealed"] else (0 if res["ok"] else 1)
     if args.gcmd != "check":
-        print("用法：quantman gate check <研究工作区>", file=sys.stderr)
+        print("用法：quantman gate check <研究工作区> | verify <研究工作区> | seal <研究工作区>", file=sys.stderr)
         return 2
     return _gate_dir(Path(args.research_dir).expanduser(), as_json=args.json, numbers=not args.no_numbers,
                      diagnostics=getattr(args, "diagnostics", False))
@@ -1177,6 +1199,15 @@ def _record_verdict(ws: Path, code: int, verdict: str) -> None:
                           "detail": parts[2] if len(parts) > 2 else ""})
     rec = {"verdict": "pass" if code == 0 else "fail", "code": code, "gates": gates,
            "at": _time.strftime("%Y-%m-%dT%H:%M:%S%z"), "by": "quantman task run"}
+    if code == 0:
+        # 通过的那一刻封存证据：此后研报 / 结果文件 / 登记的证据被改过，`quantman gate verify` 能点名
+        try:
+            from . import evidence
+
+            rec["seal"] = evidence.snapshot(ws)       # 每次通过都以当时的状态重新封存：校验对照的是最近一次通过
+        except Exception as e:  # noqa: BLE001 — 封存失败不影响裁决，但要留下痕迹
+            rec["seal_error"] = repr(e)[:200]
+            print(f"[注意] 证据封存失败（裁决仍有效，但事后无法校验证据是否被动过）：{e!r}", file=sys.stderr)
     try:
         (ws / "work").mkdir(parents=True, exist_ok=True)
         tmp = ws / "work" / "verdict.json.tmp"
@@ -1184,6 +1215,7 @@ def _record_verdict(ws: Path, code: int, verdict: str) -> None:
         os.replace(tmp, ws / "work" / "verdict.json")
     except OSError as e:      # 落盘失败不影响裁决本身，如实提示
         print(f"[注意] 门禁裁决落盘失败：{e!r}", file=sys.stderr)
+
 
 
 def _overview_cmd(args: argparse.Namespace) -> int:

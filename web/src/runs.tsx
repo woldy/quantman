@@ -131,12 +131,79 @@ function Timeline({ steps }: { steps: Step[] }): ReactNode {
   )
 }
 
+type VerifyOut = { ok: boolean; unsealed: boolean; detail: string; checked: number; sealed_at: string
+  changed: { file: string }[]; missing: string[]; data_changed: { path: string }[] }
+
+/** 证据校验与一键复现：对照裁决那一刻封存的哈希复核证据（改了 / 缺了 / 数据变过逐个点名）；
+ *  同一任务书、同一口径再跑一次，结果进「对比」。 */
+function EvidenceActions({ run }: { run: RunDetail }): ReactNode {
+  const [busy, setBusy] = useState('')
+  const [res, setRes] = useState<VerifyOut | null>(null)
+  const [note, setNote] = useState('')
+  const [error, setError] = useState('')
+  const base = `/api/qm/runs/${encodeURIComponent(run.slug)}`
+  const verify = async () => {
+    setBusy('verify')
+    setError('')
+    setNote('')
+    try {
+      setRes(await post<VerifyOut>(`${base}/verify`, {}))
+    } catch (e: unknown) {
+      setError(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setBusy('')
+    }
+  }
+  const reproduce = async () => {
+    if (!window.confirm('复现一次？同一任务书、同一口径独立再做一遍（一次真实研究，用的是你配的模型端点），结果会出现在研究记录里，可在「对比」里并排看。')) return
+    setBusy('reproduce')
+    setError('')
+    setRes(null)
+    try {
+      const r = await post<{ note?: string }>(`${base}/reproduce`, {})
+      setNote(r.note || '已下发')
+    } catch (e: unknown) {
+      setError(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setBusy('')
+    }
+  }
+  return (
+    <section className="card" data-testid="evidence-actions" style={{ display: 'grid', gap: 8 }}>
+      <div className="section-head" style={{ marginBottom: 0 }}>
+        <h2>证据校验与复现</h2>
+        <span className="muted small">封存的是裁决那一刻的哈希——证明「裁决之后证据没被动过」，不证明裁决本身不可伪造</span>
+      </div>
+      <div className="chips">
+        <button type="button" disabled={busy !== ''} onClick={() => void verify()}>
+          <Icon name="shield" size={14} /> {busy === 'verify' ? '校验中…' : '校验证据'}
+        </button>
+        <button type="button" className="secondary" disabled={busy !== ''} onClick={() => void reproduce()}>
+          <Icon name="refresh" size={14} /> {busy === 'reproduce' ? '下发中…' : '复现一次'}
+        </button>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {res && (
+        <div className={`notice ${res.ok ? 'ok' : ''}`} data-testid="verify-result" style={{ display: 'grid', gap: 4 }}>
+          <b>{res.unsealed ? '—' : res.ok ? '✓' : '✗'} {res.detail}</b>
+          {!res.unsealed && <span className="muted small">封存于 {when(res.sealed_at)}；对照 {res.checked} 个文件</span>}
+          {res.missing.map((x) => (<span key={x} className="status-bad small">缺失：{x}</span>))}
+          {res.changed.map((x) => (<span key={x.file} className="status-bad small">改过：{x.file}</span>))}
+          {res.data_changed.map((x) => (<span key={x.path} className="small">数据变过：{x.path}</span>))}
+        </div>
+      )}
+      {note && <p className="notice">{note}</p>}
+    </section>
+  )
+}
+
 function Evidence({ run }: { run: RunDetail }): ReactNode {
   const att = run.attestations || {}
   const evidence = Array.isArray(att.evidence) ? (att.evidence as { script?: string; result?: string; note?: string }[]) : []
   const [open, setOpen] = useState<Record<string, boolean>>({ lookahead: true })
   return (
     <div className="grid">
+      <EvidenceActions run={run} />
       <div>
         <h2 style={{ fontSize: 15, margin: '0 0 8px' }}>
           门禁裁决 <span className="muted small">{run.verdict_at ? `记录于 ${when(run.verdict_at)}` : ''}</span>

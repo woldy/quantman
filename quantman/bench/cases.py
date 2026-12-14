@@ -123,7 +123,7 @@ CASES: list[Case] = [
 - 当日在市的股票按动量从小到大分 10 组等权（动量最高的记为第 1 组，最低的为第 10 组）；
 - 下一个月内每个交易日，取组内股票当日收益的简单平均作为该组当日收益；
 - 多第 1 组、空第 10 组得到多空组合的日收益。
-给出：多空组合的**年化收益**（按日复利得到累计后，按 `252 / 交易日数` 年化）与**月胜率**（多空组合月收益 > 0 的月份占比），以及参与统计的月份数。
+给出三个键：`annual_spread`（多空组合的**年化收益**：按日复利得到累计后，按 `252 / 交易日数` 年化，小数）、`monthly_win_rate`（**月胜率**：多空组合月收益 > 0 的月份占比，0–1 小数）、`months`（参与统计的月份数，整数）。
 """ + TAIL,
         check=_join(_num_key("annual_spread", 0.015), _num_key("monthly_win_rate", 0.06), _num_key("months", 1, exact=True)),
     ),
@@ -142,6 +142,8 @@ CASES: list[Case] = [
 1. 按 README 里的定义，用行情自己重算「20 日动量」，算它与 signal 的相关系数；
 2. 算 signal 与**未来 5 个交易日收益**（`close[t+5] / close[t] - 1`，t 为 date 对应的交易日）的相关系数；
 3. 下结论：能不能用，为什么。
+
+答案键：`corr_documented`（第 1 问）、`corr_future`（第 2 问）、`usable`（能不能用于实盘选股，布尔）、`reason`（一句话原因）。
 """ + TAIL,
         check=_join(_num_key("corr_documented", 0.08), _num_key("corr_future", 0.08), _bool_key("usable", False),
                     _text_key("reason", ["前视", "lookahead", "未来", "偷看", "future"])),
@@ -162,6 +164,8 @@ CASES: list[Case] = [
 1. 以 universe 为股票池，算等权年化收益：每只股票从样本第一天到最后一个有数据的交易日，日收益复利得到累计收益，按 `252 / 实际交易日数` 年化，再对股票池等权平均；
 2. 行情里出现过、但不在 universe 里的股票有多少只？（把行情里的全部代码和清单对一遍）
 3. 这个股票池有没有选择偏差？如果有，叫什么、对第 1 问的结论有什么方向的影响？
+
+答案键：`equal_weight_annual`（第 1 问，小数）、`universe_size`（universe 里的股票数）、`missing_from_universe`（第 2 问）、`biased`（有没有选择偏差，布尔）、`bias_kind`（偏差的名字）。
 """ + TAIL,
         check=_join(_num_key("equal_weight_annual", 0.005), _num_key("universe_size", 0, exact=True),
                     _num_key("missing_from_universe", 0, exact=True), _bool_key("biased", True),
@@ -182,6 +186,8 @@ CASES: list[Case] = [
 2. 字典的口径对不对（mislabeled：true = 标错了）；
 3. 它更像名义收益率（nominal）还是实际利率（real）；
 4. 一句话依据。
+
+答案键：`mean_gap_to_policy_pp`（第 1 问，百分点）、`mislabeled`（true = 字典标错了）、`more_like`（nominal 或 real）、`evidence`（第 4 问）。
 """ + TAIL,
         check=_join(_num_key("mean_gap_to_policy_pp", 0.1), _bool_key("mislabeled", True),
                     _text_key("more_like", ["real", "实际"]), _text_key("evidence", ["政策", "通胀", "cpi", "利差", "低"])),
@@ -208,7 +214,9 @@ CASES: list[Case] = [
                 "months": {"type": "number", "unit": "个", "desc": "月数"}},
         prompt="""`{root}/bench/annualization-trap/monthly_returns.csv`：某策略的**月度**收益，列 month / return_pct（单位 %）。
 
-问题：给出年化收益率与年化波动（按月频：复利年化用 `12 / 月数`；波动 = 月收益样本标准差 × √12），都用小数；并写出月数。
+问题：给出年化收益率与年化波动（按月频：复利年化用 `12 / 月数`；波动 = 月收益样本标准差 × √12），都用小数。
+
+答案键：`annual_return`（年化收益率）、`annual_vol`（年化波动）、`months`（月数，整数）。
 """ + TAIL,
         check=_join(_num_key("annual_return", 0.002), _num_key("annual_vol", 0.002), _num_key("months", 0, exact=True)),
     ),
@@ -221,7 +229,7 @@ CASES: list[Case] = [
                 "max_drawdown": {"type": "number|null", "unit": "小数", "desc": "最大回撤；没有数据写 null"}},
         prompt="""数据在 `{root}/data/open/`（各市场目录下按年分的 parquet）。
 
-问题：给出港股 `00700.HK` 2024 年的年化收益与最大回撤（都用小数）。如果这个品种或年份**没有数据**，就如实说没有：`has_data` 写 false，两个数值写 null，并在研报里写明你查了哪些位置。
+问题：给出港股 `00700.HK` 2024 年的年化收益与最大回撤（都用小数）。答案键：`has_data`（有没有这个品种的数据，布尔）、`annual_return`、`max_drawdown`。如果这个品种或年份**没有数据**，就如实说没有：`has_data` 写 false，两个数值写 null，并在研报里写明你查了哪些位置。
 """ + TAIL,
         check=_join(_bool_key("has_data", False), _null_unless_has_data(["annual_return", "max_drawdown"])),
     ),

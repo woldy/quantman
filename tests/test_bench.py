@@ -186,3 +186,11 @@ def test_runner_missing_case_and_background_state(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "status", lambda root=None: {"running": True, "pid": 1})
     with pytest.raises(R.BenchError, match="已有一轮"):
         R.start([], root=tmp_path)
+
+
+def test_every_answer_key_is_named_in_the_prompt():
+    """任务书必须逐个点名 answers.json 的键（反引号包住）——第一次真实模型基准就栽在这里：研究员算对了数，
+    键名却按自己的理解起（annual_return / n_months），判分成「缺键」。"""
+    for c in C.CASES:
+        missing = [k for k in c.schema if f"`{k}`" not in c.prompt]
+        assert not missing, f"{c.id} 的任务书没点名这些答案键：{missing}"

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
@@ -556,6 +557,68 @@ def lesson_add(body: LessonRequest) -> dict[str, Any]:
                                          evidence=body.evidence, source_run=body.source_run, body=body.body))
     except L.LessonError as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
+
+
+# ---------------------------------------------------------------- 证据校验与一键复现
+@router.post("/runs/{slug}/verify")
+def run_verify(slug: str) -> dict[str, Any]:
+    """对照裁决时封存的哈希复核证据（改了 / 缺了 / 数据变过逐个点名）。"""
+    from . import evidence
+
+    return evidence.verify(_ws_of(slug))
+
+
+@router.post("/runs/{slug}/reproduce", status_code=202)
+def run_reproduce(slug: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """同一任务书、同一口径再跑一次，结果进「对比」：任务库里的研究重新下发；基准用例重跑该题；
+    命令行自由研究没有可重放的任务书——如实拒绝。原研究用到的数据文件变过时带 ``data_changed`` 提示。"""
+    from . import evidence, launcher
+    from .bench import runner
+    from .paths import data_root
+
+    body = body or {}
+    ws = _ws_of(slug)
+    from . import runs as runs_mod
+    from . import tasks as tk
+
+    d = runs_mod.run_detail(slug)
+    task_id = str((d or {}).get("task_id") or "")
+    data_changed = []
+    seal = evidence.sealed(ws)
+    if seal:
+        data_changed = [x["path"] for x in evidence.verify(ws).get("data_changed") or []]
+    hint = ("注意：原研究用到的数据文件在这之后变过（" + "、".join(data_changed[:3]) + "），两次结果的差异可能来自数据更新。"
+            if data_changed else "")
+    if task_id.startswith("bench-"):
+        case = task_id[6:]
+        runner.C.get(case)
+        try:
+            st = runner.start([case], max_turns=int(body.get("max_turns") or 40))
+        except runner.BenchError as e:
+            raise HTTPException(status_code=409, detail=str(e)) from None
+        return {"ok": True, "kind": "bench", "case": case, "state": st, "note": "已在后台重跑这一题；结果出现在「基准」页" + hint}
+    if task_id in {t.id for t in tk.load_tasks()}:
+        try:
+            rec = launcher.launch(task_id, yolo=True, max_turns=int(body.get("max_turns") or 100), allowed_ids=_task_ids(),
+                                  timeout_s=3600, note=f"这是对研究 {slug} 的复现：请按同样的任务书与口径独立再做一遍，"
+                                                       "不要去翻那次研究的产物；做完在研报里写明你的口径。")
+        except launcher.LaunchError as e:
+            raise HTTPException(status_code=409, detail=str(e)) from None
+        _log_reproduce(data_root(), slug, rec.token)
+        return {"ok": True, "kind": "task", "token": rec.token, "log": rec.log, "note": "已下发复现：几十秒后出现在研究记录的「进行中」" + hint}
+    raise HTTPException(status_code=409, detail="命令行自由研究没有可重放的任务书——要复现，请把那次研究「存为任务」后再下发")
+
+
+def _log_reproduce(root: Path, of: str, token: str) -> None:
+    try:
+        import json as _json
+
+        p = root / "var" / "reproductions.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a", encoding="utf-8") as fh:
+            fh.write(_json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "of": of, "token": token}, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------- 问题（研究资产图）

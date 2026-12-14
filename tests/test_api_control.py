@@ -181,3 +181,64 @@ def test_topics_endpoints(client, tmp_path):
     ok = client.get("/api/qm/topics/detail", params={"key": "free:接口用的问题"})
     assert ok.status_code == 200 and ok.json()["attempts"][0]["slug"] == "20260101-000000-apiq"
     assert client.get("/api/qm/topics/detail", params={"key": "free:没有"}).status_code == 404
+
+
+# ------------------------------------------------------------------ 证据校验与一键复现
+def _evidenced(root: Path, slug: str, tag: str = "") -> Path:
+    ws = root / "research" / slug
+    (ws / "work").mkdir(parents=True)
+    (ws / "artifacts").mkdir()
+    (ws / "work" / "x.py").write_text("print('ic')\n", encoding="utf-8")
+    (ws / "work" / "x.json").write_text('{"ic": 0.05}\n', encoding="utf-8")
+    (ws / "artifacts" / "report.md").write_text("# 研报\n\n## 结论先行\n\n1. IC 0.05。\n", encoding="utf-8")
+    (ws / "attestations.json").write_text(json.dumps({"lookahead": "x", "survivorship": "y", "rule_mode": "z",
+                                                      "evidence": [{"script": "work/x.py", "result": "work/x.json"}]}), encoding="utf-8")
+    hist = {"idea": "问题", "started_at": "2026-01-01T00:00:00+0800", "finished_at": "2026-01-01T00:01:00+0800",
+            "result": {"num_turns": 1, "usage": {}}}
+    if tag:
+        hist["tag"] = tag
+    (ws / "work" / "session.history.jsonl").write_text(json.dumps(hist) + "\n", encoding="utf-8")
+    return ws
+
+
+def test_verify_and_reproduce_endpoints(client, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from quantman import evidence as E
+    from quantman import launcher
+    from quantman.bench import runner
+
+    ws = _evidenced(tmp_path, "20260101-000000-freeq")
+    assert client.post("/api/qm/runs/20260101-000000-freeq/verify").json()["unsealed"] is True
+    E.seal(ws)
+    assert client.post("/api/qm/runs/20260101-000000-freeq/verify").json()["ok"] is True
+    assert client.post("/api/qm/runs/nope-000000-x/verify").status_code == 404
+    r = client.post("/api/qm/runs/20260101-000000-freeq/reproduce")
+    assert r.status_code == 409 and "存为任务" in r.json()["detail"], "自由研究没有可重放的任务书：如实拒绝"
+
+    (tmp_path / "tasks").mkdir()
+    (tmp_path / "tasks" / "low-x.md").write_text("---\nid: low-x\ntitle: 低波动\ngate: required\nwrites: workspace\n---\n正文\n", encoding="utf-8")
+    _evidenced(tmp_path, "20260101-000000-low-x")
+    seen = {}
+
+    def fake_launch(task_id, **kw):
+        seen.update(task_id=task_id, **kw)
+        return SimpleNamespace(token="tok-1", log="/var/tok-1.log")
+
+    monkeypatch.setattr(launcher, "launch", fake_launch)
+    r = client.post("/api/qm/runs/20260101-000000-low-x/reproduce", json={"max_turns": 60})
+    assert r.status_code == 202 and r.json()["token"] == "tok-1" and "复现" in seen["note"] and seen["max_turns"] == 60
+    assert seen["allowed_ids"] == ["low-x"] and seen["yolo"] is True
+    log = (tmp_path / "var" / "reproductions.jsonl").read_text(encoding="utf-8").strip()
+    assert json.loads(log)["of"] == "20260101-000000-low-x" and json.loads(log)["token"] == "tok-1"
+
+    _evidenced(tmp_path, "20260101-000000-bench-momentum-effect")
+    started = {}
+
+    def fake_start(cases, *, max_turns):
+        started.update(cases=cases, max_turns=max_turns)
+        return {"running": True, "pid": 7}
+
+    monkeypatch.setattr(runner, "start", fake_start)
+    r = client.post("/api/qm/runs/20260101-000000-bench-momentum-effect/reproduce")
+    assert r.status_code == 202 and r.json()["kind"] == "bench" and started["cases"] == ["momentum-effect"]

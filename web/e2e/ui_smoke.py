@@ -276,6 +276,13 @@ with sync_playwright() as p:
         page.locator(".tabs button", has_text="证据").click()
         page.wait_for_selector(".gate >> text=声明齐全", timeout=15000)
         report["run_drawer_evidence"] = True
+        try:
+            page.click("[data-testid=evidence-actions] >> button:has-text('校验证据')")
+            page.wait_for_selector("[data-testid=verify-result]", timeout=15000)
+            report["evidence_verify"] = "没有封存" in page.inner_text("[data-testid=verify-result]")
+        except Exception as e:  # noqa: BLE001
+            report["evidence_verify"] = False
+            report["evidence_verify_error"] = str(e)[:300]
         page.locator(".tabs button", has_text="文件").click()
         page.wait_for_selector(".artifacts >> text=artifacts/seed-report.md", timeout=15000)
         page.click(".artifacts >> text=artifacts/seed-report.md")
@@ -416,7 +423,7 @@ checks = [
     "tool_line_kept_after_turn", "todos_seen", "artifact_preview_seen", "history_after_reload",
     "todos_after_reload", "artifacts_after_reload", "approval_card_seen", "approval_card_gone",
     "plan_card_seen", "plan_card_gone", "plan_exec_turn_done", "task_library_listed", "task_brief_readable",
-    "studies_system_hidden", "studies_has_search", "context_tab", "ask_banner", "lessons_page", "pool_section", "bench_page", "topics_page",
+    "studies_system_hidden", "studies_has_search", "context_tab", "ask_banner", "lessons_page", "pool_section", "bench_page", "topics_page", "evidence_verify",
     "run_drawer_result", "run_drawer_steps", "run_drawer_evidence", "research_artifacts_seen",
     "launch_running_card", "launch_finished", "cases_page",
 ]
