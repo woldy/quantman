@@ -1,9 +1,10 @@
-// 一次研究的抽屉：结果（头条结论 + 研报）、过程（工具调用时间线）、证据（门禁 / 声明 / 证据文件 / 日志）、文件。
+// 一次研究的抽屉：结果（头条结论 + 研报）、过程（工具调用时间线）、证据（门禁 / 声明 / 证据文件 / 日志）、文件、上下文（构成遥测）。
 // 数据来自 /api/qm/runs/{slug}（只读）；在跑的研究每 8 秒重取。研报与文件经 preview.tsx 的沙箱预览。
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ApiError, fetchBlob, get, post } from './api'
 import { Icon, toolIcon } from './icons'
 import { SeriesCharts } from './charts'
+import { ContextTab } from './context'
 import { PreviewPane, fmtSize, type Preview } from './preview'
 import type { RunDetail, RunFile, Step, TaskItem } from './types'
 import { DomainChip, Empty, VerdictBadge, ago, fmtDur, fmtTokens, useApi, when } from './ui'
@@ -12,7 +13,7 @@ const KIND_LABEL: Record<string, string> = {
   md: 'Markdown', image: '图片', csv: '表格', json: 'JSON', txt: '文本', pdf: 'PDF', docx: 'Word', html: 'HTML', other: '文件',
 }
 
-export type Tab = 'result' | 'steps' | 'evidence' | 'files'
+export type Tab = 'result' | 'steps' | 'evidence' | 'files' | 'ctx'
 
 function useRun(slug: string | null): { run: RunDetail | null; error: string } {
   const [run, setRun] = useState<RunDetail | null>(null)
@@ -271,16 +272,20 @@ async function exportReport(slug: string): Promise<void> {
   window.setTimeout(() => URL.revokeObjectURL(url), 5000)
 }
 
-/** 干预面板：在跑的可以取消；结束的可以带着补充要求续跑一轮（同一工作区），或新开一轮。
- *
- *  研究是命令行引擎在独立进程里跑的，跑的过程中插不了话——要改方向就取消、写清要求后续跑。
- *  这一步对研究员是透明的：补充要求会原样进入它的任务。 */
+/** 干预面板：
+ *  - 研究员停下来问人（work/ASK.md）：横幅 + 回答框——回答就是下一轮的指令（续跑同一个工作区）；
+ *  - 在跑：可以插话（引擎在下一轮调用模型前消费）、可以取消；
+ *  - 已结束：带着补充要求续跑一轮、新开一轮、把这次的教训记进教训库（待采纳）。
+ *  这一步对研究员是透明的：回答与补充要求都会原样进入它的任务。 */
 function Intervene({ run, onLaunched }: { run: RunDetail; onLaunched: (msg: string) => void }): ReactNode {
   const tasks = useApi<{ tasks: TaskItem[] }>('/api/qm/tasks')
   const [note, setNote] = useState('')
+  const [steerText, setSteerText] = useState('')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [confirmCancel, setConfirmCancel] = useState(false)
+  const [lessonOpen, setLessonOpen] = useState(false)
+  const [lessonText, setLessonText] = useState('')
   const task = (tasks.data?.tasks ?? []).find((t) => t.id === run.task_id)
   const base = `/api/qm/tasks/${encodeURIComponent(run.task_id)}/run`
   const launch = async (resume: boolean) => {
@@ -288,7 +293,7 @@ function Intervene({ run, onLaunched }: { run: RunDetail; onLaunched: (msg: stri
     setError('')
     try {
       await post(base, { yolo: true, resume, timeout_s: 3600, max_turns: 100, note: note.trim() || null })
-      onLaunched(resume ? '已续跑：研究员接着这个工作区做，几十秒后这里会刷新成新一轮。' : '已下发新一轮：它会出现在研究任务页的「进行中」。')
+      onLaunched(resume ? '已续跑：研究员接着这个工作区做，几十秒后这里会刷新成新一轮。' : '已下发新一轮：它会出现在研究记录的「进行中」。')
       setNote('')
     } catch (e: unknown) {
       setError(e instanceof ApiError ? e.message : String(e))
@@ -308,18 +313,80 @@ function Intervene({ run, onLaunched }: { run: RunDetail; onLaunched: (msg: stri
       setBusy('')
     }
   }
+  const steer = async () => {
+    setBusy('steer')
+    setError('')
+    try {
+      const res = await post<{ n: number; pending: number }>(`/api/qm/runs/${encodeURIComponent(run.slug)}/steer`, {
+        text: steerText.trim(),
+      })
+      onLaunched(`已插话（第 ${res.n} 条${res.pending > 1 ? `，前面还有 ${res.pending - 1} 条没读` : ''}）：引擎下一轮调用模型前会读到，页面每 8 秒刷新「待消费」数。`)
+      setSteerText('')
+    } catch (e: unknown) {
+      setError(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setBusy('')
+    }
+  }
+  const saveLesson = async () => {
+    setBusy('lesson')
+    setError('')
+    try {
+      await post('/api/qm/lessons', { lesson: lessonText.trim(), domain: run.domain, source_run: run.slug })
+      onLaunched('已记为教训（待采纳）：到「教训」页看过再采纳，采纳后才会附进同领域的任务书。')
+      setLessonOpen(false)
+      setLessonText('')
+    } catch (e: unknown) {
+      setError(e instanceof ApiError ? e.message : String(e))
+    } finally {
+      setBusy('')
+    }
+  }
   if (!task) return null  // 不是任务库里的研究（命令行自由研究）：没有可续跑的任务
   return (
     <section className="card" style={{ display: 'grid', gap: 10 }}>
+      {run.budget?.exceeded && (
+        <p className="notice">
+          任务书的预算到了上限（{run.budget.exceeded === 'max_tokens' ? `累计 ${fmtTokens(run.budget.used?.total ?? 0)} token，上限 ${fmtTokens(run.budget.limit ?? 0)}` : run.budget.exceeded}），自动续跑已停在这里。确认要继续，就带着要求续跑一轮。
+        </p>
+      )}
       <div className="section-head" style={{ marginBottom: 0 }}>
         <h2>干预</h2>
-        <span className="muted small">研究在跑的时候插不了话；要改方向就取消、写清要求后续跑</span>
+        <span className="muted small">
+          {run.running
+            ? '在跑的研究可以插话：引擎在下一轮调用模型前读到'
+            : run.waiting
+              ? '回答之后它接着做'
+              : '带着要求续跑一轮，或新开一轮'}
+        </span>
       </div>
       {error && <p className="error">{error}</p>}
       {run.running ? (
         <>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              style={{ flex: '1 1 280px' }}
+              value={steerText}
+              onChange={(e) => setSteerText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && steerText.trim() && busy === '') {
+                  e.preventDefault()
+                  void steer()
+                }
+              }}
+              placeholder="插一句话，例如：注意用复权价；口径拿不准就停下来问我"
+              aria-label="插话"
+            />
+            <button type="button" disabled={busy !== '' || !steerText.trim()} onClick={() => void steer()}>
+              <Icon name="chat" size={14} /> {busy === 'steer' ? '发送中…' : '插话'}
+            </button>
+          </div>
           <p className="brief" style={{ margin: 0 }}>
-            正在跑（第 {run.live_turns ?? run.turns} 步）。取消会终止整个进程组，已写出的产物留在工作区。
+            正在跑（第 {run.live_turns ?? run.turns} 步）。
+            {run.steer_pending > 0
+              ? `有 ${run.steer_pending} 条插话待消费——引擎读到后这里会归零；那一轮结束时还没读到的，续跑时会带回任务。`
+              : '没有待消费的插话。'}
+            取消会终止整个进程组，已写出的产物留在工作区。
           </p>
           <div className="chips">
             {!confirmCancel ? (
@@ -338,7 +405,7 @@ function Intervene({ run, onLaunched }: { run: RunDetail; onLaunched: (msg: stri
             )}
           </div>
         </>
-      ) : (
+      ) : !run.waiting ? (
         <>
           <textarea
             rows={3}
@@ -355,9 +422,39 @@ function Intervene({ run, onLaunched }: { run: RunDetail; onLaunched: (msg: stri
             </button>
             <span className="muted small">墙钟 1 小时 · 每轮最多 100 步 · 用的是你平台密钥的额度</span>
           </div>
+          <details open={lessonOpen} onToggle={(e) => setLessonOpen((e.target as HTMLDetailsElement).open)}>
+            <summary className="muted" style={{ cursor: 'pointer' }}>把这次的教训记下来（下次还会踩的坑）</summary>
+            <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+              <textarea
+                rows={2}
+                value={lessonText}
+                onChange={(e) => setLessonText(e.target.value)}
+                placeholder="一句话，例如：econo_us_trycr 是 TIPS 实际利率曲线，不是名义收益率；开工先核对三个日期的 10 年期历史值"
+              />
+              <div className="chips">
+                <button type="button" className="secondary" disabled={busy !== '' || !lessonText.trim()} onClick={() => void saveLesson()}>
+                  <Icon name="book" size={14} /> {busy === 'lesson' ? '记着…' : '记为教训（待采纳）'}
+                </button>
+                <span className="muted small">领域按这次研究记（{run.domain}）；采纳后才会附进同领域的任务书</span>
+              </div>
+            </div>
+          </details>
         </>
-      )}
+      ) : null}
     </section>
+  )
+}
+
+/** 「它在等你回答」：研究员停下来问人（work/ASK.md）。放在页面级——不管这次研究是不是任务库里的，
+ *  问题本身都要让人一眼看见；能回答的（任务库里的研究）在下面的干预面板里回答。 */
+function AskBanner({ run }: { run: RunDetail }): ReactNode {
+  if (!run.waiting) return null
+  return (
+    <div className="notice" data-testid="ask-banner" style={{ display: 'grid', gap: 6 }}>
+      <b>它在等你回答。</b> 第 {run.waiting.round ?? '—'} 轮停下来，有一个只有你能定的问题：
+      {run.ask?.text ? <pre className="raw" style={{ maxHeight: 260, margin: 0 }}>{run.ask.text}</pre> : <p className="brief">{run.waiting.excerpt}</p>}
+      <span className="muted small">全文在 {run.waiting.file}；它没有自己猜着往下做——猜错口径的研报过了门禁也会作废。</span>
+    </div>
   )
 }
 
@@ -390,6 +487,11 @@ export function RunPage({ slug, onBack, initialTab }: { slug: string; onBack: ()
             <span className="dot pulse" /> 进行中 · 每 8 秒刷新
           </span>
         )}
+        {run?.waiting && (
+          <span className="badge warn" data-testid="waiting-badge">
+            等你回答 · 第 {run.waiting.round ?? '—'} 轮
+          </span>
+        )}
       </div>
       <h1 style={{ fontSize: 24, fontWeight: 750, letterSpacing: '-0.02em', margin: '0 0 6px', lineHeight: 1.25 }}>
         {run?.title ?? (error ? '读取失败' : '加载中…')}
@@ -407,6 +509,7 @@ export function RunPage({ slug, onBack, initialTab }: { slug: string; onBack: ()
         )}
       </div>
       {error && <p className="error">读取失败：{error}</p>}
+      {run && <AskBanner run={run} />}
       {run && <Intervene run={run} onLaunched={(m) => setNotice(m)} />}
       {notice && (
         <p className="notice ok" onClick={() => setNotice('')} style={{ cursor: 'pointer' }}>
@@ -420,6 +523,7 @@ export function RunPage({ slug, onBack, initialTab }: { slug: string; onBack: ()
             ['steps', '过程'],
             ['evidence', '证据'],
             ['files', '文件'],
+            ['ctx', '上下文'],
           ] as [Tab, string][]
         ).map(([k, label]) => (
           <button key={k} type="button" className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
@@ -474,6 +578,7 @@ export function RunPage({ slug, onBack, initialTab }: { slug: string; onBack: ()
         {run && tab === 'steps' && <Timeline steps={steps} />}
         {run && tab === 'evidence' && <Evidence run={run} />}
         {run && tab === 'files' && <Files slug={run.slug} run={run} />}
+        {run && tab === 'ctx' && <ContextTab slug={run.slug} />}
       </div>
     </div>
   )

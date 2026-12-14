@@ -127,9 +127,10 @@ export function isPass(run: { verdict?: string | null; invalidated?: boolean | n
   return String(run?.verdict ?? '').startsWith('通过') && !run?.invalidated
 }
 
-export function VerdictBadge({ run }: { run: Pick<RunSummary, 'verdict' | 'running' | 'invalidated'> }): ReactNode {
+export function VerdictBadge({ run }: { run: Pick<RunSummary, 'verdict' | 'running' | 'invalidated'> & { waiting?: unknown } }): ReactNode {
   if (run.invalidated) return <span className="badge fail">已作废</span>
   if (run.running) return <span className="badge run">进行中</span>
+  if (run.waiting) return <span className="badge warn" title="研究员停下来等你回答一个只有你能定的问题">等你回答</span>
   const v = String(run.verdict ?? '')
   if (v.startsWith('通过')) return <span className="badge pass">门禁通过</span>
   if (v.startsWith('不通过')) return <span className="badge fail" title={v}>未过门禁</span>

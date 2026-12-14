@@ -13,6 +13,7 @@ import type { Launch } from './types'
 import { RunPage } from './runs'
 import { CostPage } from './cost'
 import { SchedulesPage } from './schedules'
+import { LessonsPage } from './lessons'
 import { SettingsPage } from './settings'
 import { ComparePage } from './compare'
 import { StudiesPage } from './studies'
@@ -171,6 +172,7 @@ const NAV: { to: string; label: string; icon: string; group?: string }[] = [
   { to: '/data', label: '数据源', icon: 'database' },
   { to: '/cost', label: '成本', icon: 'activity', group: '系统' },
   { to: '/schedules', label: '定时任务', icon: 'clock', group: '系统' },
+  { to: '/lessons', label: '教训', icon: 'book', group: '系统' },
   { to: '/settings', label: '设置', icon: 'shield', group: '系统' },
 ]
 
@@ -270,6 +272,8 @@ export default function App(): ReactNode {
           <CostPage />
         ) : page === '/schedules' ? (
           <SchedulesPage />
+        ) : page === '/lessons' ? (
+          <LessonsPage onOpen={openRun} />
         ) : page === '/settings' ? (
           <SettingsPage />
         ) : (

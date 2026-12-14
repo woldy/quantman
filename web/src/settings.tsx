@@ -4,6 +4,7 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, post } from './api'
 import { Icon } from './icons'
 import { ErrorNote, PageHead, Section, useApi } from './ui'
+import { PoolSection } from './pool'
 
 type Preset = { name: string; label: string; provider: string; base_url: string; model: string; note: string }
 type LLM = {
@@ -210,6 +211,8 @@ export function SettingsPage(): ReactNode {
           </Section>
         </div>
       </div>
+
+      <PoolSection presets={presets} />
     </div>
   )
 }

@@ -232,7 +232,20 @@ with sync_playwright() as p:
             encoding="utf-8")
         (ws / "work" / "stream.jsonl").write_text(
             '{"type": "assistant", "message": {"id": "msg_20260101000005aaaa", "content": [{"type": "tool_use", "id": "c1", "name": "Write", '
-            '"input": {"file_path": "artifacts/seed-report.md"}}]}}\n', encoding="utf-8")
+            '"input": {"file_path": "artifacts/seed-report.md"}}]}}\n'
+            '{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "' + "x" * 300 + '"}]}}\n',
+            encoding="utf-8")
+        # 第二个预置工作区：研究员停下来问人（work/ASK.md + 未回答的 work/ask.json）
+        wa = data_root / "research" / "20260101-000000-ui-ask"
+        (wa / "artifacts").mkdir(parents=True)
+        (wa / "work").mkdir(parents=True)
+        (wa / "work" / "session.json").write_text(
+            json.dumps({"started_at": "2026-01-01T00:00:00", "finished_at": "2026-01-01T00:01:00", "idea": "ui ask",
+                        "turns": 1, "result": {"subtype": "success", "num_turns": 1, "duration_ms": 1000}}), encoding="utf-8")
+        (wa / "work" / "ASK.md").write_text("# 需要你定\n\n「名义收益率」用 tycr 还是 trycr？\n", encoding="utf-8")
+        (wa / "work" / "ask.json").write_text(json.dumps({
+            "file": "work/ASK.md", "excerpt": "# 需要你定 「名义收益率」用 tycr 还是 trycr？",
+            "at": "2026-01-01T00:03:00+0800", "round": 1, "answered": False}), encoding="utf-8")
         (ws / "work" / "verdict.json").write_text(json.dumps({
             "verdict": "pass", "code": 0, "at": "2026-01-01T00:02:00+0800",
             "gates": [{"gate": "attestations", "passed": True, "detail": "三项声明齐全"}]}), encoding="utf-8")
@@ -301,6 +314,56 @@ with sync_playwright() as p:
             report["launches_api"] = api("GET", "/api/qm/task-runs")[1]["runs"][:2]
         except Exception:  # noqa: BLE001
             pass
+    # ---- 上下文页签：按轮统计工具结果字节与 token，点名最吃上下文的工具
+    try:
+        goto(page, "/runs/20260101-000000-ui-smoke")
+        page.locator(".tabs button", has_text="上下文").click()
+        page.wait_for_selector("text=吃上下文最多的工具", timeout=15000)
+        page.wait_for_selector("td.mono >> text=Write", timeout=15000)
+        page.wait_for_selector("text=300 B", timeout=15000)
+        report["context_tab"] = True
+    except Exception as e:  # noqa: BLE001
+        report["context_tab"] = False
+        report["context_error"] = str(e)[:300]
+    # ---- 研究员停下来问人：横幅 + 徽标 + 问题全文
+    try:
+        goto(page, "/runs/20260101-000000-ui-ask")
+        page.wait_for_selector("[data-testid=ask-banner]", timeout=15000)
+        page.wait_for_selector("[data-testid=waiting-badge]", timeout=15000)
+        page.wait_for_selector("[data-testid=ask-banner] >> text=tycr 还是 trycr", timeout=15000)
+        report["ask_banner"] = True
+    except Exception as e:  # noqa: BLE001
+        report["ask_banner"] = False
+        report["ask_error"] = str(e)[:300]
+    # ---- 教训页：记一条（待采纳）→ 采纳 → 状态与计数变化
+    try:
+        page.click("nav a:has-text('教训')")
+        page.wait_for_selector("h1:has-text('教训')", timeout=10000)
+        page.click("button:has-text('记一条教训')")
+        page.fill("form textarea", "冒烟用教训：表 X 是实际利率曲线，不是名义收益率")
+        dom = page.eval_on_selector("form select", "el => [...el.options].map(o => o.value).filter(Boolean)[0]")
+        page.select_option("form select", dom)
+        page.click("button:has-text('记下（待采纳）')")
+        page.wait_for_selector("article:has-text('冒烟用教训') >> .badge.warn", timeout=15000)
+        page.click("article:has-text('冒烟用教训') >> button:has-text('采纳')")
+        page.wait_for_selector("article:has-text('冒烟用教训') >> text=已采纳", timeout=15000)
+        report["lessons_page"] = api("GET", "/api/qm/lessons")[1]["counts"]["adopted"] >= 1
+        page.click("nav a:has-text('任务库')")
+        page.wait_for_selector("h1:has-text('任务库')", timeout=10000)
+    except Exception as e:  # noqa: BLE001
+        report["lessons_page"] = False
+        report["lessons_error"] = str(e)[:300]
+    # ---- 设置页：端点池（缺省只有一个端点时会提示加备用）
+    try:
+        page.click("nav a:has-text('设置')")
+        page.wait_for_selector("h2:has-text('端点池')", timeout=15000)
+        page.wait_for_selector("text=只有一个端点", timeout=15000)
+        report["pool_section"] = True
+        page.click("nav a:has-text('任务库')")
+        page.wait_for_selector("h1:has-text('任务库')", timeout=10000)
+    except Exception as e:  # noqa: BLE001
+        report["pool_section"] = False
+        report["pool_error"] = str(e)[:300]
     body = page.inner_text("body")
     report["tasks_page_brand_leak"] = leaks(body)
     page.screenshot(path=shot.replace(".png", "-tasks.png"), full_page=True)
@@ -325,7 +388,7 @@ checks = [
     "tool_line_kept_after_turn", "todos_seen", "artifact_preview_seen", "history_after_reload",
     "todos_after_reload", "artifacts_after_reload", "approval_card_seen", "approval_card_gone",
     "plan_card_seen", "plan_card_gone", "plan_exec_turn_done", "task_library_listed", "task_brief_readable",
-    "studies_system_hidden", "studies_has_search",
+    "studies_system_hidden", "studies_has_search", "context_tab", "ask_banner", "lessons_page", "pool_section",
     "run_drawer_result", "run_drawer_steps", "run_drawer_evidence", "research_artifacts_seen",
     "launch_running_card", "launch_finished", "cases_page",
 ]

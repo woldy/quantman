@@ -25,6 +25,67 @@ export interface RunSummary {
   launch: { token: string; started_at: string; args: string[] } | null
   has_attestations: boolean
   workspace: string
+  /** 研究员停下来等人回答（work/ask.json 未被回答）；不在等待时为 null */
+  waiting: AskState | null
+  /** 写了但还没被引擎消费的插话条数（只在跑时有意义） */
+  steer_pending: number
+}
+
+export interface AskState {
+  excerpt: string
+  at: string
+  round: number | null
+  file: string
+}
+
+/** 跨任务教训（影子模式：只有 adopted 才会附进任务书） */
+export interface Lesson {
+  id: string
+  domain: string
+  status: 'proposed' | 'adopted' | 'rejected'
+  created: string
+  updated: string
+  source_run: string
+  trigger: string
+  lesson: string
+  evidence: string[]
+  body: string
+  path: string
+}
+
+/** 端点池现状（/api/qm/llm/pool） */
+export interface PoolEndpoint {
+  name: string
+  provider: string
+  base_url: string
+  api_key: string
+  model: string
+  priority: number
+  source: string
+  cooling: boolean
+  cooldown_left_s: number
+}
+
+export interface PoolView {
+  endpoints: PoolEndpoint[]
+  active: string | null
+  empty: boolean
+  cooling: string[]
+  wait_s: number
+  events: { at: string; endpoint: string; reason: string; seconds: number; until: string }[]
+}
+
+/** 上下文构成（/api/qm/runs/{slug}/context）：只有长度与次数，没有内容 */
+export interface ContextStats {
+  workspace: string
+  rounds: { round: number; input_tokens: number; cache_read: number; cache_creation: number; output_tokens: number;
+    num_turns: number; duration_ms: number; exit_code: number | null; finished_at: string }[]
+  turns: { round: number; i: number; tool_calls: number; tool_result_bytes: number; assistant_bytes: number;
+    user_bytes: number; thinking_bytes: number; biggest_tool: { name: string; bytes: number } | null }[]
+  by_round: { round: number; tool_calls: number; tool_result_bytes: number; assistant_bytes: number; thinking_bytes: number }[]
+  totals: { rounds: number; tool_calls: number; tool_result_bytes: number; assistant_bytes: number; user_bytes: number;
+    thinking_bytes: number; input_tokens: number; cache_read: number; cache_creation: number; output_tokens: number }
+  top_tools: { name: string; calls: number; bytes: number }[]
 }
 
 export interface Step {
@@ -65,6 +126,10 @@ export interface RunDetail extends RunSummary {
   report: string | null
   figures: string[]
   log_tail?: string
+  /** 研究员写下的问题全文（work/ASK.md）；没有则 null */
+  ask: { state: AskState | null; text: string } | null
+  /** 任务书预算到了上限的记录（work/budget.json） */
+  budget: { exceeded?: string; used?: Record<string, number>; limit?: number; at?: string; note?: string } | null
 }
 
 export interface TaskItem {
