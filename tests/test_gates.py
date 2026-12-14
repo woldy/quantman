@@ -245,9 +245,10 @@ def test_evidence_entry_forms():
 
 # ------------------------------------------------------------------ 诊断（警告级，不参与裁决）
 def test_diagnose_flags_non_causal_writings():
-    from quantman.gates import diagnose
     import tempfile
     from pathlib import Path as _P
+
+    from quantman.gates import diagnose
     ws = _P(tempfile.mkdtemp())
     (ws / "a.py").write_text("x = df.close.shift(-1)\ny = filtfilt(b, a, x)\n", encoding="utf-8")
     out = diagnose(ws)
@@ -258,9 +259,10 @@ def test_diagnose_flags_non_causal_writings():
 
 
 def test_diagnose_reports_warmup_sensitivity_on_a_trending_nav():
-    from quantman.gates import diagnose
     import tempfile
     from pathlib import Path as _P
+
+    from quantman.gates import diagnose
     ws = _P(tempfile.mkdtemp())
     # 前半段猛涨、后半段横盘：去掉前 20% 后年化会显著变化
     vals = [1.0 * (1.02 ** i) for i in range(60)] + [1.0 * (1.02 ** 59)] * 60
@@ -272,9 +274,10 @@ def test_diagnose_reports_warmup_sensitivity_on_a_trending_nav():
 
 
 def test_check_with_diagnostics_never_fails_the_verdict():
-    from quantman.gates import check, passed
     import tempfile
     from pathlib import Path as _P
+
+    from quantman.gates import check
     ws = _P(tempfile.mkdtemp())
     (ws / "a.py").write_text("x = df.close.shift(-1)\n", encoding="utf-8")
     (ws / "attestations.json").write_text("{}", encoding="utf-8")

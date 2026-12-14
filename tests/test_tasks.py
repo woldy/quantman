@@ -257,6 +257,7 @@ def test_budget_is_parsed_and_shown_in_summary(tmp_path):
 
 def test_budget_rejects_negative_and_missing_is_unlimited(tmp_path):
     import pytest
+
     from quantman.tasks import TaskError, parse_task
     with pytest.raises(TaskError, match="不能为负"):
         parse_task("---\nid: x\ntitle: t\ngate: none\nwrites: read-only\n"
@@ -275,7 +276,6 @@ def test_beginner_flag_and_list_filter(tmp_path):
 
 
 def test_task_list_track_beginner_only_shows_marked(tmp_path, capsys, monkeypatch):
-    import pytest
     from quantman import cli
     d = tmp_path / "tasks"
     d.mkdir()

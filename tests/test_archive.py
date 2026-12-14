@@ -27,7 +27,7 @@ def test_plan_keeps_newest_n_and_only_touches_old_ones(tmp_path):
     # 以 2026-12-14 为「今天」：cutoff = 2026-11-14
     now = _ts("2026-12-14T00:00:00+0800")
     planned = arch.plan(tmp_path / "research", keep=2, older_than_days=30, now=now)
-    acts = {x.slug: x.action for x in planned}
+    acts = {x.slug: x.action for x in planned}  # noqa: F841 — 调试时看分布
     # 最近两个保留；更老的两个里，只有早于 cutoff 的才归档
     assert sum(1 for x in planned if x.action == "archive") == 2
     assert all(x.action == "keep" for x in planned[:2]), "按开始时间倒序的前 keep 个必须保留"
@@ -64,5 +64,5 @@ def test_workspace_without_started_at_is_never_archived(tmp_path):
     (ws / "work").mkdir(parents=True)
     _mk(tmp_path, "2026-01-01-old", "2026-01-01T00:00:00+0800")
     planned = arch.plan(tmp_path / "research", keep=0, older_than_days=0, now=_ts("2026-12-14T00:00:00+0800"))
-    acts = {x.slug: x.action for x in planned}
+    acts = {x.slug: x.action for x in planned}  # noqa: F841 — 调试时看分布
     assert acts["handmade"] == "keep" and acts["2026-01-01-old"] == "archive"

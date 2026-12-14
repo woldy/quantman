@@ -323,6 +323,7 @@ def test_save_run_as_task_writes_a_reusable_task_file(tmp_path, monkeypatch):
 def test_save_run_as_task_refuses_bad_id_and_existing_file(tmp_path, monkeypatch):
     import pytest
     from fastapi import HTTPException
+
     from quantman import api
 
     monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)

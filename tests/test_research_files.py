@@ -198,6 +198,7 @@ def test_export_endpoint_returns_self_contained_html(tmp_path, monkeypatch):
 def test_export_endpoint_404_when_no_report(tmp_path, monkeypatch):
     import pytest
     from fastapi import HTTPException
+
     from quantman import api
 
     monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)

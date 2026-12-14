@@ -231,6 +231,7 @@ def test_audit_flags_duplicates_gaps_factor_jumps_and_survivorship():
 def test_audit_refuses_table_without_time_or_code():
     import pandas as pd
     import pytest
+
     from quantman.lab import LabError
     from quantman.lab.marketdata import audit_frame
     with pytest.raises(LabError, match="缺列 'time'"):
