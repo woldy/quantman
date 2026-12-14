@@ -1,16 +1,18 @@
 """QuantMan dashboard 真浏览器冒烟（playwright + chromium，零 token：控制面以 fake provider 起引擎）。
 
 流程：
-  概览（是什么、统计、怎么工作）→「它能做什么」（工作流、门禁、14 个工具）→ 新建会话 → 发消息（fake 引擎先写产物、
-  建清单，再回文本）→ 实时流里看到工具调用 → 侧栏出现任务清单与产物 → 产物预览 → 刷新后历史回看仍在 →
-  审批卡（拒绝）→ 另开一个「先出计划」的会话 → 计划卡（改选项、批准执行）→「研究任务」页：任务库按领域分组、
-  任务书可读、预置研究在运行记录里 → 研究抽屉（结果 / 过程 / 证据 / 文件，研报可预览）→ 从页面下发一个只读任务并看到它结束
-  →「案例」页里有预置的研究。并检查各页可见文案不含上游品牌（只允许 powered by loadn）。
+  概览（是什么、统计、怎么工作）→「它能做什么」（工作流、门禁、14 个工具）→ 研究记录（三种看法的切换条、侧栏没有
+  引擎原始数据的入口）→ 新建会话 → 发消息（fake 引擎先写产物、建清单，再回文本）→ 实时流里看到工具调用 → 侧栏出现
+  任务清单与产物 → 产物预览 → 刷新后历史回看仍在 → 审批卡（拒绝）→ 另开一个「先出计划」的会话 → 计划卡（改选项、
+  批准执行）→ 任务库：任务书按领域分组、可读、预置研究在运行记录里 → 研究详情（统一详情头；结果 / 过程 / 证据 / 文件，
+  研报可预览）→ 从页面下发一个只读任务并看到它结束 → 按问题（问题详情是路由，刷新还在）→ 案例看法 →
+  旧的 #/backtests 落到「它能做什么」页尾的原始记录。并检查各页可见文案不含上游品牌（只允许 powered by loadn）。
 
 fake 引擎由控制文件驱动（LOADN_FAKE_DIR）：todos / tools / reply，脚本在流程中写入与删除。
 用法：python3 ui_smoke.py <base_url> <screenshot_path> [fake_dir data_root]
 """
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -104,13 +106,23 @@ with sync_playwright() as p:
     report["capabilities_flow"] = page.locator(".flow > div").count() == 4 and "五道门" in body and "数字可溯源" in body
     report["capabilities_brand_leak"] = leaks(body)
 
-    # ---- 研究记录：系统会话默认隐藏（本机 54 个「心跳巡检」曾把这一页变成噪声墙）
+    # ---- 研究记录：一个入口三种看法（全部记录 / 案例 / 按问题）；系统会话默认隐藏（本机 54 个「心跳巡检」曾把这一页变成噪声墙）
     page.click("nav a:has-text('研究记录')")
     page.wait_for_selector("h1:has-text('研究记录')", timeout=10000)
     page.wait_for_timeout(800)
     body = page.inner_text("body")
     report["studies_system_hidden"] = "心跳巡检" not in body
     report["studies_has_search"] = page.locator("input[placeholder*='搜标题']").count() == 1
+    report["studies_view_tabs"] = page.locator("nav.view-tabs a").count() == 3
+    # 信息架构的反向用例：侧栏十个入口里没有「案例」「问题」的独立入口（它们是研究记录的看法），
+    # 更没有内置引擎的原始数据（回测 / 因子 / 数据源——那只是工具箱里的一件的内部状态）
+    nav_text = page.inner_text("nav.nav")
+    report["nav_no_raw_engine_entries"] = ("finhack" not in nav_text.lower()) and ("原始数据" not in nav_text) and ("回测" not in nav_text)
+    report["nav_single_studies_entry"] = (
+        page.locator("nav.nav a").count() == 10
+        and page.locator("nav.nav a:has-text('研究记录')").count() == 1
+        and page.locator("nav.nav a:has-text('案例')").count() == 0
+        and page.locator("nav.nav a:has-text('问题')").count() == 0)
 
     # ---- 会话 A：工具调用 / 清单 / 产物 / 历史回看 / 审批卡
     open_session_form(page, "ui smoke", plan="0")
@@ -118,6 +130,12 @@ with sync_playwright() as p:
     sid = page.url.split("/session/")[-1]
     report["session_id"] = sid
     page.wait_for_selector("text=已连接", timeout=20000)
+    # 四种详情共用一个详情头：类型徽标点明「这是对话」，返回按钮写的是来源页的名字而不是含糊的「返回」
+    page.wait_for_selector(".detail-head h1:has-text('ui smoke')", timeout=15000)
+    report["session_detail_head"] = (
+        page.locator("[data-testid=detail-kind]").inner_text().strip() == "对话"
+        and page.locator(".detail-head button.back").inner_text().strip() == "← 直接对话"
+        and page.locator(".detail-head h1").inner_text().strip() == "ui smoke")
     # fake 引擎一轮只发一个工具调用：第一轮建任务清单，第二轮写产物
     ctrl("todos", json.dumps([{"content": "写一份研报", "status": "in_progress"}], ensure_ascii=False))
     page.fill(".composer textarea", "make a todo list")
@@ -259,17 +277,26 @@ with sync_playwright() as p:
         card.get_by_role("button", name="任务书").click()
         page.wait_for_selector(".modal >> text=数据做一次体检", timeout=10000)
         report["task_brief_readable"] = True
+        # 任务书也是「详情」：同一套类型徽标，点明这是一份模板而不是一次研究
+        report["task_brief_kind_badge"] = page.locator(".modal [data-testid=detail-kind]").inner_text().strip() == "任务书"
         page.click(".modal >> button:has-text('关闭')")
     except Exception as e:  # noqa: BLE001
         report["task_brief_readable"] = False
         report["task_brief_error"] = str(e)[:300]
+    # 任务库页不再有第四份研究列表（页头自己写着「跑过的结果在研究记录里」）：预置的自由研究只从「研究记录」进
+    report["tasks_page_has_no_runs_table"] = page.locator("text=显示全部运行").count() == 0
     try:
-        page.wait_for_selector("tr:has-text('ui smoke')", timeout=20000)
-        page.click("tr:has-text('ui smoke') >> button:has-text('查看')")
+        page.click("nav a:has-text('研究记录')")
+        page.wait_for_selector("tr:has(a[href='#/runs/20260101-000000-ui-smoke'])", timeout=20000)
+        page.click("tr:has(a[href='#/runs/20260101-000000-ui-smoke']) a")
         page.wait_for_url("**/runs/*", timeout=15000)
         page.wait_for_selector("h1:has-text('ui smoke')", timeout=15000)
         page.wait_for_selector("text=预置研究的头条结论", timeout=20000)
         report["run_drawer_result"] = True
+        # 统一详情头：类型「研究」；返回按钮回来源页（这次是从研究记录点进来的）
+        report["run_detail_head"] = (
+            page.locator("[data-testid=detail-kind]").inner_text().strip() == "研究"
+            and page.locator(".detail-head button.back").inner_text().strip() == "← 研究记录")
         page.locator(".tabs button", has_text="过程").click()
         page.wait_for_selector(".timeline >> text=artifacts/seed-report.md", timeout=15000)
         report["run_drawer_steps"] = True
@@ -291,13 +318,16 @@ with sync_playwright() as p:
         report["research_artifacts_seen"] = True
         page.click(".preview-head >> button:has-text('关闭')")
         page.screenshot(path=shot.replace(".png", "-run.png"), full_page=False)
-        page.click("button:has-text('返回')")
-        page.wait_for_selector("h1:has-text('任务库')", timeout=10000)
+        page.click(".detail-head button.back")
+        page.wait_for_selector("h1:has-text('研究记录')", timeout=10000)
     except Exception as e:  # noqa: BLE001
         report["research_artifacts_seen"] = False
         report["research_artifacts_error"] = str(e)[:400]
-    # 下发：对话框 → 进度卡出现 → 跑完消失，运行记录里出现它
+    # 下发：对话框 → 进度卡出现（卡上能看启动日志）→ 跑完消失，任务卡上出现这次的结果入口
     try:
+        page.click("nav a:has-text('任务库')")
+        page.wait_for_selector("h1:has-text('任务库')", timeout=10000)
+        page.wait_for_selector(".card.task", timeout=15000)
         card = page.locator(".card.task", has_text="独立复核一份研报").first
         card.get_by_role("button", name="下发").click()
         page.wait_for_selector(".modal >> text=跳过引擎权限确认", timeout=10000)
@@ -305,12 +335,15 @@ with sync_playwright() as p:
         page.wait_for_selector("text=已下发「独立复核一份研报」", timeout=15000)
         page.wait_for_selector(".badge.run", timeout=20000)
         report["launch_running_card"] = True
+        # 启动日志从页底的运行记录表挪到了进度卡上（那张表已移除）
+        report["launch_log_button"] = page.locator(".card:has(.badge.run) button:has-text('日志')").count() == 1
         page.wait_for_selector(".badge.run", state="detached", timeout=120000)
-        # 进度卡消失后，这次运行要出现在运行记录里（列表每 10 秒重取）
-        page.wait_for_selector("tr:has-text('独立复核一份研报')", timeout=45000)
-        page.click("tr:has-text('独立复核一份研报') >> button:has-text('查看')")
+        # 进度卡消失后，任务卡上出现这次的结果入口（列表每 10 秒重取）
+        view = card.locator("button", has_text=re.compile("看结果|看详情")).first
+        view.wait_for(timeout=45000)
+        view.click()
         page.wait_for_selector("text=带着要求续跑一轮", timeout=15000)  # 任务库里的研究：详情页能干预
-        page.click("button:has-text('返回')")
+        page.click(".detail-head button.back")
         page.wait_for_selector("h1:has-text('任务库')", timeout=10000)
         report["launch_finished"] = True
     except Exception as e:  # noqa: BLE001
@@ -332,14 +365,25 @@ with sync_playwright() as p:
     except Exception as e:  # noqa: BLE001
         report["context_tab"] = False
         report["context_error"] = str(e)[:300]
-    # ---- 问题页：预置研究被聚成一个问题，点进去看尝试与血缘
+    # ---- 研究记录 → 按问题：预置研究被聚成一个问题；问题详情是独立路由（刷新还在），与其他详情共用详情头
     try:
-        page.click("nav a:has-text('问题')")
-        page.wait_for_selector("h1:has-text('问题')", timeout=10000)
+        page.click("nav a:has-text('研究记录')")
+        page.wait_for_selector("nav.view-tabs", timeout=10000)
+        page.click("nav.view-tabs a:has-text('按问题')")
         page.wait_for_selector("tr:has-text('ui smoke')", timeout=45000)        # 首次要读事件流，后台线程算
         page.click("tr:has-text('ui smoke')")
+        page.wait_for_url(lambda u: "/#/topics/" in u, timeout=15000)
         page.wait_for_selector("h1:has-text('ui smoke')", timeout=15000)
         page.wait_for_selector("text=次尝试", timeout=15000)
+        report["topic_detail_route"] = True
+        report["topic_detail_head"] = (
+            page.locator("[data-testid=detail-kind]").inner_text().strip() == "问题"
+            and page.locator(".detail-head button.back").inner_text().strip() == "← 按问题")
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("h1:has-text('ui smoke')", timeout=15000)        # 是路由不是内联状态：刷新还在
+        page.click(".detail-head button.back")
+        page.wait_for_selector("nav.view-tabs a.on:has-text('按问题')", timeout=10000)
+
         import urllib.parse
 
         report["topics_page"] = api("GET", "/api/qm/topics/detail?key=" + urllib.parse.quote("free:ui smoke"))[0] == 200
@@ -403,9 +447,12 @@ with sync_playwright() as p:
     report["tasks_page_brand_leak"] = leaks(body)
     page.screenshot(path=shot.replace(".png", "-tasks.png"), full_page=True)
 
-    # ---- 案例：预置研究出现在案例里，头条结论直接可见
-    page.click("nav >> text=案例")
-    page.wait_for_selector("h1:has-text('案例')", timeout=10000)
+    # ---- 案例是研究记录的一种看法：切换条里切过去，预置研究出现在案例里，头条结论直接可见
+    page.click("nav a:has-text('研究记录')")
+    page.wait_for_selector("nav.view-tabs", timeout=10000)
+    page.click("nav.view-tabs a:has-text('案例')")
+    page.wait_for_selector("nav.view-tabs a.on:has-text('案例')", timeout=10000)
+    report["cases_view_url"] = page.url.endswith("/cases") and page.locator("h1:has-text('研究记录')").count() == 1
     try:
         page.wait_for_selector(".case >> text=预置研究的头条结论", timeout=20000)
         report["cases_page"] = page.locator(".case").count() >= 1
@@ -413,6 +460,18 @@ with sync_playwright() as p:
         report["cases_page"] = False
         report["cases_error"] = str(e)[:300]
     report["cases_page_brand_leak"] = leaks(page.inner_text("body"))
+
+    # ---- 旧的三个「原始数据」地址不再是一级页面：落到「它能做什么」页尾的内置引擎原始记录，对应那块先展开、其余折叠
+    try:
+        goto(page, "/backtests")
+        page.wait_for_selector("h1:has-text('它能做什么')", timeout=10000)
+        page.wait_for_selector("details[data-raw=backtests][open]", timeout=10000)
+        page.wait_for_selector("details[data-raw=factors]:not([open])", timeout=10000)
+        page.wait_for_selector("nav.nav a.active:has-text('它能做什么')", timeout=10000)
+        report["legacy_raw_routes"] = "原始数据" not in page.inner_text("nav.nav")
+    except Exception as e:  # noqa: BLE001
+        report["legacy_raw_routes"] = False
+        report["legacy_raw_error"] = str(e)[:300]
     browser.close()
 
 report["seconds"] = round(time.time() - t0, 1)
@@ -422,10 +481,13 @@ checks = [
     "tool_line_seen", "turn_finished_line", "reply_seen",
     "tool_line_kept_after_turn", "todos_seen", "artifact_preview_seen", "history_after_reload",
     "todos_after_reload", "artifacts_after_reload", "approval_card_seen", "approval_card_gone",
-    "plan_card_seen", "plan_card_gone", "plan_exec_turn_done", "task_library_listed", "task_brief_readable",
-    "studies_system_hidden", "studies_has_search", "context_tab", "ask_banner", "lessons_page", "pool_section", "bench_page", "topics_page", "evidence_verify",
+    "plan_card_seen", "plan_card_gone", "plan_exec_turn_done", "task_library_listed", "task_brief_readable", "task_brief_kind_badge",
+    "tasks_page_has_no_runs_table",
+    "studies_system_hidden", "studies_has_search", "studies_view_tabs", "nav_no_raw_engine_entries", "nav_single_studies_entry",
+    "session_detail_head", "run_detail_head", "topic_detail_route", "topic_detail_head", "cases_view_url", "legacy_raw_routes",
+    "context_tab", "ask_banner", "lessons_page", "pool_section", "bench_page", "topics_page", "evidence_verify",
     "run_drawer_result", "run_drawer_steps", "run_drawer_evidence", "research_artifacts_seen",
-    "launch_running_card", "launch_finished", "cases_page",
+    "launch_running_card", "launch_log_button", "launch_finished", "cases_page",
 ]
 report["failed_checks"] = [c for c in checks if report.get(c) is not True]
 report["PASS"] = bool(

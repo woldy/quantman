@@ -1,13 +1,21 @@
-// 外壳：侧栏导航 + 路由（hash）。页面：概览 / 研究任务 / 案例 / 能力 / 研究会话 / finhack 原始数据页；研究详情走抽屉（#/runs/<slug>）。
+// 外壳：侧栏导航 + 路由（hash）。
+//
+// 导航按「用户关心的对象」分组，只有十个入口——
+//   概览 ｜ 研究：任务库（模板）/ 直接对话（一问一答）/ 研究记录（结果：全部记录 · 案例 · 按问题三种看法）/ 教训
+//        ｜ 能力：它能做什么 / 基准 ｜ 系统：定时任务 / 成本 / 设置
+// 此前十四个入口平铺：研究记录、案例、问题摆的是同一批研究的三个切面；内置引擎的原始记录（回测 / 因子 / 数据源）
+// 占着一整组——用户看不懂它们是什么、该点哪个。
+//
+// 详情有四种，共用统一详情头（ui.tsx 的 DetailHead）：研究 #/runs/<slug>、对话 #/session/<sid>、问题 #/topics/<key>、
+// 对比 #/compare。返回按钮回来源页（文案就是来源页的名字）。旧的 #/backtests /#/factors /#/data 落到「它能做什么」页尾的
+// 原始记录区——那是排错用的引擎内部状态，不再配一级入口。
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, type Health, type Session, post, setToken, token } from './api'
 import { SessionView } from './session'
-import { CasesPage } from './cases'
-import { CapabilitiesPage } from './capabilities'
+import { CapabilitiesPage, type RawId } from './capabilities'
 import { HomePage } from './home'
 import { Icon } from './icons'
 import { TasksPage } from './tasks'
-import { DataTable, JsonView } from './views'
 import { Empty, ErrorNote, PageHead, isSystemSession, useApi, useHashRoute, usePolling, useTheme } from './ui'
 import type { Launch } from './types'
 import { RunPage } from './runs'
@@ -15,12 +23,12 @@ import { CostPage } from './cost'
 import { SchedulesPage } from './schedules'
 import { LessonsPage } from './lessons'
 import { BenchPage } from './bench'
-import { TopicsPage } from './topics'
+import { TopicPage } from './topics'
 import { SettingsPage } from './settings'
 import { ComparePage } from './compare'
-import { StudiesPage } from './studies'
+import { StudiesPage, type StudyView } from './studies'
 
-// ---------------------------------------------------------------- 研究会话（自由对话）
+// ---------------------------------------------------------------- 直接对话（新建 + 历史列表）
 const PROFILES = [
   ['quant-researcher', '量化研究员（缺省：带 QuantMan 的研究工作流与 14 个工具）'],
   ['researcher', '通用研究员'],
@@ -128,7 +136,7 @@ function Sessions({ onOpen }: { onOpen: (id: string) => void }): ReactNode {
       )}
       {!creating && !list.data && !list.error && <p className="skel">加载中…</p>}
       {rows.length === 0 && list.data && (
-        <Empty title="还没有研究会话">点右上角「直接对话」，写清你想让它研究什么。</Empty>
+        <Empty title="还没有对话">点右上角「直接对话」，写清你想让它研究什么。</Empty>
       )}
       <div className="grid cols-2">
         {rows.map((s) => (
@@ -148,56 +156,71 @@ function Sessions({ onOpen }: { onOpen: (id: string) => void }): ReactNode {
   )
 }
 
-function FinhackPage({ title, intro, path }: { title: string; intro: string; path: string }): ReactNode {
-  const q = useApi<unknown>(path)
-  return (
-    <div>
-      <PageHead title={title} sub={intro} />
-      <ErrorNote error={q.error} />
-      {q.error && <p className="muted">数据取自 finhack 自带 HTTP 服务；不可达时在 finhack 项目目录执行 <code>finhack server run</code>。</p>}
-      {q.data !== null && <DataTable data={q.data} />}
-      {q.data === null && !q.error && <JsonView data={null} />}
-    </div>
-  )
-}
-
 // ---------------------------------------------------------------- 外壳
 const NAV: { to: string; label: string; icon: string; group?: string }[] = [
   { to: '/', label: '概览', icon: 'home' },
+  { to: '/tasks', label: '任务库', icon: 'tasks', group: '研究' },
+  { to: '/sessions', label: '直接对话', icon: 'chat' },
   { to: '/studies', label: '研究记录', icon: 'layers' },
-  { to: '/topics', label: '问题', icon: 'search' },
-  { to: '/tasks', label: '任务库', icon: 'tasks' },
-  { to: '/cases', label: '案例', icon: 'cases' },
-  { to: '/capabilities', label: '它能做什么', icon: 'spark' },
-  { to: '/sessions', label: '直接对话', icon: 'chat', group: '自由研究' },
-  { to: '/backtests', label: '回测', icon: 'table', group: 'finhack 原始数据' },
-  { to: '/factors', label: '因子', icon: 'sigma' },
-  { to: '/data', label: '数据源', icon: 'database' },
-  { to: '/cost', label: '成本', icon: 'activity', group: '系统' },
+  { to: '/lessons', label: '教训', icon: 'book' },
+  { to: '/capabilities', label: '它能做什么', icon: 'spark', group: '能力' },
+  { to: '/bench', label: '基准', icon: 'sigma' },
   { to: '/schedules', label: '定时任务', icon: 'clock', group: '系统' },
-  { to: '/lessons', label: '教训', icon: 'book', group: '系统' },
-  { to: '/bench', label: '基准', icon: 'sigma', group: '系统' },
-  { to: '/settings', label: '设置', icon: 'shield', group: '系统' },
+  { to: '/cost', label: '成本', icon: 'activity' },
+  { to: '/settings', label: '设置', icon: 'shield' },
 ]
+
+/** 旧地址 → 「它能做什么」页尾先展开的那一块原始记录（地址不变，刷新还在）。 */
+const LEGACY_RAW: Record<string, RawId> = { '/backtests': 'backtests', '/factors': 'factors', '/data': 'data' }
+
+/** 返回按钮与侧栏高亮用的页名：入口页 + 研究记录的两种看法（它们不是侧栏入口，但是合法的来源页）。 */
+const LABELS: Record<string, string> = {
+  ...Object.fromEntries(NAV.map((n) => [n.to, n.label])),
+  '/cases': '案例',
+  '/topics': '按问题',
+}
+
+/** 侧栏该高亮哪个入口：案例与按问题高亮「研究记录」，其余按路径。 */
+function navKeyOf(path: string): string {
+  return path === '/cases' || path === '/topics' ? '/studies' : path
+}
+
+const decode = (s: string): string => {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
+}
 
 export default function App(): ReactNode {
   const [path, navigate] = useHashRoute()
   const [theme, toggleTheme] = useTheme()
   const [tok, setTok] = useState(token())
-  const [lastPage, setLastPage] = useState('/')
+  // 来源页：只记列表页，不记详情页——从问题详情点进某次研究，返回的是问题列表，不是又一层返回。
+  // 空串 = 还没有来源（直接打开的深链、刷新过的详情页）：这时返回按钮回该类详情的缺省列表，而不是概览
+  const [lastPage, setLastPage] = useState('')
   const health = useApi<Health>('/api/qm/health')
   const live = usePolling<{ runs: Launch[] }>('/api/qm/task-runs', 15000)
   const running = (live.data?.runs ?? []).filter((x) => x.running).length
   const runRoute = path.match(/^\/runs\/([A-Za-z0-9_-]{1,80})$/)
-  const compareRoute = path.startsWith('/compare')
-  const page = runRoute ? null : path
+  const sessionRoute = path.match(/^\/session\/(.+)$/)
+  const topicRoute = path.match(/^\/topics\/(.+)$/)
+  const compareRoute = path === '/compare' || path.startsWith('/compare?')
+  const legacyRaw = LEGACY_RAW[path]
+  const isDetail = Boolean(runRoute || sessionRoute || topicRoute || compareRoute)
+  const page = isDetail ? null : legacyRaw ? '/capabilities' : path
+  const studyView: StudyView | null = path === '/studies' ? 'all' : path === '/cases' ? 'cases' : path === '/topics' ? 'topics' : null
   useEffect(() => {
     if (page && page !== lastPage) setLastPage(page)
   }, [page, lastPage])
-  const session = page ? page.match(/^\/session\/(.+)$/) : undefined
+  const activeKey = navKeyOf(isDetail ? lastPage || (sessionRoute ? '/sessions' : '/studies') : (page ?? lastPage) || '/')
   const openRun = (slug: string) => navigate(`/runs/${encodeURIComponent(slug)}`)
-  const backFromRun = () => navigate(lastPage)
-  const backFromSession = () => navigate('/sessions')
+  /** 回来源页；直接打开的深链没有来源，回缺省的那个列表。 */
+  const backTo = (fallback: string) => {
+    const to = LABELS[lastPage] ? lastPage : fallback
+    return { label: LABELS[to], onClick: () => navigate(to) }
+  }
   return (
     <div className="shell">
       <aside>
@@ -213,7 +236,7 @@ export default function App(): ReactNode {
             <div key={n.to}>
               {/* 分组标题只在变化时渲染一次：同一个组里有三个条目时，此前会重复三遍 */}
               {n.group && n.group !== NAV[i - 1]?.group && <div className="group">{n.group}</div>}
-              <a href={`#${n.to}`} className={(page ?? lastPage) === n.to ? 'active' : ''}>
+              <a href={`#${n.to}`} className={activeKey === n.to ? 'active' : ''} aria-current={activeKey === n.to ? 'page' : undefined}>
                 <Icon name={n.icon} size={16} />
                 {n.label}
                 {n.to === '/tasks' && running > 0 && <span className="count">{running} 在跑</span>}
@@ -249,31 +272,23 @@ export default function App(): ReactNode {
       </aside>
       <main>
         {compareRoute ? (
-          <ComparePage />
+          <ComparePage back={backTo('/studies')} />
         ) : runRoute ? (
-          <RunPage key={runRoute[1]} slug={runRoute[1]} onBack={backFromRun} />
-        ) : session ? (
-          <SessionView key={session[1]} sid={decodeURIComponent(session[1])} onBack={backFromSession} />
+          <RunPage key={runRoute[1]} slug={runRoute[1]} back={backTo('/studies')} />
+        ) : topicRoute ? (
+          <TopicPage key={topicRoute[1]} topicKey={decode(topicRoute[1])} back={backTo('/topics')} onOpen={openRun} />
+        ) : sessionRoute ? (
+          <SessionView key={sessionRoute[1]} sid={decode(sessionRoute[1])} back={backTo('/sessions')} />
+        ) : studyView ? (
+          <StudiesPage key={studyView} view={studyView} onOpen={openRun} />
         ) : page === '/' ? (
           <HomePage onNavigate={navigate} onOpen={openRun} />
-        ) : page === '/studies' ? (
-          <StudiesPage onOpen={(href) => { location.hash = href.replace(/^#/, '') }} />
-        ) : page === '/topics' ? (
-          <TopicsPage onOpen={openRun} />
         ) : page === '/tasks' ? (
           <TasksPage onOpen={openRun} />
-        ) : page === '/cases' ? (
-          <CasesPage onOpen={openRun} />
         ) : page === '/capabilities' ? (
-          <CapabilitiesPage />
+          <CapabilitiesPage raw={legacyRaw} />
         ) : page === '/sessions' ? (
           <Sessions onOpen={(id) => navigate(`/session/${encodeURIComponent(id)}`)} />
-        ) : page === '/backtests' ? (
-          <FinhackPage title="回测" intro="自建 finhack 项目里的回测结果（只读，finhack 自带服务的原始返回）。" path="/api/qm/finhack/backtests" />
-        ) : page === '/factors' ? (
-          <FinhackPage title="因子" intro="已计算的因子与覆盖情况（只读）。" path="/api/qm/finhack/factors" />
-        ) : page === '/data' ? (
-          <FinhackPage title="数据源" intro="行情与基础数据的覆盖情况（只读）。各市场有什么、多少行，见「它能做什么 → 数据地图」。" path="/api/qm/finhack/data_coverage" />
         ) : page === '/cost' ? (
           <CostPage />
         ) : page === '/schedules' ? (

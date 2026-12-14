@@ -11,15 +11,15 @@
 
 ![概览](docs/assets/screenshots/overview.jpg)
 
-| 研究记录 | 一次研究（结论 / 过程 / 证据 / 上下文） |
+| 研究记录（全部记录 / 案例 / 按问题三种看法） | 一次研究（结论 / 过程 / 证据 / 上下文） |
 |---|---|
 | ![研究记录](docs/assets/screenshots/studies.jpg) | ![研究详情](docs/assets/screenshots/run-result.jpg) |
 
-| 问题页：同一问题的所有尝试 | 基准：研究员的结论对不对 |
+| 研究记录 · 按问题：同一问题的所有尝试 | 基准：研究员的结论对不对 |
 |---|---|
-| ![问题](docs/assets/screenshots/topics.jpg) | ![基准](docs/assets/screenshots/bench.jpg) |
+| ![按问题](docs/assets/screenshots/topics.jpg) | ![基准](docs/assets/screenshots/bench.jpg) |
 
-更多：[任务库](docs/assets/screenshots/tasks.jpg) · [案例](docs/assets/screenshots/cases.jpg) · [它能做什么](docs/assets/screenshots/capabilities.jpg) ·
+更多：[任务库](docs/assets/screenshots/tasks.jpg) · [案例](docs/assets/screenshots/cases.jpg) · [一个问题的全部尝试](docs/assets/screenshots/topic-detail.jpg) · [它能做什么](docs/assets/screenshots/capabilities.jpg) ·
 [上下文构成](docs/assets/screenshots/run-context.jpg) · [教训](docs/assets/screenshots/lessons.jpg) · [设置（含端点池）](docs/assets/screenshots/settings.jpg)。
 截图来自 `quantman demo seed` 生成的示例数据根（合成数据，不含任何真实研究内容）。
 
@@ -86,10 +86,12 @@ cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantm
 - **开源数据缺省可用**：QuantMan 是开源项目，不假设你有私有数据——`quantman data fetch-open`（akshare：新浪优先、东方财富备用）
   把 A 股 / 指数 / ETF / 期货主力 / 港美股日线拉到 QuantMan 自己的数据根，与数据中枢同一种分片格式，同一套工具与任务书照常跑；
   本机有数据中枢时自动优先用它（只读挂接，界面标明是私有数据）。
-- **一眼能看懂的 dashboard**：概览说清这是什么、此刻在做什么、已经做出来了什么；「研究任务」按领域分组、进行中的研究带进度与最新一步；
-  「案例」把每份研报的结论先行直接摆在卡片上；每次研究是一个抽屉——结果（研报全文）/ 过程（每一次工具调用的时间线）/
-  证据（五道门的逐关结果、三项声明、登记的证据文件）/ 文件；「它能做什么」摆出工作流、门禁、14 个工具、技能、数字员工、
-  数据地图与运行环境。明暗两套主题。
+- **一眼能看懂的 dashboard**：侧栏只有十个入口，按你关心的对象分组——研究（任务库 / 直接对话 / 研究记录 / 教训）、
+  能力（它能做什么 / 基准）、系统（定时任务 / 成本 / 设置）。「研究记录」是同一批研究的三种看法：全部记录、案例（把每份研报的
+  结论先行直接摆在卡片上）、按问题（同一问题的多次尝试）；研究 / 对话 / 问题 / 对比共用同一种详情页——返回、类型、标题、
+  元信息总在同一个位置。一次研究的详情是 结果（研报全文）/ 过程（每一次工具调用的时间线）/ 证据（五道门的逐关结果、
+  三项声明、登记的证据文件）/ 文件 / 上下文；「它能做什么」摆出工作流、门禁、14 个工具、技能、数字员工、数据地图与运行环境
+  （内置回测引擎自己的原始记录折叠在页尾，只给排错用，不占导航）。明暗两套主题。
 - **带守卫的执行**：会写共享行情目录的命令（`collector`、`kline cache`）一律拒绝；回测默认
   `FINHACK_RULE_MODE=versioned`；每次执行都留运行记录。
 - **确定性研究门禁**：`quantman gate check <工作区>` 核对声明、规则模式、股票池含退市、前视写法，
@@ -101,7 +103,7 @@ cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantm
   （不经 shell；占位符只能来自声明的参数；`quantman tools custom` 逐个点名写错的）。见 [自定义工具](docs/custom-tools.md)。
 - **研究基准**：七个带已知真值的合成数据用例（前视 / 幸存者偏差 / 标错的口径 / 重复入库 / 年化频率 / 没有数据…），
   每次换模型、改技能、改任务书之后跑一轮 `quantman bench run`，分数往下走就是改坏了。门禁只管数字可溯源，基准管结论对不对。
-- **问题页**：同一个研究问题的所有尝试放在一处——试过几次、几次过门禁、最新结论、逐轮血缘（每一轮是谁让谁做的）、用过哪些数据。
+- **按问题看研究**（研究记录的一种看法）：同一个研究问题的所有尝试放在一处——试过几次、几次过门禁、最新结论、逐轮血缘（每一轮是谁让谁做的）、用过哪些数据。
 - **运行中干预**：研究在跑时能插话（引擎下一轮读到）；研究员拿不准只有你能定的事会停下来写 `ASK.md`，页面上回答它再继续；
   任务书可设 `budget.max_tokens / max_resumes`，过 80% 强制收尾。
 - **端点池**：多个模型端点按优先级排队，被网关限流的进冷却、换下一个接着同一个会话续跑（`quantman model endpoints`）。
@@ -135,12 +137,10 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 |---|---|
 | `doctor`、`init`、`serve`（`web` 为别名）、`research`、`task`、`finhack --`、`loadn --`、`gate check`、`tools`、`sessions` / `cost` / `status` | 已实现 |
 | `lab`（定价 / 资产定价 / 组合 / 波动率 / 期权 / 多资产数据）与 `data`（期权行情采集 / 导入 / 现状）：数值栈各配方两套引擎互验（纯 Python 对 QuantLib 到 1e-9） | 已实现，合成数据与真实数据两套用例 |
-| dashboard：概览（是什么 / 统计 / 怎么工作）、研究任务（按领域分组 / 进行中进度 / 下发 / 运行记录）、案例（研报结论先行）、它能做什么（工具矩阵 / 技能 / 数字员工 / 数据地图 / 运行环境）、研究抽屉（结果 / 过程 / 证据 / 文件）、研究会话（新建 + 实时流 + 发消息 + **历史回看** + 任务清单 + **计划卡** + **审批卡** + **产物预览**）、finhack 原始数据页；明暗主题 | 已实现 |
+| dashboard：十个入口（研究：任务库 / 直接对话 / 研究记录 / 教训；能力：它能做什么 / 基准；系统：定时任务 / 成本 / 设置）；研究记录三种看法（全部记录 / 案例 / 按问题）；研究、对话、问题、对比共用一种详情页（结果 / 过程 / 证据 / 文件 / 上下文）；直接对话（新建 + 实时流 + 发消息 + **历史回看** + 任务清单 + **计划卡** + **审批卡** + 产物预览 + 文件上传）；会话改名 / 删除；定时任务；成本面板；设置页（含端点池）；内置引擎的原始记录（折叠在「它能做什么」页尾）；明暗主题 | 已实现 |
 | 内置任务用真实模型实跑：股票研究 13 个 + 多品种 11 个，全部过门禁（期权隐含波动率曲面、备兑与领口、期货 CTA、期货期限结构、协整配对、三因子、风险平价、基金风格、GARCH 目标波动、可转债双低、跨资产、收益率曲线） | 已实跑，见 [给它任务](docs/tasks.md#实跑记录2026-12-12) |
-| dashboard：控制面其余面板（会话改名 / 删除、定时唤醒、文件浏览与上传、成本面板等）——接口现成，前端未接 | 未实现 |
 | **镜像自带 finhack**（缺省镜像，不需要宿主上的 finhack 环境）：首次启动自动建自建项目、数据体检、真实回测（命令行透传与研究工具两条路径）、finhack 服务与 dashboard 取数、compose 一条命令 | 已实测，一条命令 `deploy/finhack-image-smoke.sh`；另有可单独构建的 finhack 镜像（`docker build --target finhack`） |
 | 研究基准：七个合成用例（参考算法独立算出的真值；参考答卷全过、判分器的反向用例全拦）；真实模型首轮得分见 [基准](docs/bench.md) | 已实现；合成数据零 token 用例 + 真实模型实跑 |
-| 运行中干预 / 预算 / 端点池 / 证据封存与复现 / 教训库 / 问题页 / 上下文遥测：命令行、接口与页面 | 已实现，用例与真浏览器冒烟覆盖 |
 | MCP stdio 服务（只读 + 下发任务）：用官方客户端 SDK 真握手 | 已实现并实测 |
 | 声明式自定义工具（command / script / http） | 已实现，22 例；示例见 docs/custom-tools.md |
 | 宿主 finhack 环境只读挂进容器：建自建项目、数据体检、真实回测、自带 HTTP 服务与 dashboard 取数 | 已实测，一条命令 `deploy/finhack-smoke.sh` |

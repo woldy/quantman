@@ -1,15 +1,33 @@
-// 研究记录：把「研究任务产生的运行」与「研究会话」合成一份列表。
+// 研究记录：你提过的每一个研究问题，三种看法——全部记录（任务运行 + 对话的列表）/ 案例（只看写出了研报的研究）/ 按问题（同一问题的多次尝试）。
 //
-// 为什么要有这一页：此前侧栏是「研究任务」和「研究会话」两个并列入口，用户得先搞懂区别才能点。
-// 实际的心智只有一个——「我提过一个研究问题，它现在怎么样了、结论是什么」。至于后台是
-// 任务书 + 无人值守 + 门禁，还是一问一答的对话，那是执行方式，不该让用户先做选择题。
+// 为什么是一个入口三种看法：此前侧栏并列着「研究记录」「案例」「问题」三个页面，摆的却是同一批研究的三个切面——
+// 用户得先搞懂区别才知道该点哪个。案例与问题不是一个独立的「东西」，是看同一份记录的另外两种方式，所以收在这里做切换。
 //
+// 至于后台是任务书 + 无人值守 + 门禁，还是一问一答的对话，那是执行方式，不该让用户先做选择题。
 // 任务多了怎么管：搜索、按类型/领域/状态筛、按时间排、能改名能删（会话归档、运行进回收站）。
 import { useMemo, useState, type ReactNode } from 'react'
 import { ApiError, del, patch, post, type Session } from './api'
-import { Icon } from './icons'
+import { CasesView } from './cases'
+import { TopicsList } from './topics'
 import type { RunSummary } from './types'
 import { DomainChip, Empty, ErrorNote, Modal, PageHead, VerdictBadge, ago, isSystemSession, useApi } from './ui'
+
+export type StudyView = 'all' | 'cases' | 'topics'
+
+const VIEW_TABS: { key: StudyView; to: string; label: string; sub: string }[] = [
+  {
+    key: 'all', to: '/studies', label: '全部记录',
+    sub: '任务跑的和对话聊的放在同一份列表，按领域、状态、时间找。',
+  },
+  {
+    key: 'cases', to: '/cases', label: '案例',
+    sub: '只看写出了研报的研究：每张卡片是一份真实模型 + 真实数据跑出来的研报，卡片上的是「结论先行」的原文。',
+  },
+  {
+    key: 'topics', to: '/topics', label: '按问题',
+    sub: '同一个研究问题的所有尝试放在一处：试过几次、几次过门禁、最新结论是什么、每一轮是谁让谁做的。',
+  },
+]
 
 type Kind = 'run' | 'session'
 type Study = {
@@ -49,7 +67,31 @@ function toSessionStudy(s: Session): Study {
   }
 }
 
-export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): ReactNode {
+/** 页面外壳：标题 + 三种看法的切换条 + 当前看法的说明；内容交给对应的视图。 */
+export function StudiesPage({ view, onOpen }: { view: StudyView; onOpen: (slug: string) => void }): ReactNode {
+  return (
+    <div>
+      <PageHead
+        title="研究记录"
+        sub="你提过的每一个研究问题都在这里。同一个东西的三种看法：全部记录按时间找，案例只看写出了研报的研究，按问题把同一问题的多次尝试放在一起。"
+      />
+      <nav className="view-tabs" aria-label="研究记录的看法">
+        {VIEW_TABS.map((v) => (
+          <a key={v.key} href={`#${v.to}`} className={view === v.key ? 'on' : ''} aria-current={view === v.key ? 'page' : undefined}>
+            {v.label}
+          </a>
+        ))}
+      </nav>
+      <p className="view-sub">{VIEW_TABS.find((v) => v.key === view)?.sub}</p>
+      {view === 'all' && <AllRecords />}
+      {view === 'cases' && <CasesView onOpen={onOpen} />}
+      {view === 'topics' && <TopicsList />}
+    </div>
+  )
+}
+
+/** 「全部记录」：任务运行 + 对话的列表（搜索 / 筛选 / 排序 / 分页 / 改名 / 删除 / 存为任务 / 勾选对比）。 */
+function AllRecords(): ReactNode {
   const runs = useApi<{ runs: RunSummary[] }>('/api/qm/runs?limit=200')
   const sess = useApi<{ sessions: Session[] }>('/api/sessions')
   const [q, setQ] = useState('')
@@ -156,25 +198,6 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
 
   return (
     <div>
-      <PageHead
-        title="研究记录"
-        sub="你提过的每一个研究问题都在这里：任务跑的和对话聊的放在同一份列表，按领域、状态、时间找。"
-        right={
-          <div className="row" style={{ gap: 8 }}>
-            <button type="button" onClick={() => onOpen('#/tasks')}>
-              <Icon name="tasks" size={14} /> 从任务库开始
-            </button>
-            <button type="button" className="secondary" onClick={() => onOpen('#/sessions')}>
-              <Icon name="chat" size={14} /> 直接对话
-            </button>
-            <button type="button" className="secondary" disabled={picked.length < 2}
-              onClick={() => onOpen(`#/compare?slugs=${encodeURIComponent(picked.join(','))}`)}
-              title={picked.length < 2 ? '先勾选 2 次以上的研究' : '把选中的研究并排对比'}>
-              对比选中{picked.length >= 2 ? `（${picked.length}）` : ''}
-            </button>
-          </div>
-        }
-      />
       <ErrorNote error={error || runs.error || sess.error} />
       {notice && (
         <p className="notice ok" onClick={() => setNotice('')} style={{ cursor: 'pointer', marginBottom: 12 }}>
@@ -226,12 +249,18 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
           {picked.length > 0 && (
             <button type="button" className="ghost small" onClick={() => setPicked([])}>清空勾选（{picked.length}）</button>
           )}
+          <span className="grow" />
+          <button type="button" className="secondary small" disabled={picked.length < 2}
+            onClick={() => { location.hash = `/compare?slugs=${encodeURIComponent(picked.join(','))}` }}
+            title={picked.length < 2 ? '先勾选 2 次以上的研究' : '把选中的研究并排对比'}>
+            对比选中{picked.length >= 2 ? `（${picked.length}）` : ''}
+          </button>
         </div>
       </div>
 
       {rows.length === 0 ? (
         <Empty title={all.length ? '没有匹配的记录' : '还没有任何研究'}>
-          {all.length ? '换个关键词或放宽筛选。' : '从任务库挑一个开始，或者直接跟研究员说你的问题。'}
+          {all.length ? '换个关键词或放宽筛选。' : '从「任务库」挑一个开始，或者到「直接对话」跟研究员说你的问题。'}
         </Empty>
       ) : (
         <div className="table-wrap">

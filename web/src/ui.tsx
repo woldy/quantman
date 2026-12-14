@@ -1,6 +1,7 @@
 // 共用的小件：取数与路由的 hook、主题、领域标签、门禁徽标、时间与数字的格式、页面头、空状态、模态。
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, get } from './api'
+import { Icon } from './icons'
 import type { RunSummary } from './types'
 
 // ---------------------------------------------------------------- hook
@@ -38,10 +39,11 @@ export function useApi<T>(path: string | null, deps: unknown[] = []): {
   return { data, error, reload: () => setTick((n) => n + 1) }
 }
 
-/** 定时重取（轮询）。首次立即取；组件卸载时停。 */
-export function usePolling<T>(path: string | null, ms: number): { data: T | null; error: string } {
+/** 定时重取（轮询）。首次立即取；组件卸载时停。`reload` 立刻重取（删掉一行后不等下一个周期）。 */
+export function usePolling<T>(path: string | null, ms: number): { data: T | null; error: string; reload: () => void } {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState('')
+  const [tick, setTick] = useState(0)
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -66,8 +68,8 @@ export function usePolling<T>(path: string | null, ms: number): { data: T | null
       if (timer) window.clearTimeout(timer)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path])
-  return { data, error }
+  }, [path, tick])
+  return { data, error, reload: () => setTick((n) => n + 1) }
 }
 
 // ---------------------------------------------------------------- 主题
@@ -100,17 +102,19 @@ export const DOMAIN_LABELS: Record<string, string> = {
 }
 export const DOMAIN_ORDER = Object.keys(DOMAIN_LABELS)
 
+// 任务卡的「需要」：写用户要准备什么，不写内部组件的品牌——内置回测引擎（finhack）只是工具箱里的一件，
+// 界面上按它的角色称呼它（装没装、去哪装，见 docs/install.md 与 quantman doctor）。
 export const NEED_LABELS: Record<string, string> = {
   market: '行情目录',
   'analysis-python': '分析解释器',
   panel: 'A 股面板',
-  finhack: 'finhack',
+  finhack: '内置回测引擎',
   unitrader: '账户网关',
   'options-data': '期权行情库',
 }
 export const WRITE_LABELS: Record<string, string> = {
   workspace: '只写研究工作区',
-  'finhack-project': '会写自建 finhack 项目',
+  'finhack-project': '会写引擎的项目目录',
   'read-only': '只读',
 }
 
@@ -135,7 +139,7 @@ export function VerdictBadge({ run }: { run: Pick<RunSummary, 'verdict' | 'runni
   const v = String(run.verdict ?? '')
   if (v.startsWith('通过')) return <span className="badge pass">门禁通过</span>
   if (v.startsWith('不通过')) return <span className="badge fail" title={v}>未过门禁</span>
-  return <span className="badge neutral" title="旧工作区没落盘门禁记录；可在「研究任务」页现算">未记录门禁</span>
+  return <span className="badge neutral" title="旧工作区没落盘门禁记录；可在命令行运行 quantman gate check 现算">未记录门禁</span>
 }
 
 // ---------------------------------------------------------------- 格式
@@ -181,6 +185,74 @@ export function briefOf(body: string, max = 110): string {
   const m = body.match(/研究问题[:：]\s*([\s\S]*?)(?:\n\n|$)/)
   const s = (m ? m[1] : body).replace(/\s+/g, ' ').trim()
   return s.length > max ? `${s.slice(0, max - 1)}…` : s
+}
+
+// ---------------------------------------------------------------- 详情页头
+/**
+ * 详情页的统一头部：返回（回来源列表）→ 对象类型 / 领域 / 状态 / 操作 → 标题 → 元信息。
+ *
+ * 为什么要有它：此前四种详情各画各的——研究详情有返回有元信息、对话详情写死「← 研究会话」（那个页面早已改名）、
+ * 问题详情根本没有路由（列表页里的一个内联状态，刷新即丢）、标题两种字号。同一个产品里像是四套东西。
+ * 对象类型用一枚徽标点明（研究 / 对话 / 问题 / 对比），用户不必先搞懂「我点开的算哪一类」。
+ */
+export type DetailKind = 'run' | 'session' | 'topic' | 'compare' | 'task'
+
+const KIND_LABEL: Record<DetailKind, string> = { run: '研究', session: '对话', topic: '问题', compare: '对比', task: '任务书' }
+const KIND_ICON: Record<DetailKind, string> = { run: 'file', session: 'chat', topic: 'search', compare: 'layers', task: 'tasks' }
+const KIND_TITLE: Record<DetailKind, string> = {
+  run: '一次研究：任务书或一句话驱动，无人值守，跑完由门禁裁决',
+  session: '一段对话：一问一答，过程实时流式',
+  topic: '一个研究问题：它的全部尝试放在一处',
+  compare: '几次研究并排看',
+  task: '一份任务书：写好的研究模板，下发后成为一次研究',
+}
+
+export function KindBadge({ kind }: { kind: DetailKind }): ReactNode {
+  return (
+    <span className="badge kind" data-kind={kind} data-testid="detail-kind" title={KIND_TITLE[kind]}>
+      <Icon name={KIND_ICON[kind]} size={12} /> {KIND_LABEL[kind]}
+    </span>
+  )
+}
+
+/** 返回按钮的文案是来源页的名字（「← 任务库」），而不是含糊的「返回」——从哪来回哪去，一眼知道会回到哪。 */
+export function BackButton({ label, onClick }: { label: string; onClick: () => void }): ReactNode {
+  return (
+    <button type="button" className="ghost small back" onClick={onClick}>
+      ← {label}
+    </button>
+  )
+}
+
+export function DetailHead({ back, kind, badges, title, meta, actions }: {
+  back: { label: string; onClick: () => void }
+  kind: DetailKind
+  badges?: ReactNode
+  title: ReactNode
+  /** 元信息行：时间 / 耗时 / 步数 / 花费……每项自成一格，换行时整格走。 */
+  meta?: ReactNode[]
+  /** 右上角的页面级操作（导出 / 下发……）。 */
+  actions?: ReactNode
+}): ReactNode {
+  return (
+    <header className="detail-head">
+      <div className="top">
+        <BackButton label={back.label} onClick={back.onClick} />
+        <KindBadge kind={kind} />
+        {badges}
+        <span className="grow" />
+        {actions}
+      </div>
+      <h1>{title}</h1>
+      {meta && meta.length > 0 && (
+        <div className="meta">
+          {meta.map((m, i) => (
+            <span key={i}>{m}</span>
+          ))}
+        </div>
+      )}
+    </header>
+  )
 }
 
 // ---------------------------------------------------------------- 系统会话

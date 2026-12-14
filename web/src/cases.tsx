@@ -1,8 +1,9 @@
-// 「案例」页：已经跑出来的研究——每个案例是一份真实模型 + 真实数据产出的研报，头条结论直接摆在卡片上。
+// 「案例」：研究记录的一种看法——只看写出了研报的研究。每个案例是一份真实模型 + 真实数据产出的研报，
+// 头条结论直接摆在卡片上。页面头与视图切换条由研究记录页给（cases / 研究记录 / 问题是同一批记录的三种看法，不是三个页面）。
 import { useMemo, useState, type ReactNode } from 'react'
 import { Icon } from './icons'
 import type { RunSummary } from './types'
-import { DOMAIN_LABELS, DOMAIN_ORDER, DomainChip, Empty, ErrorNote, PageHead, VerdictBadge, fmtDur, isPass, usePolling, when } from './ui'
+import { DOMAIN_LABELS, DOMAIN_ORDER, DomainChip, Empty, ErrorNote, VerdictBadge, fmtDur, isPass, usePolling, when } from './ui'
 
 type VFilter = 'all' | 'pass' | 'other' | 'invalid'
 
@@ -25,7 +26,7 @@ function CaseCard({ run, onOpen }: { run: RunSummary; onOpen: (slug: string) => 
   )
 }
 
-export function CasesPage({ onOpen }: { onOpen: (slug: string) => void }): ReactNode {
+export function CasesView({ onOpen }: { onOpen: (slug: string) => void }): ReactNode {
   const { data, error } = usePolling<{ runs: RunSummary[]; total: number }>('/api/qm/runs?limit=80', 15000)
   const [domain, setDomain] = useState('all')
   const [v, setV] = useState<VFilter>('all')
@@ -44,16 +45,11 @@ export function CasesPage({ onOpen }: { onOpen: (slug: string) => void }): React
   return (
     <div>
       <ErrorNote error={error} />
-      <PageHead
-        title="案例"
-        sub="每个案例都是真实模型 + 真实数据跑出来的：研究员自己查数据、写脚本、出研报，独立复核后由门禁裁决。卡片上的是研报「结论先行」的原文。"
-        right={
-          <>
-            <span className="badge pass">{passed.length} 份过门禁</span>
-            <span className="badge neutral">{domains.size} 个领域</span>
-          </>
-        }
-      />
+      <div className="chips" style={{ marginBottom: 10 }}>
+        <span className="badge pass">{passed.length} 份过门禁</span>
+        <span className="badge neutral">{domains.size} 个领域</span>
+        <span className="muted small">没过门禁的也在，按下面的筛选看。</span>
+      </div>
       <div className="filters">
         <Icon name="layers" size={15} />
         {['all', ...DOMAIN_ORDER].map((d) => (

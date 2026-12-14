@@ -7,6 +7,7 @@ docs/assets/screenshots/。不含任何私有研究内容——示例数据是�
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -19,23 +20,32 @@ from playwright.sync_api import sync_playwright
 REPO = Path(__file__).resolve().parents[1]
 PY = REPO / ".venv" / "bin" / "python"
 OUT = REPO / "docs" / "assets" / "screenshots"
-PORT = 8798
+# 端口现找：开发机上常有上一轮巡检留下的 serve 还占着固定端口，连上去会截到别的数据根
+with socket.socket() as _s:
+    _s.bind(("127.0.0.1", 0))
+    PORT = _s.getsockname()[1]
 BASE = f"http://127.0.0.1:{PORT}"
 PAGES = [
     ("overview", "/", 1600),
     ("studies", "/studies", 1200),
     ("run-result", "/runs/20260101-000000-demo-momentum", 1400),
     ("run-context", "/runs/20260101-000000-demo-momentum", 1100),   # 切到「上下文」页签
-    ("topics", "/topics", 1200),
-    ("topic-detail", "/topics", 900),          # 点进第一个问题后截
+    ("topics", "/topics", 1200),                                    # 研究记录的「按问题」看法
+    ("topic-detail", "/topics", 900),          # 点进第一个问题后截（问题详情是独立路由）
     ("tasks", "/tasks", 1400),
-    ("cases", "/cases", 1200),
+    ("cases", "/cases", 1200),                                      # 研究记录的「案例」看法
     ("capabilities", "/capabilities", 1400),
     ("bench", "/bench", 1300),
     ("lessons", "/lessons", 900),
     ("settings", "/settings", 1500),
     ("cost", "/cost", 900),
 ]
+# 每页等它的内容画出来再截（示例研究要读完事件流才列出；空等两秒会截到「加载中」）
+READY = {
+    "overview": "text=可核查的研报", "studies": "tbody tr", "run-result": ".tabs", "topics": "tr.clickable",
+    "tasks": ".card.task", "cases": ".case", "capabilities": ".toolcard", "bench": ".stats", "lessons": ".cards",
+    "settings": "h2", "cost": "h1",
+}
 
 
 def wait_up() -> None:
@@ -70,7 +80,7 @@ def main() -> int:
         with sync_playwright() as p:
             b = p.chromium.launch()
             page = b.new_page(viewport={"width": 1440, "height": 900}, device_scale_factor=1.5, locale="zh-CN")
-            for name, path, full in PAGES:
+            for name, path, _height in PAGES:
                 if name == "topic-detail":
                     page.goto(BASE + "/#/topics", wait_until="domcontentloaded")
                     page.wait_for_selector("tr.clickable", timeout=30000)
@@ -82,7 +92,9 @@ def main() -> int:
                     page.wait_for_selector("text=吃上下文最多的工具", timeout=15000)
                 else:
                     page.goto(BASE + "/#" + path, wait_until="domcontentloaded")
-                    page.wait_for_timeout(2500)
+                    if name in READY:
+                        page.wait_for_selector(READY[name], timeout=45000)
+                    page.wait_for_timeout(1200)
                 page.wait_for_timeout(600)
                 shot = OUT / f"{name}.jpg"
                 page.screenshot(path=str(shot), full_page=False, type="jpeg", quality=86)   # JPEG：README 加载快

@@ -1,4 +1,4 @@
-// 会话页：历史回看 + 实时流 + 计划卡 + 审批卡 + 任务清单 + 产物预览。
+// 对话详情：统一详情头（返回 / 类型「对话」/ 实时流状态 / 标题 / 元信息）+ 历史回看 + 实时流 + 计划卡 + 审批卡 + 任务清单 + 产物预览。
 // 数据源全是控制面现成的接口：历史（详情尾窗 / 更早分页 / 归档回源）、审批、计划、产物；
 // 实时流只补「活跃轮的尾窗 + 之后的事件」——轮次一落库，它的实时行就让位给历史。
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
@@ -18,6 +18,7 @@ import {
   type TurnInfo,
 } from './api'
 import { ArtifactList, PreviewPane, TodoList, type Preview } from './preview'
+import { DetailHead } from './ui'
 
 const ACTIVE = new Set(['running', 'queued'])
 const TERMINAL_LABEL: Record<string, string> = { error: '出错', stopped: '已停止', interrupted: '被中断' }
@@ -314,9 +315,10 @@ function ApprovalCard({ a, onDecided }: { a: Approval; onDecided: (msg: string) 
   )
 }
 
-// ---------------------------------------------------------------- 会话页
-export function SessionView({ sid, onBack }: { sid: string; onBack?: () => void }): ReactNode {
+// ---------------------------------------------------------------- 对话详情
+export function SessionView({ sid, back }: { sid: string; back: { label: string; onClick: () => void } }): ReactNode {
   const [title, setTitle] = useState('')
+  const [profile, setProfile] = useState('')
   const [tail, setTail] = useState<Msg[]>([])
   const [earlier, setEarlier] = useState<Msg[]>([])
   const [archived, setArchived] = useState<Msg[]>([])
@@ -369,7 +371,10 @@ export function SessionView({ sid, onBack }: { sid: string; onBack?: () => void 
       try {
         const d = await get<SessionDetail>(`/api/sessions/${enc(sid)}`)
         applySnapshot(d, first)
-        if (first) setTitle(d.title || '')
+        if (first) {
+          setTitle(d.title || '')
+          setProfile(d.profile || '')
+        }
         return true
       } catch (e) {
         setError(errText(e))
@@ -590,22 +595,28 @@ export function SessionView({ sid, onBack }: { sid: string; onBack?: () => void 
 
   return (
     <section>
-      <div className="chips" style={{ marginBottom: 8 }}>
-        {onBack && (
-          <button type="button" className="ghost small" onClick={onBack}>
-            ← 研究会话
-          </button>
-        )}
-        <span className={`badge ${status === '已连接' ? 'ok' : 'warn'}`}>
-          {status === '已连接' && <span className="dot pulse" />} 实时流 {status}
-        </span>
-        {running && (
-          <span className="badge run">
-            <span className="dot pulse" /> 执行中
-          </span>
-        )}
-      </div>
-      <h1 style={{ fontSize: 22, letterSpacing: '-0.015em' }}>{title || <span className="mono">会话 {sid}</span>}</h1>
+      <DetailHead
+        back={back}
+        kind="session"
+        badges={
+          <>
+            <span className={`badge ${status === '已连接' ? 'ok' : 'warn'}`}>
+              {status === '已连接' && <span className="dot pulse" />} 实时流 {status}
+            </span>
+            {running && (
+              <span className="badge run">
+                <span className="dot pulse" /> 执行中
+              </span>
+            )}
+            {profile && <span className="badge neutral">角色 {profile}</span>}
+          </>
+        }
+        title={title || <span className="mono">会话 {sid}</span>}
+        meta={[
+          <>{turns.length} 轮对话{running ? ` · ${turns.filter((t) => ACTIVE.has(t.status)).length} 轮在跑` : ''}</>,
+          <>{artifacts.length} 个产物（右侧可预览）</>,
+        ]}
+      />
       {error && <p className="error">请求失败：{error}</p>}
       {notice && <p className="muted">{notice}</p>}
       {plan && <PlanCard sid={sid} plan={plan} onDecided={(m) => (setNotice(m), setPlan(null))} />}

@@ -1,4 +1,4 @@
-// 把任意 JSON 渲染成表格或原样视图（finhack 各接口的返回形状随版本变化，这里做防御性展示）。
+// 把任意 JSON 渲染成表格或原样视图（内置回测引擎各接口的返回形状随版本变化，这里做防御性展示）。
 import type { ReactNode } from 'react'
 
 function isRows(v: unknown): v is Record<string, unknown>[] {

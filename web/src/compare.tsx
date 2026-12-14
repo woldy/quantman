@@ -2,11 +2,12 @@
 //
 // 只回答三件事——谁过了门禁、各自结论是什么、曲线差在哪。数字不做二次加工：结论取各自研报的
 // 「结论先行」，门禁取各自的 verdict.json，曲线是各工作区里**同名的 CSV** 叠在一张图上。
+// 它也是一种详情（从研究记录勾选进来），所以和其他详情共用统一详情头，返回回研究记录。
 import { useEffect, useState, type ReactNode } from 'react'
 import { get } from './api'
 import { OverlayChart, type Series } from './charts'
 import type { Gate } from './types'
-import { DomainChip, Empty, ErrorNote, PageHead, VerdictBadge, ago, fmtDur, fmtTokens, useApi } from './ui'
+import { DetailHead, DomainChip, Empty, ErrorNote, VerdictBadge, ago, fmtDur, fmtTokens, useApi } from './ui'
 
 type Run = {
   slug: string
@@ -42,7 +43,7 @@ function slugsOf(hash: string): string[] {
   }
 }
 
-export function ComparePage(): ReactNode {
+export function ComparePage({ back }: { back: { label: string; onClick: () => void } }): ReactNode {
   const [hash, setHash] = useState(location.hash)
   useEffect(() => {
     const h = () => setHash(location.hash)
@@ -84,9 +85,9 @@ export function ComparePage(): ReactNode {
   if (slugs.length < 2) {
     return (
       <div>
-        <PageHead title="实验对比" sub="把 2–6 次研究并排看：谁过了门禁、结论差在哪、曲线怎么变。" />
+        <DetailHead back={back} kind="compare" title="实验对比" />
         <Empty title="还没有选中要对比的研究">
-          去「研究记录」勾选几次研究，点「对比选中」。地址也可以直接写：<code>#/compare?slugs=运行1,运行2</code>
+          回「研究记录」勾选几次研究，点「对比选中」。地址也可以直接写：<code>#/compare?slugs=运行1,运行2</code>
         </Empty>
       </div>
     )
@@ -96,10 +97,14 @@ export function ComparePage(): ReactNode {
 
   return (
     <div>
-      <PageHead
+      <DetailHead
+        back={back}
+        kind="compare"
         title="实验对比"
-        sub={`${runs.length} 次研究并排。数字不做二次加工：结论取各自研报，门禁取各自裁决，曲线是各工作区同名 CSV 叠加。`}
-        right={<a href="#/studies" className="button secondary">返回研究记录</a>}
+        meta={[
+          <>{runs.length} 次研究并排</>,
+          <>数字不做二次加工：结论取各自研报，门禁取各自裁决，曲线是各工作区同名 CSV 叠加</>,
+        ]}
       />
       <ErrorNote error={q.error} />
       {q.data?.missing?.length ? <p className="notice">有 {q.data.missing.length} 次找不到（可能已被删除）：{q.data.missing.join('、')}</p> : null}

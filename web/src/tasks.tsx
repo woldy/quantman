@@ -1,11 +1,13 @@
-// 「研究任务」页：进行中的研究（进度与最新一步）、按领域分组的任务库（每张卡带最新结果）、下发对话框、全部运行记录。
+// 「任务库」页：进行中的研究（进度与最新一步）、按领域分组的任务书（每张卡带最新结果）、下发对话框。
+// 这一页只有模板和此刻在跑的——跑过的结果在「研究记录」里。此前页底还挂着一张「运行记录」表，等于第四份研究列表
+// （研究记录 / 案例 / 按问题之外又一份），和页头自己写的「不在这一页堆着」自相矛盾，已移除；在跑的启动日志改挂在进度卡上。
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ApiError, get, post } from './api'
 import { Icon } from './icons'
 import type { Launch, RunSummary, TaskItem } from './types'
 import {
-  DOMAIN_LABELS, isPass, DOMAIN_ORDER, Empty, ErrorNote, NEED_LABELS, Modal, PageHead, Section, WRITE_LABELS,
-  DomainChip, VerdictBadge, ago, briefOf, fmtDur, fmtTokens, when,
+  DOMAIN_LABELS, isPass, DOMAIN_ORDER, Empty, ErrorNote, KindBadge, NEED_LABELS, Modal, PageHead, Section, WRITE_LABELS,
+  DomainChip, VerdictBadge, ago, briefOf, fmtDur,
 } from './ui'
 
 // ---------------------------------------------------------------- 小渲染
@@ -67,7 +69,7 @@ function lastLine(log: string): string {
 }
 
 // ---------------------------------------------------------------- 进行中
-export function RunningCard({ launch, run, onOpen, onCancel }: { launch: Launch; run: RunSummary | null; onOpen: (slug: string) => void; onCancel: (t: Launch) => void }): ReactNode {
+export function RunningCard({ launch, run, onOpen, onCancel, onLog }: { launch: Launch; run: RunSummary | null; onOpen: (slug: string) => void; onCancel: (t: Launch) => void; onLog?: (t: Launch) => void }): ReactNode {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000)
@@ -123,6 +125,11 @@ export function RunningCard({ launch, run, onOpen, onCancel }: { launch: Launch;
           </button>
         )}
         <span className="grow" />
+        {onLog && (
+          <button type="button" className="ghost small" onClick={() => onLog(launch)}>
+            日志
+          </button>
+        )}
         <button type="button" className="danger small" onClick={() => onCancel(launch)}>
           <Icon name="stop" size={13} /> 取消
         </button>
@@ -265,13 +272,6 @@ export function TasksPage({ onOpen }: { onOpen: (slug: string) => void }): React
     return m
   }, [tasks])
   const passed = runs.filter((r) => isPass(r)).length
-  const [allRuns, setAllRuns] = useState(false)
-  const tableRuns = useMemo(() => {
-    if (allRuns) return runs
-    const seen = new Set<string>()
-    return runs.filter((r) => (seen.has(r.task_id) ? false : (seen.add(r.task_id), true)))
-  }, [runs, allRuns])
-
   return (
     <div>
       {notice && (
@@ -282,7 +282,7 @@ export function TasksPage({ onOpen }: { onOpen: (slug: string) => void }): React
       <ErrorNote error={error} />
       <PageHead
         title="任务库"
-        sub="这里是**模板**：30 个写好的研究任务书，点一下就能下发。跑过的结果在「研究记录」里，不在这一页堆着。"
+        sub={`这里是模板：${tasks.length || '…'} 个写好的研究任务书，点一下就能下发。这一页只有模板和此刻在跑的；跑过的结果在「研究记录」里。`}
         right={
           <>
             <span className="badge pass">{passed} 份研报过门禁</span>
@@ -294,7 +294,7 @@ export function TasksPage({ onOpen }: { onOpen: (slug: string) => void }): React
         <Section title="进行中" sub={running.map((x) => latestByTask.get(x.task_id)?.title ?? x.task_id).join('、')}>
           <div className="grid">
             {running.map((l) => (
-              <RunningCard key={l.token} launch={l} run={latestByTask.get(l.task_id) ?? null} onOpen={onOpen} onCancel={(x) => void doCancel(x)} />
+              <RunningCard key={l.token} launch={l} run={latestByTask.get(l.task_id) ?? null} onOpen={onOpen} onCancel={(x) => void doCancel(x)} onLog={(x) => setLogOf(x)} />
             ))}
           </div>
         </Section>
@@ -326,73 +326,10 @@ export function TasksPage({ onOpen }: { onOpen: (slug: string) => void }): React
       {tasks.length > 0 && shown.length === 0 && <Empty title="没有匹配的任务书">换个领域或清空搜索词。</Empty>}
       {tasks.length === 0 && !error && <p className="skel">任务库加载中…</p>}
 
-      <Section
-        title="运行记录"
-        sub={allRuns ? `全部 ${runs.length} 次（含被限流打断的）` : `每个任务最新一次，共 ${tableRuns.length} 个任务`}
-        right={
-          <label className="check small">
-            <input type="checkbox" checked={allRuns} onChange={(e) => setAllRuns(e.target.checked)} />
-            显示全部运行
-          </label>
-        }
-      >
-        {runs.length === 0 ? (
-          <Empty title="还没有跑过">从上面挑一个任务书点「下发」。</Empty>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>开始</th>
-                  <th>任务</th>
-                  <th>门禁</th>
-                  <th>步数 · 耗时</th>
-                  <th>结论</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {tableRuns.map((r) => {
-                  const live = running.find((l) => l.task_id === r.task_id && l.log_tail)
-                  return (
-                    <tr key={r.slug} className="clickable" onClick={() => onOpen(r.slug)}>
-                      <td className="mono">{when(r.started_at)}</td>
-                      <td>
-                        <div className="chips" style={{ flexWrap: 'nowrap' }}>
-                          <DomainChip domain={r.domain} />
-                          <b>{r.title}</b>
-                        </div>
-                      </td>
-                      <td>
-                        <VerdictBadge run={r} />
-                      </td>
-                      <td className="mono small">
-                        {r.turns} · {fmtDur(r.duration_s)}
-                        <div className="muted">{fmtTokens(r.input_tokens)} / {fmtTokens(r.output_tokens)} tokens</div>
-                      </td>
-                      <td className="wrap head clamp clamp-2">{r.headline || (r.has_report ? '' : <span className="muted">没有研报</span>)}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        <button type="button" className="ghost small" onClick={(e) => (e.stopPropagation(), onOpen(r.slug))}>
-                          查看 <Icon name="arrow" size={13} />
-                        </button>
-                        {live && (
-                          <button type="button" className="ghost small" onClick={(e) => (e.stopPropagation(), setLogOf(live))}>
-                            日志
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Section>
-
       {briefTask && (
         <Modal title={briefTask.title} onClose={() => setBriefTask(null)} wide>
           <div className="chips" style={{ marginBottom: 12 }}>
+            <KindBadge kind="task" />
             <DomainChip domain={briefTask.domain} />
             <span className="badge neutral mono">{briefTask.id}</span>
             <span className="badge neutral">{WRITE_LABELS[briefTask.writes] ?? briefTask.writes}</span>

@@ -1,5 +1,7 @@
-// 一次研究的抽屉：结果（头条结论 + 研报）、过程（工具调用时间线）、证据（门禁 / 声明 / 证据文件 / 日志）、文件、上下文（构成遥测）。
+// 一次研究的详情：统一详情头（返回 / 类型 / 领域 / 门禁 / 标题 / 元信息 / 导出）+ 结果（头条结论 + 研报）、过程（工具调用时间线）、
+// 证据（门禁 / 声明 / 证据文件 / 日志）、文件、上下文（构成遥测）。
 // 数据来自 /api/qm/runs/{slug}（只读）；在跑的研究每 8 秒重取。研报与文件经 preview.tsx 的沙箱预览。
+// 「案例」卡片、「问题」页里的每一次尝试、任务库的「看结果」、基准的「看它怎么做的」点进来都是这一个页面。
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ApiError, fetchBlob, get, post } from './api'
 import { Icon, toolIcon } from './icons'
@@ -7,7 +9,7 @@ import { SeriesCharts } from './charts'
 import { ContextTab } from './context'
 import { PreviewPane, fmtSize, type Preview } from './preview'
 import type { RunDetail, RunFile, Step, TaskItem } from './types'
-import { DomainChip, Empty, VerdictBadge, ago, fmtDur, fmtTokens, useApi, when } from './ui'
+import { DetailHead, DomainChip, Empty, VerdictBadge, ago, fmtDur, fmtTokens, useApi, when } from './ui'
 
 const KIND_LABEL: Record<string, string> = {
   md: 'Markdown', image: '图片', csv: '表格', json: 'JSON', txt: '文本', pdf: 'PDF', docx: 'Word', html: 'HTML', other: '文件',
@@ -209,7 +211,7 @@ function Evidence({ run }: { run: RunDetail }): ReactNode {
           门禁裁决 <span className="muted small">{run.verdict_at ? `记录于 ${when(run.verdict_at)}` : ''}</span>
         </h2>
         {run.gates.length === 0 ? (
-          <Empty title="还没有落盘的门禁记录">任务跑完时由 quantman gate check 写入；旧的工作区可以在「研究任务」页点「重新核对门禁」现算。</Empty>
+          <Empty title="还没有落盘的门禁记录">任务跑完时由 quantman gate check 写入；旧的工作区可以在命令行运行 <code>quantman gate check &lt;工作区&gt;</code> 现算。</Empty>
         ) : (
           <div className="gates">
             {run.gates.map((g) => (
@@ -360,7 +362,7 @@ function Intervene({ run, onLaunched }: { run: RunDetail; onLaunched: (msg: stri
     setError('')
     try {
       await post(base, { yolo: true, resume, timeout_s: 3600, max_turns: 100, note: note.trim() || null })
-      onLaunched(resume ? '已续跑：研究员接着这个工作区做，几十秒后这里会刷新成新一轮。' : '已下发新一轮：它会出现在研究记录的「进行中」。')
+      onLaunched(resume ? '已续跑：研究员接着这个工作区做，几十秒后这里会刷新成新一轮。' : '已下发新一轮：它会出现在研究记录里，任务库顶部的「进行中」也有它的卡片。')
       setNote('')
     } catch (e: unknown) {
       setError(e instanceof ApiError ? e.message : String(e))
@@ -525,7 +527,7 @@ function AskBanner({ run }: { run: RunDetail }): ReactNode {
   )
 }
 
-export function RunPage({ slug, onBack, initialTab }: { slug: string; onBack: () => void; initialTab?: Tab }): ReactNode {
+export function RunPage({ slug, back, initialTab }: { slug: string; back: { label: string; onClick: () => void }; initialTab?: Tab }): ReactNode {
   const { run, error } = useRun(slug)
   const [tab, setTab] = useState<Tab>(initialTab ?? 'result')
   const [notice, setNotice] = useState('')
@@ -542,44 +544,43 @@ export function RunPage({ slug, onBack, initialTab }: { slug: string; onBack: ()
     .map((f) => f.path)
   return (
     <div>
-      <div className="chips" style={{ marginBottom: 10 }}>
-        <button type="button" className="ghost small" onClick={onBack}>
-          ← 返回
-        </button>
-        {run && <DomainChip domain={run.domain} />}
-        {run && <VerdictBadge run={run} />}
-        {run?.invalidated && <span className="badge fail">口径有错，结论作废</span>}
-        {run?.running && (
-          <span className="badge run">
-            <span className="dot pulse" /> 进行中 · 每 8 秒刷新
-          </span>
-        )}
-        {run?.degenerate && (
-          <span className="badge fail" data-testid="degenerate-badge" title={run.degenerate.why}>
-            输出退化
-          </span>
-        )}
-        {run?.waiting && (
-          <span className="badge warn" data-testid="waiting-badge">
-            等你回答 · 第 {run.waiting.round ?? '—'} 轮
-          </span>
-        )}
-      </div>
-      <h1 style={{ fontSize: 24, fontWeight: 750, letterSpacing: '-0.02em', margin: '0 0 6px', lineHeight: 1.25 }}>
-        {run?.title ?? (error ? '读取失败' : '加载中…')}
-      </h1>
-      <div className="muted" style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12.5, marginBottom: 6 }}>
-        {run && (
+      <DetailHead
+        back={back}
+        kind="run"
+        badges={run && (
           <>
-            <span>开始 {when(run.started_at)}</span>
-            <span>耗时 {fmtDur(run.duration_s)}</span>
-            <span>{run.rounds} 轮 · {run.running ? `${run.live_turns ?? run.turns} 步` : `${run.turns} 步`}</span>
-            <span>tokens {fmtTokens(run.input_tokens)} / {fmtTokens(run.output_tokens)}</span>
-            {run.finished_at && <span>结束 {ago(run.finished_at)}</span>}
-            {run.launch && <span className="mono">{run.launch.token}</span>}
+            <DomainChip domain={run.domain} />
+            <VerdictBadge run={run} />
+            {run.invalidated && <span className="badge fail">口径有错，结论作废</span>}
+            {run.degenerate && (
+              <span className="badge fail" data-testid="degenerate-badge" title={run.degenerate.why}>
+                输出退化
+              </span>
+            )}
+            {run.waiting && (
+              <span className="badge warn" data-testid="waiting-badge">
+                等你回答 · 第 {run.waiting.round ?? '—'} 轮
+              </span>
+            )}
           </>
         )}
-      </div>
+        title={run?.title ?? (error ? '读取失败' : '加载中…')}
+        meta={run ? [
+          <>开始 {when(run.started_at)}</>,
+          <>耗时 {fmtDur(run.duration_s)}</>,
+          <>{run.rounds} 轮 · {run.running ? `${run.live_turns ?? run.turns} 步` : `${run.turns} 步`}</>,
+          <>tokens {fmtTokens(run.input_tokens)} / {fmtTokens(run.output_tokens)}</>,
+          run.finished_at ? <>结束 {ago(run.finished_at)}</> : null,
+          run.running ? <>每 8 秒刷新</> : null,
+          run.launch ? <span className="mono">{run.launch.token}</span> : null,
+        ].filter(Boolean) : undefined}
+        actions={run?.report ? (
+          <button type="button" className="secondary small" onClick={() => void exportReport(run.slug)}
+            title="自包含 HTML：图片内联、样式内嵌，发给同事双击就能看。公开分享链接需要另起 share server + 反向代理，见 docs/deploy.md">
+            <Icon name="external" size={14} /> 导出研报（HTML）
+          </button>
+        ) : undefined}
+      />
       {error && <p className="error">读取失败：{error}</p>}
       {run?.degenerate && (
         <div className="notice" data-testid="degenerate-notice">
@@ -635,13 +636,6 @@ export function RunPage({ slug, onBack, initialTab }: { slug: string; onBack: ()
               </details>
             )}
             {csvPaths.length > 0 && <SeriesCharts slug={run.slug} paths={csvPaths} />}
-            <div className="row" style={{ gap: 8, marginBottom: 4 }}>
-              <button type="button" className="secondary" onClick={() => void exportReport(run.slug)}
-                title="自包含 HTML：图片内联、样式内嵌，发给同事双击就能看">
-                <Icon name="external" size={14} /> 导出研报（HTML）
-              </button>
-              <span className="muted small">公开分享链接需要另起 share server + 反向代理，见 docs/deploy.md</span>
-            </div>
             {run.report ? (
               <ReportFrame slug={run.slug} path={run.report} />
             ) : run.running ? (

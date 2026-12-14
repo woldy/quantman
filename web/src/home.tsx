@@ -67,7 +67,7 @@ export function HomePage({ onNavigate, onOpen }: { onNavigate: (p: string) => vo
         <div className="stat">
           <div className="n">{tools}</div>
           <div className="l">个研究工具 · {skills} 个技能</div>
-          <div className="h">finhack 回测 · QuantLib 定价 · qlib 因子 · 开源数据（akshare）或本机数据中枢</div>
+          <div className="h">内置回测引擎 · QuantLib 定价 · qlib 因子 · 开源数据（akshare）或本机数据中枢</div>
         </div>
       </div>
 

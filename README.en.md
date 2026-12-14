@@ -11,13 +11,15 @@
 
 ![Overview](docs/assets/screenshots/overview.jpg)
 
-| Research records | One study: result / process / evidence / context |
+| Research records (three views: all / cases / by question) | One study: result / process / evidence / context |
 |---|---|
 | ![Records](docs/assets/screenshots/studies.jpg) | ![Study](docs/assets/screenshots/run-result.jpg) |
 
-| Questions: every attempt at one question | Benchmark: is the conclusion right |
+| Research records, by question: every attempt at one question | Benchmark: is the conclusion right |
 |---|---|
-| ![Questions](docs/assets/screenshots/topics.jpg) | ![Benchmark](docs/assets/screenshots/bench.jpg) |
+| ![By question](docs/assets/screenshots/topics.jpg) | ![Benchmark](docs/assets/screenshots/bench.jpg) |
+
+More: [task library](docs/assets/screenshots/tasks.jpg) · [cases](docs/assets/screenshots/cases.jpg) · [one question's attempts](docs/assets/screenshots/topic-detail.jpg) · [what it can do](docs/assets/screenshots/capabilities.jpg) · [context breakdown](docs/assets/screenshots/run-context.jpg) · [lessons](docs/assets/screenshots/lessons.jpg) · [settings with the endpoint pool](docs/assets/screenshots/settings.jpg).
 
 Screenshots come from a demo data root made by `quantman demo seed` (synthetic data, no real research content).
 
@@ -85,10 +87,14 @@ install on the host) — see [docs/deploy.md](docs/deploy.md).
   data hub's futures, convertible bonds, funds, indices, FX, crypto and HK/US equities plus contract terms, NAV,
   financials and macro tables directly. CLI: `quantman lab`. See [Multi-asset quant](docs/multi-asset.md) and the
   runnable real-data tour under `examples/lab/`.
-- **A dashboard you can read at a glance.** Overview (what it is / what is running / what came out), Research tasks (grouped by
-  domain, live progress, launch, run log), Cases (each report's headline conclusions on the card), What it can do
-  (workflow, gates, tool matrix, skills, digital employees, data map, environment), and a drawer per study — Result (full report),
-  Process (timeline of every tool call), Evidence (per-gate verdicts, declarations, registered evidence files), Files. Light and dark themes.
+- **A dashboard you can read at a glance.** Ten sidebar entries grouped by what you care about — Research (task library / direct chat /
+  research records / lessons), Capability (what it can do / benchmark), System (schedules / cost / settings). Research records is one list with
+  three views of the same studies: all records, cases (each report's headline conclusions on the card) and by question (every attempt at one
+  question). Studies, chats, questions and comparisons share one detail header — back, kind, title and meta are always in the same place.
+  A study's detail is Result (full report) / Process (timeline of every tool call) / Evidence (per-gate verdicts, declarations, registered
+  evidence files) / Files / Context. What it can do shows the workflow, gates, tool matrix, skills, digital employees, data map and environment;
+  the built-in backtest engine's own raw records are folded away at the bottom of that page for debugging and take no sidebar entry.
+  Light and dark themes.
 - **Open data by default.** QuantMan is open source and does not assume a private data hub: `quantman data fetch-open`
   (akshare: Sina first, Eastmoney as fallback) pulls A-share / index / ETF / futures main / HK & US daily bars into QuantMan's
   own data root in the same shard format as the hub, so the same tools and task briefs run; a local hub, when present, is used
@@ -107,7 +113,7 @@ install on the host) — see [docs/deploy.md](docs/deploy.md).
 - **Research benchmark.** Seven synthetic cases with known truth (look-ahead, survivorship, a mislabelled table, duplicate rows,
   annualisation frequency, no data at all). Run `quantman bench run` after changing the model, a skill or a task book —
   if the score drops, the change broke something. The gate checks provenance; the benchmark checks correctness.
-- **Questions page.** Every attempt at one research question in one place, with per-round lineage and the data each attempt used.
+- **By-question view of research records.** Every attempt at one research question in one place, with per-round lineage and the data each attempt used.
 - **Steering mid-run.** Steer a running study; when the researcher hits a call only you can make it stops and asks (`ASK.md`),
   you answer in the dashboard and it continues; per-task token / resume budgets with a forced wrap-up.
 - **Endpoint pool.** Several model endpoints by priority; a rate-limited one cools down and the run continues on the next.
@@ -141,11 +147,10 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 | Capability | State |
 |---|---|
 | `doctor`, `init`, `serve`, `research`, `task`, `finhack --`, `loadn --`, `gate check`, `tools`, `sessions` / `cost` / `status` | implemented |
-| dashboard: overview, sessions (create + live stream + messages + **history** + todo list + **plan card** + **approval card** + **artefact preview**), research tasks (launch from the library / runs & cancel / gate verdicts / **research artefact preview**), backtests, factors, data | implemented |
+| dashboard: ten sidebar entries (Research: task library / direct chat / research records / lessons; Capability: what it can do / benchmark; System: schedules / cost / settings); three views of research records (all / cases / by question); one detail page for studies, chats, questions and comparisons (result / process / evidence / files / context); direct chat (create + live stream + messages + **history** + todo list + **plan card** + **approval card** + artefact preview + file upload); rename / delete sessions; schedules; cost panel; settings with the endpoint pool; the built-in engine's raw records (folded away at the bottom of "what it can do") | implemented |
 | built-in tasks run with a real model — 13 equity studies and 11 multi-asset studies (option IV surface, covered call & collar, futures CTA, term structure, cointegration pairs, FF3, risk parity, fund style, GARCH targeting, convertible double-low, cross-asset, yield curves), all through the gate | run for real — see [Give it a task](docs/tasks.md) |
-| dashboard: the rest of the control plane's panels (rename / delete sessions, scheduled wake-ups, file browser and upload, cost panel…) — the API exists, the UI does not wire it | not implemented |
 | **finhack inside the image** (the default image; no host finhack needed): first start creates the own project, data check, real backtests over both the CLI pass-through and the research-tool path, finhack service + dashboard data, one-command compose | verified — `deploy/finhack-image-smoke.sh`; a standalone finhack image is available too (`docker build --target finhack`) |
-| benchmark, steering, endpoint pool, evidence sealing, lessons, questions page, context telemetry: CLI + API + dashboard | implemented, unit tests and real-browser smoke |
+| benchmark, steering, endpoint pool, evidence sealing, lessons, by-question view, context telemetry: CLI + API + dashboard | implemented, unit tests and real-browser smoke |
 | MCP stdio server (read-only + launch): real handshake with the official client SDK | implemented and verified |
 | declarative custom tools (command / script / http) | implemented, 22 cases |
 | host finhack environment mounted read-only into the container: own project, data check, real backtest, built-in HTTP service, dashboard data | verified — `deploy/finhack-smoke.sh` |

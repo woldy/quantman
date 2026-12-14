@@ -1,9 +1,83 @@
-// 「能力」页：它是什么、怎么工作、会什么（工具矩阵 / 技能 / 数字员工）、数据在哪、环境是否就绪。
+// 「它能做什么」页：它是什么、怎么工作、会什么（工具矩阵 / 技能 / 数字员工）、数据在哪、环境是否就绪。
 // 数据地图与环境体检在后台算，首屏可能是「加载中」——这时每 6 秒重取。
-import { type ReactNode } from 'react'
+// 页尾另有一块「内置回测引擎的原始记录」（排错用，展开才取数）：它只是工具箱里的一件，不配一级入口。
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { categoryIcon, Icon } from './icons'
 import type { Capabilities } from './types'
-import { Empty, ErrorNote, PageHead, Section, fmtRows, usePolling } from './ui'
+import { Empty, ErrorNote, PageHead, Section, fmtRows, useApi, usePolling } from './ui'
+import { DataTable } from './views'
+
+export type RawId = 'backtests' | 'factors' | 'data'
+
+// 内置回测引擎的原始记录：研究员调回测工具后，落在引擎自己项目里的东西。
+// 此前这三块各占侧栏一个一级入口（「finhack 原始数据」），用户看不懂是干什么的——引擎只是内置的一件工具，
+// 它的内部状态不该和研究记录、任务库并列。日常看研究记录与数据地图就够；这里留着给排错：核对引擎到底跑没跑、读了哪些数据。
+const RAW: { id: RawId; title: string; what: string; path: string; hint: string }[] = [
+  { id: 'backtests', title: '回测记录', what: '引擎里每一次回测运行的原始列表', path: '/api/qm/finhack/backtests',
+    hint: '研究员调回测工具后，每一次运行都会在这里多一行。研究详情的「证据」页会点名它用到的那一条。' },
+  { id: 'factors', title: '因子', what: '引擎里已算过的因子与覆盖情况', path: '/api/qm/finhack/factors',
+    hint: '引擎自己的因子登记表；某次研究算没算过某个因子，在这里核对。' },
+  { id: 'data', title: '数据覆盖', what: '引擎自己看到的行情覆盖', path: '/api/qm/finhack/data_coverage',
+    hint: '引擎眼里的数据覆盖。QuantMan 的数据地图（本页「数据」一节）才是给研究者看的那一份。' },
+]
+
+function RawTable({ path, hint }: { path: string; hint: string }): ReactNode {
+  const q = useApi<unknown>(path)
+  return (
+    <div style={{ display: 'grid', gap: 8 }}>
+      <p className="muted small" style={{ margin: 0 }}>{hint}</p>
+      <ErrorNote error={q.error} />
+      {q.error && (
+        <p className="muted small" style={{ margin: 0 }}>
+          内置回测引擎的 HTTP 服务不可达——没装引擎，或引擎服务没起。这不影响看研究记录；<code>quantman doctor</code> 会说明具体缺什么。
+        </p>
+      )}
+      {q.data !== null && <DataTable data={q.data} />}
+      {q.data === null && !q.error && <p className="skel" style={{ margin: 0 }}>读取中…</p>}
+    </div>
+  )
+}
+
+/** 三块原始记录都是折叠的，展开才取数。`raw` 给了就把那一块先展开（旧的 #/backtests 等地址现在落到这里）。 */
+function RawSection({ raw }: { raw?: RawId }): ReactNode {
+  const [open, setOpen] = useState<Record<string, boolean>>(raw ? { [raw]: true } : {})
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = box.current
+    if (!raw || !el) return
+    // 只在它还落在视口外时才滚：运行环境一节晚一拍才画出来，位置会再变；用户已经自己滚过去就不打扰
+    const jump = () => {
+      if (el.getBoundingClientRect().top > window.innerHeight - 80) el.scrollIntoView({ block: 'start' })
+    }
+    const r1 = requestAnimationFrame(jump)
+    const t1 = window.setTimeout(jump, 600)
+    return () => {
+      cancelAnimationFrame(r1)
+      window.clearTimeout(t1)
+    }
+  }, [raw])
+  return (
+    <div className="raw-records" ref={box}>
+      <Section title="内置回测引擎的原始记录" sub="排错用——日常看研究记录与上面的数据地图就够">
+        <p className="brief">
+          研究员做回测用的是内置的回测引擎（工具箱里的一件，可换）。它自己的运行记录、因子登记与数据覆盖放在这里，
+          只在核对「引擎到底跑没跑、读了哪些数据」时用；引擎服务的接口形状随版本变化，表格只做防御性展示。
+        </p>
+        <div className="grid">
+          {RAW.map((r) => (
+            <details key={r.id} className="card" data-raw={r.id} open={Boolean(open[r.id])}
+              onToggle={(e) => setOpen((o) => ({ ...o, [r.id]: (e.target as HTMLDetailsElement).open }))}>
+              <summary style={{ cursor: 'pointer' }}>
+                <b>{r.title}</b> <span className="muted small">{r.what}</span>
+              </summary>
+              <div style={{ marginTop: 10 }}>{open[r.id] && <RawTable path={r.path} hint={r.hint} />}</div>
+            </details>
+          ))}
+        </div>
+      </Section>
+    </div>
+  )
+}
 
 const OPEN_LABEL: Record<string, string> = {
   cn_stock: 'A 股个股：新浪优先、东财备用；缺省前复权', cn_index: '境内指数：新浪优先、东财备用；不复权',
@@ -127,7 +201,7 @@ function DataMap({ data }: { data: Capabilities['data'] }): ReactNode {
   )
 }
 
-export function CapabilitiesPage(): ReactNode {
+export function CapabilitiesPage({ raw }: { raw?: RawId }): ReactNode {
   const { data: c, error } = usePolling<Capabilities>('/api/qm/capabilities', 6000)
   const cats = c ? Object.keys(c.categories) : []
   return (
@@ -240,6 +314,9 @@ export function CapabilitiesPage(): ReactNode {
           </Section>
         </>
       )}
+      {/* 排错用的原始记录放在最后：它不属于「它能做什么」的主线，只是引擎的内部状态。
+          等上面几节画完再挂——旧的 #/backtests 等地址进来时要滚到这一块，早挂了会被后画的内容推走 */}
+      {(c || error) && <RawSection raw={raw} />}
     </div>
   )
 }
