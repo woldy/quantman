@@ -228,6 +228,56 @@ def build_parser() -> argparse.ArgumentParser:
     mt.add_argument("--no-chat", action="store_true", help="只探 /models，不发对话")
     mt.add_argument("--json", action="store_true", help="输出 JSON")
 
+    me = msub.add_parser("endpoints", help="端点池：多个模型端点按优先级排队，被限流的冷却、换下一个续跑")
+    me.add_argument("--home", help="数据根")
+    me.add_argument("--json", action="store_true", help="输出 JSON")
+    mea = msub.add_parser("endpoint-add", help="往池里新增或更新一个端点（按 name；没给密钥就保留原值）")
+    mea.add_argument("--home", help="数据根")
+    mea.add_argument("--name", required=True, help="端点名（英文、数字、连字符）")
+    mea.add_argument("--preset", help="用预设的 provider / base_url / model（见 quantman model presets）")
+    mea.add_argument("--provider", help="openai_compat | anthropic")
+    mea.add_argument("--base-url", help="端点地址")
+    mea.add_argument("--model", help="模型名")
+    mea.add_argument("--priority", type=int, default=100, help="数字小的先用（缺省 %(default)s；缺省端点是 1000）")
+    _key_flags(mea)
+    mer = msub.add_parser("endpoint-remove", help="从池里删掉一个端点")
+    mer.add_argument("--home", help="数据根")
+    mer.add_argument("--name", required=True, help="端点名")
+    met = msub.add_parser("endpoint-test", help="只测池里的某一个端点（真打一次：列模型 + 一条极短对话）")
+    met.add_argument("--home", help="数据根")
+    met.add_argument("--name", required=True, help="端点名")
+    met.add_argument("--timeout", type=float, default=12.0, help="单请求超时秒（缺省 %(default)s）")
+    met.add_argument("--no-chat", action="store_true", help="只探 /models，不发对话")
+    met.add_argument("--json", action="store_true", help="输出 JSON")
+
+    p = sub.add_parser("lesson", help="教训库（跨任务）：list / show / add / adopt / reject——只有 adopt 过的才附进任务书")
+    lsub = p.add_subparsers(dest="lcmd")
+    ll = lsub.add_parser("list", help="列教训（可按状态 / 领域筛）")
+    ll.add_argument("--home", help="数据根")
+    ll.add_argument("--status", help="proposed / adopted / rejected")
+    ll.add_argument("--domain", help="领域（与任务书的 domain 一致，如 rates / equity）")
+    ll.add_argument("--json", action="store_true", help="输出 JSON")
+    ls = lsub.add_parser("show", help="看一条教训的全文")
+    ls.add_argument("lesson_id", help="教训 id")
+    ls.add_argument("--home", help="数据根")
+    la = lsub.add_parser("add", help="新增一条教训（缺省 proposed：只展示，采纳后才注入任务书）")
+    la.add_argument("lesson", help="一句话教训")
+    la.add_argument("--domain", required=True, help="领域（与任务书的 domain 一致）")
+    la.add_argument("--trigger", help="什么时候该想起它（一句话）")
+    la.add_argument("--source-run", help="来源研究工作区的目录名（给了才能登记证据文件）")
+    la.add_argument("--evidence", action="append", help="证据文件（来源工作区内的相对路径，可重复）")
+    la.add_argument("--body", help="正文：为什么、怎么发现的、复核命令")
+    la.add_argument("--home", help="数据根")
+    for st_, label in (("adopt", "采纳：从此附进同领域的任务书"), ("reject", "驳回：不再展示为待办")):
+        x = lsub.add_parser(st_, help=label)
+        x.add_argument("lesson_id", help="教训 id")
+        x.add_argument("--home", help="数据根")
+
+    p = sub.add_parser("ctx", help="一次研究的上下文构成：按轮次看工具结果 / 助手输出 / 思考各占多少（只有长度，没有内容）")
+    p.add_argument("target", help="研究工作区的目录名（在数据根 research/ 下）或路径")
+    p.add_argument("--home", help="数据根")
+    p.add_argument("--json", action="store_true", help="输出 JSON")
+
     for name, step in PLANNED.items():
         sub.add_parser(name, help=f"尚未实现（计划步骤 {step}）")
     return ap
@@ -346,8 +396,162 @@ def _model_cmd(args: argparse.Namespace) -> int:
             if res.hint:
                 print(f"  提示：{res.hint}")
         return 0 if res.ok else 1
-    print("用法：quantman model show | set | test | presets", file=sys.stderr)
+    if args.model_cmd in ("endpoints", "endpoint-add", "endpoint-remove", "endpoint-test"):
+        return _model_pool_cmd(args)
+    print("用法：quantman model show | set | test | presets | endpoints | endpoint-add | endpoint-remove | endpoint-test",
+          file=sys.stderr)
     return 2
+
+
+def _model_pool_cmd(args: argparse.Namespace) -> int:
+    """端点池：endpoints 看现状 / endpoint-add 增改 / endpoint-remove 删 / endpoint-test 单测。"""
+    from . import pool as pool_mod
+    from .llm import PRESETS, LLMConfig, test_endpoint
+
+    home = _home(args) or data_root()
+    cmd, name = args.model_cmd, getattr(args, "name", "")
+    if cmd == "endpoints":
+        st = pool_mod.state(home)
+        active = pool_mod.pick(home)
+        if args.json:
+            print(json.dumps({"endpoints": st, "active": active.name if active else None,
+                              "wait_s": round(pool_mod.wait_seconds(home))}, ensure_ascii=False, indent=2))
+            return 0
+        if not st:
+            print("端点池是空的，也没有可用的缺省端点——先 quantman model set 配一个")
+            return 1
+        print(f"{'端点':<14}{'来源':<9}{'优先级':>6}  {'状态':<12}{'协议':<13}模型")
+        for x in st:
+            mark = "▶ " if active and x["name"] == active.name else "  "
+            state = f"冷却 {max(1, x['cooldown_left_s'] // 60)} 分钟" if x["cooling"] else "可用"
+            print(f"{mark}{x['name']:<12}{x['source']:<9}{x['priority']:>6}  {state:<12}{x['provider']:<13}{x['model']}")
+            print(f"  {'':<12}{x['base_url']}  密钥 {x['api_key'] or '（无）'}")
+        if len(st) == 1:
+            print("\n只有一个端点：被网关限流时只能等它冷却。加一个备用——quantman model endpoint-add --name spare --preset <预设> --model <模型> --api-key-stdin")
+        return 0
+    if cmd == "endpoint-add":
+        preset = PRESETS.get((args.preset or "").strip().lower())
+        if args.preset and preset is None:
+            print(f"quantman model endpoint-add：没有预设 {args.preset!r}", file=sys.stderr)
+            return 2
+        vals = {k: (getattr(args, k) or "").strip() for k in ("provider", "base_url", "model")}
+        if preset is not None:
+            for k in vals:
+                vals[k] = vals[k] or getattr(preset, k)
+        if not vals["model"] or not vals["provider"]:
+            print("quantman model endpoint-add：至少要有 --model 与 --provider（或用 --preset）", file=sys.stderr)
+            return 2
+        old = next((x for x in pool_mod.endpoints(home) if x.source == "pool" and x.name == args.name), None)
+        try:
+            key = _read_key(args, prompt=old is None)        # 更新已有端点时不追问密钥：没给就保留原值
+        except ValueError as e:
+            print(f"quantman model endpoint-add：{e}", file=sys.stderr)
+            return 2
+        item = {"name": args.name, **vals, "api_key": key if key is not None else (old.api_key if old else ""),
+                "priority": args.priority}
+        rest = [x for x in pool_mod.endpoints(home) if x.source == "pool" and x.name != args.name]
+        items = [item] + [{k: getattr(x, k) for k in ("name", "provider", "base_url", "api_key", "model", "priority")}
+                          for x in rest]
+        try:
+            pool_mod.save_endpoints(home, items)
+        except (pool_mod.PoolError, FileNotFoundError) as e:
+            print(f"quantman model endpoint-add：{e}", file=sys.stderr)
+            return 2
+        print(f"已{'更新' if old else '新增'}端点 {args.name}（优先级 {args.priority}）——quantman model endpoints 看全池，quantman model endpoint-test --name {args.name} 真打一次")
+        return 0
+    if cmd == "endpoint-remove":
+        if not any(x.source == "pool" and x.name == name for x in pool_mod.endpoints(home)):
+            print(f"quantman model endpoint-remove：池里没有端点 {name!r}", file=sys.stderr)
+            return 2
+        rest = [x for x in pool_mod.endpoints(home) if x.source == "pool" and x.name != name]
+        try:
+            pool_mod.save_endpoints(home, [{k: getattr(x, k) for k in
+                                            ("name", "provider", "base_url", "api_key", "model", "priority")} for x in rest])
+        except (pool_mod.PoolError, FileNotFoundError) as e:
+            print(f"quantman model endpoint-remove：{e}", file=sys.stderr)
+            return 2
+        print(f"已删除端点 {name}")
+        return 0
+    ep = next((x for x in pool_mod.endpoints(home) if x.name == name), None)
+    if ep is None:
+        print(f"quantman model endpoint-test：池里没有端点 {name!r}", file=sys.stderr)
+        return 2
+    res = test_endpoint(LLMConfig(provider=ep.provider, base_url=ep.base_url, api_key=ep.api_key, model=ep.model),
+                        timeout=args.timeout, chat=not args.no_chat)
+    if args.json:
+        print(json.dumps({"endpoint": ep.masked(), **res.to_dict()}, ensure_ascii=False, indent=2))
+    else:
+        print(f"{name}（{ep.provider} {ep.model} @ {ep.base_url}）")
+        print(("✓ " if res.ok else "✗ ") + res.detail + (f"（{res.latency_ms} ms）" if res.latency_ms else ""))
+        if res.hint:
+            print(f"  提示：{res.hint}")
+    return 0 if res.ok else 1
+
+
+def _lesson_cmd(args: argparse.Namespace) -> int:
+    """quantman lesson <list|show|add|adopt|reject>：跨任务教训库（影子模式）。"""
+    from dataclasses import asdict
+
+    from . import lessons as L
+
+    home = _home(args) or data_root()
+    if args.lcmd is None:
+        print("用法：quantman lesson list | show <id> | add \"<教训>\" --domain <领域> | adopt <id> | reject <id>", file=sys.stderr)
+        return 2
+    try:
+        if args.lcmd == "list":
+            items = L.list_lessons(home, status=args.status, domain=args.domain)
+            if args.json:
+                print(json.dumps([asdict(x) for x in items], ensure_ascii=False, indent=2))
+                return 0
+            if not items:
+                print("教训库是空的。研究结题后把「下次还会踩的坑」记下来：quantman lesson add \"<教训>\" --domain <领域>")
+                return 0
+            for x in items:
+                tag = {"proposed": "待采纳", "adopted": "已采纳", "rejected": "已驳回"}[x.status]
+                print(f"[{tag}] {x.id}  领域 {x.domain}  来源 {x.source_run or '手工'}")
+                print(f"    {x.lesson}")
+                if x.status == "proposed":
+                    print(f"    → 看过觉得对就 quantman lesson adopt {x.id}（采纳后才会附进任务书）")
+            return 0
+        if args.lcmd == "show":
+            x = L.get_lesson(args.lesson_id, home)
+            print(json.dumps(asdict(x), ensure_ascii=False, indent=2))
+            return 0
+        if args.lcmd == "add":
+            x = L.add_lesson(home, lesson=args.lesson, domain=args.domain, trigger=args.trigger or "",
+                             evidence=args.evidence, source_run=args.source_run or "", body=args.body or "")
+            print(f"已记下（待采纳）：{x.id}\n看过觉得对就 quantman lesson adopt {x.id}——采纳后才会附进同领域的任务书")
+            return 0
+        x = L.set_status(args.lesson_id, {"adopt": "adopted", "reject": "rejected"}[args.lcmd], home)
+        print(("已采纳：" if args.lcmd == "adopt" else "已驳回：") + x.id)
+        return 0
+    except L.LessonError as e:
+        print(f"quantman lesson：{e}", file=sys.stderr)
+        return 1
+
+
+def _ctx_cmd(args: argparse.Namespace) -> int:
+    """quantman ctx <工作区>：上下文构成（只有长度与次数，没有内容）。"""
+    from .ctxstats import render, summarize
+
+    base = _home(args) or data_root()
+    t = Path(args.target).expanduser()
+    ws = t if t.is_dir() else (base / "research" / args.target)
+    if not ws.is_dir() and not t.is_absolute():
+        # 工作区名里的 slug 会被截短，按完整任务 id 找会找不到：按前缀匹配，取最近的一个
+        cands = sorted(p for p in (base / "research").glob(f"{args.target}*")
+                       if p.is_dir() and not p.name.startswith(".")) if (base / "research").is_dir() else []
+        ws = cands[-1] if cands else ws
+    if not ws.is_dir():
+        print(f"quantman ctx：没有这个工作区 {args.target!r}（给 research/ 下的目录名、目录名前缀或路径）", file=sys.stderr)
+        return 2
+    s = summarize(ws)
+    if args.json:
+        print(json.dumps(s, ensure_ascii=False, indent=2))
+    else:
+        print(f"{ws}\n{render(s)}")
+    return 0
 
 
 def _lab_cmd(args: argparse.Namespace) -> int:
@@ -1020,6 +1224,10 @@ def main(argv: list[str] | None = None) -> int:
         return _archive_cmd(args)
     if args.cmd == "model":
         return _model_cmd(args)
+    if args.cmd == "lesson":
+        return _lesson_cmd(args)
+    if args.cmd == "ctx":
+        return _ctx_cmd(args)
     print(f"quantman {args.cmd}：尚未实现（计划步骤 {PLANNED.get(args.cmd, '?')}）", file=sys.stderr)
     return 2
 
