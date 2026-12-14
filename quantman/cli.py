@@ -216,6 +216,15 @@ def build_parser() -> argparse.ArgumentParser:
     apn.add_argument("--older-than", type=int, default=30, help="只动超过多少天没跑过的（缺省 %(default)s）")
     apn.add_argument("--apply", action="store_true", help="真的动文件（不带只预演）")
     apn.add_argument("--json", action="store_true", help="输出 JSON")
+    ae = asub.add_parser("export", help="把已归档的工作区逐个打包（tar.gz + 逐文件 sha256 清单）到一个目录")
+    ae.add_argument("--home", help="数据根")
+    ae.add_argument("--out", required=True, help="导出目录（放冷盘 / 备份盘上）")
+    ae.add_argument("--all", action="store_true", help="连未归档的工作区一起导出（缺省只导已归档的）")
+    apu = asub.add_parser("purge", help="真的删掉「有导出且逐文件核对一致」的归档目录：产品里唯一会真删研究产物的操作")
+    apu.add_argument("--home", help="数据根")
+    apu.add_argument("--out", required=True, help="导出目录（与 export 的 --out 同一个）")
+    apu.add_argument("--apply", action="store_true", help="真的删（不带只预演）")
+    apu.add_argument("--yes", action="store_true", help="与 --apply 同时给才生效：我确认过导出包在")
 
     p = sub.add_parser("model", help="模型端点：show / set / test / presets（LLM 配置的唯一入口）")
     msub = p.add_subparsers(dest="model_cmd")
@@ -341,7 +350,7 @@ def _read_key(args: argparse.Namespace, *, prompt: bool = True) -> str | None:
 
 
 def _archive_cmd(args: argparse.Namespace) -> int:
-    """quantman archive list | prune：研究工作区的归档（默认预演，绝不真删）。"""
+    """quantman archive list | prune | export | purge：归档只搬不删；要释放磁盘走 export → purge（逐文件核对一致才删）。"""
     from . import archive as arch
     from .paths import data_root
 
@@ -361,7 +370,28 @@ def _archive_cmd(args: argparse.Namespace) -> int:
         else:
             print(arch.render(planned, res))
         return 0
-    print("用法：quantman archive list | prune", file=sys.stderr)
+    if args.acmd == "export":
+        research = (Path(_home(args) or data_root())) / "research"
+        out = Path(args.out).expanduser()
+        res = arch.export_all(research, out, only_archived=not args.all)
+        if not res:
+            print("没有可导出的已归档工作区（先 quantman archive prune --apply 归档，或 --all 连未归档的一起导）")
+        else:
+            for x in res:
+                print(f"导出 {Path(x['archive']).name}  {x['files']} 个文件  {x['size_mb']} MB")
+            print(f"共 {len(res)} 个 → {out}（每个包配 .manifest.json 与 .sha256）")
+        return 0
+    if args.acmd == "purge":
+        research = (Path(_home(args) or data_root())) / "research"
+        out = Path(args.out).expanduser()
+        plan = arch.purge_plan(research, out)
+        apply = bool(args.apply and args.yes)
+        if args.apply and not args.yes:
+            print("quantman archive purge：--apply 必须与 --yes 同时给（我确认过导出包在）——这次只预演。", file=sys.stderr)
+        res = arch.purge(research, out, plan, apply=apply)
+        print(arch.render_purge(plan, res))
+        return 0
+    print("用法：quantman archive list | prune | export --out DIR | purge --out DIR [--apply --yes]", file=sys.stderr)
     return 2
 
 

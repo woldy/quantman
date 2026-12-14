@@ -10,8 +10,10 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import tarfile
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -132,4 +134,122 @@ def render(planned: list[Item], result: dict | None = None) -> str:
         lines.append(f"已移到 {result['archive_dir']}")
     if result and result.get("dry_run") and n_arc:
         lines.append("这是预演（--dry-run）；确认后加 --apply 才会真的动")
+    return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ 导出与释放：归档只搬不删，磁盘并不回收
+def dir_digest(ws: Path) -> dict[str, str]:
+    """目录内每个文件的 sha256（相对路径 → 哈希）。导出清单与释放前的核对都用它。"""
+    out: dict[str, str] = {}
+    for p in sorted(ws.rglob("*")):
+        if p.is_file() and not p.is_symlink():
+            h = hashlib.sha256()
+            with p.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(chunk)
+            out[str(p.relative_to(ws))] = h.hexdigest()
+    return out
+
+
+def archived(research: Path) -> list[Path]:
+    root = research / ARCHIVE_DIR
+    if not root.is_dir():
+        return []
+    return sorted(p for p in root.glob("*/*") if p.is_dir())
+
+
+def export(ws: Path, out_dir: Path, *, when: str = "") -> dict:
+    """把一个（已归档的）工作区打成 tar.gz + 清单（每个文件的 sha256）。返回 {archive, manifest, files, size_mb}。"""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = when or time.strftime("%Y%m%d-%H%M%S")
+    base = out_dir / f"{ws.name}-{stamp}"
+    digest = dir_digest(ws)
+    with tarfile.open(base.with_suffix(".tar.gz"), "w:gz") as tf:
+        tf.add(ws, arcname=ws.name, filter=lambda ti: None if ti.name.endswith(".lock") else ti)
+    manifest = {"slug": ws.name, "exported_at": stamp, "source": str(ws), "files": digest,
+                "archive": base.with_suffix(".tar.gz").name}
+    base.with_suffix(".manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    size = base.with_suffix(".tar.gz").stat().st_size
+    with base.with_suffix(".tar.gz.sha256").open("w", encoding="utf-8") as fh:
+        h = hashlib.sha256()
+        with base.with_suffix(".tar.gz").open("rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        fh.write(f"{h.hexdigest()}  {base.with_suffix('.tar.gz').name}\n")
+    return {"archive": str(base.with_suffix(".tar.gz")), "manifest": str(base.with_suffix(".manifest.json")),
+            "files": len(digest), "size_mb": round(size / 1048576, 2)}
+
+
+def export_all(research: Path, out_dir: Path, *, only_archived: bool = True) -> list[dict]:
+    """导出全部已归档的工作区（``only_archived=False`` 连未归档的一起）。"""
+    items = archived(research) if only_archived else [p for p in research.iterdir() if p.is_dir() and not p.name.startswith(".")]
+    return [export(ws, out_dir) for ws in items]
+
+
+def _exported_manifests(out_dir: Path) -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {}
+    for p in sorted(out_dir.glob("*.manifest.json")) if out_dir.is_dir() else []:
+        try:
+            m = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        out.setdefault(str(m.get("source")), []).append(m)
+    return out
+
+
+def purge_plan(research: Path, out_dir: Path) -> list[dict]:
+    """哪些归档可以真的删了：有导出、导出清单与当前内容逐文件一致、导出包本身还在。缺省只给计划。"""
+    manifests = _exported_manifests(out_dir)
+    plan = []
+    for ws in archived(research):
+        row = {"slug": ws.name, "workspace": str(ws), "ok": False, "why": "", "size_mb": _size_mb(ws)}
+        ms = manifests.get(str(ws))
+        if not ms:
+            row["why"] = "没有导出"
+        else:
+            m = ms[-1]
+            tgz = out_dir / str(m.get("archive"))
+            if not tgz.is_file():
+                row["why"] = "导出包不在了"
+            elif m.get("files") != dir_digest(ws):
+                row["why"] = "导出之后归档内容变过（或不完整）"
+            else:
+                row.update(ok=True, why=f"导出包 {tgz.name}", export=str(tgz))
+        plan.append(row)
+    return plan
+
+
+def purge(research: Path, out_dir: Path, plan: list[dict] | None = None, *, apply: bool = False) -> dict:
+    """真的删掉「导出核对得上」的归档目录。这是整个产品里唯一会真删研究产物的地方：
+    必须同时满足——在归档区、有导出、清单逐文件一致、显式 ``apply``（命令行还要 ``--yes``）。"""
+    plan = plan if plan is not None else purge_plan(research, out_dir)
+    todo = [x for x in plan if x["ok"]]
+    if not apply:
+        return {"dry_run": True, "deleted": [], "kept": len(plan) - len(todo), "would_delete": [x["slug"] for x in todo],
+                "freed_mb": round(sum(x["size_mb"] for x in todo), 2)}
+    import shutil
+
+    deleted = []
+    for x in todo:
+        shutil.rmtree(x["workspace"])
+        deleted.append(x["slug"])
+    for parent in sorted({Path(x["workspace"]).parent for x in todo}):
+        if parent.is_dir() and not any(parent.iterdir()):
+            parent.rmdir()
+    return {"dry_run": False, "deleted": deleted, "kept": len(plan) - len(todo), "would_delete": deleted,
+            "freed_mb": round(sum(x["size_mb"] for x in todo), 2)}
+
+
+def _size_mb(p: Path) -> float:
+    return round(sum(f.stat().st_size for f in p.rglob("*") if f.is_file() and not f.is_symlink()) / 1048576, 2)
+
+
+def render_purge(plan: list[dict], result: dict) -> str:
+    lines = []
+    for x in plan:
+        lines.append(f"[{'可释放' if x['ok'] else '保留'}] {x['slug']:44s} {x['size_mb']:8.2f} MB  {x['why']}")
+    if result.get("dry_run"):
+        lines.append(f"\n预演：可释放 {len(result['would_delete'])} 个归档（{result['freed_mb']:.1f} MB）——加 --apply --yes 才会真的删")
+    else:
+        lines.append(f"\n已删除 {len(result['deleted'])} 个归档，释放约 {result['freed_mb']:.1f} MB（导出包保留）")
     return "\n".join(lines)
