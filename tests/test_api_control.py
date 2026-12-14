@@ -1,0 +1,136 @@
+"""新接口的对赌用例：插话（不在跑的拒）、上下文构成、教训库、端点池（密钥不回明文、没传密钥保留原值）。
+用裸 FastAPI 挂 QuantMan 的路由（中间件栈另有 test_server_wiring 覆盖），数据根指向临时目录。"""
+from __future__ import annotations
+
+import json
+import os
+import stat
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from quantman import api
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("QUANTMAN_HOME", str(tmp_path))
+    (tmp_path / "config.yaml").write_text(
+        "# QuantMan 配置\nengines:\n  loadn:\n    provider: \"\"\n    base_url: \"\"\n    api_key: \"\"\n    model: \"\"\n",
+        encoding="utf-8")
+    app = FastAPI()
+    app.include_router(api.router)
+    with TestClient(app, base_url="http://127.0.0.1:8793") as c:
+        yield c
+
+
+def _ws(root: Path, slug: str) -> Path:
+    ws = root / "research" / slug
+    (ws / "work").mkdir(parents=True)
+    (ws / "artifacts").mkdir()
+    return ws
+
+
+# ------------------------------------------------------------------ 插话与上下文
+def test_steer_refuses_when_not_running(client, tmp_path):
+    _ws(tmp_path, "20260101-000000-demo")
+    r = client.post("/api/qm/runs/20260101-000000-demo/steer", json={"text": "注意用复权价"})
+    assert r.status_code == 409 and "不在跑" in r.json()["detail"]
+    assert client.post("/api/qm/runs/nope-000000-x/steer", json={"text": "x"}).status_code == 404
+
+
+def test_steer_appends_and_reports_pending(client, tmp_path, monkeypatch):
+    ws = _ws(tmp_path, "20260101-000000-demo")
+    monkeypatch.setattr(api, "_ws_running", lambda slug: slug == "20260101-000000-demo")
+    assert client.post("/api/qm/runs/20260101-000000-demo/steer", json={"text": "   "}).status_code == 400
+    r = client.post("/api/qm/runs/20260101-000000-demo/steer", json={"text": "注意用复权价"})
+    assert r.status_code == 200 and r.json()["n"] == 1 and r.json()["pending"] == 1
+    lines = [json.loads(x) for x in (ws / "work/steer.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [x["text"] for x in lines] == ["注意用复权价"]
+    (ws / "work/stream.jsonl").write_text('{"type": "steer", "text": "注意用复权价"}\n', encoding="utf-8")
+    g = client.get("/api/qm/runs/20260101-000000-demo/steer").json()
+    assert g["consumed"] == 1 and g["pending"] == 0 and g["running"] is True
+
+
+def test_context_endpoint_returns_shape(tmp_path, client):
+    ws = _ws(tmp_path, "20260101-000000-demo")
+    (ws / "work/stream.jsonl").write_text(
+        '{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {}}]}}\n'
+        '{"type": "user", "message": {"content": [{"type": "tool_result", "content": "abcdef"}]}}\n', encoding="utf-8")
+    r = client.get("/api/qm/runs/20260101-000000-demo/context").json()
+    assert r["totals"]["tool_calls"] == 1 and r["totals"]["tool_result_bytes"] == 6
+    assert r["top_tools"][0]["name"] == "Read"
+    assert client.get("/api/qm/runs/nope-000000-x/context").status_code == 404
+
+
+def test_ws_running_matches_launch_stamp_and_task(monkeypatch):
+    from types import SimpleNamespace
+
+    from quantman import launcher
+
+    live = SimpleNamespace(running=True, token="20260101-120000-demo-ab12cd", task_id="demo")
+    done = SimpleNamespace(running=False, token="20260101-120001-demo-ab12cd", task_id="demo")
+    monkeypatch.setattr(launcher, "launches", lambda root=None: [live, done])
+    assert api._ws_running("20260101-120000-demo") is True
+    assert api._ws_running("20260101-120001-demo") is False, "已结束的下发不算在跑"
+    assert api._ws_running("20260101-120000-other") is False, "同一秒下发的别的任务不算"
+
+
+# ------------------------------------------------------------------ 教训库
+def test_lessons_endpoints(tmp_path, client):
+    assert client.get("/api/qm/lessons").json() == {"lessons": [], "counts": {"proposed": 0, "adopted": 0, "rejected": 0}}
+    r = client.post("/api/qm/lessons", json={"lesson": "表 X 是实际利率曲线", "domain": "rates"})
+    assert r.status_code == 201 and r.json()["status"] == "proposed"
+    lid = r.json()["id"]
+    assert client.post(f"/api/qm/lessons/{lid}/status", json={"status": "auto"}).status_code == 400
+    assert client.post(f"/api/qm/lessons/{lid}/status", json={"status": "adopted"}).json()["status"] == "adopted"
+    assert client.post("/api/qm/lessons", json={"lesson": "   ", "domain": "rates"}).status_code == 400
+    d = client.get("/api/qm/lessons", params={"status": "adopted"}).json()
+    assert [x["id"] for x in d["lessons"]] == [lid] and d["counts"] == {"proposed": 0, "adopted": 1, "rejected": 0}
+
+
+# ------------------------------------------------------------------ 端点池
+EP = {"name": "main", "provider": "openai_compat", "base_url": "https://a.example/v1", "model": "m",
+      "api_key": "sk-live-1234567890", "priority": 10}
+
+
+def test_pool_endpoints_crud_without_leaking_keys(client, tmp_path):
+    assert client.get("/api/qm/llm/pool").json()["empty"] is True
+    r = client.post("/api/qm/llm/endpoints", json=EP)
+    assert r.status_code == 200 and r.json()["ok"] and r.json()["active"] == "main"
+    assert "sk-live-1234567890" not in r.text, "接口不得回完整密钥"
+    cfg = tmp_path / "config.yaml"
+    assert stat.S_IMODE(os.stat(cfg).st_mode) == 0o600
+    assert "sk-live-1234567890" in cfg.read_text(encoding="utf-8") and "# QuantMan 配置" in cfg.read_text(encoding="utf-8")
+    # 更新：没传 api_key → 保留原密钥
+    r = client.post("/api/qm/llm/endpoints", json={**EP, "api_key": None, "model": "m2", "priority": 5})
+    saved = next(x for x in r.json()["endpoints"] if x["name"] == "main")
+    assert saved["model"] == "m2" and saved["priority"] == 5 and saved["api_key"].startswith("sk-")
+    assert "sk-live-1234567890" in cfg.read_text(encoding="utf-8")
+    assert client.post("/api/qm/llm/endpoints",
+                       json={k: v for k, v in EP.items() if k != "model"}).status_code in (400, 422), "缺 model：框架层就拒了"
+    assert client.post("/api/qm/llm/endpoints", json={**EP, "name": "a/b"}).status_code == 400
+    assert "a/b" not in cfg.read_text(encoding="utf-8"), "校验不过一个字都不写"
+    # 冷却后 active 换人 / 没人
+    client.post("/api/qm/llm/endpoints", json={**EP, "name": "spare", "priority": 20})
+    from quantman import pool as pool_mod
+
+    pool_mod.mark(tmp_path, "main", 600, reason="test")
+    pool_mod.mark(tmp_path, "spare", 600, reason="test")
+    view = client.get("/api/qm/llm/pool").json()
+    assert view["active"] is None and view["wait_s"] > 500 and len(view["events"]) == 2
+    assert client.delete("/api/qm/llm/endpoints/spare").json()["ok"]
+    assert [x["name"] for x in client.get("/api/qm/llm/pool").json()["endpoints"]] == ["main"]
+
+
+def test_pool_endpoint_test(client, monkeypatch):
+    from quantman import llm as llm_mod
+
+    client.post("/api/qm/llm/endpoints", json=EP)
+    monkeypatch.setattr(llm_mod, "test_endpoint",
+                        lambda cfg, **kw: llm_mod.TestResult(ok=True, detail="ok", latency_ms=12, models=["m"], hint=""))
+    r = client.post("/api/qm/llm/endpoints/main/test").json()
+    assert r["ok"] and r["latency_ms"] == 12 and "sk-live-1234567890" not in json.dumps(r)
+    assert client.post("/api/qm/llm/endpoints/ghost/test").status_code == 404

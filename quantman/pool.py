@@ -257,3 +257,68 @@ def classify(text: str, *, now: float | None = None) -> tuple[str, float] | None
 
 def describe(kind: str) -> str:
     return {"cap": "网关用量上限（1308）", "rate": "账户速率限制（1302 / HTTP 429）"}.get(kind, kind)
+
+
+# ------------------------------------------------------------------ 写配置（定点改写，保留其余内容与注释）
+def _render_endpoints(items: list[dict]) -> list[str]:
+    lines = ["  endpoints:"]
+    for it in items:
+        body = ", ".join(f"{k}: {json.dumps(str(it.get(k) or ''), ensure_ascii=False)}" for k in
+                         ("name", "provider", "base_url", "api_key", "model"))
+        lines.append(f"    - {{{body}, priority: {int(it.get('priority') or 100)}}}" + "   # 端点池：按 priority 升序")
+    return lines
+
+
+def upsert_endpoints(text: str, items: list[dict]) -> str:
+    """把 ``engines.endpoints`` 整块换成 ``items``（空列表 = 删掉这一块）。``engines:`` 节不存在就在文件末尾补一个。
+
+    只动这一块：``engines.loadn``（缺省端点）、注释、其余配置原样保留——配置文件是人手维护的，不能被整份重排。
+    """
+    lines = text.splitlines()
+    start = next((i for i, ln in enumerate(lines) if re.match(r"^engines:\s*(#.*)?$", ln)), None)
+    block = _render_endpoints(items) if items else []
+    if start is None:
+        tail = [*lines, "", "engines:", *block] if lines else ["engines:", *block]
+        return "\n".join(tail) + "\n"
+    end = next((j for j in range(start + 1, len(lines))
+                if lines[j].strip() and not lines[j].startswith((" ", "\t", "#"))), len(lines))
+    # engines: 节内部：找到已有的 endpoints: 子块（缩进 2）连同它下面缩进更深的行
+    e0 = next((j for j in range(start + 1, end) if re.match(r"^  endpoints:\s*(#.*)?$", lines[j])), None)
+    if e0 is not None:
+        e1 = e0 + 1
+        while e1 < end and (not lines[e1].strip() or lines[e1].startswith("    ")):
+            e1 += 1
+        rest_before, rest_after = lines[:e0], lines[e1:]
+    elif block:
+        # 插在 engines: 节的末尾（其余子键之后），保持节内原有顺序
+        k = end
+        while k > start + 1 and not lines[k - 1].strip():
+            k -= 1
+        rest_before, rest_after = lines[:k], lines[k:]
+    else:
+        return text
+    out = [*rest_before, *block, *rest_after]
+    return ("\n".join(out) + "\n") if out else ""
+
+
+def save_endpoints(root: Path | None, items: list[dict]) -> list[Endpoint]:
+    """把端点池写进 ``config.yaml``（原子写 + 0600）。先整体校验（名字唯一、字段齐），有问题一个字都不写。"""
+    import stat
+
+    root = Path(root) if root is not None else data_root()
+    cfg_path = root / "config.yaml"
+    if not cfg_path.is_file():
+        raise FileNotFoundError(f"{cfg_path} 不存在——先跑 `quantman init` 建数据根")
+    checked = [_one(raw, f"第 {i + 1} 项") for i, raw in enumerate(items)]
+    names = [x.name for x in checked]
+    if len(names) != len(set(names)):
+        dup = sorted({n for n in names if names.count(n) > 1})
+        raise PoolError(f"端点名重复：{'、'.join(dup)}")
+    text = upsert_endpoints(cfg_path.read_text(encoding="utf-8"),
+                            [{**{k: getattr(x, k) for k in ("name", "provider", "base_url", "api_key", "model")},
+                              "priority": x.priority} for x in checked])
+    tmp = cfg_path.with_name(cfg_path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)          # 0600：里面有密钥
+    os.replace(tmp, cfg_path)
+    return checked

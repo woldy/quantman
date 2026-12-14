@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 from importlib.metadata import PackageNotFoundError, version
@@ -101,6 +102,87 @@ def llm_test() -> dict[str, Any]:
     res = test_endpoint(cfg)
     return {"ok": res.ok, "detail": res.detail, "latency_ms": res.latency_ms,
             "models": res.models[:20], "hint": res.hint, "endpoint": cfg.to_dict()}
+
+
+# ---------------------------------------------------------------- 端点池：多个端点按优先级故障切换
+class EndpointRequest(BaseModel):
+    name: str
+    provider: str
+    base_url: str = ""
+    model: str
+    api_key: str | None = None      # 不传 = 已有同名端点保留原密钥；新端点则为空
+    priority: int = 100
+
+
+def _pool_view() -> dict[str, Any]:
+    from . import pool as pool_mod
+
+    eps = pool_mod.endpoints()
+    hot = pool_mod.cooldowns()
+    active = pool_mod.pick()
+    events: list[dict] = []
+    try:
+        lines = (pool_mod.cooldown_path().parent / "endpoint_events.jsonl").read_text(encoding="utf-8").splitlines()
+        events = [json.loads(x) for x in lines[-20:] if x.strip().startswith("{")]
+    except (OSError, ValueError):
+        events = []
+    return {"endpoints": pool_mod.state(), "active": active.name if active else None,
+            "empty": not eps, "cooling": sorted(hot), "wait_s": round(pool_mod.wait_seconds()), "events": events}
+
+
+@router.get("/llm/pool")
+def llm_pool() -> dict[str, Any]:
+    """端点池现状：每个端点是否可用、还要冷却多久、最近二十条冷却事件。密钥只给指纹。"""
+    return _pool_view()
+
+
+@router.post("/llm/endpoints")
+def llm_endpoint_put(body: EndpointRequest) -> dict[str, Any]:
+    """新增或更新池里的一个端点（按 name）。没传 api_key 时，已有同名端点保留原密钥。"""
+    from . import pool as pool_mod
+
+    cur = {x.name: x for x in pool_mod.endpoints() if x.source == "pool"}
+    old = cur.get(body.name)
+    item = {"name": body.name, "provider": body.provider, "base_url": body.base_url, "model": body.model,
+            "api_key": body.api_key if body.api_key is not None else (old.api_key if old else ""),
+            "priority": body.priority}
+    items = [item] + [{k: getattr(x, k) for k in ("name", "provider", "base_url", "api_key", "model", "priority")}
+                      for x in pool_mod.endpoints() if x.source == "pool" and x.name != body.name]
+    try:
+        pool_mod.save_endpoints(None, items)
+    except (pool_mod.PoolError, FileNotFoundError) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    return {"ok": True, "saved": next((e.masked() for e in pool_mod.endpoints() if e.name == body.name), None),
+            **_pool_view()}
+
+
+@router.delete("/llm/endpoints/{name}")
+def llm_endpoint_delete(name: str) -> dict[str, Any]:
+    """从池里删掉一个端点。删了之后至少还会剩下缺省端点（engines.loadn）或环境变量那个。"""
+    from . import pool as pool_mod
+
+    rest = [x for x in pool_mod.endpoints() if x.source == "pool" and x.name != name]
+    try:
+        pool_mod.save_endpoints(None, [{k: getattr(x, k) for k in
+                                        ("name", "provider", "base_url", "api_key", "model", "priority")} for x in rest])
+    except (pool_mod.PoolError, FileNotFoundError) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    return {"ok": True, "removed": name, **_pool_view()}
+
+
+@router.post("/llm/endpoints/{name}/test")
+def llm_endpoint_test(name: str) -> dict[str, Any]:
+    """只测池里的某一个端点（真打一次：列模型 + 一条极短对话）。"""
+    from . import pool as pool_mod
+    from .llm import LLMConfig, test_endpoint
+
+    ep = next((x for x in pool_mod.endpoints() if x.name == name), None)
+    if ep is None:
+        raise HTTPException(status_code=404, detail=f"池里没有端点 {name!r}")
+    res = test_endpoint(LLMConfig(provider=ep.provider, base_url=ep.base_url, api_key=ep.api_key, model=ep.model,
+                                  fallback=False, sources={}))
+    return {"ok": res.ok, "detail": res.detail, "latency_ms": res.latency_ms, "models": res.models[:20],
+            "hint": res.hint, "endpoint": ep.masked()}
 
 
 @router.get("/finhack/{path:path}")
@@ -370,13 +452,120 @@ def delete_run(slug: str) -> dict[str, Any]:
 
 
 def _ws_running(slug: str) -> bool:
-    """按工作区目录名前缀找：下发记录里的工作区路径以 ``<数据根>/research/<slug>`` 结尾即在跑。"""
+    """这次研究是否正由控制面下发着在跑：下发令牌是 ``<YYYYMMDD-HHMMSS>-<任务id>-<随机>``，工作区目录名是
+    ``<YYYYMMDD-HHMMSS>-<任务 slug>``，两者同戳（``quantman.runs._unfinished_workspaces`` 用的是同一个约定）。
+
+    认不出的情形如实返回 False：命令行手起的研究、用 ``--workspace`` 指定了自定义目录的下发。
+    （此前这里读的是下发记录上并不存在的 ``workspace`` 字段，恒为 False——在跑的研究其实拦不住删除。2026-12-14 修。）
+    """
+    from .agent import _slug
     from .launcher import launches as list_launches
+
+    for x in list_launches():
+        if not x.running or len(x.token) < 16:
+            continue
+        if slug[:15] == x.token[:15] and slug[16:].startswith(_slug(x.task_id)):
+            return True
+    return False
+
+
+# ---------------------------------------------------------------- 运行中干预：插话
+class SteerRequest(BaseModel):
+    text: str
+
+
+def _ws_of(slug: str) -> Path:
+    from . import research_files as rf
     from .paths import data_root
 
-    base = str((data_root() / "research").resolve())
-    return any(x.running and str(getattr(x, "workspace", "")).startswith(f"{base}/{slug}")
-               for x in list_launches())
+    ws = rf.workspace(data_root() / "research", slug)
+    if ws is None:
+        raise HTTPException(status_code=404, detail="没有这个研究工作区")
+    return ws
+
+
+@router.post("/runs/{slug}/steer")
+def steer_run(slug: str, body: SteerRequest) -> dict[str, Any]:
+    """给正在跑的研究插一句话：引擎在下一轮调用模型前消费。只对控制面下发、此刻在跑的研究有效。"""
+    from . import steer as steer_mod
+
+    ws = _ws_of(slug)
+    if not _ws_running(slug):
+        raise HTTPException(status_code=409, detail="这次研究不在跑——已结束的研究用「续跑」带补充要求")
+    try:
+        item = steer_mod.append(ws, body.text)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    return {"ok": True, "n": item["n"], "text": item["text"], "pending": len(steer_mod.pending(ws)),
+            "note": "引擎在下一轮调用模型前消费；消费后会从「待消费」里消失"}
+
+
+@router.get("/runs/{slug}/steer")
+def steer_items(slug: str) -> dict[str, Any]:
+    """这次研究的插话：全部、已消费、待消费。"""
+    from . import steer as steer_mod
+
+    ws = _ws_of(slug)
+    its = steer_mod.items(ws)
+    n = steer_mod.consumed(ws)
+    return {"items": its, "consumed": n, "pending": max(0, len(its) - n), "running": _ws_running(slug)}
+
+
+@router.get("/runs/{slug}/context")
+def run_context(slug: str) -> dict[str, Any]:
+    """这次研究的上下文构成：按轮次、按引擎轮统计工具结果 / 助手输出 / 思考的字节数与 token 用量。只有长度，没有内容。"""
+    from .ctxstats import summarize
+
+    return summarize(_ws_of(slug))
+
+
+# ---------------------------------------------------------------- 教训库（影子模式：人采纳后才进任务书）
+class LessonRequest(BaseModel):
+    lesson: str
+    domain: str
+    trigger: str = ""
+    evidence: list[str] | None = None
+    source_run: str = ""
+    body: str = ""
+
+
+class LessonStatusRequest(BaseModel):
+    status: str
+
+
+def _lesson_dict(it: Any) -> dict[str, Any]:
+    from dataclasses import asdict
+
+    return asdict(it)
+
+
+@router.get("/lessons")
+def lessons(status: str | None = None, domain: str | None = None) -> dict[str, Any]:
+    from . import lessons as L
+
+    return {"lessons": [_lesson_dict(x) for x in L.list_lessons(status=status, domain=domain)],
+            "counts": {s: len(L.list_lessons(status=s)) for s in L.STATUSES}}
+
+
+@router.post("/lessons", status_code=201)
+def lesson_add(body: LessonRequest) -> dict[str, Any]:
+    from . import lessons as L
+
+    try:
+        return _lesson_dict(L.add_lesson(None, lesson=body.lesson, domain=body.domain, trigger=body.trigger,
+                                         evidence=body.evidence, source_run=body.source_run, body=body.body))
+    except L.LessonError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+
+
+@router.post("/lessons/{lesson_id}/status")
+def lesson_status(lesson_id: str, body: LessonStatusRequest) -> dict[str, Any]:
+    from . import lessons as L
+
+    try:
+        return _lesson_dict(L.set_status(lesson_id, body.status))
+    except L.LessonError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
 
 
 @router.get("/research/{slug}/files")

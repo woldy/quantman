@@ -313,6 +313,35 @@ def _last_step(p: Path) -> dict[str, str]:
     return {}
 
 
+def _ask_state(ws: Path) -> dict | None:
+    """研究员停下来等人回答（work/ask.json，未被回答）。回答之后不再算等待。"""
+    try:
+        rec = json.loads((ws / "work" / "ask.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(rec, dict) or rec.get("answered"):
+        return None
+    return {"excerpt": str(rec.get("excerpt") or "")[:300], "at": str(rec.get("at") or ""),
+            "round": rec.get("round"), "file": "work/ASK.md"}
+
+
+def _ask_text(ws: Path) -> str:
+    try:
+        return (ws / "work" / "ASK.md").read_text(encoding="utf-8", errors="replace").strip()[:6000]
+    except OSError:
+        return ""
+
+
+def _steer_pending(ws: Path) -> int:
+    """写了但还没被引擎消费的插话条数（按事件流文件的戳缓存：事件流十几 MB，列表页不能每次全读）。"""
+    from . import steer as steer_mod
+
+    p = ws / steer_mod.STREAM
+    if not p.is_file():
+        return 0
+    return len(steer_mod.items(ws)) - _cached(("steer", _stamp(p)), lambda: steer_mod.consumed(ws))
+
+
 def enrich(r: RunInfo, tasks: dict[str, Any], launches: list[Any]) -> dict[str, Any]:
     task = _task_for(r, tasks)
     ws = r.workspace
@@ -329,11 +358,21 @@ def enrich(r: RunInfo, tasks: dict[str, Any], launches: list[Any]) -> dict[str, 
         "verdict": r.gate or "", "verdict_at": r.verdict_at,
         "running": bool(rec), "live_turns": _live_turns(ws) if rec else None,
         "last_step": last_step(ws) if rec else None,
+        "waiting": None if rec else _ask_state(ws),
+        "steer_pending": _steer_pending(ws) if rec else 0,
         "launch": {"token": rec.token, "started_at": rec.started_at, "args": list(rec.args or [])} if rec else None,
         "has_attestations": bool(_attestations(ws)),
         "workspace": str(ws),
     }
     return d
+
+
+def _json_file(p: Path) -> dict | None:
+    try:
+        rec = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return rec if isinstance(rec, dict) else None
 
 
 def _unfinished_workspaces(ls: list[Any], known: set[Path], base: Path) -> list[RunInfo]:
@@ -402,6 +441,12 @@ def run_detail(slug: str, root: Path | None = None) -> dict | None:
         "figures": [f["path"] for f in files if f.get("kind") == "image" and f["path"].startswith("artifacts/")][:12],
     })
     rec = next((x for x in ls if x.task_id == d["task_id"] and (not x.finished_at or x.token == (d.get("launch") or {}).get("token"))), None)
+    d.setdefault("waiting", None)
+    d.setdefault("steer_pending", 0)
+    d.update({
+        "ask": {"state": _ask_state(ws), "text": _ask_text(ws)} if (ws / "work" / "ASK.md").is_file() else None,
+        "budget": _json_file(ws / "work" / "budget.json"),
+    })
     if rec is not None:
         from .launcher import tail
 

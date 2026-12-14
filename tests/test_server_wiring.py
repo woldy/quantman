@@ -224,17 +224,17 @@ def test_qm_health_is_mounted_ahead_of_spa_fallback(wired):
     status, body = wired["health"]
     assert status == 200
     assert body["name"] == "QuantMan" and body["version"] == __version__ and body["loadn"]
-    assert wired["order"]["qm_route_paths"] == [
-        "/api/qm/health", "/api/qm/config",
-        "/api/qm/llm", "/api/qm/llm", "/api/qm/llm/test",   # 模型端点：GET / POST / 验证
-        "/api/qm/finhack/{path:path}",
-        "/api/qm/tasks", "/api/qm/tasks/{task_id}/run", "/api/qm/task-runs",
-        "/api/qm/task-runs/{token}/cancel", "/api/qm/research",
-        "/api/qm/runs", "/api/qm/runs/compare", "/api/qm/runs/{slug}", "/api/qm/capabilities",
-        "/api/qm/runs/{slug}/save-task",            # POST：把一次研究沉淀成任务书模板
-        "/api/qm/runs/{slug}",                      # DELETE：删研究（移进回收站）
-        "/api/qm/research/{slug}/files", "/api/qm/research/{slug}/series",
-        "/api/qm/research/{slug}/export", "/api/qm/research/{slug}/file"]
+    from quantman import api as qm_api
+
+    mounted = wired["order"]["qm_route_paths"]
+    assert mounted == [r.path for r in qm_api.router.routes], "装配顺序必须等于路由定义顺序"
+    assert mounted[:2] == ["/api/qm/health", "/api/qm/config"]
+    assert mounted.index("/api/qm/runs/compare") < mounted.index("/api/qm/runs/{slug}"), "compare 不能被当成 slug"
+    for must in ("/api/qm/llm/pool", "/api/qm/llm/endpoints",            # 端点池：查看 / 增改
+                 "/api/qm/runs/{slug}/steer", "/api/qm/runs/{slug}/context",   # 运行中插话 / 上下文构成
+                 "/api/qm/lessons", "/api/qm/lessons/{lesson_id}/status",      # 教训库（影子模式）
+                 "/api/qm/runs/{slug}/save-task", "/api/qm/research/{slug}/export"):
+        assert must in mounted, must
     assert wired["order"]["qm_before_spa"] is True, "第三方路由必须早于 SPA 通配兜底，否则永远 404"
     assert wired["order"]["root_before_qm"] is True, "内建 GET / 必须先于第三方路由（遮蔽不了内建面）"
     assert wired["twice"] == 200
