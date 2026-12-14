@@ -30,10 +30,29 @@ def _study(ws: Path, idea: str, title_line: str, points: list[str], body: str, n
     (ws / "artifacts" / "report.md").write_text(report, encoding="utf-8")
     (ws / "work" / "demo.json").write_text(json.dumps(numbers, ensure_ascii=False, indent=2), encoding="utf-8")
     hist = {"idea": idea, "started_at": "2026-01-01T09:00:00+0800", "finished_at": "2026-01-01T09:06:00+0800", "tag": tag,
-            "session_id": f"demo-{tag}", "result": {"subtype": "success", "num_turns": 12, "duration_ms": 360000,
+            "session_id": f"demo-{tag}", "result": {"subtype": "success", "num_turns": 10, "duration_ms": 360000,
                                                      "usage": {"input_tokens": 48000, "output_tokens": 6100}}}
     (ws / "work" / "session.history.jsonl").write_text(json.dumps(hist, ensure_ascii=False) + "\n", encoding="utf-8")
     (ws / "work" / "session.json").write_text(json.dumps(hist, ensure_ascii=False, indent=2), encoding="utf-8")
+    # 一段示例事件流（工具调用 + 结果 + 收尾）：让「过程」「上下文」页签有东西可看；不含任何真实研究内容
+    events = []
+    plan = [("Bash", {"command": "ls data/open/cn_stock/1d", "description": "看示例行情有哪些年份"}, "2019.parquet\n2020.parquet\n2021.parquet\n2022.parquet\n2023.parquet\n", 60),
+            ("Bash", {"command": "python -c 'import pandas' ", "description": "确认数值解释器"}, "", 200),
+            ("Write", {"file_path": "work/analysis.py", "content": "# 示例脚本\n"}, "File written", 300),
+            ("Bash", {"command": "python work/analysis.py", "description": "跑一遍"}, "ok: 12 rows\n" + "x" * 2400 + "\n", 2600),
+            ("QuantMarketData", {"action": "kline", "market": "cn_stock", "code": "600000.SH"}, '{"rows": 1180}' + " " * 1800, 1900),
+            ("Bash", {"command": "python work/analysis.py --check", "description": "复核数字"}, "ok\n" + "y" * 900, 1000),
+            ("Write", {"file_path": "work/demo.json", "content": json.dumps(numbers, ensure_ascii=False)}, "File written", 400),
+            ("Write", {"file_path": "artifacts/report.md", "content": report[:200]}, "File written", 900),
+            ("Bash", {"command": "cat work/demo.json", "description": "核对结果文件"}, json.dumps(numbers, ensure_ascii=False), 500)]
+    for i, (name, inp, out, pad) in enumerate(plan):
+        mid = f"msg_2026010109{i:04d}0{i}aaaaaa"
+        events.append({"type": "assistant", "message": {"id": mid, "content": [{"type": "tool_use", "id": f"c{i}", "name": name, "input": inp}]}})
+        events.append({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"c{i}", "content": out + " " * pad}]}})
+    events.append({"type": "assistant", "message": {"id": "msg_20260101090500bbbbbb", "content": [{"type": "text", "text": "示例研究完成：结论见 artifacts/report.md。"}]}})
+    events.append({"type": "result", "subtype": "success", "num_turns": 10, "duration_ms": 360000,
+                   "usage": {"input_tokens": 48000, "cache_read_input_tokens": 310000, "output_tokens": 6100}})
+    (ws / "work" / "stream.jsonl").write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in events), encoding="utf-8")
     # 示例不伪造门禁：裁决文件写明是演示用的占位
     (ws / "work" / "verdict.json").write_text(json.dumps({
         "verdict": "pass", "code": 0, "at": "2026-01-01T09:07:00+0800", "by": "quantman demo seed（示例占位，不是真实裁决）",

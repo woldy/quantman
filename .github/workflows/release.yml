@@ -1,0 +1,79 @@
+name: release
+
+# 打 v* 标签 → 构建三个镜像并推到 GHCR（amd64）：
+#   ghcr.io/<owner>/quantman:latest / :<版本>            完整镜像（自带 finhack）
+#   ghcr.io/<owner>/quantman:slim-<版本>                  精简镜像（不带 finhack）
+#   ghcr.io/<owner>/quantman-finhack:<finhack 版本>       独立 finhack 镜像
+# 构建从公开源码取 loadn（compose 里的缺省提交）与 finhack（Dockerfile 的 FINHACK_REF）；本地源码包不入库。
+# 镜像里含 finhack（GPL-3.0 / 商业双授权）：再分发镜像即再分发 finhack，须随附对应源码——见 NOTICE 与 docs/deploy.md「许可」。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  images:
+    name: build & push
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: metadata
+        id: meta
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+      - name: app（完整镜像，自带 finhack）
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: app
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/${{ steps.meta.outputs.owner }}/quantman:latest
+            ghcr.io/${{ steps.meta.outputs.owner }}/quantman:${{ steps.meta.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: app-slim（不带 finhack）
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: app-slim
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/${{ steps.meta.outputs.owner }}/quantman:slim
+            ghcr.io/${{ steps.meta.outputs.owner }}/quantman:slim-${{ steps.meta.outputs.version }}
+          cache-from: type=gha
+      - name: finhack（独立镜像）
+        id: fh
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: finhack
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ steps.meta.outputs.owner }}/quantman-finhack:latest
+          cache-from: type=gha
+      - name: smoke
+        run: |
+          docker pull ghcr.io/${{ steps.meta.outputs.owner }}/quantman:${{ steps.meta.outputs.version }}
+          docker run --rm --entrypoint quantman ghcr.io/${{ steps.meta.outputs.owner }}/quantman:${{ steps.meta.outputs.version }} --version
+          docker run --rm --entrypoint /opt/fh/bin/finhack ghcr.io/${{ steps.meta.outputs.owner }}/quantman:${{ steps.meta.outputs.version }} --version
+          docker run --rm --entrypoint sh ghcr.io/${{ steps.meta.outputs.owner }}/quantman:${{ steps.meta.outputs.version }} \
+            -c '! command -v finhack >/dev/null && test -x /opt/fh/bin/finhack'

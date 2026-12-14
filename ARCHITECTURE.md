@@ -124,3 +124,18 @@ tests/              单元 + 端到端（含真浏览器冒烟）
 - **pip 安装形态的 dashboard 是预构建产物**：`scripts/build_wheel.sh` 先 `npm run build` 再把 `web/dist`
   塞进 `quantman/static`；不从源码构建就只能用占位页。
 - **Windows/macOS 只有静态审计**：进程控制与符号链接都做了降级，但没有真机验证。
+
+### 2026-12-14 追加：围着「一次研究」的外围八件
+
+- **端点池**（`pool.py`）：端点按优先级排队，限流后冷却并换端点续跑——处置逻辑从一次性的队列脚本收进产品；不依赖 loadn 的模型档位。
+- **运行中干预**（`steer.py` + `task run`）：用 loadn 现成的 steer 插话通道；「停下来问人」不改 loadn——约定 `work/ASK.md`，
+  运行以退出码 3 停下，回答经既有的 `--resume --note` 回去。
+- **预算**：任务书 `max_tokens / max_resumes`；用量从 `session.history.jsonl` 的 result 事件累加（事件流里逐消息的 usage 恒为 0）。
+- **上下文构成遥测**（`ctxstats.py`）：只统计长度与次数；token 取自轮次级 result，字节取自事件流。
+- **研究基准**（`bench/`）：每题一个隔离的数据根（`QUANTMAN_HOME` 换掉，`QUANTMAN_MARKET / DB / PANEL` 指到不存在的位置），
+  同一套引擎与工具跑一遍，`answers.json` 逐键判分；真值由参考算法从数据算出，不抄生成参数。
+- **问题页**（`topics.py`）：不另造存储——问题键、血缘（`session.history.jsonl` 每轮的指令摘要）、用到的数据（事件流里的工具参数）都从现有产物读出。
+- **证据封存**（`evidence.py`）：裁决通过那一刻把证据文件的 sha256 与数据文件的指纹写进 `verdict.json`；它证明「裁决之后证据没被动过」，
+  **不证明裁决本身不可伪造**（verdict.json 没有签名）。
+- **MCP 服务**（`mcp_server.py`）与**声明式自定义工具**（`customtools.py`）：前者只读 + 下发任务，取消 / 删除 / 审批不暴露；
+  后者不经 shell、占位符只能来自声明的参数，坏文件不阻塞引擎。

@@ -2,8 +2,26 @@
 
 [English](README.en.md)
 
+> **给它一个投研任务，它交回一份可核查的研报。**
+>
 > 开源量化研究智能体：以 **loadn** 为唯一底层 agent 框架，以 **finhack** 为底层量化投研框架，可插接 qlib 等开源量化工具。
 > 许可：GPL-3.0-or-later。**Pre-Alpha**：命令行、研究门禁与 dashboard 已可用，详见状态表。
+
+## 它长什么样
+
+![概览](docs/assets/screenshots/overview.jpg)
+
+| 研究记录 | 一次研究（结论 / 过程 / 证据 / 上下文） |
+|---|---|
+| ![研究记录](docs/assets/screenshots/studies.jpg) | ![研究详情](docs/assets/screenshots/run-result.jpg) |
+
+| 问题页：同一问题的所有尝试 | 基准：研究员的结论对不对 |
+|---|---|
+| ![问题](docs/assets/screenshots/topics.jpg) | ![基准](docs/assets/screenshots/bench.jpg) |
+
+更多：[任务库](docs/assets/screenshots/tasks.jpg) · [案例](docs/assets/screenshots/cases.jpg) · [它能做什么](docs/assets/screenshots/capabilities.jpg) ·
+[上下文构成](docs/assets/screenshots/run-context.jpg) · [教训](docs/assets/screenshots/lessons.jpg) · [设置（含端点池）](docs/assets/screenshots/settings.jpg)。
+截图来自 `quantman demo seed` 生成的示例数据根（合成数据，不含任何真实研究内容）。
 
 ## 三层结构
 
@@ -28,6 +46,7 @@ python3.12 -m venv .venv
 
 # 2) 建数据根（~/.quantman）：配置、工具包、自建 finhack 项目（幂等）
 .venv/bin/quantman init
+.venv/bin/quantman demo seed                          # 可选：示例行情 + 三份示例研究，先看看产品长什么样
 
 # 3) 配模型端点——QuantMan 靠大模型做研究，这一步不做任何研究都跑不起来
 .venv/bin/quantman model presets                        # 内置 11 家：智谱 / DeepSeek / 通义 / Moonshot / OpenAI / Ollama / vLLM …
@@ -40,7 +59,7 @@ python3.12 -m venv .venv
 .venv/bin/quantman serve                                # http://127.0.0.1:8793（设置页也能改模型端点）
 ```
 
-没配密钥也能先看个大概：`quantman research "你的问题" --provider fake` 是零 token 冒烟，
+没配密钥也能先看个大概：`quantman demo seed` 之后打开 dashboard 就是带示例数据的样子；`quantman research "你的问题" --provider fake` 是零 token 冒烟，
 `quantman task list` 看内置的量化投研任务。容器部署用环境变量配端点：
 `LOADN_PROVIDER / LOADN_BASE_URL / LOADN_API_KEY / LOADN_MODEL`（见 `.env.example`）。
 
@@ -78,6 +97,20 @@ cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantm
   退出码即裁决；纯因子筛洗不做回测的，必须明写「未回测」。
 - **交易只读**：只查行情、账户、持仓、委托、成交；下单未实现，也没有打开它的开关。
 - **工具注册表**：`quantman tools doctor` 逐条体检已登记的外部工具。
+- **声明式自定义工具**：在数据根 `tools.d/*.yaml` 里写十几行，就给研究员接上一个自己的命令行 / Python 脚本 / HTTP 接口
+  （不经 shell；占位符只能来自声明的参数；`quantman tools custom` 逐个点名写错的）。见 [自定义工具](docs/custom-tools.md)。
+- **研究基准**：七个带已知真值的合成数据用例（前视 / 幸存者偏差 / 标错的口径 / 重复入库 / 年化频率 / 没有数据…），
+  每次换模型、改技能、改任务书之后跑一轮 `quantman bench run`，分数往下走就是改坏了。门禁只管数字可溯源，基准管结论对不对。
+- **问题页**：同一个研究问题的所有尝试放在一处——试过几次、几次过门禁、最新结论、逐轮血缘（每一轮是谁让谁做的）、用过哪些数据。
+- **运行中干预**：研究在跑时能插话（引擎下一轮读到）；研究员拿不准只有你能定的事会停下来写 `ASK.md`，页面上回答它再继续；
+  任务书可设 `budget.max_tokens / max_resumes`，过 80% 强制收尾。
+- **端点池**：多个模型端点按优先级排队，被网关限流的进冷却、换下一个接着同一个会话续跑（`quantman model endpoints`）。
+- **证据封存与复现**：门禁通过那一刻把证据文件的哈希与数据指纹写进裁决，`quantman gate verify` 离线复核改没改；一键按同一任务书复现并进对比。
+- **教训库（影子模式）**：研究结题后把「下次还会踩的坑」记下来；新教训只展示，你点过采纳才附进同领域的任务书。
+- **上下文构成遥测**：按轮看工具结果 / 助手输出 / 思考各占多少字节，长研究为什么越跑越慢有数可查（只有长度，没有内容）。
+- **作为 MCP 服务**：`quantman mcp` 把 QuantMan 暴露给 Claude Code / Cursor / 自己的 agent（只读 + 下发任务，不暴露取消 / 删除 / 审批）。见 [MCP](docs/mcp.md)。
+- **数据不会被悄悄删掉**：删除进回收站、归档只搬不删；真要释放磁盘走 `archive export` → `archive purge --apply --yes`，
+  只删「有导出且逐文件核对一致」的归档。
 
 ## 给它任务
 
@@ -106,13 +139,19 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 | 内置任务用真实模型实跑：股票研究 13 个 + 多品种 11 个，全部过门禁（期权隐含波动率曲面、备兑与领口、期货 CTA、期货期限结构、协整配对、三因子、风险平价、基金风格、GARCH 目标波动、可转债双低、跨资产、收益率曲线） | 已实跑，见 [给它任务](docs/tasks.md#实跑记录2026-12-12) |
 | dashboard：控制面其余面板（会话改名 / 删除、定时唤醒、文件浏览与上传、成本面板等）——接口现成，前端未接 | 未实现 |
 | **镜像自带 finhack**（缺省镜像，不需要宿主上的 finhack 环境）：首次启动自动建自建项目、数据体检、真实回测（命令行透传与研究工具两条路径）、finhack 服务与 dashboard 取数、compose 一条命令 | 已实测，一条命令 `deploy/finhack-image-smoke.sh`；另有可单独构建的 finhack 镜像（`docker build --target finhack`） |
+| 研究基准：七个合成用例（参考算法独立算出的真值；参考答卷全过、判分器的反向用例全拦）；真实模型首轮得分见 [基准](docs/bench.md) | 已实现；合成数据零 token 用例 + 真实模型实跑 |
+| 运行中干预 / 预算 / 端点池 / 证据封存与复现 / 教训库 / 问题页 / 上下文遥测：命令行、接口与页面 | 已实现，用例与真浏览器冒烟覆盖 |
+| MCP stdio 服务（只读 + 下发任务）：用官方客户端 SDK 真握手 | 已实现并实测 |
+| 声明式自定义工具（command / script / http） | 已实现，22 例；示例见 docs/custom-tools.md |
 | 宿主 finhack 环境只读挂进容器：建自建项目、数据体检、真实回测、自带 HTTP 服务与 dashboard 取数 | 已实测，一条命令 `deploy/finhack-smoke.sh` |
 | qlib（可选工具）端到端：finhack 日线 → qlib 小样本 → `qrun` LightGBM 工作流 → 预测 / IC / 组合指标 | 已实测（pyqlib 0.9.7），样例在 `examples/qlib/`；容器内未验证 |
 
 ## 文档
 
-**上手**：[模型端点配置](docs/llm.md) · [给它任务](docs/tasks.md) · [多品种量化](docs/multi-asset.md) ·
+**上手**：[安装与排错](docs/install.md) · [模型端点配置](docs/llm.md) · [给它任务](docs/tasks.md) · [多品种量化](docs/multi-asset.md) ·
 [部署](docs/deploy.md) · [版本兼容矩阵](docs/compatibility.md)
+
+**深一层**：[研究基准](docs/bench.md) · [自定义工具](docs/custom-tools.md) · [MCP 服务](docs/mcp.md)
 
 **深入**：[架构](ARCHITECTURE.md)（三层与两条硬边界 / 一次研究的数据流 / 两条执行路径为什么必须同源）·
 [工具接入](docs/tool-integration.md) · [finhack 环境准备](docs/finhack-environment.md) ·

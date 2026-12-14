@@ -28,6 +28,10 @@ def save_prices(root: Path, market: str, codes: list[str], dates: pd.DatetimeInd
     rng = rng or np.random.default_rng(0)
     t, n = close.shape
     noise = rng.normal(0, 0.004, (t, n))
+    vol = rng.integers(200_000, 5_000_000, (t, n))
+    # 成交额 = 当日成交价 × 成交量：第二轮基准里研究员查出 amount/volume 得到的均价落在 [low, high] 之外
+    # （amount 原来与价格无关、随机生成）——合成数据的内部要自洽，否则「体检查出问题」会被扣分或误导
+    amount = close * vol * (1 + rng.normal(0, 0.002, (t, n)))
     df = pd.DataFrame({
         "time": np.repeat(pd.DatetimeIndex(dates).tz_localize(TZ), n),
         "code": np.tile(np.array(codes), t),
@@ -35,8 +39,8 @@ def save_prices(root: Path, market: str, codes: list[str], dates: pd.DatetimeInd
         "high": (close * (1 + np.abs(noise) + 0.003)).ravel().round(4),
         "low": (close * (1 - np.abs(noise) - 0.003)).ravel().round(4),
         "close": close.ravel().round(4),
-        "volume": rng.integers(200_000, 5_000_000, t * n),
-        "amount": (close.ravel() * rng.integers(200_000, 5_000_000, t * n)).round(0),
+        "volume": vol.ravel(),
+        "amount": amount.ravel().round(0),
     }).sort_values(["code", "time"])
     out = root / "data" / "open" / market / "1d"
     out.mkdir(parents=True, exist_ok=True)

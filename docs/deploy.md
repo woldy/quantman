@@ -195,3 +195,24 @@ docker compose exec quantman cat /data/var/server_token
 - 数据都在命名卷里：`docker run --rm -v quantman_quantman-data:/data -v "$PWD":/backup alpine tar czf /backup/quantman-data.tgz -C /data .`
 - 升级：`git pull && docker compose up -d --build`；回滚：切回旧镜像标签后 `docker compose up -d`。
 - 离线搬运：`docker save quantman:local quantman-finhack:local | gzip > quantman-images.tgz`，对端 `docker load`。
+
+## 预构建镜像与一键安装
+
+打 `v*` 标签会触发 `.github/workflows/release.yml`：构建三个镜像（`app` / `app-slim` / `finhack`，amd64）推到
+`ghcr.io/<owner>/quantman` 与 `ghcr.io/<owner>/quantman-finhack`。别人不用构建：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo
+```
+
+`install.sh` 只写 `~/quantman` 一个目录（`compose.yaml` + `.env`，密钥 0600），问一次模型端点，起服务，跑一次 `doctor`。
+第一个正式标签发布之前，GHCR 上还没有镜像——那时请用 `docker compose up -d --build`。
+
+## 示例数据
+
+```bash
+quantman demo seed            # 或 docker compose exec quantman quantman demo seed
+```
+
+在新装的数据根里放确定性的合成行情（300 只、五年）、三份标明「示例」的研究（研报顶部写明数字来自合成数据）、两条待采纳的教训。
+它让 dashboard 不再是一片空白；示例不冒充真实的门禁裁决（裁决文件里写明是占位）。README 的截图就来自这个数据根。

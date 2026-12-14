@@ -91,3 +91,24 @@ QuantMan 把它们当环境层的一部分，命令行与 dashboard 行为一致
 `engines.loadn` 段是 loadn-web 控制面的原生配置：它起引擎时会把这一段翻译成 `LOADN_*` 环境变量注入子进程。
 QuantMan 做的两件事是：①把这一段**生成**到 `init` 的模板里并给出 `model set/test` 这样的命令行入口；
 ②在命令行研究这条路上**补齐同样的注入**（loadn 自己不管这条路）。两边同源，不会出现「dashboard 能跑、命令行不能跑」。
+
+## 端点池：多个端点按优先级排队，被限流的自动换
+
+只有一个端点时，网关的「5 小时使用上限」或账户速率限制一打断，长研究就只能等人。端点池把处置收进产品：
+
+```bash
+quantman model endpoints                                   # 看全池：谁在下一次下发时用、谁在冷却
+quantman model endpoint-add --name spare --preset deepseek --model deepseek-chat --priority 20 --api-key-stdin
+quantman model endpoint-test --name spare                  # 只测这一个（真打一次）
+quantman model endpoint-remove --name spare
+```
+
+- 配置在 `config.yaml` 的 `engines.endpoints`（按 `priority` 升序；数字小的先用）；原来的 `engines.loadn` 是「缺省端点」
+  （优先级 1000），照旧生效——不用池的人什么都不用改。容器用环境变量配端点时，它就是唯一的那个端点。
+- 下发时取第一个不在冷却里的；某一轮被限流打断（判定读研究工作区的 stderr：`[1308]` 用量上限 → 冷却到报错里的重置时刻，
+  `[1302]` / `HTTP 429` 速率限制 → 冷却 10 分钟），就给它记冷却、换下一个**接着同一个会话续跑**；全都在冷却时等到最早恢复
+  （`task run --no-wait-endpoints` 可改成直接停下，退出码 4）。
+- 冷却记录在 `var/endpoint_cooldown.json`，每次冷却追加一行到 `var/endpoint_events.jsonl`；dashboard「设置 → 端点池」能看到同样的信息并增删测。
+- 池里端点的密钥只写不读：接口与命令行都只回指纹。
+
+不做「轮换」（把不同任务分给不同供应商）：QuantMan 的瓶颈是额度与限流，不是并行度。

@@ -194,3 +194,10 @@ def test_every_answer_key_is_named_in_the_prompt():
     for c in C.CASES:
         missing = [k for k in c.schema if f"`{k}`" not in c.prompt]
         assert not missing, f"{c.id} 的任务书没点名这些答案键：{missing}"
+
+
+def test_synthetic_prices_are_internally_consistent(built):
+    """合成行情要自洽：成交额 / 成交量 = 日均价，必须落在当日 [low, high] 里（第二轮基准里研究员查出了这个毛病）。"""
+    df = pd.concat([pd.read_parquet(p) for p in sorted((built / "momentum-effect/data/open/cn_stock/1d").glob("*.parquet"))])
+    vwap = df["amount"] / df["volume"]
+    assert float((vwap < df["low"] * 0.99).mean()) < 0.001 and float((vwap > df["high"] * 1.01).mean()) < 0.001

@@ -1,9 +1,25 @@
 # QuantMan
 
+> **Give it a research task; it returns a report you can audit.**
+>
 > An open-source **quant research agent**: [loadn](https://github.com/loadn-ai/loadn) is its sole agent framework,
 > [finhack](https://github.com/FinHackCN/finhack) is its quant research backend, and tools such as qlib plug in
 > through a small set of governed paths. License: GPL-3.0-or-later.
 > **Pre-Alpha.** `doctor` / `init` / `serve` / `research` / `task` work; see the status table below.
+
+## What it looks like
+
+![Overview](docs/assets/screenshots/overview.jpg)
+
+| Research records | One study: result / process / evidence / context |
+|---|---|
+| ![Records](docs/assets/screenshots/studies.jpg) | ![Study](docs/assets/screenshots/run-result.jpg) |
+
+| Questions: every attempt at one question | Benchmark: is the conclusion right |
+|---|---|
+| ![Questions](docs/assets/screenshots/topics.jpg) | ![Benchmark](docs/assets/screenshots/bench.jpg) |
+
+Screenshots come from a demo data root made by `quantman demo seed` (synthetic data, no real research content).
 
 ## How it is put together
 
@@ -85,7 +101,21 @@ install on the host) — see [docs/deploy.md](docs/deploy.md).
   Exit code is the verdict. Factor-screening studies that run no backtest must say so explicitly.
 - **Trading is read-only.** Market data, account, positions, orders and trades only. Order placement is not
   implemented and there is no switch to enable it.
-- **A tool registry.** `quantman tools doctor` probes every registered external tool.
+- **Tool registry.** `quantman tools doctor` probes every registered external tool.
+- **Declarative custom tools.** A dozen lines of YAML under `<data root>/tools.d/` gives the researcher a new tool
+  (command / Python script / HTTP endpoint; no shell; placeholders must be declared parameters).
+- **Research benchmark.** Seven synthetic cases with known truth (look-ahead, survivorship, a mislabelled table, duplicate rows,
+  annualisation frequency, no data at all). Run `quantman bench run` after changing the model, a skill or a task book —
+  if the score drops, the change broke something. The gate checks provenance; the benchmark checks correctness.
+- **Questions page.** Every attempt at one research question in one place, with per-round lineage and the data each attempt used.
+- **Steering mid-run.** Steer a running study; when the researcher hits a call only you can make it stops and asks (`ASK.md`),
+  you answer in the dashboard and it continues; per-task token / resume budgets with a forced wrap-up.
+- **Endpoint pool.** Several model endpoints by priority; a rate-limited one cools down and the run continues on the next.
+- **Evidence sealing & reproduction.** Hashes of evidence are sealed with the verdict (`quantman gate verify`); re-run any study with one click.
+- **Lessons (shadow mode).** Lessons from finished studies only enter future task books after you adopt them.
+- **Context telemetry.** Bytes of tool output / assistant text / thinking per round — size only, never content.
+- **MCP server.** `quantman mcp` exposes QuantMan to Claude Code / Cursor / your own agents (read-only + launch; no cancel / delete / approvals).
+- **Nothing is silently deleted.** Delete goes to a trash dir, archiving only moves; freeing disk needs `archive export` then `archive purge --apply --yes`.
 
 ## Give it a task
 
@@ -115,6 +145,9 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 | built-in tasks run with a real model — 13 equity studies and 11 multi-asset studies (option IV surface, covered call & collar, futures CTA, term structure, cointegration pairs, FF3, risk parity, fund style, GARCH targeting, convertible double-low, cross-asset, yield curves), all through the gate | run for real — see [Give it a task](docs/tasks.md) |
 | dashboard: the rest of the control plane's panels (rename / delete sessions, scheduled wake-ups, file browser and upload, cost panel…) — the API exists, the UI does not wire it | not implemented |
 | **finhack inside the image** (the default image; no host finhack needed): first start creates the own project, data check, real backtests over both the CLI pass-through and the research-tool path, finhack service + dashboard data, one-command compose | verified — `deploy/finhack-image-smoke.sh`; a standalone finhack image is available too (`docker build --target finhack`) |
+| benchmark, steering, endpoint pool, evidence sealing, lessons, questions page, context telemetry: CLI + API + dashboard | implemented, unit tests and real-browser smoke |
+| MCP stdio server (read-only + launch): real handshake with the official client SDK | implemented and verified |
+| declarative custom tools (command / script / http) | implemented, 22 cases |
 | host finhack environment mounted read-only into the container: own project, data check, real backtest, built-in HTTP service, dashboard data | verified — `deploy/finhack-smoke.sh` |
 | qlib (optional tool) end to end: finhack daily bars → small qlib dataset → `qrun` LightGBM workflow → predictions / IC / portfolio metrics | verified (pyqlib 0.9.7), sample under `examples/qlib/`; not verified inside a container |
 

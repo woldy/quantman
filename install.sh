@@ -1,0 +1,104 @@
+#!/bin/sh
+# QuantMan 一键安装（预构建镜像）：检查 docker → 在 ~/quantman 放 compose.yaml 与 .env → 问模型端点 → 起服务。
+#
+#   curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
+#   sh install.sh --dir ~/quantman --image ghcr.io/woldy/quantman:latest --no-start
+#
+# 脚本只写 --dir 这一个目录（缺省 ~/quantman），不动别的地方；密钥只写进 .env（0600），不进命令行参数、不打印。
+# 看完原文再跑。镜像自带 finhack（GPL-3.0 / 商业双授权），用之前请确认 finhack 的许可条款。
+set -eu
+
+DIR="$HOME/quantman"
+IMAGE="ghcr.io/woldy/quantman:latest"
+WITH_DEMO=0
+START=1
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dir) DIR="$2"; shift 2 ;;
+    --image) IMAGE="$2"; shift 2 ;;
+    --with-demo) WITH_DEMO=1; shift ;;
+    --no-start) START=0; shift ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    *) echo "不认识的参数：$1（--help 看用法）" >&2; exit 2 ;;
+  esac
+done
+
+say() { printf '\033[1;34m[quantman]\033[0m %s\n' "$*"; }
+die() { printf '\033[1;31m[quantman]\033[0m %s\n' "$*" >&2; exit 1; }
+
+command -v docker >/dev/null 2>&1 || die "没有 docker：先装 Docker Engine（https://docs.docker.com/engine/install/）"
+docker compose version >/dev/null 2>&1 || die "没有 docker compose 插件：docker compose version 看一下"
+docker info >/dev/null 2>&1 || die "docker 守护进程没在跑，或当前用户不在 docker 组"
+
+say "安装到 $DIR（镜像 $IMAGE）"
+mkdir -p "$DIR"
+if [ -f "$DIR/.env" ]; then
+  say "$DIR/.env 已存在：保留它，不覆盖"
+else
+  cat > "$DIR/.env" <<'ENV'
+# QuantMan 部署环境变量（密钥只放这里，不要提交到任何仓库）
+# 模型端点二选一：
+#   OpenAI 兼容（GLM / DeepSeek / 通义 / Moonshot / OpenAI / Ollama / vLLM）
+LOADN_PROVIDER=openai_compat
+LOADN_BASE_URL=https://api.deepseek.com/v1
+LOADN_API_KEY=
+LOADN_MODEL=deepseek-chat
+#   Anthropic 形态
+# LOADN_PROVIDER=anthropic
+# LOADN_BASE_URL=https://open.bigmodel.cn/api/anthropic
+# LOADN_API_KEY=
+# LOADN_MODEL=glm-5.4
+# 宿主端口（8793 被占时改）
+# QUANTMAN_PORT=8793
+ENV
+  chmod 600 "$DIR/.env"
+fi
+
+cat > "$DIR/compose.yaml" <<'YAML'
+# 由 install.sh 生成。镜像说明、数据卷、行情挂载见 docs/deploy.md。
+services:
+  quantman:
+    image: __IMAGE__
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${QUANTMAN_PORT:-8793}:8793"
+    environment:
+      QUANTMAN_HOME: /data
+      LOADN_PROVIDER: ${LOADN_PROVIDER:-}
+      LOADN_BASE_URL: ${LOADN_BASE_URL:-}
+      LOADN_API_KEY: ${LOADN_API_KEY:-}
+      LOADN_MODEL: ${LOADN_MODEL:-}
+      QUANTMAN_FINHACK_MARKET: ${QUANTMAN_FINHACK_MARKET:-/mnt/market}
+    volumes:
+      - quantman-data:/data
+      # 行情目录只读挂载（按需取消注释）
+      # - /path/to/market:/mnt/market:ro
+
+volumes:
+  quantman-data:
+YAML
+sed -i "s|__IMAGE__|$IMAGE|" "$DIR/compose.yaml"
+
+if [ "$START" = 1 ]; then
+  if [ -t 0 ] && grep -q '^LOADN_API_KEY=$' "$DIR/.env"; then
+    say "填模型端点（直接回车跳过，之后手改 $DIR/.env）"
+    printf '  OpenAI 兼容地址 [https://api.deepseek.com/v1]: '; read -r base || true
+    printf '  模型名 [deepseek-chat]: '; read -r model || true
+    printf '  密钥（输入不回显）: '; stty -echo 2>/dev/null || true; read -r key || true; stty echo 2>/dev/null || true; printf '\n'
+    [ -n "$base" ] && sed -i "s|^LOADN_BASE_URL=.*|LOADN_BASE_URL=$base|" "$DIR/.env"
+    [ -n "$model" ] && sed -i "s|^LOADN_MODEL=.*|LOADN_MODEL=$model|" "$DIR/.env"
+    [ -n "$key" ] && sed -i "s|^LOADN_API_KEY=$|LOADN_API_KEY=$key|" "$DIR/.env"
+  fi
+  say "拉镜像并启动（第一次要几分钟）"
+  ( cd "$DIR" && docker compose up -d )
+  if [ "$WITH_DEMO" = 1 ]; then
+    say "放示例数据（合成行情 + 三份示例研究）"
+    ( cd "$DIR" && docker compose exec -T quantman quantman demo seed ) || say "示例数据没放上：之后执行 docker compose exec quantman quantman demo seed"
+  fi
+  say "体检（必需项四个 ✓ 才算装好）"
+  ( cd "$DIR" && docker compose exec -T quantman quantman doctor ) || true
+  say "打开 http://127.0.0.1:$(grep -E '^QUANTMAN_PORT=' "$DIR/.env" 2>/dev/null | tail -1 | cut -d= -f2 || echo 8793)"
+  say "远程访问要令牌：docker compose -f $DIR/compose.yaml exec quantman cat /data/var/server_token"
+else
+  say "没有启动（--no-start）。启动：cd $DIR && docker compose up -d"
+fi
