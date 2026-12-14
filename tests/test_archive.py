@@ -97,7 +97,7 @@ def test_export_then_purge_only_deletes_what_matches_an_export(tmp_path, capsys)
     Path(c_pkg["archive"]).unlink()
     plan = arch.purge_plan(research, out)
     by = {x["slug"]: x for x in plan}
-    assert by[a.name]["ok"] and not by[b.name]["ok"] and "变过" in by[b.name]["why"] and "不在了" in by[c.name]["why"]
+    assert by[a.name]["ok"] and not by[b.name]["ok"] and "变过" in by[b.name]["why"] and "不在了" in by["20260101-000000-c"]["why"]
     dry = arch.purge(research, out, plan)
     assert dry["dry_run"] and dry["would_delete"] == [a.name] and a.is_dir() and b.is_dir(), "不带 apply 一律只预演"
     done = arch.purge(research, out, plan, apply=True)
