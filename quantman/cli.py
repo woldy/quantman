@@ -141,6 +141,9 @@ def build_parser() -> argparse.ArgumentParser:
     tsub.add_parser("list", help="列出登记的外部工具")
     d = tsub.add_parser("doctor", help="逐条只读探测")
     d.add_argument("--json", action="store_true")
+    tc = tsub.add_parser("custom", help="声明式自定义工具：数据根 tools.d/*.yaml 里写了什么、哪些能用、哪些写错了")
+    tc.add_argument("--home", help="数据根")
+    tc.add_argument("--json", action="store_true")
     d.add_argument("--finhack-bin")
 
     sub.add_parser("web", help="`serve` 的别名")
@@ -555,6 +558,19 @@ def _lesson_cmd(args: argparse.Namespace) -> int:
     except L.LessonError as e:
         print(f"quantman lesson：{e}", file=sys.stderr)
         return 1
+
+
+def _tools_custom_cmd(args: argparse.Namespace) -> int:
+    """quantman tools custom：数据根 tools.d/ 里的声明式工具——能用几个、写错了哪几个（写错的不注册，原因在这里看）。"""
+    from . import customtools as ct
+
+    specs, problems = ct.load_specs(_home(args) or data_root())
+    if args.json:
+        print(json.dumps({"tools": [{k: v for k, v in s.items() if k != "script"} for s in specs], "problems": problems},
+                         ensure_ascii=False, indent=2))
+        return 1 if problems else 0
+    print(ct.render_cli(specs, problems))
+    return 1 if problems else 0
 
 
 def _bench_cmd(args: argparse.Namespace) -> int:
@@ -1252,6 +1268,8 @@ def _overview_cmd(args: argparse.Namespace) -> int:
 
 
 def _tools_cmd(args: argparse.Namespace) -> int:
+    if args.tcmd == "custom":
+        return _tools_custom_cmd(args)
     from . import tools as t
 
     try:

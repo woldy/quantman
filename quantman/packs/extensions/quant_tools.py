@@ -478,6 +478,9 @@ TOOLS = (FinhackCLITool, FinhackAPITool, QuantPanelTool, QuantBacktestTool, Quan
 
 
 def load(ext) -> None:
-    """loadn.ext 入口：注册全部量化工具（与内置工具无重名，不做替换）。"""
+    """loadn.ext 入口：注册全部量化工具（与内置工具无重名，不做替换），再挂上数据根 tools.d 里的声明式自定义工具。"""
     for cls in TOOLS:
         ext.register_tool(cls())
+    from quantman import customtools
+
+    customtools.register(ext, _root())      # 坏的说明不阻塞引擎：原因用 `quantman tools custom` 看
