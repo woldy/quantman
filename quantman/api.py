@@ -589,8 +589,8 @@ def run_reproduce(slug: str, body: dict[str, Any] | None = None) -> dict[str, An
         data_changed = [x["path"] for x in evidence.verify(ws).get("data_changed") or []]
     hint = ("注意：原研究用到的数据文件在这之后变过（" + "、".join(data_changed[:3]) + "），两次结果的差异可能来自数据更新。"
             if data_changed else "")
-    if task_id.startswith("bench-"):
-        case = task_id[6:]
+    if task_id.startswith(("bench-", "bench:")):        # tag 是 bench:<用例>；没有 tag 时是目录名里的 bench-<用例>
+        case = task_id.split(":", 1)[1] if task_id.startswith("bench:") else task_id[6:]
         runner.C.get(case)
         try:
             st = runner.start([case], max_turns=int(body.get("max_turns") or 40))

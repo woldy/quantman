@@ -71,7 +71,8 @@ def test_library_and_bench_runs_get_their_own_keys(tmp_path):
     (tmp_path / "tasks" / "low-vol-factor.md").write_text(
         "---\nid: low-vol-factor\ntitle: 低波动因子\ngate: required\nwrites: workspace\n---\n正文\n", encoding="utf-8")
     _run(tmp_path, "20260101-000000-low-vol-factor", "正文")
-    _run(tmp_path, "20260101-000000-bench-momentum-effect", "基准题")
+    _run(tmp_path, "20260101-000000-bench-momentum-effect", "基准题", rounds=[
+        {"idea": "基准题", "started_at": "2026-01-01T00:00:00+0800", "finished_at": "", "result": {}, "tag": "bench:momentum-effect"}])
     d = T.topics(root=tmp_path)
     keys = {t["key"]: t for t in d["topics"]}
     assert keys["task:low-vol-factor"]["title"] == "低波动因子" and keys["bench:momentum-effect"]["title"].startswith("基准")

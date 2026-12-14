@@ -38,8 +38,9 @@ def topic_key(run: dict[str, Any], tasks: dict[str, Any]) -> tuple[str, str]:
     """(问题键, 标题)。"""
     tid = str(run.get("task_id") or "")
     slug = str(run.get("slug") or "")
-    if tid.startswith("bench-"):
-        return f"bench:{tid[6:]}", f"基准：{run.get('title') or tid[6:]}"
+    if tid.startswith(("bench-", "bench:")):
+        case = tid.split(":", 1)[1] if tid.startswith("bench:") else tid[6:]
+        return f"bench:{case}", f"基准：{run.get('title') or case}"
     if tid in tasks:
         return f"task:{tid}", str(run.get("title") or tid)
     idea = _norm(run.get("brief") or run.get("title") or slug)      # 自由研究：按研究想法的前几十个字归成一个问题

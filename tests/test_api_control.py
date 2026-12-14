@@ -232,7 +232,7 @@ def test_verify_and_reproduce_endpoints(client, tmp_path, monkeypatch):
     log = (tmp_path / "var" / "reproductions.jsonl").read_text(encoding="utf-8").strip()
     assert json.loads(log)["of"] == "20260101-000000-low-x" and json.loads(log)["token"] == "tok-1"
 
-    _evidenced(tmp_path, "20260101-000000-bench-momentum-effect")
+    _evidenced(tmp_path, "20260101-000000-bench-momentum-effect", tag="bench:momentum-effect")
     started = {}
 
     def fake_start(cases, *, max_turns):
