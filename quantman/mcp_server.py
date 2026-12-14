@@ -1,0 +1,195 @@
+"""QuantMan 作为 MCP（Model Context Protocol）stdio 服务：让外部客户端与 IDE 直接用 QuantMan。
+
+为什么要它：此前 QuantMan 只能经 dashboard 或命令行用——别人想在 Claude Code / Cursor / 自己的 agent 里
+「列一下任务、看那次研究的结论、下发一个任务」，得自己包一层。这里是官方的那一层。
+
+边界（参照 ARTEX 的 artex-mcp-server，只借思路）：
+- 只读：健康、任务库、运行记录、单次研究、研报正文；操作：下发任务库里的一个任务（无人值守要显式 ``yolo``）。
+- **不暴露**：取消、删除、审批、finhack 透传、任意命令——这些留在 dashboard 里，由人做。
+- 传输：stdio、按行分隔的 JSON-RPC 2.0；stdout 上只有协议消息，日志走 stderr；单行输入上限 1 MiB；
+  slug / 任务 id 严格校验（不得带路径分隔符）。凭据不涉及：它以当前用户身份读本机数据根。
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+
+PROTOCOL_DEFAULT = "2024-11-05"
+MAX_LINE = 1 << 20
+ERROR_PARSE, ERROR_INVALID, ERROR_METHOD, ERROR_PARAMS = -32700, -32600, -32601, -32602
+
+
+def _str(v: object, limit: int = 200) -> str:
+    s = str(v or "")
+    return "" if len(s) > limit or any(c in s for c in ("/", "\\", "\x00")) or s in (".", "..") else s
+
+
+TOOLS: list[dict[str, Any]] = [
+    {"name": "quantman_health", "description": "QuantMan 是否可用：数据根、版本、研究工作区数量、loadn 引擎是否找得到。",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "quantman_list_tasks", "description": "任务库里的研究任务（模板）：id / 标题 / 领域 / 门禁 / 依赖。",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "quantman_list_runs", "description": "最近的研究运行：结论头条、门禁、状态、起止时间、花费。",
+     "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 100}}}},
+    {"name": "quantman_get_run", "description": "一次研究的概况：结论、门禁逐关、任务书、花费、是否在等你回答。",
+     "inputSchema": {"type": "object", "properties": {"slug": {"type": "string"}}, "required": ["slug"]}},
+    {"name": "quantman_get_run_report", "description": "一次研究的主研报正文（Markdown，超长保留首尾）。",
+     "inputSchema": {"type": "object", "properties": {"slug": {"type": "string"}, "max_chars": {"type": "integer", "minimum": 200, "maximum": 20000}},
+                     "required": ["slug"]}},
+    {"name": "quantman_run_task", "description": "下发任务库里的一个任务（后台独立进程）。yolo=true 才能无人值守地写文件；返回令牌与日志路径。",
+     "inputSchema": {"type": "object", "properties": {"task_id": {"type": "string"}, "yolo": {"type": "boolean", "default": False},
+                                                       "max_turns": {"type": "integer", "minimum": 1, "maximum": 500},
+                                                       "note": {"type": "string"}}, "required": ["task_id"]}},
+]
+
+
+def _root(root: Path | None) -> Path:
+    if root is not None:
+        return Path(root)
+    from .paths import data_root
+
+    return data_root()
+
+
+def call_tool(name: str, arguments: dict, *, root: Path | None = None) -> tuple[str, bool]:
+    """执行一个工具，返回 (文本, 是否错误)。错误用人话回给客户端，不用协议层错误代替。"""
+    args = arguments if isinstance(arguments, dict) else {}
+    r = _root(root)
+    try:
+        if name == "quantman_health":
+            from .doctor import resolve_loadn_bin
+            from .paths import packs_dir
+
+            research = r / "research"
+            n = len([p for p in research.iterdir() if p.is_dir() and not p.name.startswith(".")]) if research.is_dir() else 0
+            return json.dumps({"ok": True, "version": __version__, "data_root": str(r), "research_workspaces": n,
+                               "engine": resolve_loadn_bin()[0] if resolve_loadn_bin() else None,
+                               "packs": str(packs_dir()) if packs_dir() else None}, ensure_ascii=False), False
+        if name == "quantman_list_tasks":
+            from . import tasks as tk
+
+            return json.dumps([{"id": t.id, "title": t.title, "domain": t.domain, "gate": t.gate, "needs": t.needs,
+                                "writes": t.writes} for t in tk.load_tasks(r)], ensure_ascii=False), False
+        if name == "quantman_list_runs":
+            from . import runs as R
+
+            lim = max(1, min(int(args.get("limit") or 20), 100))
+            keep = ("slug", "task_id", "title", "domain", "started_at", "finished_at", "result", "rounds", "turns",
+                    "duration_s", "input_tokens", "output_tokens", "headline", "invalidated", "verdict", "verdict_at",
+                    "running", "waiting", "has_report")
+            return json.dumps([{k: x.get(k) for k in keep} for x in R.runs(limit=lim, root=r)["runs"]], ensure_ascii=False), False
+        if name in ("quantman_get_run", "quantman_get_run_report"):
+            from . import research_files as rf
+            from . import runs as R
+
+            slug = _str(args.get("slug"))
+            ws = rf.workspace(r / "research", slug) if slug else None
+            d = R.run_detail(slug, root=r) if ws else None
+            if not ws or not d:
+                return f"没有这次研究：{slug!r}", True
+            if name == "quantman_get_run":
+                for k in ("steps", "files", "data_files", "report", "log_tail"):
+                    d.pop(k, None)
+                d["ask_excerpt"] = (d.get("ask") or {}).get("text", "")[:800] if d.get("ask") else ""
+                d.pop("ask", None)
+                return json.dumps(d, ensure_ascii=False, default=str), False
+            report = d.get("report")
+            if not report:
+                return "这次研究没有产出研报", True
+            p = rf.resolve(ws, report)
+            if p is None:
+                return f"研报不可读（不在可读面内）：{report}", True
+            text = p.read_text(encoding="utf-8", errors="replace")
+            limit = max(200, min(int(args.get("max_chars") or 6000), 20000))
+            if len(text) > limit:
+                head = limit * 2 // 3
+                text = text[:head] + f"\n\n…（省略 {len(text) - limit} 字）…\n\n" + text[-(limit - head):]
+            return text, False
+        if name == "quantman_run_task":
+
+            from . import launcher
+            from . import tasks as tk
+
+            tid = _str(args.get("task_id"))
+            ids = [t.id for t in tk.load_tasks(r)]
+            if tid not in ids:
+                return f"任务库里没有 {tid!r}。可用：{'、'.join(ids[:30])}", True
+            max_turns = args.get("max_turns")
+            if max_turns is not None and (isinstance(max_turns, bool) or not isinstance(max_turns, int) or max_turns < 1):
+                return "max_turns 必须是正整数", True
+            rec = launcher.launch(tid, yolo=bool(args.get("yolo")), root=r, max_turns=max_turns, allowed_ids=ids,
+                                  note=(str(args.get("note") or "").strip()[:4000] or None))
+            return json.dumps({"token": rec.token, "log": rec.log, "started_at": rec.started_at, "yolo": bool(args.get("yolo")),
+                               "hint": "几十秒后用 quantman_list_runs 看它；在等你回答时用 dashboard 回答"}, ensure_ascii=False), False
+        return f"没有这个工具：{name}", True
+    except Exception as e:  # noqa: BLE001 — 工具内的任何异常都转成给客户端看的错误，不炸服务
+        return f"{type(e).__name__}: {e}", True
+
+
+def handle_message(msg: dict, *, root: Path | None = None) -> dict | None:
+    """处理一条已解析的消息：返回应答；notification（没有 id）返回 None。"""
+    if not isinstance(msg, dict):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": ERROR_INVALID, "message": "消息必须是 JSON 对象"}}
+    if "id" not in msg:                                   # notification / response：不回
+        return None
+    rid = msg.get("id")
+    method = msg.get("method")
+    if not isinstance(method, str):
+        return {"jsonrpc": "2.0", "id": rid, "error": {"code": ERROR_INVALID, "message": "请求缺 method"}}
+    params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+    if method == "initialize":
+        want = str(params.get("protocolVersion") or PROTOCOL_DEFAULT)
+        return {"jsonrpc": "2.0", "id": rid, "result": {
+            "protocolVersion": want if want.startswith("20") else PROTOCOL_DEFAULT,
+            "capabilities": {"tools": {}}, "serverInfo": {"name": "quantman", "version": __version__}}}
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": rid, "result": {}}
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": rid, "result": {"tools": TOOLS}}
+    if method == "tools/call":
+        name = params.get("name")
+        if not isinstance(name, str):
+            return {"jsonrpc": "2.0", "id": rid, "error": {"code": ERROR_PARAMS, "message": "tools/call 缺 name"}}
+        text, is_err = call_tool(name, params.get("arguments") or {}, root=root)
+        return {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": text}], "isError": is_err}}
+    return {"jsonrpc": "2.0", "id": rid, "error": {"code": ERROR_METHOD, "message": f"未知方法：{method}"}}
+
+
+def serve(stdin=None, stdout=None, *, root: Path | None = None) -> int:
+    """主循环：逐行读请求、逐行写应答；EOF 退出。stdout 只写协议消息。"""
+    inp = stdin if stdin is not None else sys.stdin
+    out = stdout if stdout is not None else sys.stdout
+    for raw in inp:
+        line = raw.strip()
+        if not line:
+            continue
+        if len(line) > MAX_LINE:
+            resp = {"jsonrpc": "2.0", "id": None, "error": {"code": ERROR_INVALID, "message": "单行超过 1 MiB，已拒绝"}}
+        else:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                msg = None
+            if msg is None:
+                resp = {"jsonrpc": "2.0", "id": None, "error": {"code": ERROR_PARSE, "message": "不是合法的 JSON"}}
+            else:
+                resp = handle_message(msg, root=root)
+        if resp is not None:
+            out.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            out.flush()
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(prog="quantman mcp", description="把 QuantMan 作为 MCP stdio 服务暴露给外部客户端与 IDE")
+    ap.add_argument("--home", help="数据根（缺省 QUANTMAN_HOME 或 ~/.quantman）")
+    a = ap.parse_args(argv)
+    root = Path(a.home).expanduser() if a.home else None
+    print(f"[quantman-mcp] 启动：数据根 {_root(root)}；只读 + 下发任务，不暴露取消 / 删除 / 审批", file=sys.stderr)
+    return serve(root=root)

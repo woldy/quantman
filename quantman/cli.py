@@ -279,6 +279,9 @@ def build_parser() -> argparse.ArgumentParser:
         x.add_argument("lesson_id", help="教训 id")
         x.add_argument("--home", help="数据根")
 
+    p = sub.add_parser("mcp", help="作为 MCP stdio 服务运行（给 Claude Code / Cursor / 自己的 agent 用）：只读 + 下发任务，不暴露取消 / 删除 / 审批")
+    p.add_argument("--home", help="数据根")
+
     p = sub.add_parser("bench", help="研究基准：七个带已知真值的合成数据用例，量「研究员的结论对不对」——list / run / report")
     bsub = p.add_subparsers(dest="bcmd")
     bl = bsub.add_parser("list", help="有哪些用例、各考什么")
@@ -1336,6 +1339,10 @@ def main(argv: list[str] | None = None) -> int:
         return _ctx_cmd(args)
     if args.cmd == "bench":
         return _bench_cmd(args)
+    if args.cmd == "mcp":
+        from . import mcp_server
+
+        return mcp_server.main(["--home", str(args.home)] if args.home else [])
     print(f"quantman {args.cmd}：尚未实现（计划步骤 {PLANNED.get(args.cmd, '?')}）", file=sys.stderr)
     return 2
 
