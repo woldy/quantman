@@ -205,7 +205,8 @@ def test_audit_clean_table_has_no_issues():
     o = audit_frame(_mk([("2024-01-01", "A", 10.0, 1.0), ("2024-01-02", "A", 10.1, 1.0),
                          ("2024-01-01", "B", 20.0, 1.0), ("2024-01-02", "B", 20.1, 1.0)]))
     assert o["verdict"] == "clean" and o["issues"] == []
-    assert o["summary"] == {"duplicate_rows": 0, "gap_codes": 0, "stale_codes": 0, "stale_ratio": 0.0}
+    assert o["summary"] == {"duplicate_rows": 0, "gap_codes": 0, "stale_ratio": 0.0,
+                           "stale_codes": 0, "gap_days_threshold": 20}
 
 
 def test_audit_flags_duplicates_gaps_factor_jumps_and_survivorship():
@@ -217,6 +218,7 @@ def test_audit_flags_duplicates_gaps_factor_jumps_and_survivorship():
 
     o = audit_frame(_mk([("2024-01-01", "A", 10.0, 1.0), ("2024-03-01", "A", 10.1, 1.0)]))
     assert o["verdict"] == "medium" and o["issues"][0]["kind"] == "gap"
+    assert "60 天" in o["issues"][0]["detail"], "缺口要点名最长的是哪个标的、多少天"
     assert o["issues"][0]["worst"][0]["gap_days"] == 60
 
     o = audit_frame(_mk([("2024-01-01", "A", 10.0, 1.0), ("2024-01-02", "A", 10.0, 0.9)]))

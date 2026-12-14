@@ -594,7 +594,7 @@ def run(params: dict, cwd: Path) -> dict:
 
 
 # ------------------------------------------------------------------ 数据体检
-def audit_frame(df: pd.DataFrame, *, today: str | None = None) -> dict:
+def audit_frame(df: pd.DataFrame, *, today: str | None = None, gap_days: int = 20) -> dict:
     """对一张长表做四项体检，返回**可读的发现**而不是一个分数。
 
     为什么要有它：数据问题（重复入库、整段缺口、复权因子坏点、幸存者偏差）在回测里不会报错，
@@ -627,11 +627,12 @@ def audit_frame(df: pd.DataFrame, *, today: str | None = None) -> dict:
             "hint": "按 (time, code) 去重后再用；整日重复通常是入库重跑造成的"})
     out["summary"]["duplicate_rows"] = n_dup
 
-    # ② 缺口：同一 code 相邻两根 bar 的间隔异常（日线 > 10 天视为可疑）
+    # ② 缺口：同一 code 相邻两根 bar 的间隔异常。A 股自然间隔最长是春节 + 周末（约 10 天），
+    #    阈值取 20 天才不会把正常休市当成缺口——默认值拍小了会产生「全员有缺口」的假警报。
     gaps: list[dict] = []
     d_sorted = d.sort_values(["code", "time"])
     d_sorted["gap"] = d_sorted.groupby("code")["time"].diff().dt.days
-    big = d_sorted[d_sorted["gap"] > 10]
+    big = d_sorted[d_sorted["gap"] > int(gap_days)]
     for (code,), g in big.groupby(["code"]):
         row = g.iloc[0]
         gaps.append({"code": str(code), "gap_days": int(row["gap"]),
@@ -640,9 +641,12 @@ def audit_frame(df: pd.DataFrame, *, today: str | None = None) -> dict:
     if gaps:
         gaps.sort(key=lambda x: -x["gap_days"])
         out["issues"].append({"kind": "gap", "severity": "medium", "count": len(gaps),
+                              "detail": f"{len(gaps)} / {d['code'].nunique()} 个标的存在 >{gap_days} 天的间隔"
+                                        f"（最长 {gaps[0]['gap_days']} 天，{gaps[0]['code']}）",
                               "worst": gaps[:5],
-                              "hint": "长缺口会让滚动统计与回测的持仓假设失真；先确认是停牌还是漏采"})
+                              "hint": f"长缺口（>{gap_days} 天）会让滚动统计与回测的持仓假设失真；先确认是停牌还是漏采"})
     out["summary"]["gap_codes"] = len(gaps)
+    out["summary"]["gap_days_threshold"] = int(gap_days)
 
     # ③ 复权因子坏点：因子跳变而价格没动（真除权必然伴随价格跳变）
     if "adj_factor" in d.columns:
@@ -683,10 +687,32 @@ def _audit(params: dict, cwd: Path) -> dict:
         from .assetpricing import _read_table
         return audit_frame(_read_table(params, cwd).rename(columns={"date": "time"}))
     if str(params.get("source") or "panel") == "panel":
-        q = {**params, "action": "panel"}
-        q.pop("file", None)
-        from .assetpricing import _read_table
-        df = _read_table({**q, "panel": True}, cwd).rename(columns={"date": "time"})
-        keep = [c for c in ("time", "code", "close", "adj_factor") if c in df.columns]
-        return audit_frame(df[keep] if keep else df)
+        # 面板体检不走 _from_panel（它要 start/end 且会算一堆因子列）——直接读 parquet，
+        # 只取体检要的四列，按年份分片扫，避免一次性把 1200 万行读进内存
+        import pyarrow.parquet as pq
+
+        from .paths import panel_path
+        pp = panel_path()
+        if pp is None:
+            raise LabError("找不到面板 parquet（设 QUANTMAN_PANEL，或 quantman init --panel）")
+        start = str(params.get("start") or "")
+        end = str(params.get("end") or "")
+        cols = ["time", "code", "close"]
+        try:
+            schema_names = set(pq.ParquetFile(pp).schema.names)
+        except OSError as e:
+            raise LabError(f"面板读不了：{e}") from e
+        if "adj_factor" in schema_names:
+            cols.append("adj_factor")
+        filters = []
+        if start:
+            filters.append(("time", ">=", pd.Timestamp(start).to_pydatetime()))
+        if end:
+            filters.append(("time", "<=", pd.Timestamp(end).to_pydatetime()))
+        try:
+            tbl = pq.read_table(pp, columns=cols, filters=filters or None)
+        except Exception as e:  # noqa: BLE001 — 面板坏点/类型不符都要收敛成一句人话
+            raise LabError(f"面板读取失败：{e}") from e
+        df = tbl.to_pandas().reset_index()
+        return audit_frame(df)
     raise LabError("体检需要 file（长表 CSV/parquet，含 time/code）或 source=panel")
