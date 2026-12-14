@@ -300,6 +300,10 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     # 模型输出退化：引擎报成功，但最后一段话是多语种乱码，或者只跑了一两轮、一个文件都没写——不当作做完
     if result.get("subtype") == "success":
         deg = detect_degenerate(ws, result, last_text)
+        fake = str(provider or env.get("LOADN_PROVIDER") or "").lower() == "fake"
+        if deg and not deg["garbled"] and (not tag or fake):
+            deg = None          # 「空转收工」只对无人值守的真实研究（task run / 基准带 tag）判；自由研究一问一答不写文件、
+            #                     fake 引擎的冒烟一轮就完，都是正常的
         if deg:
             meta["degenerate"] = deg
             out(f"[退化输出] {deg['why']}——不当作做完：按异常中断处理（续跑 / 换端点）")
