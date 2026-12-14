@@ -130,6 +130,16 @@ class LLMConfig:
                 "config_path": self.config_path}
 
 
+def api_model_name(model: str) -> str:
+    """API 侧模型名：剥掉 ``[...]`` 变体后缀。
+
+    ``glm-5.4[1m]`` 是 claude CLI 的客户端标记（1M 上下文），网关只认裸名 ``glm-5.4``——
+    带 ``[1m]`` 直发会 400「模型不存在」。loadn 的 provider_config 也是这么处理的。
+    """
+    n = (model or "").split("[", 1)[0].strip()
+    return n or model
+
+
 def mask_key(key: str) -> str:
     """密钥指纹：只露首尾各 4 位；短密钥一律全遮。"""
     k = (key or "").strip()
@@ -315,6 +325,8 @@ def _hint_for(err: Exception) -> str:
     if isinstance(err, HTTPError):
         if err.code in (401, 403):
             return "密钥无效或无权限：检查 api_key（注意不要带前缀、不要有多余空格）"
+        if err.code == 400:
+            return "请求体不被接受：常见是模型名不对（网关列出的模型里没有它），或该模型不支持对话"
         if err.code == 404:
             return "地址不对：OpenAI 兼容网关一般以 /v1 结尾（如 https://api.deepseek.com/v1）；Anthropic 形态不要带 /v1"
         if err.code == 429:
@@ -375,10 +387,7 @@ def test_endpoint(cfg: LLMConfig | None = None, *, timeout: float = TEST_TIMEOUT
     if not chat:
         return TestResult(True, "ok", detail, int((time.monotonic() - t0) * 1000), models)
     body: dict = {"max_tokens": 4}
-    if provider == ANTHROPIC:
-        body.update({"model": cfg.model, "messages": [{"role": "user", "content": "ping"}]})
-    else:
-        body.update({"model": cfg.model, "messages": [{"role": "user", "content": "ping"}]})
+    body.update({"model": api_model_name(cfg.model), "messages": [{"role": "user", "content": "ping"}]})
     t1 = time.monotonic()
     try:
         req = Request(_endpoint_url(cfg.base_url, provider, "chat"), data=json.dumps(body).encode(),

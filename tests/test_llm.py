@@ -299,3 +299,31 @@ def test_doctor_llm_configured_ok_without_network(tmp_path, monkeypatch):
     set_config(root, provider=OPENAI_COMPAT, base_url="https://x/v1", api_key="sk-1", model="m")
     p = probe_llm(root)
     assert p.status == "ok" and "x/v1" in p.detail and "sk-1" not in p.detail   # 不漏明文密钥
+
+
+def test_api_model_name_strips_client_variant_suffix():
+    from quantman.llm import api_model_name
+    assert api_model_name("glm-5.4[1m]") == "glm-5.4"
+    assert api_model_name("glm-5.4") == "glm-5.4"
+    assert api_model_name("") == ""
+
+
+def test_endpoint_strips_variant_suffix_before_calling(fake_gateway, monkeypatch):
+    base, _handler = fake_gateway
+    seen: list[str] = []
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        seen.append(json.loads(self.rfile.read(n) or b"{}").get("model", ""))
+        body = json.dumps({"choices": [{"message": {"content": "pong"}}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    monkeypatch.setattr(_Handler, "do_POST", do_POST)
+    cfg = LLMConfig(provider=OPENAI_COMPAT, base_url=base, api_key="sk-x", model="glm-5.4[1m]",
+                    config_path="/dev/null")
+    res = endpoint_test(cfg, timeout=5)
+    assert res.ok and seen == ["glm-5.4"], "带 [1m] 直发会 400，必须先剥掉客户端标记"

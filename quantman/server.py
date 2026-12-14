@@ -36,6 +36,10 @@ def serve_env(root: Path) -> dict[str, str]:
         "LOADN_HOME": str(root / "engine_home"),
         **engine_env(root),
     }
+    # 模型端点不往 serve 进程里灌：控制面起引擎时自己会读 config.yaml 的 engines.loadn 段，
+    # 灌进来只会让 `quantman model show` 的「来源」显示成环境变量，掩盖「用户到底配在哪」。
+    for k in ("LOADN_PROVIDER", "LOADN_BASE_URL", "LOADN_API_KEY", "LOADN_MODEL"):
+        env.pop(k, None)
     wrapper = wrapper_path()
     if wrapper is not None:
         env["LOADN_ENGINE_BIN"] = str(wrapper)
