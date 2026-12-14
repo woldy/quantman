@@ -17,6 +17,19 @@
 `finhack_project/data/market` 指向数据中枢生产的共享行情。`collector` 与 `kline cache` 会被拒绝——
 不要绕过（换命令、换目录、直接写文件都不行）。缺数据就在结论里写明缺什么。
 
+### 数据源优先级与「没有就说没有」
+
+按这个顺序找数据，找到即止：**① QuantMan 数据根里已经挂接的（面板 `$QUANTMAN_PANEL`、
+开源数据 `data/open/`）→ ② 用户在本次对话里给的文件（`inputs/`）→ ③ 数据中枢的共享行情
+→ ④ 用户明确要求时才去外部采集（`quantman data fetch-open` / `fetch-options`）**。
+
+四处都没有对应数据时，**明确写「这项研究做不了，缺 X」**，不要：
+用随机数或示例数据凑一个结果、拿别的标的替代、把「近似」说成「就是」。
+一个会说「做不到」的 agent，比一个用随机数据凑出漂亮曲线的 agent 有用得多。
+
+数据拿到之后先做体检（`QuantMarketData action=audit`）：重复入库、整段缺口、复权因子坏点、
+幸存者偏差——这四类不会报错，只会让结论悄悄错掉。体检出问题就在研报里写明，不要装作没看见。
+
 ## 别人的研究内容：只读数据，不读代码与笔记
 
 行情与面板这类**数据文件**只经 QuantMan 挂接的路径读：`finhack_project/data/market`、`$QUANTMAN_PANEL`。

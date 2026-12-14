@@ -587,5 +587,106 @@ def run(params: dict, cwd: Path) -> dict:
         return table(params, cwd)
     if action == "contracts":
         return contracts(params, cwd)
-    raise LabError("action 须是 catalog / kline / table / contracts")
+    if action == "audit":
+        return _audit(params, cwd)
+    raise LabError("action 须是 catalog / kline / table / contracts / audit")
 
+
+
+# ------------------------------------------------------------------ 数据体检
+def audit_frame(df: pd.DataFrame, *, today: str | None = None) -> dict:
+    """对一张长表做四项体检，返回**可读的发现**而不是一个分数。
+
+    为什么要有它：数据问题（重复入库、整段缺口、复权因子坏点、幸存者偏差）在回测里不会报错，
+    只会让结果悄悄错掉。这里逐项点名，让研究员在开工前就看见。
+
+    参数：``time`` / ``code`` 两列必需；``close`` 可选（有则查价格与因子是否对得上）；
+    ``adj_factor`` 可选（有则查跳变）。
+    """
+    for col in ("time", "code"):
+        if col not in df.columns:
+            raise LabError(f"体检表缺列 {col!r}（现有：{list(df.columns)}）")
+    d = df.copy()
+    d["time"] = pd.to_datetime(d["time"], errors="coerce")
+    d = d.dropna(subset=["time"])
+    if d.empty:
+        raise LabError("体检表没有可用行（time 解析不出来）")
+    out: dict = {"rows": int(len(d)), "codes": int(d["code"].nunique()),
+                 "range": [str(d["time"].min().date()), str(d["time"].max().date())],
+                 "issues": [], "summary": {}}
+
+    # ① 重复：同一 (time, code) 出现多次——数据中枢出过整日重复入库
+    dup = d.duplicated(subset=["time", "code"], keep=False)
+    n_dup = int(dup.sum())
+    if n_dup:
+        worst = (d[dup].groupby("time").size().sort_values(ascending=False).head(3)
+                 .to_dict())
+        out["issues"].append({
+            "kind": "duplicate", "severity": "high", "rows": n_dup,
+            "detail": f"{n_dup} 行是重复的 (time, code)", "worst_days": {str(k.date()): int(v) for k, v in worst.items()},
+            "hint": "按 (time, code) 去重后再用；整日重复通常是入库重跑造成的"})
+    out["summary"]["duplicate_rows"] = n_dup
+
+    # ② 缺口：同一 code 相邻两根 bar 的间隔异常（日线 > 10 天视为可疑）
+    gaps: list[dict] = []
+    d_sorted = d.sort_values(["code", "time"])
+    d_sorted["gap"] = d_sorted.groupby("code")["time"].diff().dt.days
+    big = d_sorted[d_sorted["gap"] > 10]
+    for (code,), g in big.groupby(["code"]):
+        row = g.iloc[0]
+        gaps.append({"code": str(code), "gap_days": int(row["gap"]),
+                     "from": str((row["time"] - pd.Timedelta(days=int(row["gap"]))).date()),
+                     "to": str(row["time"].date())})
+    if gaps:
+        gaps.sort(key=lambda x: -x["gap_days"])
+        out["issues"].append({"kind": "gap", "severity": "medium", "count": len(gaps),
+                              "worst": gaps[:5],
+                              "hint": "长缺口会让滚动统计与回测的持仓假设失真；先确认是停牌还是漏采"})
+    out["summary"]["gap_codes"] = len(gaps)
+
+    # ③ 复权因子坏点：因子跳变而价格没动（真除权必然伴随价格跳变）
+    if "adj_factor" in d.columns:
+        d_sorted = d.sort_values(["code", "time"])
+        f = pd.to_numeric(d_sorted["adj_factor"], errors="coerce")
+        chg = f / f.groupby(d_sorted["code"]).shift(1) - 1.0
+        px = pd.to_numeric(d_sorted["close"], errors="coerce") if "close" in d_sorted.columns else None
+        px_chg = (px / px.groupby(d_sorted["code"]).shift(1) - 1.0) if px is not None else None
+        bad = d_sorted[(chg.abs() > 0.02) & (px_chg.abs() < 0.005 if px_chg is not None else False)]
+        if len(bad):
+            sample = bad.head(5)[["time", "code"]].astype(str).to_dict("records")
+            out["issues"].append({
+                "kind": "adj_factor_jump", "severity": "medium", "rows": int(len(bad)),
+                "detail": f"{len(bad)} 行复权因子跳变 >2% 而价格几乎没动（<0.5%）",
+                "sample": sample,
+                "hint": "坏点会把收益算成亏损；按可信锚点抹平（价格确认的真除权 / 回到可信水平的恢复行）"})
+
+    # ④ 幸存者偏差的近似：每个 code 的最后日期 vs 全样本最后日期
+    last_by_code = d.groupby("code")["time"].max()
+    last_all = last_by_code.max()
+    stale = last_by_code[last_by_code < last_all - pd.Timedelta(days=365)]
+    out["summary"]["stale_codes"] = int(len(stale))
+    out["summary"]["stale_ratio"] = round(len(stale) / max(1, len(last_by_code)), 4)
+    if len(stale) and len(stale) / max(1, len(last_by_code)) > 0.02:
+        out["issues"].append({
+            "kind": "survivorship", "severity": "high",
+            "detail": f"{len(stale)} / {len(last_by_code)} 个标的的最后日期早于全样本一年以上",
+            "hint": "股票池若按「今天还在」筛，回测会系统性高估；用含退市股的面板，或按 PIT 时点取成分"})
+
+    out["verdict"] = "clean" if not out["issues"] else (
+        "high" if any(i["severity"] == "high" for i in out["issues"]) else "medium")
+    return out
+
+
+def _audit(params: dict, cwd: Path) -> dict:
+    """数据体检：给 file（CSV/parquet，长表含 time/code）或 panel（面板现取）或行情参数。"""
+    if params.get("file"):
+        from .assetpricing import _read_table
+        return audit_frame(_read_table(params, cwd).rename(columns={"date": "time"}))
+    if str(params.get("source") or "panel") == "panel":
+        q = {**params, "action": "panel"}
+        q.pop("file", None)
+        from .assetpricing import _read_table
+        df = _read_table({**q, "panel": True}, cwd).rename(columns={"date": "time"})
+        keep = [c for c in ("time", "code", "close", "adj_factor") if c in df.columns]
+        return audit_frame(df[keep] if keep else df)
+    raise LabError("体检需要 file（长表 CSV/parquet，含 time/code）或 source=panel")

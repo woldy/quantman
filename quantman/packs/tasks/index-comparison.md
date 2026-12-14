@@ -5,6 +5,7 @@ domain: equity-timing
 needs: [market, analysis-python]
 gate: required
 writes: workspace
+beginner: true
 ---
 研究问题：上证 50（000016.SH）、沪深 300（000300.SH）、深证成指（399001.SZ）、创业板指（399006.SZ）、
 科创 50（000688.SH）各自的风险收益特征如何？它们的相关性有多高，分散配置有没有用？

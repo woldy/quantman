@@ -285,6 +285,64 @@ def capabilities() -> dict[str, Any]:
     return cap.capabilities()
 
 
+@router.post("/runs/{slug}/save-task")
+def save_run_as_task(slug: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """把一次研究沉淀成任务书模板（G5）：聊出一个好问题，应该能一键变成可复用的东西。
+
+    写进数据根 ``tasks/<id>.md``（用户可改可删）；front-matter 从这次研究里推：
+    id 由 slug 派生、gate 沿用这次是否有门禁、budget 缺省给 120 轮 / 20 次回测。
+    正文 = 这次的任务书 + 结论先行（让下一个人知道「做到什么程度算做完」）。
+    """
+    from . import tasks as tk
+    from .paths import data_root
+    from .runs import run_detail
+
+    base = data_root()
+    d = run_detail(slug, root=base)
+    if d is None:
+        raise HTTPException(status_code=404, detail="没有这个研究工作区")
+    body_in = body or {}
+    tid = str(body_in.get("id") or "").strip() or re.sub(r"[^a-z0-9-]", "-", slug.lower()).strip("-")[:40]
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", tid):
+        raise HTTPException(status_code=422, detail=f"id 不合法：{tid!r}（小写字母/数字/连字符）")
+    title = str(body_in.get("title") or "").strip() or str(d.get("title") or slug)[:80]
+    budget = body_in.get("budget") if isinstance(body_in.get("budget"), dict) else {}
+    max_turns = int(budget.get("max_turns") or 120)
+    max_backtests = int(budget.get("max_backtests") or 20)
+    dest_dir = base / tk.TASKS_DIR
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"{tid}.md"
+    if dest.exists() and not body_in.get("overwrite"):
+        raise HTTPException(status_code=409, detail=f"{dest} 已存在；要覆盖请带 overwrite=true")
+    points = "\n".join(f"{i + 1}. {p}" for i, p in enumerate((d.get("points") or [])[:3]))
+    brief = str(d.get("brief") or "").strip()
+    body_md = (brief or "（这次研究没有留任务书，下面是它跑出来的结论，照着复现一遍）")
+    if points:
+        body_md += "\n\n## 上次做到什么程度\n\n" + points + "\n\n复现时至少要达到同样的可核查程度；"
+    # 有研报的就是「要做研究」的任务，应该带门禁；纯查询类的（没有研报）不强制。
+    # 调用方可以用 body.gate 显式覆盖。
+    gate = str(body_in.get("gate") or "").strip() or ("required" if d.get("has_report") else "none")
+    if gate not in ("required", "none"):
+        raise HTTPException(status_code=422, detail="gate 只能是 required / none")
+    text = (
+        "---\n"
+        f"id: {tid}\n"
+        f"title: {title}\n"
+        f"gate: {gate}\n"
+        "writes: workspace\n"
+        f"domain: {d.get('domain') or 'ops'}\n"
+        "budget:\n"
+        f"  max_turns: {max_turns}\n"
+        f"  max_backtests: {max_backtests}\n"
+        "---\n"
+        f"{body_md}\n")
+    tmp = dest.with_name(dest.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, dest)
+    return {"ok": True, "path": str(dest), "id": tid, "title": title, "gate": gate,
+            "note": "已写进数据根 tasks/，quantman task list 立刻能看到；要改就直接编辑这个文件"}
+
+
 @router.delete("/runs/{slug}")
 def delete_run(slug: str) -> dict[str, Any]:
     """删一次研究：**移进 ``research/.trash/`` 而不是真删**（可手工捞回），在跑的拒。
@@ -350,6 +408,33 @@ def research_series(slug: str, path: str) -> dict[str, Any]:
         return rf.read_series(ws, path)
     except rf.FileError as e:
         raise HTTPException(status_code=e.status, detail=e.detail) from None
+
+
+@router.get("/research/{slug}/export")
+def research_export(slug: str, format: str = "html") -> Response:
+    """把研报导出成**自包含**的 HTML（图片内联、样式内嵌），发给同事直接双击就能看。
+
+    为什么不是「分享链接」：公开链接需要一个独立进程 + 反向代理（loadn 的 share server），
+    那是部署决定；导出一个文件是任何部署形态都能用的。
+    """
+    from . import research_files as rf
+    from .paths import data_root
+
+    ws = rf.workspace(data_root() / "research", slug)
+    if ws is None:
+        raise HTTPException(status_code=404, detail="没有这个研究工作区")
+    from .runs import _main_report
+    rep = _main_report(ws)
+    if rep is None:
+        raise HTTPException(status_code=404, detail="这次研究没有产出研报（artifacts/ 下没有 markdown）")
+    try:
+        html = rf.render_html(ws, rep).encode("utf-8")
+    except rf.FileError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail) from None
+    # 导出是「下载后本地打开」，但仍沿用预览的 CSP：导出器已消毒，这里再收紧一层
+    return Response(html, media_type="text/html; charset=utf-8",
+                    headers={**_RAW_HEADERS, "Content-Security-Policy": _PREVIEW_HEADERS["Content-Security-Policy"],
+                             "Content-Disposition": f'attachment; filename="{slug}.html"'})
 
 
 @router.get("/research/{slug}/file")

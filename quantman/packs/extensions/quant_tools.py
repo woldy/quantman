@@ -317,9 +317,12 @@ class QuantMarketDataTool(Tool):
         "A 股个股收益必须复权：params 加 adjusted=true 会多给 adj_close 与 ret（close × 复权因子，因子表坏点已抹平）——"
         "行情目录与面板的 close 都是未复权价，直接相减会把送转 / 除权当成亏损。"
         "没有数据中枢的机器用开源数据（akshare）：先 `quantman data fetch-open --market cn_index --codes 000300.SH` 拉到数据根，"
-        "kline 自动读取（params.source=open 可强制只用开源数据；返回里的 source 说明用的是哪边）。")
+        "kline 自动读取（params.source=open 可强制只用开源数据；返回里的 source 说明用的是哪边）。"
+        "audit 是**开工前的体检**：重复入库、整段缺口、复权因子坏点、幸存者偏差——这四类不会报错，"
+        "只会让回测悄悄错掉；params：source=panel（面板现取）或 file=工作区里的长表 CSV/parquet（含 time、code）。")
     input_schema = {"type": "object",
-                    "properties": {"action": {"type": "string", "enum": ["catalog", "kline", "table", "contracts"]},
+                    "properties": {"action": {"type": "string",
+                                              "enum": ["catalog", "kline", "table", "contracts", "audit"]},
                                    "params": {"type": "object", "description": "该 action 的参数（见工具说明）"},
                                    "timeout_s": {"type": "integer", "description": "超时秒数，缺省 900"}},
                     "required": ["action", "params"]}

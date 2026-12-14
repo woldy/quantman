@@ -5,6 +5,7 @@ domain: ops
 needs: []
 gate: none
 writes: workspace
+beginner: true
 ---
 你是独立审稿人，没有参与研究。复核本工作区 `artifacts/` 下的研报，产出 `notes/review.md`。
 

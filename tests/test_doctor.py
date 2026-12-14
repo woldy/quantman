@@ -97,7 +97,7 @@ def test_run_all_degrades_probe_exception_to_fail(monkeypatch):
     probes = doctor.run_all(finhack_bin="/nonexistent/finhack", finhack_server="http://127.0.0.1:9")
     by = {p.name: p for p in probes}
     assert by["loadn_engine"].status == "fail" and "probe exploded" in by["loadn_engine"].detail
-    assert set(by) == {"loadn_engine", "loadn_seams", "llm", "finhack", "finhack_server", "analysis_python"}
+    assert set(by) == {"loadn_engine", "loadn_seams", "llm", "finhack", "finhack_server", "analysis_python", "licenses"}
 
 
 def test_probe_subprocesses_never_write_bytecode(monkeypatch):
@@ -141,3 +141,31 @@ def test_finhack_bin_env_is_honoured_between_explicit_and_candidates(monkeypatch
 def test_render_json_roundtrip():
     probes = [Probe("a", "ok", True, "d", "h")]
     assert '"name": "a"' in render_json(probes)
+
+
+def test_license_probe_flags_restricted_ones_and_stays_quiet_on_clean(monkeypatch):
+    from quantman import doctor
+
+    monkeypatch.setattr(doctor, "analysis_python", lambda: "/fake/python")
+    monkeypatch.setattr(doctor, "_run", lambda cmd, timeout=30, cwd=None: (
+        0, '{"backtrader": "1.9.78", "numpy": "2.5.0"}'))
+    p = doctor.probe_licenses()
+    assert p.status == "warn" and "backtrader" in p.detail and "GPL" in p.detail
+    assert "Commons Clause" in p.hint, "提示要把三种受限许可都点到"
+
+    monkeypatch.setattr(doctor, "_run", lambda cmd, timeout=30, cwd=None: (
+        0, '{"numpy": "2.5.0", "pandas": "3.1.0"}'))
+    p2 = doctor.probe_licenses()
+    assert p2.status == "ok" and "干净" in p2.detail
+
+    monkeypatch.setattr(doctor, "_run", lambda cmd, timeout=30, cwd=None: (0, "{}"))
+    p3 = doctor.probe_licenses()
+    assert p3.status == "warn" and "[lab]" in p3.hint, "没装数值依赖要指路，不能假装没事"
+
+
+def test_license_probe_survives_broken_interpreter(monkeypatch):
+    from quantman import doctor
+
+    monkeypatch.setattr(doctor, "analysis_python", lambda: None)
+    monkeypatch.setattr(doctor, "_run", lambda *a, **k: (127, "找不到"))
+    assert doctor.probe_licenses().status in ("ok", "warn")

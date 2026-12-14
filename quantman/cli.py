@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 import uuid
+from dataclasses import asdict
 from pathlib import Path
 
 from . import __version__
@@ -84,6 +85,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("task", help="内置的量化投研任务库：list / show / run")
     ksub = p.add_subparsers(dest="kcmd")
     k = ksub.add_parser("list", help="列出任务库里的任务")
+    k.add_argument("--track", default="", help="按路径筛：beginner = 新手精选（五个任务，从数据体检到一次完整回测）")
+    k.add_argument("--no-finhack", action="store_true",
+                   help="只列不需要外部 finhack 环境的任务（没装 finhack 的机器也能跑）")
     k.add_argument("--home", help="数据根（任务库在其 tasks/ 下，可自行增删改）")
     k = ksub.add_parser("show", help="打印任务正文（即下发给研究员的任务书）")
     k.add_argument("id", help="任务 id")
@@ -117,6 +121,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("gate", help="确定性研究门禁")
     gsub = p.add_subparsers(dest="gcmd")
     g = gsub.add_parser("check", help="检查一个研究工作区（退出码即裁决）")
+    g.add_argument("--diagnostics", action="store_true",
+                   help="附上警告级诊断（非因果写法 / warm-up 敏感性）——不参与裁决，但把「已检查过什么」显出来")
     g.add_argument("research_dir")
     g.add_argument("--json", action="store_true")
     g.add_argument("--no-numbers", action="store_true", help="跳过数字溯源门")
@@ -180,6 +186,24 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--home", help="数据根")
     ost = dsub.add_parser("open-status", help="已拉到的开源数据：市场、代码、行数、年份")
     ost.add_argument("--home", help="数据根")
+    au = dsub.add_parser("audit", help="数据体检：重复入库 / 缺口 / 复权因子坏点 / 幸存者偏差（开工前先看这一眼）")
+    au.add_argument("--file", help="长表 CSV / parquet（含 time、code 两列，可选 close / adj_factor）")
+    au.add_argument("--source", default="panel", help="panel（面板现取）| file（给 --file）")
+    au.add_argument("--home", help="数据根")
+    au.add_argument("--start"), au.add_argument("--end")
+
+    p = sub.add_parser("archive", help="研究工作区的归档与清理：list 看现状 / prune 按规则归档（默认只预演）")
+    asub = p.add_subparsers(dest="acmd")
+    al = asub.add_parser("list", help="列出研究工作区：时间、有没有研报、门禁结论、占多少地方")
+    al.add_argument("--home", help="数据根")
+    al.add_argument("--json", action="store_true", help="输出 JSON")
+    # 变量名不能叫 ap：它在这个函数里是顶层解析器，遮蔽了会把 --keep 加到顶层去
+    apn = asub.add_parser("prune", help="把「排名在 keep 之外」且「超过 older-than 天」的工作区归档")
+    apn.add_argument("--home", help="数据根")
+    apn.add_argument("--keep", type=int, default=20, help="保留最近多少个工作区（缺省 %(default)s）")
+    apn.add_argument("--older-than", type=int, default=30, help="只动超过多少天没跑过的（缺省 %(default)s）")
+    apn.add_argument("--apply", action="store_true", help="真的动文件（不带只预演）")
+    apn.add_argument("--json", action="store_true", help="输出 JSON")
 
     p = sub.add_parser("model", help="模型端点：show / set / test / presets（LLM 配置的唯一入口）")
     msub = p.add_subparsers(dest="model_cmd")
@@ -232,6 +256,31 @@ def _read_key(args: argparse.Namespace, *, prompt: bool = True) -> str | None:
         import getpass
         return getpass.getpass("模型 API key（输入不回显；留空跳过）: ").strip() or None
     return None
+
+
+def _archive_cmd(args: argparse.Namespace) -> int:
+    """quantman archive list | prune：研究工作区的归档（默认预演，绝不真删）。"""
+    from . import archive as arch
+    from .paths import data_root
+
+    if args.acmd == "list":
+        its = arch.items((Path(_home(args) or data_root())) / "research")
+        if args.json:
+            print(json.dumps([asdict(x) for x in its], ensure_ascii=False, indent=2))
+            return 0
+        print(arch.render([arch.Item(**{**asdict(x), "action": "keep"}) for x in its]))
+        return 0
+    if args.acmd == "prune":
+        research = (Path(_home(args) or data_root())) / "research"
+        planned = arch.plan(research, keep=args.keep, older_than_days=args.older_than)
+        res = arch.apply(research, planned, dry_run=not args.apply)
+        if args.json:
+            print(json.dumps({"plan": [asdict(x) for x in planned], "result": res}, ensure_ascii=False, indent=2))
+        else:
+            print(arch.render(planned, res))
+        return 0
+    print("用法：quantman archive list | prune", file=sys.stderr)
+    return 2
 
 
 def _model_cmd(args: argparse.Namespace) -> int:
@@ -359,6 +408,15 @@ def _data_cmd(args: argparse.Namespace) -> int:
         if args.adjust:
             params_open["adjust"] = args.adjust
         return _lab_via_cli("open-data", params_open, home)
+    if args.dcmd == "audit":
+        params_au: dict = {"action": "audit", "source": args.source or "panel"}
+        if args.file:
+            params_au["file"] = args.file
+        if getattr(args, "start", None):
+            params_au["start"] = args.start
+        if getattr(args, "end", None):
+            params_au["end"] = args.end
+        return _lab_via_cli("market-data", params_au, home)
     if args.dcmd == "options-status":
         params: dict = {"action": "status"}
     elif args.dcmd == "import-options":
@@ -475,8 +533,13 @@ def _loadn_passthrough(root: Path | None, rest: list[str]) -> int:
     return 0  # pragma: no cover
 
 
-def _gate_verdict(rdir: Path, *, numbers: bool = True, as_json: bool = False) -> tuple[int, str]:
-    """对一个研究工作区跑门禁，返回 (退出码, 裁决文本)。退出码：0 通过 / 1 不通过 / 2 目录不存在。"""
+def _gate_verdict(rdir: Path, *, numbers: bool = True, as_json: bool = False,
+                  diagnostics: bool = False) -> tuple[int, str]:
+    """对一个研究工作区跑门禁，返回 (退出码, 裁决文本)。退出码：0 通过 / 1 不通过 / 2 目录不存在。
+
+    ``diagnostics=True``：附上警告级诊断（非因果写法 / warm-up 敏感性）——不参与裁决，
+    只是把「已检查过什么」显出来。
+    """
     from . import finhack as fh
     from . import gates
 
@@ -490,15 +553,15 @@ def _gate_verdict(rdir: Path, *, numbers: bool = True, as_json: bool = False) ->
                         results[saved] = fh.read_backtest_result(saved)
                     except fh.FinhackError:
                         pass  # 留空：数字门会点名「未能读取」，fail-closed
-        res = gates.check(rdir, results, numbers=numbers)
+        res = gates.check(rdir, results, numbers=numbers, diagnostics=diagnostics)
     except FileNotFoundError as e:
         return 2, f"quantman gate：{e}"
     return (0 if gates.passed(res) else 1), (gates.to_json(res) if as_json else gates.render(res))
 
 
-def _gate_dir(rdir: Path, *, as_json: bool, numbers: bool = True) -> int:
+def _gate_dir(rdir: Path, *, as_json: bool, numbers: bool = True, diagnostics: bool = False) -> int:
     """跑门禁并打印；退出码即裁决（目录不存在为用法错误 2）。"""
-    code, text = _gate_verdict(rdir, numbers=numbers, as_json=as_json)
+    code, text = _gate_verdict(rdir, numbers=numbers, as_json=as_json, diagnostics=diagnostics)
     print(text, file=sys.stderr if code == 2 else sys.stdout)
     return code
 
@@ -507,7 +570,8 @@ def _gate_check(args: argparse.Namespace) -> int:
     if args.gcmd != "check":
         print("用法：quantman gate check <研究工作区>", file=sys.stderr)
         return 2
-    return _gate_dir(Path(args.research_dir).expanduser(), as_json=args.json, numbers=not args.no_numbers)
+    return _gate_dir(Path(args.research_dir).expanduser(), as_json=args.json, numbers=not args.no_numbers,
+                     diagnostics=getattr(args, "diagnostics", False))
 
 
 GATE_FEEDBACK = (
@@ -534,6 +598,14 @@ def _task_cmd(args: argparse.Namespace) -> int:
         print(f"quantman task：{e}", file=sys.stderr)
         return 1
     if args.kcmd == "list":
+        track = str(getattr(args, "track", "") or "").strip()
+        if getattr(args, "no_finhack", False):
+            tasks = [t for t in tasks if not t.needs_finhack]
+        if track:
+            if track != "beginner":
+                print(f"quantman task：没有路径 {track!r}（目前只有 beginner）", file=sys.stderr)
+                return 2
+            tasks = [t for t in tasks if t.beginner]
         if not tasks:
             print("任务库为空：`quantman init` 会安装内置任务（packs/tasks/），也可在数据根 tasks/ 下自己写。",
                   file=sys.stderr)
@@ -598,7 +670,8 @@ def _task_cmd(args: argparse.Namespace) -> int:
     while True:
         try:
             rc, result = research(idea, root=root, workspace=ws, provider=args.provider,
-                                  yolo=args.yolo, model=args.model, max_turns=args.max_turns,
+                                  yolo=args.yolo, model=args.model,
+                                  max_turns=args.max_turns or (task.max_turns or None),
                                   session_id=sid, resume=resume, grind=not args.no_grind,
                                   timeout_s=args.timeout, tag=task.id)
         except ValueError as e:
@@ -776,6 +849,8 @@ def main(argv: list[str] | None = None) -> int:
         return _lab_cmd(args)
     if args.cmd == "data":
         return _data_cmd(args)
+    if args.cmd == "archive":
+        return _archive_cmd(args)
     if args.cmd == "model":
         return _model_cmd(args)
     print(f"quantman {args.cmd}：尚未实现（计划步骤 {PLANNED.get(args.cmd, '?')}）", file=sys.stderr)

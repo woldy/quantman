@@ -260,6 +260,17 @@ function Files({ slug, run }: { slug: string; run: RunDetail }): ReactNode {
   )
 }
 
+/** 导出研报：走 fetch 是因为接口要令牌——`<a href>` 带不上 Authorization 头。 */
+async function exportReport(slug: string): Promise<void> {
+  const { blob } = await fetchBlob(`/api/qm/research/${encodeURIComponent(slug)}/export?format=html`)
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${slug}.html`
+  a.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 5000)
+}
+
 /** 干预面板：在跑的可以取消；结束的可以带着补充要求续跑一轮（同一工作区），或新开一轮。
  *
  *  研究是命令行引擎在独立进程里跑的，跑的过程中插不了话——要改方向就取消、写清要求后续跑。
@@ -442,6 +453,13 @@ export function RunPage({ slug, onBack, initialTab }: { slug: string; onBack: ()
               </details>
             )}
             {csvPaths.length > 0 && <SeriesCharts slug={run.slug} paths={csvPaths} />}
+            <div className="row" style={{ gap: 8, marginBottom: 4 }}>
+              <button type="button" className="secondary" onClick={() => void exportReport(run.slug)}
+                title="自包含 HTML：图片内联、样式内嵌，发给同事双击就能看">
+                <Icon name="external" size={14} /> 导出研报（HTML）
+              </button>
+              <span className="muted small">公开分享链接需要另起 share server + 反向代理，见 docs/deploy.md</span>
+            </div>
             {run.report ? (
               <ReportFrame slug={run.slug} path={run.report} />
             ) : run.running ? (

@@ -179,3 +179,29 @@ def test_read_series_rejects_header_only_and_is_truncated_over_cap(tmp_path):
     (ws / "artifacts" / "big.csv").write_text(body, encoding="utf-8")
     out = rf.read_series(ws, "artifacts/big.csv")
     assert len(out["rows"]) == rf.MAX_SERIES_ROWS and out["truncated"] is True
+
+
+def test_export_endpoint_returns_self_contained_html(tmp_path, monkeypatch):
+    from quantman import api
+
+    monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)
+    ws = tmp_path / "research" / "20261214-000000-demo"
+    (ws / "artifacts").mkdir(parents=True)
+    (ws / "artifacts" / "report.md").write_text("# 结论先行\n\n1. 年化 12.3%。\n", encoding="utf-8")
+    r = api.research_export("20261214-000000-demo")
+    body = r.body.decode("utf-8") if isinstance(r.body, bytes) else str(r.body)
+    assert "年化 12.3%" in body
+    assert "attachment" in r.headers.get("content-disposition", "")
+    assert "default-src 'none'" in r.headers.get("content-security-policy", "")
+
+
+def test_export_endpoint_404_when_no_report(tmp_path, monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    from quantman import api
+
+    monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)
+    (tmp_path / "research" / "20261214-000000-empty" / "artifacts").mkdir(parents=True)
+    with pytest.raises(HTTPException) as e:
+        api.research_export("20261214-000000-empty")
+    assert e.value.status_code == 404 and "没有产出研报" in e.value.detail

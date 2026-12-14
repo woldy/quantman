@@ -243,3 +243,64 @@ def test_engine_error_on_a_read_only_task_just_wraps_up(tmp_path, capsys, monkey
     calls.clear()
     assert main(["task", "run", "account-snapshot", "--home", str(tmp_path / "b"), "--provider", "fake",
                  "--attempts", "1"]) == 1
+
+
+# ------------------------------------------------------------------ 实验预算与新手路径（G4 / G8）
+def test_budget_is_parsed_and_shown_in_summary(tmp_path):
+    from quantman.tasks import parse_task
+    t = parse_task(
+        "---\nid: demo-budget\ntitle: 预算演示\ngate: required\nwrites: workspace\n"
+        "budget:\n  max_turns: 120\n  max_backtests: 20\n---\n正文\n")
+    assert (t.max_turns, t.max_backtests) == (120, 20)
+    assert "预算：120 轮 / 20 次回测" in t.summary()
+
+
+def test_budget_rejects_negative_and_missing_is_unlimited(tmp_path):
+    import pytest
+    from quantman.tasks import TaskError, parse_task
+    with pytest.raises(TaskError, match="不能为负"):
+        parse_task("---\nid: x\ntitle: t\ngate: none\nwrites: read-only\n"
+                   "budget:\n  max_turns: -1\n---\n正文\n")
+    t = parse_task("---\nid: y\ntitle: t\ngate: none\nwrites: read-only\n---\n正文\n")
+    assert (t.max_turns, t.max_backtests) == (0, 0), "缺省 0 = 不限，保持向后兼容"
+    assert "预算" not in t.summary()
+
+
+def test_beginner_flag_and_list_filter(tmp_path):
+    from quantman.tasks import parse_task
+    b = parse_task("---\nid: b\ntitle: t\ngate: none\nwrites: read-only\nbeginner: true\n---\n正文\n")
+    assert b.beginner is True
+    n = parse_task("---\nid: n\ntitle: t\ngate: none\nwrites: read-only\n---\n正文\n")
+    assert n.beginner is False
+
+
+def test_task_list_track_beginner_only_shows_marked(tmp_path, capsys, monkeypatch):
+    import pytest
+    from quantman import cli
+    d = tmp_path / "tasks"
+    d.mkdir()
+    (d / "a.md").write_text("---\nid: a\ntitle: 甲\ngate: none\nwrites: read-only\nbeginner: true\n---\n正文\n", encoding="utf-8")
+    (d / "b.md").write_text("---\nid: b\ntitle: 乙\ngate: none\nwrites: read-only\n---\n正文\n", encoding="utf-8")
+    monkeypatch.setenv("QUANTMAN_HOME", str(tmp_path))
+    assert cli.main(["task", "list", "--track", "beginner", "--home", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "甲" in out and "乙" not in out
+    assert cli.main(["task", "list", "--track", "nope", "--home", str(tmp_path)]) == 2, "未知路径要报错而不是静默列全部"
+
+
+def test_needs_finhack_and_no_finhack_filter(tmp_path, capsys, monkeypatch):
+    from quantman import cli
+    from quantman.tasks import parse_task
+    t = parse_task("---\nid: a\ntitle: 甲\ngate: required\nwrites: workspace\nneeds: [finhack]\n---\n正文\n")
+    assert t.needs_finhack is True
+    t2 = parse_task("---\nid: b\ntitle: 乙\ngate: required\nwrites: workspace\nneeds: [market]\n---\n正文\n")
+    assert t2.needs_finhack is False
+
+    d = tmp_path / "tasks"
+    d.mkdir()
+    (d / "a.md").write_text("---\nid: a\ntitle: 甲\ngate: required\nwrites: workspace\nneeds: [finhack]\n---\n正文\n", encoding="utf-8")
+    (d / "b.md").write_text("---\nid: b\ntitle: 乙\ngate: required\nwrites: workspace\nneeds: [market]\n---\n正文\n", encoding="utf-8")
+    monkeypatch.setenv("QUANTMAN_HOME", str(tmp_path))
+    cli.main(["task", "list", "--no-finhack", "--home", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert "乙" in out and "甲" not in out, "没装 finhack 的机器要能一眼看出哪些任务跑得动"

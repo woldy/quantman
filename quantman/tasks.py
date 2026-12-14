@@ -40,10 +40,23 @@ class Task:
     body: str
     source: str = ""
     domain: str = ""          # 领域（dashboard 的分组与筛选；见 quantman.runs.DOMAINS）
+    # 实验预算（G4）：参数扫描最容易滑向「把调参最优当结果」——预算写进任务书，
+    # 下发时当缺省上限，超了要有人知道。缺省 0 = 不限（保持向后兼容）。
+    max_turns: int = 0
+    max_backtests: int = 0
+    beginner: bool = False    # 新手路径（G8）：五个任务的精选，从「数据体检」到「一次完整回测」
+
+    @property
+    def needs_finhack(self) -> bool:
+        """这个任务是否依赖外部 finhack 环境（G1：没装 finhack 的机器上，这类任务跑不动）。"""
+        return "finhack" in self.needs
 
     def summary(self) -> str:
         needs = "、".join(self.needs) or "—"
-        return f"{self.id:22s} {self.title}（需要：{needs}｜门禁：{self.gate}｜写入：{self.writes}）"
+        budget = ""
+        if self.max_turns or self.max_backtests:
+            budget = f"｜预算：{self.max_turns or '—'} 轮 / {self.max_backtests or '—'} 次回测"
+        return f"{self.id:22s} {self.title}（需要：{needs}｜门禁：{self.gate}｜写入：{self.writes}{budget}）"
 
 
 def tasks_dir(root: Path | None = None) -> Path | None:
@@ -75,6 +88,13 @@ def parse_task(text: str, source: str = "") -> Task:
     writes = str(meta.get("writes") or "").strip()
     needs = [str(x).strip() for x in (meta.get("needs") or []) if str(x).strip()]
     domain = str(meta.get("domain") or "").strip()
+    budget = meta.get("budget") if isinstance(meta.get("budget"), dict) else {}
+    max_turns = int(budget.get("max_turns") or 0)
+    max_backtests = int(budget.get("max_backtests") or 0)
+    if max_turns < 0 or max_backtests < 0:
+        problems_budget = "budget.max_turns / max_backtests 不能为负"
+        raise TaskError(f"{source}：{problems_budget}")
+    beginner = bool(meta.get("beginner"))
     body = m.group(2).strip()
     problems = []
     if domain and not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", domain):
@@ -91,7 +111,8 @@ def parse_task(text: str, source: str = "") -> Task:
         problems.append("正文（任务书）为空")
     if problems:
         raise TaskError(f"{source}：" + "；".join(problems))
-    return Task(id=tid, title=title, needs=needs, gate=gate, writes=writes, body=body, source=source, domain=domain)
+    return Task(id=tid, title=title, needs=needs, gate=gate, writes=writes, body=body, source=source,
+                domain=domain, max_turns=max_turns, max_backtests=max_backtests, beginner=beginner)
 
 
 def load_tasks(root: Path | None = None) -> list[Task]:

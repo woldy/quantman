@@ -5,6 +5,7 @@ domain: ops
 needs: [finhack, panel]
 gate: none
 writes: read-only
+beginner: true
 ---
 对 QuantMan 可用的 A 股数据做一次体检，结论写进 `artifacts/data-health-report.md`，过程记录写进 `notes/data-check.md`。
 

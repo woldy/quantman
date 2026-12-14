@@ -5,6 +5,10 @@ domain: equity-timing
 needs: [finhack]
 gate: required
 writes: finhack-project
+beginner: true
+budget:
+  max_turns: 100
+  max_backtests: 12
 ---
 研究问题：2023 年全年买入并持有招商银行（600036.SH），相对沪深 300（000300.SH）表现如何？
 

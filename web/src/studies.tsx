@@ -6,7 +6,7 @@
 //
 // 任务多了怎么管：搜索、按类型/领域/状态筛、按时间排、能改名能删（会话归档、运行进回收站）。
 import { useMemo, useState, type ReactNode } from 'react'
-import { ApiError, del, patch, type Session } from './api'
+import { ApiError, del, patch, post, type Session } from './api'
 import { Icon } from './icons'
 import type { RunSummary } from './types'
 import { DomainChip, Empty, ErrorNote, Modal, PageHead, VerdictBadge, ago, isSystemSession, useApi } from './ui'
@@ -58,6 +58,7 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
   const [status, setStatus] = useState('')
   const [sort, setSort] = useState<'time' | 'status' | 'title'>('time')
   const [busy, setBusy] = useState('')
+  const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [renaming, setRenaming] = useState<Study | null>(null)
   const [picked, setPicked] = useState<string[]>([])
@@ -121,6 +122,22 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
     }
   }
 
+  const saveAsTask = async (s: Study) => {
+    const id = prompt('存成任务书：给一个 id（小写字母/数字/连字符）', s.id.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 40))
+    if (!id) return
+    setBusy(s.key)
+    setError('')
+    try {
+      const r = await post<{ ok: boolean; path: string; note: string }>(
+        `/api/qm/runs/${encodeURIComponent(s.id)}/save-task`, { id })
+      setNotice(`已存为任务书：${r.path}`)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : String(err))
+    } finally {
+      setBusy('')
+    }
+  }
+
   const rename = async () => {
     if (!renaming || !newTitle.trim()) return
     setBusy(renaming.key)
@@ -159,6 +176,11 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
         }
       />
       <ErrorNote error={error || runs.error || sess.error} />
+      {notice && (
+        <p className="notice ok" onClick={() => setNotice('')} style={{ cursor: 'pointer', marginBottom: 12 }}>
+          {notice}（点一下关掉）
+        </p>
+      )}
 
       <div className="card" style={{ padding: 12, display: 'grid', gap: 10, marginBottom: 16 }}>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -222,7 +244,7 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
                 <th style={{ width: 120 }}>领域</th>
                 <th style={{ width: 110 }}>状态</th>
                 <th style={{ width: 150 }}>更新</th>
-                <th style={{ width: 130 }}>操作</th>
+                <th style={{ width: 190 }}>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -251,6 +273,11 @@ export function StudiesPage({ onOpen }: { onOpen: (href: string) => void }): Rea
                   <td className="muted small">{s.updated ? ago(s.updated) : '—'}</td>
                   <td>
                     <div className="row" style={{ gap: 6 }}>
+                      <button type="button" className="ghost small" disabled={s.kind !== 'run' || busy === s.key}
+                        onClick={() => void saveAsTask(s)}
+                        title={s.kind === 'run' ? '把这次研究沉淀成可复用的任务书（写进数据根 tasks/）' : '对话没有任务书可沉淀'}>
+                        存为任务
+                      </button>
                       <button type="button" className="ghost small" disabled={s.kind !== 'session'}
                         onClick={() => { setRenaming(s); setNewTitle(s.title) }} title={s.kind === 'session' ? '改名' : '任务运行没有独立标题（跟任务书走）'}>
                         改名

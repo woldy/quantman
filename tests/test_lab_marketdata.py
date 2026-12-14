@@ -192,3 +192,48 @@ def test_missing_market_root_is_reported(tmp_path, monkeypatch):
         M.run({"action": "kline", "market": "cn_future", "codes": ["AU.SHF"]}, tmp_path)
     with pytest.raises(LabError, match="sqlite"):
         M.run({"action": "table", "table": "futures_basic"}, tmp_path)
+
+
+# ------------------------------------------------------------------ 数据体检（G2）
+def _mk(rows):
+    import pandas as pd
+    return pd.DataFrame(rows, columns=["time", "code", "close", "adj_factor"])
+
+
+def test_audit_clean_table_has_no_issues():
+    from quantman.lab.marketdata import audit_frame
+    o = audit_frame(_mk([("2024-01-01", "A", 10.0, 1.0), ("2024-01-02", "A", 10.1, 1.0),
+                         ("2024-01-01", "B", 20.0, 1.0), ("2024-01-02", "B", 20.1, 1.0)]))
+    assert o["verdict"] == "clean" and o["issues"] == []
+    assert o["summary"] == {"duplicate_rows": 0, "gap_codes": 0, "stale_codes": 0, "stale_ratio": 0.0}
+
+
+def test_audit_flags_duplicates_gaps_factor_jumps_and_survivorship():
+    from quantman.lab.marketdata import audit_frame
+    o = audit_frame(_mk([("2024-01-01", "A", 10.0, 1.0), ("2024-01-01", "A", 10.0, 1.0)]))
+    assert o["verdict"] == "high" and [i["kind"] for i in o["issues"]] == ["duplicate"]
+    assert o["issues"][0]["rows"] == 2, "整日重复是入库重跑的典型现场，必须点名是哪天"
+    assert list(o["issues"][0]["worst_days"]) == ["2024-01-01"]
+
+    o = audit_frame(_mk([("2024-01-01", "A", 10.0, 1.0), ("2024-03-01", "A", 10.1, 1.0)]))
+    assert o["verdict"] == "medium" and o["issues"][0]["kind"] == "gap"
+    assert o["issues"][0]["worst"][0]["gap_days"] == 60
+
+    o = audit_frame(_mk([("2024-01-01", "A", 10.0, 1.0), ("2024-01-02", "A", 10.0, 0.9)]))
+    assert o["issues"][0]["kind"] == "adj_factor_jump" and "抹平" in o["issues"][0]["hint"]
+
+    o = audit_frame(_mk([("2024-01-01", "A", 10.0, 1.0), ("2026-01-02", "A", 10.0, 1.0),
+                         ("2024-01-01", "B", 20.0, 1.0), ("2024-06-01", "B", 20.0, 1.0)]))
+    kinds = [i["kind"] for i in o["issues"]]
+    assert "survivorship" in kinds and o["summary"]["stale_ratio"] == 0.5
+
+
+def test_audit_refuses_table_without_time_or_code():
+    import pandas as pd
+    import pytest
+    from quantman.lab import LabError
+    from quantman.lab.marketdata import audit_frame
+    with pytest.raises(LabError, match="缺列 'time'"):
+        audit_frame(pd.DataFrame({"x": [1]}))
+    with pytest.raises(LabError, match="没有可用行"):
+        audit_frame(pd.DataFrame({"time": ["not-a-date"], "code": ["A"]}))

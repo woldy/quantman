@@ -5,6 +5,9 @@ domain: equity-factor
 needs: [panel, analysis-python]
 gate: required
 writes: workspace
+beginner: true
+budget:
+  max_turns: 100
 ---
 研究问题：A 股里「过去波动率低的股票，未来收益更高」这一低波动异象，在 2015–2026 年的全市场（含退市股）
 横截面上是否成立？这是检验，不是找证据支持——不显著或不成立就如实写。

@@ -283,6 +283,7 @@ def run_all(finhack_bin: str | None = None,
         ("finhack", True, lambda: probe_finhack(finhack_bin, root)),
         ("finhack_server", False, lambda: probe_finhack_server(finhack_server)),
         ("analysis_python", False, probe_analysis_python),
+        ("licenses", False, probe_licenses),
     ]
     for name, required, call in calls:
         try:
@@ -312,3 +313,61 @@ def render_text(probes: list[Probe]) -> str:
 
 def render_json(probes: list[Probe]) -> str:
     return json.dumps([asdict(p) for p in probes], ensure_ascii=False, indent=2)
+
+
+# ------------------------------------------------------------------ 可选依赖的许可证（G7）
+# 开源产品集成外部框架时，许可证是硬约束：Commons Clause 不能卖、AGPL 对外提供服务要开源、
+# 「仅非商业」直接不能用。用户往往是在被法务拦下时才知道——体检时就把这件事摆出来。
+LICENSES: dict[str, str] = {
+    "qlib": "MIT（干净）",
+    "akshare": "MIT（干净）",
+    "numpy": "BSD-3（干净）",
+    "pandas": "BSD-3（干净）",
+    "scipy": "BSD-3（干净）",
+    "statsmodels": "BSD-3（干净）",
+    "arch": "NCSA（干净）",
+    "cvxpy": "Apache-2.0（干净）",
+    "QuantLib": "BSD-2（干净）",
+    "pyarrow": "Apache-2.0（干净）",
+    "loadn": "Apache-2.0（干净）",
+    "backtrader": "GPL-3.0（copyleft，且 2023-04 起停止维护）",
+    "backtesting": "AGPL-3.0（网络 copyleft：对外提供服务须开源）",
+    "vectorbt": "Apache-2.0 + Commons Clause（不能卖，也不能提供价值主要来源于它的服务）",
+    "rqalpha": "定制：仅限非商业",
+    "zipline_reloaded": "Apache-2.0（干净，但仅维护）",
+}
+# 这些是「装了就要提醒」的：不是干净许可，或者已经不维护
+LICENSE_WATCH = {"backtrader", "backtesting", "vectorbt", "rqalpha"}
+
+
+def probe_licenses(python: str | None = None) -> Probe:
+    """已安装的数值/回测依赖的许可证（只读、零网络）。干净的不啰嗦，有坑的点名。"""
+    py = python or analysis_python()
+    found: list[tuple[str, str, str]] = []
+    if py:
+        code = ("import importlib.metadata as m, json\n"
+                "names=" + repr(sorted(LICENSES)) + "\n"
+                "out={}\n"
+                "for n in names:\n"
+                "    try: out[n]=m.version(n)\n"
+                "    except Exception: pass\n"
+                "print(json.dumps(out))\n")
+        rc, out = _run([py, "-c", code], timeout=30)
+        if rc == 0:
+            try:
+                import json as _json
+                installed = _json.loads(out)
+            except ValueError:
+                installed = {}
+            found = [(n, v, LICENSES.get(n, "")) for n, v in installed.items()]
+    watch = [x for x in found if x[0] in LICENSE_WATCH]
+    if watch:
+        detail = "；".join(f"{n} {v}：{lic}" for n, v, lic in watch)
+        return Probe("licenses", "warn", False, detail,
+                     "这些许可在商业场景有约束：Commons Clause 不能卖、AGPL 对外提供服务要开源、"
+                     "仅非商业直接不能用；选型前先看法务口径")
+    if found:
+        return Probe("licenses", "ok", False,
+                     f"{len(found)} 个数值依赖已装，许可均干净（MIT/BSD/Apache）")
+    return Probe("licenses", "warn", False, "没有装数值依赖（[lab] 可选依赖）",
+                 "要跑定价 / 组合 / 波动率 / 归因，装 quantman[lab]")

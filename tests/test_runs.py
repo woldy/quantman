@@ -288,3 +288,50 @@ def test_compare_rejects_fewer_than_two_and_reports_missing(tmp_path, monkeypatc
     _mk_run_rich(tmp_path, "20261214-000000-a", "x")
     out = compare(["20261214-000000-a", "nope", "20261214-000000-a"], root=tmp_path)
     assert out["missing"] == ["nope"] and len(out["runs"]) == 1
+
+
+# ------------------------------------------------------------------ 存为任务书（G5）
+def _mk_run_with_report(root, slug: str, idea: str = "检验低波动因子") -> None:
+    import json as _json
+    ws = root / "research" / slug
+    (ws / "work").mkdir(parents=True)
+    (ws / "artifacts").mkdir(parents=True)
+    (ws / "work" / "session.json").write_text(_json.dumps({
+        "idea": idea, "session_id": "s1", "started_at": "2026-12-14T00:00:00+0800",
+        "finished_at": "2026-12-14T00:01:00+0800", "exit_code": 0}), encoding="utf-8")
+    (ws / "artifacts" / "report.md").write_text(
+        "# 结论先行\n\n1. 年化 12.3%。\n\n2. 回撤 -8.1%。\n", encoding="utf-8")
+    (ws / "attestations.json").write_text("{}", encoding="utf-8")
+
+
+def test_save_run_as_task_writes_a_reusable_task_file(tmp_path, monkeypatch):
+    from quantman import api
+    from quantman import tasks as tk
+
+    monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)
+    _mk_run_with_report(tmp_path, "20261214-000000-lowvol")
+    out = api.save_run_as_task("20261214-000000-lowvol", {})
+    assert out["ok"] and out["id"] == "20261214-000000-lowvol"
+    dest = tmp_path / "tasks" / "20261214-000000-lowvol.md"
+    assert dest.is_file()
+    t = tk.parse_task(dest.read_text(encoding="utf-8"))
+    assert t.gate == "required" and t.max_turns == 120 and t.max_backtests == 20
+    assert "年化 12.3%" in t.body, "把上次的结论带进去，下一个人知道做到什么程度算做完"
+    assert out["gate"] == "required"
+
+
+def test_save_run_as_task_refuses_bad_id_and_existing_file(tmp_path, monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    from quantman import api
+
+    monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)
+    _mk_run_with_report(tmp_path, "20261214-000000-a")
+    with pytest.raises(HTTPException) as e:
+        api.save_run_as_task("20261214-000000-a", {"id": "Bad_ID"})
+    assert e.value.status_code == 422
+    api.save_run_as_task("20261214-000000-a", {"id": "good-id"})
+    with pytest.raises(HTTPException) as e2:
+        api.save_run_as_task("20261214-000000-a", {"id": "good-id"})
+    assert e2.value.status_code == 409, "已存在时不许静默覆盖"
+    api.save_run_as_task("20261214-000000-a", {"id": "good-id", "overwrite": True})

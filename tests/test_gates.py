@@ -241,3 +241,42 @@ def test_evidence_entry_forms():
     got = gates.load_evidence({"evidence": ["work/a.json", {"result": "work/b.json"}, 42, "  "]})
     assert got == [{"result": "work/a.json"}, {"result": "work/b.json"}]
     assert gates.load_evidence(None) == [] and gates.load_evidence({"evidence": "work/a.json"}) == []
+
+
+# ------------------------------------------------------------------ 诊断（警告级，不参与裁决）
+def test_diagnose_flags_non_causal_writings():
+    from quantman.gates import diagnose
+    import tempfile
+    from pathlib import Path as _P
+    ws = _P(tempfile.mkdtemp())
+    (ws / "a.py").write_text("x = df.close.shift(-1)\ny = filtfilt(b, a, x)\n", encoding="utf-8")
+    out = diagnose(ws)
+    kinds = [x["kind"] for x in out]
+    assert "non_causal" in kinds
+    hit = next(x for x in out if x["kind"] == "non_causal")
+    assert hit["count"] == 2 and "filtfilt" in hit["detail"]
+
+
+def test_diagnose_reports_warmup_sensitivity_on_a_trending_nav():
+    from quantman.gates import diagnose
+    import tempfile
+    from pathlib import Path as _P
+    ws = _P(tempfile.mkdtemp())
+    # 前半段猛涨、后半段横盘：去掉前 20% 后年化会显著变化
+    vals = [1.0 * (1.02 ** i) for i in range(60)] + [1.0 * (1.02 ** 59)] * 60
+    (ws / "nav.csv").write_text("date,nav\n" + "".join(f"2024-01-01,{v}\n" for v in vals), encoding="utf-8")
+    out = diagnose(ws)
+    kinds = [x["kind"] for x in out]
+    assert "warmup_sensitivity" in kinds, out
+    assert next(x for x in out if x["kind"] == "warmup_sensitivity")["deltas"], "要给出各起点的年化差"
+
+
+def test_check_with_diagnostics_never_fails_the_verdict():
+    from quantman.gates import check, passed
+    import tempfile
+    from pathlib import Path as _P
+    ws = _P(tempfile.mkdtemp())
+    (ws / "a.py").write_text("x = df.close.shift(-1)\n", encoding="utf-8")
+    (ws / "attestations.json").write_text("{}", encoding="utf-8")
+    gates = check(ws, diagnostics=True)
+    assert all(g.passed for g in gates if g.gate.startswith("diag:")), "诊断是警告，不能参与裁决"
