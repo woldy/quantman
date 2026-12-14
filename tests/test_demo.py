@@ -30,4 +30,4 @@ def test_demo_seed_is_idempotent_and_honest(tmp_path, capsys):
     capsys.readouterr()
     assert main(["demo", "seed", "--home", str(tmp_path), "--force", "--json"]) == 0
     assert set(json.loads(capsys.readouterr().out)["studies"]) == set(res["studies"]), "--force 重建示例"
-    assert main(["demo", "--home", str(tmp_path)]) == 2
+    assert main(["demo"]) == 2, "不带子命令：打印用法"
