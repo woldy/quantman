@@ -57,10 +57,10 @@ install on the host) — see [docs/deploy.md](docs/deploy.md).
 
 ## What you get
 
-- **Research sessions.** loadn drives the research; the agent has thirteen domain tools — the finhack set
+- **Research sessions.** loadn drives the research; the agent has fourteen domain tools — the finhack set
   (`FinhackCLI`, `FinhackAPI`, `QuantPanel`, `QuantBacktest`, `QuantReport`, `QuantTrade`, optional `QuantQlib`) and
   the numerical set (`QuantMarketData`, `QuantPricing`, `QuantAssetPricing`, `QuantPortfolio`, `QuantVol`,
-  `QuantOptions`) — nine skills and five digital employees.
+  `QuantOptions`, `QuantAttribution`) — nine skills and five digital employees.
 - **Beyond equities.** The numerical stack (`[lab]` extras: numpy / pandas / scipy / statsmodels / arch / cvxpy,
   optional QuantLib) covers derivatives and fixed income (Black-Scholes / binomial / Heston / Monte Carlo, implied-vol
   surfaces, SABR, duration, Nelson-Siegel curves), asset pricing (FF3/FF5 construction, Newey-West, Fama-MacBeth,

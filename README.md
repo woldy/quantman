@@ -53,19 +53,11 @@ cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantm
 部署：`cp .env.example .env && docker compose up -d --build`（缺省镜像自带 finhack，不需要宿主上另装），见 [docs/deploy.md](docs/deploy.md)。
 模型端点的完整说明（预设表、协议差异、常见报错）见 [docs/llm.md](docs/llm.md)。
 
-dashboard（React 19 + Vite + TypeScript）：
-
-```bash
-cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantman init 会自动指向它
-```
-
-部署：`cp .env.example .env && docker compose up -d --build`（缺省镜像自带 finhack，不需要宿主上另装），见 [docs/deploy.md](docs/deploy.md)。
-
 ## 你得到什么
 
-- **研究会话**：loadn 驱动研究；agent 有十三个领域工具——finhack 系（FinhackCLI、FinhackAPI、QuantPanel、
+- **研究会话**：loadn 驱动研究；agent 有十四个领域工具——finhack 系（FinhackCLI、FinhackAPI、QuantPanel、
   QuantBacktest、QuantReport、QuantTrade，以及可选的 QuantQlib）与数值栈系（QuantMarketData、QuantPricing、
-  QuantAssetPricing、QuantPortfolio、QuantVol、QuantOptions），九个技能与五个数字员工。
+  QuantAssetPricing、QuantPortfolio、QuantVol、QuantOptions、QuantAttribution），九个技能与五个数字员工。
 - **不止股票**：数值栈（`[lab]` extras：numpy / pandas / scipy / statsmodels / arch / cvxpy，可选 QuantLib）覆盖
   期权与固收定价（BS / 二项树 / Heston / 蒙特卡洛、隐含波动率曲面、SABR、债券久期、Nelson-Siegel 曲线）、
   资产定价（三因子五因子构建、Newey-West、Fama-MacBeth、事件研究、收益复制）、组合优化（均值方差 / 风险平价 / HRP /
