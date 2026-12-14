@@ -87,7 +87,9 @@ def build_parser() -> argparse.ArgumentParser:
     k = ksub.add_parser("list", help="列出任务库里的任务")
     k.add_argument("--track", default="", help="按路径筛：beginner = 新手精选（五个任务，从数据体检到一次完整回测）")
     k.add_argument("--no-finhack", action="store_true",
-                   help="只列不需要外部 finhack 环境的任务（没装 finhack 的机器也能跑）")
+                   help="只列不需要外部 finhack 环境的任务（能不能跑还看数据：面板 / 期权库要自备，见 --data open）")
+    k.add_argument("--data", default="",
+                   help="按数据依赖筛：open = 只列有开源行情就能跑的任务（quantman data fetch-open 拉日线即可，不需要面板 / 期权库 / 账户网关 / finhack）")
     k.add_argument("--home", help="数据根（任务库在其 tasks/ 下，可自行增删改）")
     k = ksub.add_parser("show", help="打印任务正文（即下发给研究员的任务书）")
     k.add_argument("id", help="任务 id")
@@ -978,19 +980,30 @@ def _task_cmd(args: argparse.Namespace) -> int:
         return 1
     if args.kcmd == "list":
         track = str(getattr(args, "track", "") or "").strip()
+        want = str(getattr(args, "data", "") or "").strip()
+        if want not in ("", "open"):
+            print(f"quantman task：--data 只认 open（有开源行情就能跑的任务），没有 {want!r}", file=sys.stderr)
+            return 2
         if getattr(args, "no_finhack", False):
             tasks = [t for t in tasks if not t.needs_finhack]
+        if want == "open":
+            tasks = [t for t in tasks if t.open_data_ready]
         if track:
             if track != "beginner":
                 print(f"quantman task：没有路径 {track!r}（目前只有 beginner）", file=sys.stderr)
                 return 2
             tasks = [t for t in tasks if t.beginner]
         if not tasks:
-            print("任务库为空：`quantman init` 会安装内置任务（packs/tasks/），也可在数据根 tasks/ 下自己写。",
-                  file=sys.stderr)
+            why = ("没有符合筛选的任务" if (want or track or getattr(args, "no_finhack", False))
+                   else "任务库为空：`quantman init` 会安装内置任务（packs/tasks/），也可在数据根 tasks/ 下自己写。")
+            print(why, file=sys.stderr)
             return 1
         for t in tasks:
             print(t.summary())
+        if not (want or track or getattr(args, "no_finhack", False)):
+            # 没加任何筛选：给全景——几个现在就能跑、其余的卡在什么数据 / 环境上
+            print()
+            print("\n".join(tk.data_summary(tasks)))
         return 0
     task = next((t for t in tasks if t.id == args.id), None)
     if task is None:

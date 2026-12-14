@@ -35,14 +35,22 @@ QuantMan 不 import finhack：把它当独立程序调用（命令行 + HTTP）�
 行情目录以符号链接**只读**挂接。本仓库不分发 finhack 源码；Docker 镜像在构建时从 finhack 上游钉住的提交把它装进
 独立环境（见 [部署](docs/deploy.md)）。ARTEX 只作调研借鉴（通用 agent 内核 + 领域产品），不含其任何代码。
 
-## 快速开始（四步，约 5 分钟）
+## 快速开始（约 5 分钟）
 
 ```bash
-# 1) 装进虚拟环境
+# 0) 先备好 Python 3.11–3.12（Ubuntu 22.04 自带的是 3.10）
+#    Ubuntu：sudo add-apt-repository ppa:deadsnakes/ppa && sudo apt update && sudo apt install python3.12 python3.12-venv
+#    macOS：brew install python@3.12      Windows：python.org 的安装包（勾选 Add python.exe to PATH）
+#    Windows 下把下面的 python3.12 换成 py -3.12，.venv/bin/ 换成 .venv\Scripts\
 python3.12 -m venv .venv
+
+# 1) 装进虚拟环境（要能访问 GitHub 与 PyPI；装不上看 docs/install.md 的排错）
 # loadn 的白标缝自 v0.7.94 起随 PyPI 发布，但 v0.7.94 的完工自检有误判（交付齐全也被连续打回）——钉源码提交 f447907（= v0.7.94 + 修复）：
 .venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"
-.venv/bin/pip install -e ".[dev]"
+.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"     # 数值栈、QuantLib、开源数据接口（akshare）
+
+# 1b) dashboard 是前端产物，源码检出要自己构建（需要 Node，开发与 CI 用的是 22；约 10 秒）
+cd web && npm ci && npm run lint && npm run build && cd ..       # 产物在 web/dist，下一步的 init 会自动指向它
 
 # 2) 建数据根（~/.quantman）：配置、工具包、自建 finhack 项目（幂等）
 .venv/bin/quantman init

@@ -7,7 +7,7 @@ import { Icon } from './icons'
 import type { Launch, RunSummary, TaskItem } from './types'
 import {
   DOMAIN_LABELS, isPass, DOMAIN_ORDER, Empty, ErrorNote, KindBadge, NEED_LABELS, Modal, PageHead, Section, WRITE_LABELS,
-  DomainChip, VerdictBadge, ago, briefOf, fmtDur,
+  DomainChip, VerdictBadge, ago, briefOf, fmtDur, NEED_SELF_PROVIDED,
 } from './ui'
 
 // ---------------------------------------------------------------- 小渲染
@@ -150,8 +150,13 @@ function TaskCard({ task, run, onBrief, onLaunch, onOpen }: { task: TaskItem; ru
       <h3>{task.title}</h3>
       <p className="brief clamp clamp-2">{briefOf(task.body)}</p>
       <div className="chips">
+        {task.open_data_ready && (
+          <span className="badge pass" title="只要有开源行情就能跑：quantman data fetch-open 把日线拉到数据根即可，不需要面板 / 期权库 / 账户网关 / 回测引擎的环境">
+            开源数据可跑
+          </span>
+        )}
         {task.needs.map((n) => (
-          <span key={n} className="badge neutral" title={`需要：${n}`}>
+          <span key={n} className={`badge ${NEED_SELF_PROVIDED[n] ? 'warn' : 'neutral'}`} title={NEED_SELF_PROVIDED[n] ? `需要你自备：${NEED_SELF_PROVIDED[n]}` : `需要：${n}`}>
             {NEED_LABELS[n] ?? n}
           </span>
         ))}

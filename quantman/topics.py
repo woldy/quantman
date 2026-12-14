@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from . import runs as R
+from .evidence import looks_like_data_path
 from .paths import data_root
 
 HISTORY = "work/session.history.jsonl"
@@ -131,7 +132,7 @@ def _scan_entities(p: Path) -> dict[str, Counter]:
                                 codes[a] += 1
                     elif name == "QuantPanel" and inp.get("path"):
                         files[Path(str(inp["path"])).name] += 1
-                    elif name in ("Read", "Grep") and inp.get("file_path") and "/data/" in str(inp["file_path"]):
+                    elif name in ("Read", "Grep") and looks_like_data_path(str(inp.get("file_path") or "")):
                         files[Path(str(inp["file_path"])).name] += 1
     except OSError:
         pass

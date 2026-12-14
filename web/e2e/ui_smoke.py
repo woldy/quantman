@@ -264,6 +264,17 @@ with sync_playwright() as p:
         (wa / "work" / "ask.json").write_text(json.dumps({
             "file": "work/ASK.md", "excerpt": "# 需要你定 「名义收益率」用 tycr 还是 trycr？",
             "at": "2026-01-01T00:03:00+0800", "round": 1, "answered": False}), encoding="utf-8")
+        # 第三个预置工作区：密钥填错——研究员一步没走（num_turns 0），原因在工作区 stderr.log 的 provider error 行里
+        wf = data_root / "research" / "20260101-000000-ui-authfail"
+        (wf / "artifacts").mkdir(parents=True)
+        (wf / "work").mkdir()
+        (wf / "work" / "session.json").write_text(
+            json.dumps({"started_at": "2026-01-01T00:00:00", "finished_at": "2026-01-01T00:00:05", "idea": "ui authfail",
+                        "result": {"subtype": "success", "num_turns": 0, "duration_ms": 500}}), encoding="utf-8")
+        (wf / "work" / "stderr.log").write_text(
+            "provider error: HTTPStatusError: HTTP 401: Authentication Fails, Your api key: ****-key is invalid\n"
+            "2026-12-15 05:32:36 httpx INFO HTTP Request: POST https://api.deepseek.com/v1/chat/completions \"HTTP/1.1 401 Authorization Required\"\n",
+            encoding="utf-8")
         (ws / "work" / "verdict.json").write_text(json.dumps({
             "verdict": "pass", "code": 0, "at": "2026-01-01T00:02:00+0800",
             "gates": [{"gate": "attestations", "passed": True, "detail": "三项声明齐全"}]}), encoding="utf-8")
@@ -272,6 +283,8 @@ with sync_playwright() as p:
     page.wait_for_selector(".card.task", timeout=15000)
     page.wait_for_function("document.querySelectorAll('.card.task').length >= 5", timeout=15000)
     report["task_library_listed"] = page.locator(".section-head h2").count() >= 3  # 按领域分组的小标题
+    # 新用户最关心的一个问题——「我现在能跑哪些」：只要有开源行情就能跑的任务，卡片上直接标出来
+    report["tasks_open_data_badge"] = page.locator(".card.task .badge.pass", has_text="开源数据可跑").count() >= 5
     try:
         card = page.locator(".card.task", has_text="A 股数据体检").first
         card.get_by_role("button", name="任务书").click()
@@ -431,6 +444,19 @@ with sync_playwright() as p:
     except Exception as e:  # noqa: BLE001
         report["ask_banner"] = False
         report["ask_error"] = str(e)[:300]
+    # ---- 密钥填错的研究：详情页直接说「模型端点拒绝了请求 · HTTP 401 · 密钥无效」，列表徽标是「密钥无效」——不用翻日志
+    try:
+        goto(page, "/runs/20260101-000000-ui-authfail")
+        page.wait_for_selector("[data-testid=endpoint-error]", timeout=15000)
+        txt = page.inner_text("[data-testid=endpoint-error]")
+        report["endpoint_error_notice"] = "HTTP 401" in txt and "密钥" in txt
+        goto(page, "/studies")
+        page.wait_for_selector("tbody tr", timeout=20000)
+        report["endpoint_error_badge"] = page.locator("tr:has(a[href='#/runs/20260101-000000-ui-authfail']) >> text=密钥无效").count() == 1
+    except Exception as e:  # noqa: BLE001
+        report["endpoint_error_notice"] = False
+        report["endpoint_error_badge"] = False
+        report["endpoint_error_error"] = str(e)[:300]
     # ---- 教训页：记一条（待采纳）→ 采纳 → 状态与计数变化
     try:
         page.click("nav a:has-text('教训')")
@@ -511,10 +537,10 @@ checks = [
     "tool_line_kept_after_turn", "todos_seen", "artifact_preview_seen", "history_after_reload",
     "todos_after_reload", "artifacts_after_reload", "approval_card_seen", "approval_card_gone",
     "plan_card_seen", "plan_card_gone", "plan_exec_turn_done", "task_library_listed", "task_brief_readable", "task_brief_kind_badge",
-    "tasks_page_has_no_runs_table",
+    "tasks_page_has_no_runs_table", "tasks_open_data_badge",
     "studies_system_hidden", "studies_has_search", "studies_view_tabs", "nav_no_raw_engine_entries", "nav_single_studies_entry",
     "session_detail_head", "run_detail_head", "topic_detail_route", "topic_detail_head", "cases_view_url", "legacy_raw_routes",
-    "context_tab", "ask_banner", "lessons_page", "pool_section", "bench_page", "topics_page", "evidence_verify",
+    "context_tab", "ask_banner", "endpoint_error_notice", "endpoint_error_badge", "lessons_page", "pool_section", "bench_page", "topics_page", "evidence_verify",
     "run_drawer_result", "run_drawer_steps", "run_drawer_evidence", "research_artifacts_seen",
     "launch_running_card", "launch_log_button", "launch_finished",
     "wide_detail_two_columns", "narrow_detail_single_column", "wide_task_grid_columns", "narrow_task_sections_single_column", "cases_page",

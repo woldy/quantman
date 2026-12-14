@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -74,6 +75,74 @@ def test_init_prefers_built_dashboard_over_placeholder(tmp_path, monkeypatch):
     rep = init(tmp_path / "h2", skip_finhack=True)
     assert rep.frontend_dist == str(override)
     assert f'frontend_dist: "{override}"' in _read(tmp_path / "h2", CONFIG_NAME)
+
+
+def test_init_switches_config_from_placeholder_to_built_dashboard(tmp_path, monkeypatch):
+    """净室实测的卡点：先没构建前端（占位页），按 README「构建完重跑 init」做完了——配置必须切到构建产物。
+    过去 init 只把新目录打印出来，文件里还指着占位页，打开仍是占位页（而且连「未构建」的提示也没了）。
+    只改前端目录这一行：端口、用户手改的内容原样保留。"""
+    root = tmp_path / "home"
+    monkeypatch.setattr(bootstrap, "web_dist", lambda: None)
+    assert Path(init(root, port=9999, skip_finhack=True).frontend_dist).name == "web_placeholder"
+    text = _read(root, CONFIG_NAME).replace("host: 127.0.0.1", "host: 0.0.0.0")     # 用户手改过一项
+    (root / CONFIG_NAME).write_text(text, encoding="utf-8")
+
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<title>QuantMan</title>", encoding="utf-8")
+    monkeypatch.setattr(bootstrap, "web_dist", lambda: dist)
+    r2 = init(root, port=9999, skip_finhack=True)
+    text = _read(root, CONFIG_NAME)
+    assert f'frontend_dist: "{dist}"' in text and "web_placeholder" not in text, "配置要切到构建产物"
+    assert "host: 0.0.0.0" in text and "port: 9999" in text, "只改前端目录这一行"
+    assert r2.config_written is True and "web_placeholder" in r2.config_note and "dist" in r2.config_note
+    assert r2.frontend_dist == str(dist)
+    assert not any("未构建" in w for w in r2.warnings)
+
+    r3 = init(root, skip_finhack=True)
+    assert r3.config_written is False and r3.config_note == "", "没有新东西可改就不动配置"
+
+    # 构建产物没了：不替用户把配置改回占位页，但要如实告警
+    shutil.rmtree(dist)
+    monkeypatch.setattr(bootstrap, "web_dist", lambda: None)
+    r4 = init(root, skip_finhack=True)
+    assert f'frontend_dist: "{dist}"' in _read(root, CONFIG_NAME)
+    assert any("前端目录不存在" in w for w in r4.warnings)
+
+
+def test_reinit_with_other_private_dirs_keeps_model_endpoint(tmp_path, monkeypatch):
+    """带不同的 --private-dir 重跑 init 只换清单：模型端点与密钥（model set 写的）、端口、文件权限都原样保留。
+    过去这里把整份配置重渲染一遍，密钥被静默清空、0600 变成 0644。"""
+    monkeypatch.setattr(bootstrap, "web_dist", lambda: None)
+    root = tmp_path / "home"
+    init(root, port=9999, skip_finhack=True)
+    from quantman import llm
+
+    llm.set_config(root, provider="openai_compat", base_url="https://api.deepseek.com/v1",
+                   api_key="sk-test-keep-me", model="deepseek-chat")
+    assert (root / CONFIG_NAME).stat().st_mode & 0o777 == 0o600
+    first, other = tmp_path / "a_research", tmp_path / "b_research"
+    first.mkdir()
+    other.mkdir()
+    init(root, skip_finhack=True, private_dirs=[str(first)])
+    assert bootstrap.private_dirs_of(root) == [str(first)]
+    init(root, skip_finhack=True, private_dirs=[str(other)])
+    text = _read(root, CONFIG_NAME)
+    assert bootstrap.private_dirs_of(root) == [str(other)]
+    assert "sk-test-keep-me" in text and "port: 9999" in text, "只换 private_dirs，别的键原样保留"
+    assert (root / CONFIG_NAME).stat().st_mode & 0o777 == 0o600, "密钥所在文件不能被放宽"
+    cfg = llm.resolve(root, environ={})
+    assert cfg.configured and cfg.api_key == "sk-test-keep-me" and not cfg.fallback
+
+
+def test_set_config_key_only_touches_that_line():
+    text = 'server:\n  host: 127.0.0.1   # 回环\n  port: 8793\nquantman:\n  panel: ""\n'
+    out, ok = bootstrap.set_config_key(text, "server", "host", "0.0.0.0")
+    assert ok and 'host: "0.0.0.0"   # 回环' in out and "port: 8793" in out and 'panel: ""' in out
+    out2, ok2 = bootstrap.set_config_key(text, "quantman", "private_dirs", "['/a', '/b']", quote=False)
+    assert ok2 and "  private_dirs: ['/a', '/b']" in out2 and 'panel: ""\n  private_dirs' in out2, "键不存在：插到节末"
+    out3, ok3 = bootstrap.set_config_key(text, "nope", "x", "1")
+    assert not ok3 and out3 == text, "节不存在就不改"
 
 
 def test_init_never_overwrites_foreign_dir_as_finhack_project(tmp_path):

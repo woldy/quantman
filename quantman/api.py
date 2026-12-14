@@ -247,7 +247,7 @@ def list_tasks() -> dict[str, Any]:
     running = sorted({x.task_id for x in launches() if x.running})
     return {"tasks": [
         {"id": t.id, "title": t.title, "needs": t.needs, "gate": t.gate, "writes": t.writes, "body": t.body,
-         "domain": t.domain, "running": t.id in running} for t in ts]}
+         "domain": t.domain, "running": t.id in running, "open_data_ready": t.open_data_ready} for t in ts]}
 
 
 @router.post("/tasks/{task_id}/run", status_code=202)

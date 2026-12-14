@@ -593,6 +593,13 @@ export function RunPage({ slug, back, initialTab }: { slug: string; back: { labe
             它已被当作异常中断处理（续跑 / 换端点）；如果反复出现，是当前模型或网关的问题，换一个端点再试。
           </div>
         )}
+        {run?.endpoint_error && (
+          <div className="notice" data-testid="endpoint-error" style={{ borderColor: 'var(--bad-line)', background: 'var(--bad-soft)', color: 'var(--bad)' }}>
+            <b>模型端点拒绝了请求，这次研究没有开始。</b>{' '}
+            {run.endpoint_error.status ? `${run.endpoint_error.status}：` : ''}{run.endpoint_error.hint}。
+            <span className="small" style={{ display: 'block', marginTop: 4, fontFamily: 'var(--mono)', opacity: 0.85 }}>{run.endpoint_error.detail}</span>
+          </div>
+        )}
         {run && <AskBanner run={run} />}
         {run && <Intervene run={run} onLaunched={(m) => setNotice(m)} />}
         {notice && (
@@ -650,7 +657,11 @@ export function RunPage({ slug, back, initialTab }: { slug: string; back: { labe
                   {texts.length ? texts.map((t, i) => <p key={i} className="brief" style={{ textAlign: 'left' }}>{t.summary}</p>) : '研究员正在查数据、写脚本。过程页能看到每一步。'}
                 </Empty>
               ) : (
-                <Empty title="这次研究没有产出研报">看「过程」页的最后几步与「证据」页的日志，能知道它停在哪。</Empty>
+                <Empty title="这次研究没有产出研报">
+                  {run.endpoint_error
+                    ? '研究员一步没走：模型端点拒绝了请求，原因见上面的提示。改好之后带着要求续跑一轮。'
+                    : '看「过程」页的最后几步与「证据」页的日志，能知道它停在哪。'}
+                </Empty>
               )}
             </div>
           )}

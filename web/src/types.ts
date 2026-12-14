@@ -31,6 +31,16 @@ export interface RunSummary {
   steer_pending: number
   /** 这一轮引擎报了成功、其实是乱码或空转收工（session.json 的 degenerate） */
   degenerate: { why: string; garbled: boolean; empty_run: boolean } | null
+  /** 模型端点拒绝了请求（密钥无效 / 无权限 / 欠费 / 地址不对 / 连不上 / 被限流），研究员一步没走就结束 */
+  endpoint_error: EndpointError | null
+}
+
+export interface EndpointError {
+  /** auth | forbidden | quota | not_found | rate_limited | unreachable | server | other */
+  kind: string
+  status: string
+  detail: string
+  hint: string
 }
 
 export interface AskState {
@@ -143,6 +153,8 @@ export interface TaskItem {
   body: string
   domain: string
   running: boolean
+  /** 只要有开源行情（quantman data fetch-open）就能跑：不需要面板 / 期权库 / 账户网关 / finhack */
+  open_data_ready?: boolean
 }
 
 export interface Launch {

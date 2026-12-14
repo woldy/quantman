@@ -336,3 +336,56 @@ def test_save_run_as_task_refuses_bad_id_and_existing_file(tmp_path, monkeypatch
         api.save_run_as_task("20261214-000000-a", {"id": "good-id"})
     assert e2.value.status_code == 409, "已存在时不许静默覆盖"
     api.save_run_as_task("20261214-000000-a", {"id": "good-id", "overwrite": True})
+
+
+# ---------------------------------------------------------------- 端点拒绝：一步没走的研究要说清为什么
+def _mk_run_provider_error(root, slug: str, line: str | None, *, num_turns: int = 0) -> None:
+    _mk_run(root, slug, idea="密钥填错的研究")
+    ws = root / "research" / slug
+    rec = json.loads((ws / "work" / "session.json").read_text(encoding="utf-8"))
+    rec["result"] = {"subtype": "success", "num_turns": num_turns, "duration_ms": 1000}
+    (ws / "work" / "session.json").write_text(json.dumps(rec), encoding="utf-8")
+    if line is not None:
+        # 引擎退出后 httpx 还会补一行请求日志：错误行不在最后一行
+        (ws / "work" / "stderr.log").write_text(
+            "2026-12-15 05:32:35 httpx INFO HTTP Request: POST https://api.deepseek.com/v1/chat/completions \"HTTP/1.1 401\"\n"
+            + line + "\n2026-12-15 05:32:36 httpx INFO HTTP Request: POST https://api.deepseek.com/v1/chat/completions \"HTTP/1.1 401\"\n",
+            encoding="utf-8")
+
+
+DEEPSEEK_401 = ("provider error: HTTPStatusError: HTTP 401: Authentication Fails, Your api key: ****-key is invalid "
+                "(request_id: 11942a0b-8653-47c0-a0b4-8e501a270b94)")
+
+
+def test_endpoint_error_names_why_a_run_never_started(tmp_path, monkeypatch):
+    """净室实测：密钥填错的人下发的任务，详情页只写着「这次研究没有产出研报」——原因（HTTP 401）埋在工作区的
+    stderr.log 里。运行记录要把「端点拒绝」提出来并翻译成人话；一步没走（turns == 0）才算。"""
+    monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)
+    _mk_run_provider_error(tmp_path, "20261215-000000-authfail", DEEPSEEK_401)
+    _mk_run_provider_error(tmp_path, "20261215-000000-midway", DEEPSEEK_401, num_turns=5)   # 中途被拒、后来跑成功
+    _mk_run_provider_error(tmp_path, "20261215-000000-nolog", None)                          # 没有日志
+    by = {r["slug"]: r for r in rw.runs(root=tmp_path)["runs"]}
+    assert by["20261215-000000-authfail"]["turns"] == 0
+    err = by["20261215-000000-authfail"]["endpoint_error"]
+    assert err["kind"] == "auth" and err["status"] == "HTTP 401"
+    assert "密钥" in err["hint"] and "401" in err["detail"] and "****-key is invalid" in err["detail"]
+    assert by["20261215-000000-midway"]["endpoint_error"] is None, "走过步的研究不判端点拒绝"
+    assert by["20261215-000000-nolog"]["endpoint_error"] is None
+    assert rw.run_detail("20261215-000000-authfail", root=tmp_path)["endpoint_error"]["kind"] == "auth"
+
+
+@pytest.mark.parametrize("line,kind,status", [
+    ("provider error: HTTPStatusError: HTTP 403 Permission denied", "forbidden", "HTTP 403"),
+    ("provider error: HTTPStatusError: HTTP 402 Insufficient Balance", "quota", "HTTP 402"),
+    ("provider error: Error code: 404 - {'error': {'message': 'Model Not Found'}}", "not_found", "HTTP 404"),
+    ("provider error: HTTPStatusError: HTTP 429 [1308] 账户速率限制", "rate_limited", "HTTP 429"),
+    ("provider error: APIConnectionError: Connection error.", "unreachable", ""),
+    ("provider error: ReadTimeout: timed out", "unreachable", ""),
+    ("provider error: HTTPStatusError: HTTP 500 internal server error", "server", "HTTP 500"),
+    ("provider error: something odd happened", "other", ""),
+])
+def test_endpoint_error_classification(tmp_path, monkeypatch, line, kind, status):
+    monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)
+    _mk_run_provider_error(tmp_path, "20261215-000000-x", line)
+    err = rw.runs(root=tmp_path)["runs"][0]["endpoint_error"]
+    assert err["kind"] == kind and err["status"] == status and err["hint"], line

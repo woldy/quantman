@@ -38,6 +38,29 @@ def test_snapshot_covers_evidence_reports_results_and_data(tmp_path):
     assert [d["path"] for d in snap["data"]] == [str(data)] and "sha256" in snap["data"][0]
 
 
+def test_data_files_do_not_depend_on_a_directory_named_data(tmp_path):
+    """跨平台静态审计查出：数据指纹原先只认「路径含 /data/」——那是开发机数据中枢的目录名。别人的行情放在别处
+    （Windows 上还是反斜杠路径）就永远记不进封存，gate verify 的「数据变过」静默失效。现有用例的路径碰巧都含 /data/。"""
+    ws = tmp_path / "ws"
+    (ws / "work").mkdir(parents=True)
+    hub = tmp_path / "market_hub" / "daily.parquet"          # 工作区之外、路径里没有 /data/
+    hub.parent.mkdir()
+    hub.write_bytes(b"D" * 10)
+    (tmp_path / "notes.md").write_text("x")
+    calls = [("QuantMarketData", {"path": str(hub)}),
+             ("Read", {"file_path": str(tmp_path / "notes.md")}),      # 不是数据文件
+             ("Bash", {"command": "cat " + str(hub)})]                 # 命令里的路径不算（键不是 path / file_path / panel）
+    (ws / "work" / "stream.jsonl").write_text("".join(json.dumps(
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c", "name": n, "input": i}]}}) + "\n"
+        for n, i in calls), encoding="utf-8")
+    assert [p.name for p in E.data_files(ws)] == ["daily.parquet"]
+    assert [d["path"] for d in E.snapshot(ws)["data"]] == [str(hub)]
+    assert E.looks_like_data_path(r"C:\market\daily.parquet"), "Windows 风格路径也认：只看后缀，不看目录名"
+    assert E.looks_like_data_path("/x/panel.parquet::close")
+    assert not E.looks_like_data_path("work/analysis.py") and not E.looks_like_data_path("a\nb.parquet")
+    assert not E.looks_like_data_path("x" * 400 + ".csv")
+
+
 def test_seal_then_detect_tamper_missing_and_data_change(tmp_path):
     ws, data = _ws(tmp_path)
     assert E.verify(ws)["unsealed"] is True and "没有封存" in E.verify(ws)["detail"]

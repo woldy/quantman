@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .._proc import spawn_kwargs
 from ..paths import data_root
 from . import cases as C
 from .cases import Case
@@ -216,6 +217,6 @@ def start(cases: list[str] | None = None, *, root: Path | None = None, max_turns
         cmd += ["--case", i]
     with open(log, "ab") as fh:
         p = subprocess.Popen(cmd, cwd=str(root), stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
-                             env={**os.environ, "PYTHONUNBUFFERED": "1"}, start_new_session=True)
+                             env={**os.environ, "PYTHONUNBUFFERED": "1"}, **spawn_kwargs())   # 进程组参数按平台给：Windows 上 start_new_session 不生效
     return _set_state(root, running=True, pid=p.pid, started_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                       done=[], current="", total=len(cases or C.CASES), finished_at="", log=str(log))

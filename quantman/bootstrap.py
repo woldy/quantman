@@ -16,7 +16,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -121,6 +123,7 @@ PLACEHOLDER_INDEX = """<!doctype html>
 class InitReport:
     root: Path
     config_written: bool = False
+    config_note: str = ""            # 已存在的配置被定点改了什么（例：前端目录从占位页切到构建产物）
     frontend_dist: str = ""
     packs_installed: int = 0
     packs_unchanged: int = 0
@@ -133,7 +136,7 @@ class InitReport:
     def summary(self) -> str:
         lines = [
             f"数据根        {self.root}",
-            f"config.yaml   {'已写入' if self.config_written else '已存在，未改动'}",
+            f"config.yaml   {self.config_note or ('已写入' if self.config_written else '已存在，未改动')}",
             f"前端目录      {self.frontend_dist}",
             f"packs         安装 {self.packs_installed}，未变 {self.packs_unchanged}"
             + (f"（来源 {self.packs_source}）" if self.packs_source else "（未找到 packs 目录）"),
@@ -408,32 +411,91 @@ def _render_config(root: Path, *, port: int, finhack_bin: str | None, finhack_se
         private_dirs=repr([str(d) for d in private_dirs]))   # YAML 流序列：['/a', '/b']
 
 
+def set_config_key(text: str, section: str, key: str, value: str, *, quote: bool = True) -> tuple[str, bool]:
+    """把 config.yaml 文本里顶层 ``section:`` 节下 ``key:`` 这一行的值换成 ``value``，别的一个字不动。
+
+    为什么不整份重渲染：配置里有用户自己的东西——模型端点与密钥（``quantman model set`` 写的）、
+    远程访问的 host / extra_hosts、sandbox 档位。整份重渲染会把这些静默清空。节找不到就不改、返回 (原文, False)；
+    键不存在就插到该节最后一个实义行之后。``quote=False`` 时值原样写（YAML 流序列，如 ``['/a', '/b']``）。
+    """
+    lines = text.split("\n")
+    start: int | None = None
+    end = len(lines)
+    for i, ln in enumerate(lines):
+        if not ln.strip() or ln[0].isspace() or ln.lstrip().startswith("#"):
+            continue
+        if start is not None:
+            end = i
+            break
+        if ln.split("#", 1)[0].strip().rstrip(":") == section:
+            start = i
+    if start is None:
+        return text, False
+    new_val = f'"{value}"' if quote else value
+    body = lines[start + 1:end]
+    indent = "  "
+    for ln in body:
+        if ln.strip() and ln[0].isspace():
+            indent = ln[: len(ln) - len(ln.lstrip())]
+            break
+    for k, ln in enumerate(body):
+        s = ln.lstrip()
+        if not s or s.startswith("#"):
+            continue
+        m = re.match(rf"{re.escape(key)}\s*:(.*)$", s)
+        if not m:
+            continue
+        cm = re.search(r"\s{2,}#.*$", m.group(1))          # 行尾注释原样保留
+        body[k] = f"{indent}{key}: {new_val}" + (cm.group(0) if cm else "")
+        return "\n".join(lines[: start + 1] + body + lines[end:]), True
+    last = max((k for k, ln in enumerate(body) if ln.strip() and not ln.lstrip().startswith("#")), default=-1)
+    body.insert(last + 1, f"{indent}{key}: {new_val}")
+    return "\n".join(lines[: start + 1] + body + lines[end:]), True
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    if path.exists():
+        # 已有文件的权限原样带过去：config.yaml 里有模型密钥，model set 写的是 0600，不能被重写放宽成 0644
+        os.chmod(tmp, stat.S_IMODE(path.stat().st_mode))
+    os.replace(tmp, path)
+
+
 def ensure_config(root: Path, *, port: int = DEFAULT_PORT, finhack_bin: str | None = None,
                   finhack_server: str = DEFAULT_FINHACK_SERVER,
                   market_readonly: str = DEFAULT_FINHACK_MARKET_SRC, panel: str = "",
                   private_dirs: list[str] | None = None,
                   force: bool = False) -> tuple[bool, str]:
-    """写 config.yaml。已存在且未 ``--force`` 则不动——除非这次显式给了 ``private_dirs`` 且与现有不同
-    （那时沿用已有个别取值重写：只换私有目录清单，不动别的）。返回 (是否写入, frontend_dist)。"""
+    """写 config.yaml。首次（或 ``--force``）整份生成；已存在的配置**不整份重写**，只按需定点改两项：
+
+    - ``server.frontend_dist``：上次落的是占位页、这次有真实构建产物 → 切过去。净室实测卡在这里：
+      按 README「构建前端后重跑 init」做完了，配置仍指着占位页，而 init 还打印着新目录——打开还是占位页；
+    - ``quantman.private_dirs``：这次显式给了且与现有不同 → 只换清单（模型端点等别的键原样保留）。
+
+    返回 (是否写入, 本次解析出的前端目录)。
+    """
     cfg = root / CONFIG_NAME
+    real = web_dist()
     dist = str(resolve_frontend_dist(root))
     if cfg.exists() and not force:
-        if private_dirs is None or [str(d) for d in private_dirs] == private_dirs_of(root):
+        edits: list[tuple[str, str, str, bool]] = []
+        cur_fe = str((((read_config(root, whole=True).get("server") or {}).get("frontend_dist"))) or "")
+        if real is not None and Path(cur_fe).name == "web_placeholder":
+            edits.append(("server", "frontend_dist", dist, True))
+        if private_dirs is not None and [str(d) for d in private_dirs] != private_dirs_of(root):
+            edits.append(("quantman", "private_dirs", repr([str(d) for d in private_dirs]), False))
+        if not edits:
             return False, dist
-        old = read_config(root, whole=True)
-        server = old.get("server") or {}
-        port = int((server.get("port") if isinstance(server, dict) else 0) or port)
-        q = read_config(root)
-        finhack_bin = str(q["finhack_bin"]) if q.get("finhack_bin") else finhack_bin
-        finhack_server = str(q.get("finhack_server") or finhack_server)
-        market_readonly = str(q.get("finhack_market_readonly") or market_readonly)
-        panel = str(q.get("panel") or panel)
+        text = cfg.read_text(encoding="utf-8")
+        for sec, key, val, quote in edits:
+            text, _ = set_config_key(text, sec, key, val, quote=quote)
+        _write_atomic(cfg, text)
+        return True, dist
     text = _render_config(root, port=port, finhack_bin=finhack_bin, finhack_server=finhack_server,
                           market_readonly=market_readonly, panel=panel,
                           private_dirs=private_dirs or private_dirs_of(root))
-    tmp = root / (CONFIG_NAME + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, cfg)
+    _write_atomic(cfg, text)
     return True, dist
 
 
@@ -530,12 +592,25 @@ def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str
                    else "无法创建符号链接（Windows 需开发者模式或管理员权限）")
             rep.warnings.append(f"面板未挂接（{why}）：配置里仍写源路径 {panel_src}，"
                                 "agent 可用 --panel 指定的绝对路径")
+    def _fe() -> str:
+        return str((((read_config(root, whole=True).get("server") or {}).get("frontend_dist"))) or "")
+
+    fe_before = _fe()
     try:
         rep.config_written, rep.frontend_dist = ensure_config(
             root, port=port, finhack_bin=finhack_bin, finhack_server=finhack_server,
             market_readonly=str(market_src), panel=panel_cfg, private_dirs=private_dirs, force=force)
     except OSError as e:
         rep.warnings.append(f"config.yaml 写入失败：{e!r}")
+    fe_after = _fe()
+    if fe_before and fe_after != fe_before:
+        rep.config_note = f"已更新（前端目录：{Path(fe_before).name} → {Path(fe_after).name}）"
+    elif fe_before and fe_after == fe_before and rep.config_written:
+        rep.config_note = "已更新（只改了 private_dirs）"
+    # 配置指着一个已经不在的前端目录（换过目录 / 删了构建产物）：如实告警，不替用户改
+    if fe_after and not Path(fe_after).is_dir():
+        rep.warnings.append(f"配置里的前端目录不存在：{fe_after}——重新构建前端（cd web && npm ci && npm run build）"
+                            "后重跑 init，或 quantman init --force 重写配置")
     rep.packs_installed, rep.packs_unchanged, rep.packs_source = install_packs(root)
     if not rep.packs_source:
         rep.warnings.append("未找到 packs/（角色档案、技能、工具包都没装）——这是安装不完整："

@@ -25,6 +25,17 @@ GATES = ("required", "none")
 WRITES = ("read-only", "workspace", "finhack-project")
 _FRONT_MATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*\n?(.*)\Z", re.S)
 
+# 「有开源行情就能跑」：任务书的「需要」只有行情目录与分析解释器——行情目录用 quantman data fetch-open
+# 拉到数据根即可满足。面板 / 期权行情库 / 账户网关 / finhack 要用户自己另备。净室实测：只说「27 个不依赖 finhack」
+# 对只有开源数据的机器是过度承诺（内置 30 个里真正开源数据可跑的是 21 个，其余 6 个还要面板 / 期权库 / 账户网关）——按数据依赖分级说清楚。
+OPEN_DATA_NEEDS = frozenset({"market", "analysis-python"})
+NEED_DESC = {
+    "panel": "A 股面板（私有数据中枢，需自备）",
+    "options-data": "期权行情库（需 tushare 令牌采集）",
+    "unitrader": "账户网关（本机需有）",
+    "finhack": "finhack 环境（自建，或用自带 finhack 的镜像）",
+}
+
 
 class TaskError(ValueError):
     """任务库或任务文件有问题。"""
@@ -52,6 +63,12 @@ class Task:
     def needs_finhack(self) -> bool:
         """这个任务是否依赖外部 finhack 环境（G1：没装 finhack 的机器上，这类任务跑不动）。"""
         return "finhack" in self.needs
+
+    @property
+    def open_data_ready(self) -> bool:
+        """只要有开源行情（``quantman data fetch-open`` 拉到数据根）就能跑：不需要面板 / 期权库 / 账户网关 / finhack。"""
+        return set(self.needs) <= OPEN_DATA_NEEDS
+
 
     def summary(self) -> str:
         needs = "、".join(self.needs) or "—"
@@ -142,3 +159,20 @@ def load_tasks(root: Path | None = None) -> list[Task]:
 
 def get_task(task_id: str, root: Path | None = None) -> Task | None:
     return next((t for t in load_tasks(root) if t.id == task_id), None)
+
+
+def data_summary(tasks: list[Task]) -> list[str]:
+    """给 ``quantman task list`` 收尾：几个有开源行情就能跑，其余的还卡在什么上。"""
+    ready = sum(1 for t in tasks if t.open_data_ready)
+    lines = [f"其中 {ready} 个只要有开源行情就能跑（quantman task list --data open；先 quantman data fetch-open 拉日线）"]
+    counts: dict[str, int] = {}
+    for t in tasks:
+        if t.open_data_ready:
+            continue
+        for dep in t.needs:
+            if dep not in OPEN_DATA_NEEDS:
+                counts[dep] = counts.get(dep, 0) + 1
+    if counts:
+        order = sorted(counts, key=lambda d: -counts[d])
+        lines.append("其余的需要你自备：" + "、".join(f"{NEED_DESC.get(d, d)} ×{counts[d]}" for d in order))
+    return lines

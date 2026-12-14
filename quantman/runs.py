@@ -320,6 +320,62 @@ def _degenerate(ws: Path) -> dict | None:
     return d if isinstance(d, dict) and d else None
 
 
+# 引擎因模型端点拒绝而退出时留在 work/stderr.log 里的那一行
+_PROVIDER_ERROR = re.compile(r"^provider error:\s*(.+)$", re.M)
+
+
+def _classify_endpoint_error(text: str) -> dict:
+    """把 provider error 那一行翻译成人话：是哪一类、怎么办。先看状态码，再用关键词兜底（各家网关的措辞不同）。"""
+    low = text.lower()
+    m = re.search(r"\b([45]\d\d)\b", text)
+    code = m.group(1) if m else ""
+    status = f"HTTP {code}" if code else ""
+    key_bad = ("api key" in low or "api_key" in low or "apikey" in low) and any(k in low for k in ("invalid", "incorrect", "无效"))
+    if code == "401" or key_bad or any(k in low for k in ("authentication fails", "invalid_api_key", "incorrect api key", "unauthorized")):
+        kind, hint = "auth", "密钥无效或没带：到「设置」页核对密钥（先点「测试连接」），改好后带着要求续跑一轮"
+    elif code == "403" or any(k in low for k in ("permission", "not allowed", "forbidden")):
+        kind, hint = "forbidden", "无权限：模型名不对，或这个账号 / 密钥没有开通该模型"
+    elif code == "402" or any(k in low for k in ("insufficient_quota", "quota", "billing", "balance", "余额", "欠费")):
+        kind, hint = "quota", "欠费或额度用完：到端点的控制台充值，或等额度重置（设置页的端点池可以加一个备用端点）"
+    elif code == "404" or "does not exist" in low or ("not found" in low and "model" in low):
+        kind, hint = "not_found", "地址不对：检查 base_url（OpenAI 兼容形态一般以 /v1 结尾）与模型名"
+    elif code == "429" or any(k in low for k in ("rate limit", "too many requests", "[1308]", "[1302]")):
+        kind, hint = "rate_limited", "被网关限流：等它冷却，或在设置页的端点池加一个备用端点——被限流时会自动换端点续跑"
+    elif any(k in low for k in ("connection", "connecterror", "timeout", "timed out", "getaddrinfo", "name or service",
+                                "refused", "unreachable", "ssl", "远程主机")):
+        kind, hint = "unreachable", "连不上端点：地址不对、需要代理，或本地推理服务没起"
+    elif code.startswith("5"):
+        kind, hint = "server", "端点返回服务端错误：稍后重试，或在设置页的端点池加一个备用端点"
+    else:
+        kind, hint = "other", "模型端点报错，原文见「证据」页的运行日志"
+    return {"kind": kind, "status": status, "detail": text[:240], "hint": hint}
+
+
+def _read_endpoint_error(p: Path) -> dict | None:
+    try:
+        with p.open("rb") as fh:
+            fh.seek(max(0, p.stat().st_size - 65536))    # 尾部 64KB：错误在最后几行
+            text = fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    hits = _PROVIDER_ERROR.findall(text)
+    return _classify_endpoint_error(hits[-1].strip()) if hits else None
+
+
+def endpoint_error(ws: Path, turns: int) -> dict | None:
+    """模型端点拒绝了请求（密钥无效 / 无权限 / 欠费 / 地址不对 / 连不上），研究员一步没走就结束。
+
+    净室实测：密钥填错的人下发的任务，详情页只写着「这次研究没有产出研报」——原因（HTTP 401）埋在
+    工作区的 stderr.log 里。只在一步没走（``turns == 0``）的研究上判：中途被拒过、后来跑成功的不算。
+    """
+    if turns:
+        return None
+    p = ws / "work" / "stderr.log"
+    if not p.is_file():
+        return None
+    return _cached(("endpoint_error", _stamp(p)), lambda: _read_endpoint_error(p))
+
+
 def _ask_state(ws: Path) -> dict | None:
     """研究员停下来等人回答（work/ask.json，未被回答）。回答之后不再算等待。"""
     try:
@@ -368,6 +424,7 @@ def enrich(r: RunInfo, tasks: dict[str, Any], launches: list[Any]) -> dict[str, 
         "waiting": None if rec else _ask_state(ws),
         "steer_pending": _steer_pending(ws) if rec else 0,
         "degenerate": _degenerate(ws),
+        "endpoint_error": endpoint_error(ws, r.turns),
         "launch": {"token": rec.token, "started_at": rec.started_at, "args": list(rec.args or [])} if rec else None,
         "has_attestations": bool(_attestations(ws)),
         "workspace": str(ws),
@@ -452,6 +509,7 @@ def run_detail(slug: str, root: Path | None = None) -> dict | None:
     d.setdefault("waiting", None)
     d.setdefault("steer_pending", 0)
     d.setdefault("degenerate", None)
+    d.setdefault("endpoint_error", endpoint_error(ws, d.get("turns") or 0))
     d.update({
         "ask": {"state": _ask_state(ws), "text": _ask_text(ws)} if (ws / "work" / "ASK.md").is_file() else None,
         "budget": _json_file(ws / "work" / "budget.json"),

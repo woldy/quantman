@@ -27,15 +27,20 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 ## 路三：pip（源码检出）
 
 ```bash
-python3.12 -m venv .venv
-.venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"   # 白标缝发版前钉源码提交
-.venv/bin/pip install -e ".[dev,lab,lab-quantlib]"
+python3.12 -m venv .venv                                 # 要 Python 3.11–3.12；系统没有时怎么装见 README 快速开始第 0 步
+.venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"   # 白标缝发版前钉源码提交；装不上见下方排错
+.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"     # 数值栈 / QuantLib / 开源数据接口；不需要的可以去掉
+(cd web && npm ci && npm run lint && npm run build)      # dashboard 是前端产物，源码检出要自己构建（需要 Node；约 10 秒）
 .venv/bin/quantman init && .venv/bin/quantman demo seed && .venv/bin/quantman model set --preset deepseek --api-key-stdin
-.venv/bin/quantman doctor && .venv/bin/quantman serve
+.venv/bin/quantman doctor && .venv/bin/quantman serve    # 端口被占：serve --port 18793
 ```
 
+Windows：`python3.12` → `py -3.12`，`.venv/bin/` → `.venv\Scripts\`。
+
 finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](finhack-environment.md) 自建一个环境（Python 3.11.5–3.13，从源码装），
-或直接用带 finhack 的 Docker 镜像。没有 finhack 时 30 个内置任务里 27 个照常能跑（`quantman task list --no-finhack`）。
+或直接用带 finhack 的 Docker 镜像。没有 finhack 时 30 个内置任务里 27 个不依赖 finhack（`quantman task list --no-finhack`）；
+其中哪些在你这台机器上跑得动，还取决于有没有对应的行情 / 面板 / 期权数据——任务清单每行的「需要：」写着它要什么，
+只有开源数据时先 `quantman data fetch-open` 把日线拉到数据根。
 
 ## 支持边界
 
@@ -77,6 +82,24 @@ PyPI 慢就给构建加镜像源：`docker compose build --build-arg PIP_INDEX_U
 
 **`pip install` 报 Python 版本不符**
 QuantMan 要 3.11+；loadn 白标缝发版前钉的源码提交要 3.11+；finhack 要 3.11.5–3.13（3.10 及以下、3.14 都不行）。三个解释器可以各用各的。
+Ubuntu 22.04 自带的是 3.10，`python3.12` 找不到时先装：`sudo add-apt-repository ppa:deadsnakes/ppa && sudo apt update && sudo apt install python3.12 python3.12-venv`。
+
+**`pip install "loadn[webui] @ git+https://github.com/…"` 失败（`git clone … exit code 128`、TLS connection was non-properly terminated）**
+这一步靠 git 走 HTTPS 拉 GitHub，网络到不了或中途被断就会这样。给 git 配上代理再试（`git config --global http.proxy http://127.0.0.1:7890`，端口换成你的），
+或者换一个能访问 GitHub 的网络。**不要改用 GitHub 的「Download ZIP / tarball」再本地 pip install**：那个包里带着一个指向开发机路径的符号链接
+（`vendor-refs`），pip 会直接拒绝——`ERROR: Invalid member in the tar file … 'vendor-refs' is a link to an absolute path`。
+这是 loadn 上游仓库的已知问题，修复后这里会换成新的钉子。
+
+**`quantman init` 之后打开的还是「Dashboard 尚未构建」的占位页**
+源码检出要先构建前端（`cd web && npm ci && npm run build`），再跑一次 `quantman init`——它会把配置里的前端目录从占位页切到 `web/dist`
+（输出里写着「config.yaml 已更新（前端目录：web_placeholder → dist）」）。旧版本的重跑 init 只打印新目录、不改配置，需要升级到含修复的版本。
+
+**下发的任务一结束就停，详情页写着「模型端点拒绝了请求」**
+徽标会直接写原因：「密钥无效」（HTTP 401）/「无权限」/「欠费」/「地址不对」/「被限流」/「连不上端点」。按提示改——多数是到「设置」页核对密钥
+并点「测试连接」；改好后在那次研究的详情页带着要求续跑一轮。
+
+**`quantman data fetch-open` 报「本机未装 akshare」**
+开源数据接口是可选依赖：`pip install -e ".[open-data]"`（或 `pip install akshare`）。安装命令里带上这个 extra 就不会遇到。
 
 **Windows / macOS 上 `quantman init` 说无法创建符号链接**
 面板与行情是符号链接只读挂接：Windows 要开发者模式或管理员权限；创建不了就只是告警，配置里仍写源路径，agent 可以用 `--panel` 指定绝对路径。

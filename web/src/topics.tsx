@@ -5,6 +5,7 @@
 // 独立路由 #/topics/<key>，与其他详情共用统一详情头——此前它只是列表页里的一个内联状态，刷新即丢、没法收藏）。
 import { useEffect, useState, type ReactNode } from 'react'
 import { DetailHead, DomainChip, Empty, ErrorNote, VerdictBadge, ago, fmtTokens, useApi, when } from './ui'
+import type { EndpointError } from './types'
 
 type Topic = {
   key: string; title: string; domain: string; attempts: number; passed: number; running: boolean; waiting: boolean
@@ -17,6 +18,7 @@ type Attempt = {
   slug: string; started_at: string; finished_at: string; rounds: number; turns: number; duration_s: number
   input_tokens: number; output_tokens: number; headline: string; invalidated: boolean; verdict: string; running: boolean
   waiting: unknown; workspace: string; launch_args: string[]; rounds_detail: RoundInfo[]
+  endpoint_error: EndpointError | null
 }
 type TopicDetail = { key: string; title: string; domain: string; attempts: Attempt[]; passed: number
   data: { kind: string; name: string; calls: number; attempts: number }[] }
@@ -186,7 +188,7 @@ export function TopicPage({ topicKey, back, onOpen }: {
                 {t.attempts.map((a) => (
                   <tr key={a.slug}>
                     <td style={{ whiteSpace: 'nowrap' }}><WhenAgo iso={a.started_at} /></td>
-                    <td style={{ whiteSpace: 'nowrap' }}><VerdictBadge run={{ verdict: a.verdict, running: a.running, invalidated: a.invalidated, waiting: a.waiting }} /></td>
+                    <td style={{ whiteSpace: 'nowrap' }}><VerdictBadge run={{ verdict: a.verdict, running: a.running, invalidated: a.invalidated, waiting: a.waiting, endpoint_error: a.endpoint_error }} /></td>
                     <td style={{ minWidth: 260 }}>{a.headline || <span className="muted">（没有结论）</span>}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>{a.rounds} 轮 · {a.turns} 步</td>
                     <td style={{ whiteSpace: 'nowrap' }}>{fmtTokens(a.input_tokens)} / {fmtTokens(a.output_tokens)}</td>

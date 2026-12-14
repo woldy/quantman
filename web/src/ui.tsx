@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, get } from './api'
 import { Icon } from './icons'
-import type { RunSummary } from './types'
+import type { EndpointError, RunSummary } from './types'
 
 // ---------------------------------------------------------------- hook
 export function useHashRoute(): [string, (p: string) => void] {
@@ -112,6 +112,13 @@ export const NEED_LABELS: Record<string, string> = {
   unitrader: '账户网关',
   'options-data': '期权行情库',
 }
+// 需要用户自备的依赖（开源行情 + 数值栈之外的）：任务卡上用提醒色，鼠标放上去写明要准备什么
+export const NEED_SELF_PROVIDED: Record<string, string> = {
+  panel: 'A 股面板（私有数据中枢，需自备）',
+  'options-data': '期权行情库（需 tushare 令牌采集）',
+  unitrader: '账户网关（本机需有）',
+  finhack: '内置回测引擎的环境（自建，或用自带它的镜像）',
+}
 export const WRITE_LABELS: Record<string, string> = {
   workspace: '只写研究工作区',
   'finhack-project': '会写引擎的项目目录',
@@ -131,11 +138,21 @@ export function isPass(run: { verdict?: string | null; invalidated?: boolean | n
   return String(run?.verdict ?? '').startsWith('通过') && !run?.invalidated
 }
 
-export function VerdictBadge({ run }: { run: Pick<RunSummary, 'verdict' | 'running' | 'invalidated'> & { waiting?: unknown; degenerate?: unknown } }): ReactNode {
+/** 端点拒绝的原因→徽标文案：一眼看出是密钥、欠费还是连不上，不用点进去翻日志 */
+const ENDPOINT_LABEL: Record<string, string> = {
+  auth: '密钥无效', forbidden: '无权限', quota: '欠费', not_found: '地址不对', rate_limited: '被限流',
+  unreachable: '连不上端点', server: '端点报错', other: '端点报错',
+}
+
+export function VerdictBadge({ run }: { run: Pick<RunSummary, 'verdict' | 'running' | 'invalidated'> & { waiting?: unknown; degenerate?: unknown; endpoint_error?: EndpointError | null } }): ReactNode {
   if (run.invalidated) return <span className="badge fail">已作废</span>
   if (run.running) return <span className="badge run">进行中</span>
   if (run.degenerate) return <span className="badge fail" title="引擎报了成功，其实没做出研究：乱码或空转收工">输出退化</span>
   if (run.waiting) return <span className="badge warn" title="研究员停下来等你回答一个只有你能定的问题">等你回答</span>
+  if (run.endpoint_error) {
+    const e = run.endpoint_error
+    return <span className="badge fail" title={`${e.status} ${e.detail}`.trim()}>{ENDPOINT_LABEL[e.kind] ?? '端点拒绝'}</span>
+  }
   const v = String(run.verdict ?? '')
   if (v.startsWith('通过')) return <span className="badge pass">门禁通过</span>
   if (v.startsWith('不通过')) return <span className="badge fail" title={v}>未过门禁</span>

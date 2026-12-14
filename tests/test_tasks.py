@@ -304,3 +304,44 @@ def test_needs_finhack_and_no_finhack_filter(tmp_path, capsys, monkeypatch):
     cli.main(["task", "list", "--no-finhack", "--home", str(tmp_path)])
     out = capsys.readouterr().out
     assert "乙" in out and "甲" not in out, "没装 finhack 的机器要能一眼看出哪些任务跑得动"
+
+
+def test_task_list_data_open_and_summary(tmp_path, capsys, monkeypatch):
+    """净室实测：「没装 finhack 时 27 个任务照常能跑」对只有开源数据的机器是过度承诺——其中 6 个还要面板 / 期权库 / 账户网关。
+    按数据依赖分级：--data open 只列有开源行情就能跑的；不带筛选时末尾给全景（几个能跑、其余卡在什么上）。"""
+    from quantman import cli
+
+    d = tmp_path / "tasks"
+    d.mkdir()
+
+    def w(i: str, title: str, needs: str) -> None:
+        (d / f"{i}.md").write_text(f"---\nid: {i}\ntitle: {title}\ngate: required\nwrites: workspace\nneeds: [{needs}]\n---\n正文\n",
+                                   encoding="utf-8")
+
+    w("open-a", "甲", "market, analysis-python")
+    w("open-b", "乙", "market")
+    w("panel-c", "丙", "panel, analysis-python")
+    w("opt-d", "丁", "market, analysis-python, options-data")
+    w("fin-e", "戊", "finhack, market")
+    monkeypatch.setenv("QUANTMAN_HOME", str(tmp_path))
+    assert cli.main(["task", "list", "--data", "open", "--home", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "甲" in out and "乙" in out and "丙" not in out and "丁" not in out and "戊" not in out
+    assert "开源行情就能跑" not in out, "带筛选时只列清单，不再附全景"
+    assert cli.main(["task", "list", "--home", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "其中 2 个只要有开源行情就能跑" in out
+    assert "A 股面板" in out and "期权行情库" in out and "finhack 环境" in out, "其余的卡在什么上要逐项点名"
+    assert cli.main(["task", "list", "--data", "bogus", "--home", str(tmp_path)]) == 2, "不认识的取值报错，不静默列全部"
+    cli.main(["task", "list", "--no-finhack", "--home", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert "戊" not in out and "丙" in out and "开源行情就能跑" not in out, "--no-finhack 只管 finhack，不替用户判断数据"
+
+
+def test_builtin_library_reports_how_many_run_on_open_data():
+    """内置任务库的真实数字：30 个里 21 个有开源行情就能跑（写死数字——任务书改了依赖，这里要跟着看一眼）。"""
+    from quantman import tasks as tk
+
+    ts = tk.load_tasks()
+    assert len(ts) == 30 and sum(t.open_data_ready for t in ts) == 21
+    assert all(t.needs_finhack or t.open_data_ready or set(t.needs) - tk.OPEN_DATA_NEEDS for t in ts)

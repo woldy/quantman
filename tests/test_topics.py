@@ -66,6 +66,16 @@ def test_runs_of_one_question_are_grouped_with_lineage_and_data(tmp_path):
     assert T.topic("free:不存在", root=tmp_path) is None
 
 
+def test_read_data_files_are_counted_wherever_they_live(tmp_path):
+    """「用到的数据」原先只认 Read / Grep 读到的 /data/ 路径——那是开发机数据中枢的目录名，别人的行情放在别处就统计不到。
+    改成看后缀：读脚本、读笔记不算数据；读 parquet / sqlite 不管在哪个目录都算。"""
+    tools = [("Read", {"file_path": "/Users/me/market/2024.parquet"}), ("Read", {"file_path": "work/analysis.py"}),
+             ("Read", {"file_path": "/tmp/notes.md"}), ("Read", {"file_path": "/x/panel.sqlite"})]
+    _run(tmp_path, "20260101-000000-elsewhere", "行情放在别的目录里的一个研究问题，写得长一点以便聚合成同一个问题键", tools=tools)
+    first = T.topics(root=tmp_path)["topics"][0]
+    assert {x["name"] for x in T.topic(first["key"], root=tmp_path)["data"] if x["kind"] == "file"} == {"2024.parquet", "panel.sqlite"}
+
+
 def test_library_and_bench_runs_get_their_own_keys(tmp_path):
     (tmp_path / "tasks").mkdir()
     (tmp_path / "tasks" / "low-vol-factor.md").write_text(

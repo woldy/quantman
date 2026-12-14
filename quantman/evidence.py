@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -69,8 +70,23 @@ def evidence_files(ws: Path) -> list[str]:
     return sorted(str(p.relative_to(ws)) for p in files)
 
 
+DATA_SUFFIXES = (".parquet", ".csv", ".json", ".sqlite", ".db")
+
+
+def looks_like_data_path(v: str) -> bool:
+    """工具参数里的这个值像不像「一个数据文件」：单行、不太长、后缀是行情 / 面板 / 库文件（可带 ``::切片`` 后缀）。
+
+    只看后缀与形状，**不看目录名**。过去这里写死了「路径含 /data/」——那是开发机数据中枢的目录名；
+    别人的行情放在别处（Windows 上还是反斜杠路径）就永远认不出来，证据封存里的「数据变过」会静默失效。
+    """
+    if not v or "\n" in v or len(v) >= 400:
+        return False
+    name = re.split(r"::", v, maxsplit=1)[0].strip().replace("\\", "/")
+    return name.lower().endswith(DATA_SUFFIXES)
+
+
 def data_files(ws: Path) -> list[Path]:
-    """研究过程中读过的、工作区之外的数据文件：从事件流的工具调用参数里取（路径含 /data/ 的文件）。
+    """研究过程中读过的、工作区之外的数据文件：从事件流的工具调用参数里取（值像一个数据文件、且真实存在）。
     这类文件是只读挂接的行情 / 面板，会被数据中枢更新——所以只记指纹，校验时变过就提示「结论所依据的数据变了」。"""
     ws = Path(ws)
     out: set[Path] = set()
@@ -80,7 +96,7 @@ def data_files(ws: Path) -> list[Path]:
     try:
         with p.open("rb") as fh:
             for raw in fh:
-                if b'"tool_use"' not in raw or b"/data/" not in raw:
+                if b'"tool_use"' not in raw:
                     continue
                 try:
                     e = json.loads(raw)
@@ -93,10 +109,11 @@ def data_files(ws: Path) -> list[Path]:
                     inp = b.get("input") if isinstance(b.get("input"), dict) else {}
                     for k in ("path", "file_path", "panel"):
                         v = str(inp.get(k) or "")
-                        if "/data/" in v and "\n" not in v and len(v) < 400:
-                            q = Path(v.split("::")[0].strip())
-                            if q.is_file() and not _inside(q, ws) and q.suffix in (".parquet", ".csv", ".json", ".sqlite", ".db"):
-                                out.add(q)
+                        if not looks_like_data_path(v):
+                            continue
+                        q = Path(v.split("::")[0].strip())
+                        if q.is_file() and not _inside(q, ws):
+                            out.add(q)
     except OSError:
         return []
     return sorted(out)
