@@ -55,7 +55,7 @@ quantman doctor --finhack-bin /root/anaconda3/envs/finhack-dev/bin/finhack
 
 ## 禁止事项
 
-- **不要**对 `/data/ssd2/finhack-dev/finhack` 执行 `pip install -e`：会向只读源码树写入 `egg-info`。
+- **不要**对 finhack 的源码目录执行 `pip install -e`：会向只读源码树写入 `egg-info`。
   需要自建环境时先复制源码（见上），`third_party/` 已在 `.gitignore` 中。
 - **不要**修改 `demo_project` 内的任何代码。QuantMan 的策略与回测写在 `quantman init` 创建的自建项目里。
 - **不要**往共享的行情目录写：`collector` 与 `kline cache` 在 QuantMan 里一律被拒。

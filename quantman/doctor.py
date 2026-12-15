@@ -31,9 +31,12 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
 
+# 自动探测的候选位置（数据根 config.yaml 的 finhack_bin 与环境变量 QUANTMAN_FINHACK_BIN 都优先）。
+# 这里只放各机器上通用的位置，不写任何一台具体机器的路径——自己的 finhack 在别处就写进 config.yaml。
 FINHACK_BIN_CANDIDATES = (
-    "/root/anaconda3/envs/finhack-dev/bin/finhack",
-    "/root/anaconda3/envs/finhack/bin/finhack",
+    "/opt/conda/envs/finhack/bin/finhack",
+    "/opt/conda/envs/finhack-dev/bin/finhack",
+    "/usr/local/envs/finhack/bin/finhack",
     # 镜像自带的 finhack（Dockerfile 的 finhack 阶段装在独立环境 /opt/fh）：排最后——
     # 数据根配置与环境变量都优先，挂了宿主 finhack 环境的部署不会被它抢走
     "/opt/fh/bin/finhack",

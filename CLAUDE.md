@@ -4,7 +4,7 @@ QuantMan：开源量化研究智能体——你给它具体的投研任务（`qu
 留下可核查的产物，再由确定性门禁裁决。三层结构——
 
 - **agent 层**：loadn（引擎 + loadn-web 控制面 + 安全栈），**唯一的 agent 框架**，不引入第二套；
-- **量化投研层**：finhack（`/data/ssd2/finhack-dev`，即 `/mnt/ssd2/finhack-dev`）；
+- **量化投研层**：finhack（独立检出，本仓库之外；位置由 `finhack_bin` / 环境变量给出）；
 - **产品层**：本仓库（`quantman` 命令行、`web/` dashboard、`quantman/packs/` 工具包）。
 
 ## 目录
@@ -37,8 +37,8 @@ python3.12 -m venv .venv && .venv/bin/pip install -e ".[dev]"   # loadn 白标�
 
 1. **loadn 是唯一底层框架**：不自研 agent 循环，不引入其他 agent 框架；需要的能力走 loadn 的缝
    （profile / skills / agents / `loadn.ext` / MCP / entry point `loadn.webui.routers` / `server.frontend_dist`）。
-2. **finhack-dev 只读**：禁止向 `/data/ssd2/finhack-dev` 写入任何文件（含 `pip install -e`，会写 egg-info）；
-   禁止修改 `demo_project` 内代码；QuantMan 的回测与策略写在自建 finhack 项目里。
+2. **finhack 源码树只读**：禁止向 finhack 的检出目录写入任何文件（含 `pip install -e`，会写 egg-info）；
+   禁止修改它自带的示例项目里的代码；QuantMan 的回测与策略写在自建 finhack 项目里。
 3. **finhack 默认经子进程 CLI 与 HTTP 接口调用**（依赖隔离：finhack 在 conda 环境，Python 3.13）。
    许可（GPL-3.0）允许进程内 import，但是否引入由依赖成本决定，不在不知不觉中发生。
 4. **不造数据**：涉及行情与回测的测试用真实数据的子集；LLM 侧测试一律 fake provider，零 token。
