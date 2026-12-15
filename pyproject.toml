@@ -24,12 +24,11 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Topic :: Office/Business :: Financial :: Investment",
 ]
-# loadn 是唯一的 agent 框架依赖。白标缝（server.frontend_dist / loadn.webui.routers）
-# 自 loadn commit 2b585c8 起提供、v0.7.94 起随 PyPI 发布；但 v0.7.94 的完工自检有误判（交付齐全也被打回 8 次），
-# 镜像与文档钉在 d949466（= v0.7.94 + 修复 + 可配的 Task 子代理超时 --task-timeout），下一个发版后可去掉：
-# `quantman doctor` 会探测并给出提示。finhack 不作为 Python 依赖（外部程序，CLI/HTTP 调用）。
+# loadn 是唯一的 agent 框架依赖（PyPI）。>=0.7.96：白标缝（server.frontend_dist / loadn.webui.routers）、
+# 完工自检两类误判修复、可配的 Task 子代理超时（--task-timeout）都在里面；`quantman doctor` 会探测并给出提示。
+# finhack 不作为 Python 依赖（外部程序，CLI/HTTP 调用）。
 dependencies = [
-  "loadn[webui]>=0.7.93",
+  "loadn[webui]>=0.7.96",
 ]
 
 [project.optional-dependencies]

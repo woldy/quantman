@@ -102,7 +102,7 @@ docker compose -f deploy/finhack/compose.yaml exec finhack finhack check --targe
 
 | 上游 | 缺省 | 本地源码包 |
 |---|---|---|
-| loadn（Apache-2.0） | 源码提交 `d949466`（= v0.7.94 + 完工自检两类误判修复 + 可配的 Task 子代理超时；白标缝自 v0.7.94 起随版发布，发版后可换 `loadn[webui]>=0.7.94`） | `deploy/make-loadn-tarball.sh <commit>` → `.env` 里 `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz` |
+| loadn（Apache-2.0） | PyPI `loadn[webui]>=0.7.96`（含白标缝、完工自检两类误判修复与可配的 Task 子代理超时；到不了 PyPI 时用源码包，见 install.md 排错） | `deploy/make-loadn-tarball.sh <commit>` → `.env` 里 `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz` |
 | finhack（GPL-3.0 / 商业双授权） | GitHub 上游 `new` 分支的公开提交 `71e16e1`（Dockerfile 的 `FINHACK_REF`；可用 `.env` 改） | `deploy/make-finhack-tarball.sh <commit>` → 生成 `deploy/finhack/finhack-src.tar.gz`，构建自动优先用它 |
 
 finhack 的 PyPI 版本是 2024 年的旧包，只能从源码装；镜像里是 **finhack 0.0.3.dev2、Python 3.12.16、非 editable 安装**，
@@ -134,15 +134,15 @@ finhack 的 PyPI 版本是 2024 年的旧包，只能从源码装；镜像里是
 镜像自带 finhack 之后，这条路只在你想用宿主上那份（例如带未提交改动的开发版）时才需要。三个挂载都必须落在**同一路径**上：
 
 - finhack 的 conda 环境（如 `/root/anaconda3/envs/finhack-dev`）——`finhack` 入口脚本的 shebang 是绝对路径，挪了就跑不起来；
-- finhack 源码树（环境里 `finhack.egg-link` 指向目录的上一级，如 `/mnt/ssd2/finhack-dev`）——包元数据在源码树里，路径不同会报「No package metadata」；
+- finhack 源码树（环境里 `finhack.egg-link` 指向目录的上一级，如 `/path/to/finhack-dev`）——包元数据在源码树里，路径不同会报「No package metadata」；
 - 行情目录挂到容器内的 `/mnt/market`。
 
 ```yaml
 # compose.yaml 的 quantman 服务里加：
 volumes:
   - /root/anaconda3/envs/finhack-dev:/root/anaconda3/envs/finhack-dev:ro
-  - /mnt/ssd2/finhack-dev:/mnt/ssd2/finhack-dev:ro
-  - /mnt/ssd2/finhack-dev/demo_project/data/market:/mnt/market:ro
+  - /path/to/finhack-dev:/path/to/finhack-dev:ro
+  - /path/to/finhack-dev/demo_project/data/market:/mnt/market:ro
 environment:
   QUANTMAN_INIT_FLAGS: --finhack-bin /root/anaconda3/envs/finhack-dev/bin/finhack --finhack-market /mnt/market
 ```

@@ -1,10 +1,36 @@
 # Changelog
 
 本文件记录 QuantMan 的全部值得注意的变更，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
-版本号遵循语义化版本。QuantMan 依赖的 loadn 白标缝计划自 v0.7.94 起随 PyPI 发布；发版前需从源码安装 loadn
-（镜像与文档缺省钉在 `d949466`）。
+版本号遵循语义化版本。QuantMan 依赖 loadn（agent 框架），直接从 PyPI 安装 `loadn[webui]>=0.7.96`。
 
 ## [Unreleased]
+
+### Changed — 2026-12-15：仓库公开后的开源门面（PyPI 依赖、CI 转绿、官网站点、清理示例机器路径）
+
+用户把仓库可见性改成 public，并要求以高标准开源项目来完善。逐项：
+
+- **loadn 钉点：源码提交 → PyPI。** 上游已发 v0.7.96（含白标缝、完工自检两类误判修复、可配的 Task 子代理超时，
+  以及「完工自检不再被写法不同的同名文件咬住」）。依赖改成 `loadn[webui]>=0.7.96`（pyproject、Dockerfile 缺省、
+  compose、`.env.example`、CI、README 中英、install / deploy / compatibility 文档、CONTRIBUTING 一并改）；
+  安装少一步、不再要求构建机能访问 GitHub 上的 loadn 仓。到不了 PyPI 时仍可用本地源码包。
+- **公开仓库的 CI 转绿。** 仓库公开后每次 push 的 python 作业都是红的（日志匿名拿不到）。在与 `ci.yml` 同形的
+  容器（`python:3.12-slim` + PyPI 上的 loadn + 仓内 extras）里复现：只有 `tests/test_bootstrap.py` 两个用例——
+  它们假设「第一条告警」是 finhack 建项目失败，而 CI 上 dashboard 没构建、`init` 会先给一条「未构建」告警。
+  改成不假设顺序；同形环境里复验通过（loadn 0.7.96 作为依赖装上）。
+- **一键安装不再卡在一句 pull 失败上。** `install.sh` 拉的 `ghcr.io/woldy/quantman:latest` 此前并不存在（镜像
+  从没推过 registry）。新增 `.github/workflows/image.yml`：main 每次推送与打 `v*` 标签时构建并推送缺省镜像
+  （latest / 短 sha / 版本号）；`install.sh` 拉不到预构建镜像时回退到源码构建并说清原因。
+  首次推送后包默认私有，仓库所有者要到 package 设置里改一次 public。
+- **官网站点 `site/`（quantman.cn）。** VitePress：中英首页（定位、八项能力、四步流程、快速开始、三层结构、
+  现状与边界、参与和许可）+ 文档区（从 `docs/` 同步，单一真源不动；指向仓库其他文件的相对链接改写为
+  GitHub 固定链接）、本地搜索、明暗主题、sitemap。部署材料在 `deploy/site/`（nginx 站点配置、rsync 发布脚本、
+  备案与证书的一次性准备）。README 的 13 张截图用当前产品重拍（旧图还写着 14 个工具 / 30 个任务书）。
+- **清理示例机器的路径与说法。** `quantman doctor` 的 finhack 自动探测候选不再写某一台机器的 anaconda 路径
+  （改为通用的 conda 位置；自己的 finhack 在别处就写进 `config.yaml` 的 `finhack_bin`——本机部署已迁过去并复验）；
+  研究员档案去掉只在示例机器上成立的代理软件名；`AGENTS.md` / `CLAUDE.md`、compose 注释与部署文档里的示例路径
+  改成 `/path/to/…` 占位。公开仓库卫生扫描（开发机路径 / 内网域名 / 私有数据 / 疑似凭据）：无凭据泄露。
+  **尚未清理**：`quantman/paths.py` 的行情与面板缺省路径、`trade.py` / `packs/tools.yaml` 的 unitrader 服务脚本
+  缺省路径——改动会波及 `init` 挂载逻辑与依赖真实数据的用例，单独一批做。
 
 ### Fixed — 2026-12-15：研究员的子代理不再被写死的 300 秒掐掉（超时可配）；面板 401 变成一扇登录门
 
