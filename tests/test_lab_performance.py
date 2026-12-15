@@ -166,7 +166,7 @@ def test_quantstats_report_and_its_numbers(tmp_path, monkeypatch):
     text = (tmp_path / "work" / "qs.html").read_text(encoding="utf-8")
     assert out["engine"] == "quantstats" and out["engine_version"] and text
     assert '<script src="http' not in text and "cdn.plot.ly" not in text, "quantstats 0.0.86 的报表是内联 SVG，无外链脚本"
-    assert not (tmp_path / ".perf" / "qs.returns.csv").exists(), "临时收益文件用完即删"
+    assert not (tmp_path / ".perf").exists(), "临时收益文件与它的目录用完即删"
     # 数值裁判：quantstats 的夏普 / 最大回撤 / CAGR / 标准索提诺与自有口径逐项对上
     res = QSA.report(p, tmp_path / "qs2.html", title="x", periods_per_year=252, rf=0.0, timeout=300)
     assert res.returncode == 0 and res.metrics and res.version

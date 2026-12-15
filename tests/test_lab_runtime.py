@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -150,3 +152,14 @@ def test_run_passes_only_allowlisted_env(tmp_path, lab_py, monkeypatch):
     env = captured["env"]
     assert env["TUSHARE_TOKEN"] == "tok" and env["QUANTMAN_HOME"] == str(tmp_path)
     assert "QM_SECRET_LEAK" not in env and env["PYTHONDONTWRITEBYTECODE"] == "1" and env["PYTHONPATH"]
+
+
+def test_unwritable_cwd_gives_a_plain_message(monkeypatch, tmp_path):
+    """容器里缺省在只读的 /app 下执行 `quantman lab …`：要说「目录不可写、换地方」，不是一串 PermissionError。"""
+    def boom(self, *a, **k):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(runtime, "lab_python", lambda explicit=None: sys.executable)
+    monkeypatch.setattr(Path, "mkdir", boom)
+    with pytest.raises(LabUnavailable, match="当前目录不可写"):
+        runtime.run("pricing", {}, cwd=tmp_path)

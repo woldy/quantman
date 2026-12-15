@@ -330,6 +330,10 @@ def quantstats_report(params: dict, cwd: Path) -> dict:
         res = qs_adapter.report(tmp, dest, title=str(params.get("title") or column), periods_per_year=ppy, rf=rf)
     finally:
         tmp.unlink(missing_ok=True)
+        try:
+            tmp.parent.rmdir()  # 临时目录用完即收，不给工作区留空壳
+        except OSError:
+            pass
     if res.returncode != 0:
         raise LabError(f"quantstats 报表失败（退出码 {res.returncode}）：{res.output_tail[-600:]}")
     return {"engine": "quantstats", "engine_version": res.version, "python": res.python,

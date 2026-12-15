@@ -149,7 +149,10 @@ def run(recipe: str, params: dict, *, cwd: Path | str, python: str | None = None
                              "或设 QUANTMAN_LAB_PYTHON 指向一个装了数值栈的解释器")
     cwd = Path(cwd)
     work = cwd / ".lab"
-    work.mkdir(parents=True, exist_ok=True)
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+    except PermissionError as e:  # 容器里缺省在 /app（只读）：给人话，不吐一串 traceback
+        raise LabUnavailable(f"当前目录不可写，数值栈要在其中落临时文件（{cwd}）：换到研究工作区或任何可写目录再执行") from e
     stamp = f"{os.getpid()}-{time.time_ns()}"
     pin, pout = work / f"{recipe}.{stamp}.params.json", work / f"{recipe}.{stamp}.out.json"
     pin.write_text(json.dumps(params, ensure_ascii=False, default=str), encoding="utf-8")
