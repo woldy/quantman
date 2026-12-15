@@ -1,0 +1,44 @@
+name: site
+
+# 官网 quantman.cn（site/ 下的 VitePress 静态站点）：构建 + 产物断言 + 站点配置的行为断言。
+# 文档区的唯一真源是仓库 docs/，所以 docs/ 变了也要跑。发布是手工的（deploy/site/README.md）。
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "site/**"
+      - "docs/**"
+      - "deploy/site/**"
+      - ".github/workflows/site.yml"
+  pull_request:
+    paths: *paths
+
+permissions: read-all
+
+jobs:
+  site:
+    name: site · build + 产物与站点配置断言
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - name: npm ci
+        run: npm ci --no-audit --no-fund
+        working-directory: site
+      - name: build（先从 docs/ 同步文档区）
+        run: npm run build
+        working-directory: site
+      - name: 产物断言（页面齐、没有死链与外链图片、没有某一台机器的路径、中文文案与备案号在）
+        run: python3 deploy/site/test_site.py dist
+      - name: 站点配置的行为断言（容器里的 nginx：文档地址回落、404、缓存、压缩）
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w python:3.12-alpine sh -c '
+            apk add --no-cache nginx >/dev/null &&
+            python deploy/site/test_site.py nginx'
+      - name: 发布脚本语法
+        run: sh -n deploy/site/deploy.sh
