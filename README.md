@@ -48,6 +48,8 @@ python3.12 -m venv .venv
 # loadn 的白标缝自 v0.7.94 起随 PyPI 发布，但 v0.7.94 的完工自检有误判（交付齐全也被连续打回）——钉源码提交 f447907（= v0.7.94 + 修复）：
 .venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"
 .venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"     # 数值栈、QuantLib、开源数据接口（akshare）
+# 可选：独立裁判与港美股数据（alphalens / empyrical+quantstats / skfolio / TA-Lib / yfinance，都是 MIT·BSD·Apache）
+.venv/bin/pip install -e ".[lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf]"
 
 # 1b) dashboard 是前端产物，源码检出要自己构建（需要 Node，开发与 CI 用的是 22；约 10 秒）
 cd web && npm ci && npm run lint && npm run build && cd ..       # 产物在 web/dist，下一步的 init 会自动指向它
@@ -82,9 +84,15 @@ cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantm
 
 ## 你得到什么
 
-- **研究会话**：loadn 驱动研究；agent 有十四个领域工具——finhack 系（FinhackCLI、FinhackAPI、QuantPanel、
+- **研究会话**：loadn 驱动研究；agent 有十七个领域工具——finhack 系（FinhackCLI、FinhackAPI、QuantPanel、
   QuantBacktest、QuantReport、QuantTrade，以及可选的 QuantQlib）与数值栈系（QuantMarketData、QuantPricing、
-  QuantAssetPricing、QuantPortfolio、QuantVol、QuantOptions、QuantAttribution），九个技能与五个数字员工。
+  QuantAssetPricing、QuantPortfolio、QuantVol、QuantOptions、QuantAttribution，以及 2026-12-15 新增的 QuantFactor
+  因子诊断、QuantPerformance 绩效与对拍、QuantSignals 技术指标），十个技能与五个数字员工。
+- **接了更多开源工具，并且互相对拍**：因子诊断（IC / 分层 / 换手 / 衰减）、组合的尾部风险目标（最小 CVaR / CDaR、
+  鲁棒均值方差、持仓只数约束）与嵌套走样本外验证、技术指标（含 warm-up 敏感性）、港美股开源数据的第三条路（yfinance）。
+  产品工具是 QuantMan 自己的配方；alphalens、empyrical、quantstats、skfolio、TA-Lib 只当独立裁判，在测试里逐项对拍
+  （夏普 / 回撤 < 1e-8，CVaR / CDaR 目标值 < 1e-7，技术指标逐位）。许可证逐个打开原文核过，口径差逐条写明——见
+  [开源金融工具](docs/libraries.md)。
 - **不止股票**：数值栈（`[lab]` extras：numpy / pandas / scipy / statsmodels / arch / cvxpy，可选 QuantLib）覆盖
   期权与固收定价（BS / 二项树 / Heston / 蒙特卡洛、隐含波动率曲面、SABR、债券久期、Nelson-Siegel 曲线）、
   资产定价（三因子五因子构建、Newey-West、Fama-MacBeth、事件研究、收益复制）、组合优化（均值方差 / 风险平价 / HRP /
@@ -98,7 +106,7 @@ cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantm
   能力（它能做什么 / 基准）、系统（定时任务 / 成本 / 设置）。「研究记录」是同一批研究的三种看法：全部记录、案例（把每份研报的
   结论先行直接摆在卡片上）、按问题（同一问题的多次尝试）；研究 / 对话 / 问题 / 对比共用同一种详情页——返回、类型、标题、
   元信息总在同一个位置。一次研究的详情是 结果（研报全文）/ 过程（每一次工具调用的时间线）/ 证据（五道门的逐关结果、
-  三项声明、登记的证据文件）/ 文件 / 上下文；「它能做什么」摆出工作流、门禁、14 个工具、技能、数字员工、数据地图与运行环境
+  三项声明、登记的证据文件）/ 文件 / 上下文；「它能做什么」摆出工作流、门禁、17 个工具、技能、数字员工、数据地图与运行环境
   （内置回测引擎自己的原始记录折叠在页尾，只给排错用，不占导航）。明暗两套主题。
 - **带守卫的执行**：会写共享行情目录的命令（`collector`、`kline cache`）一律拒绝；回测默认
   `FINHACK_RULE_MODE=versioned`；每次执行都留运行记录。

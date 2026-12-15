@@ -84,9 +84,13 @@ WORKDIR /app
 COPY pyproject.toml README.md LICENSE NOTICE ./
 COPY quantman/ quantman/
 # packs/ 已随包分发（quantman/packs），editable 安装后包内即可见；web/dist 仍在包外，由 QUANTMAN_WEB_DIST 指路
-# 数值栈随镜像走（定价 / 资产定价 / 组合 / 波动率 / 期权）：[lab] 是 numpy 系，[lab-quantlib] 是 Heston / 美式 / 债券日程
+# 数值栈随镜像走（定价 / 资产定价 / 组合 / 波动率 / 期权 / 因子 / 绩效 / 指标）：[lab] 是 numpy 系，[lab-quantlib] 是
+# Heston / 美式 / 债券日程；[lab-factor,lab-perf,lab-portfolio,lab-talib] 是独立裁判（alphalens / empyrical+quantstats /
+# skfolio / TA-Lib），[open-data,open-data-yf] 是开源数据（akshare / yfinance）。裁判与数据源都是可选依赖，缺了如实报。
+# TA-Lib 走预编译 wheel（自带 C 库）：linux x86_64 / macOS arm64 / Windows x86_64 的 cp312 都有；其它平台会退回源码编译而失败。
 RUN pip install --no-cache-dir --no-deps -e . \
-    && pip install --no-cache-dir ".[lab,lab-quantlib]" \
+    && pip install --no-cache-dir ".[lab,lab-quantlib,lab-factor,lab-perf,lab-portfolio,lab-talib,open-data,open-data-yf]" \
+    && python -c "import alphalens, empyrical, quantstats, skfolio, talib, yfinance, akshare, QuantLib, cvxpy, arch" \
     && useradd --create-home --uid 10001 quantman \
     && mkdir -p /data && chown quantman:quantman /data
 COPY --from=web /src/dist /app/web/dist

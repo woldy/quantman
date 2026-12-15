@@ -75,10 +75,18 @@ install on the host) — see [docs/deploy.md](docs/deploy.md).
 
 ## What you get
 
-- **Research sessions.** loadn drives the research; the agent has fourteen domain tools — the finhack set
+- **Research sessions.** loadn drives the research; the agent has seventeen domain tools — the finhack set
   (`FinhackCLI`, `FinhackAPI`, `QuantPanel`, `QuantBacktest`, `QuantReport`, `QuantTrade`, optional `QuantQlib`) and
   the numerical set (`QuantMarketData`, `QuantPricing`, `QuantAssetPricing`, `QuantPortfolio`, `QuantVol`,
-  `QuantOptions`, `QuantAttribution`) — nine skills and five digital employees.
+  `QuantOptions`, `QuantAttribution`, plus `QuantFactor` factor diagnostics, `QuantPerformance` performance stats with
+  cross-checks and `QuantSignals` technical indicators) — ten skills and five digital employees.
+- **More open-source tools, cross-checked against each other.** Factor diagnostics (IC / quantiles / turnover / decay),
+  tail-risk portfolio objectives (min CVaR / CDaR, robust mean-variance, cardinality) with nested walk-forward validation,
+  technical indicators with warm-up sensitivity, and yfinance as a third open-data lane for HK/US shares. The product
+  tools are QuantMan's own recipes; alphalens, empyrical, quantstats, skfolio and TA-Lib act only as independent
+  referees in the tests (Sharpe / drawdown agree to 1e-8, CVaR / CDaR objectives to 1e-7, indicators to the last digit).
+  Every licence was checked against the repository's LICENSE text and every convention difference is written down —
+  see [Open-source finance libraries](docs/libraries.md) (Chinese).
 - **Beyond equities.** The numerical stack (`[lab]` extras: numpy / pandas / scipy / statsmodels / arch / cvxpy,
   optional QuantLib) covers derivatives and fixed income (Black-Scholes / binomial / Heston / Monte Carlo, implied-vol
   surfaces, SABR, duration, Nelson-Siegel curves), asset pricing (FF3/FF5 construction, Newey-West, Fama-MacBeth,

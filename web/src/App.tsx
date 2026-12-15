@@ -30,7 +30,7 @@ import { StudiesPage, type StudyView } from './studies'
 
 // ---------------------------------------------------------------- 直接对话（新建 + 历史列表）
 const PROFILES = [
-  ['quant-researcher', '量化研究员（缺省：带 QuantMan 的研究工作流与 14 个工具）'],
+  ['quant-researcher', '量化研究员（缺省：带 QuantMan 的研究工作流与 17 个工具）'],
   ['researcher', '通用研究员'],
   ['coder', '工程师'],
   ['assistant', '助理'],

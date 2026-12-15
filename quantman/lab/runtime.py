@@ -102,7 +102,8 @@ def describe(explicit: str | None = None) -> str:
         return "没有带 numpy / pandas 的解释器"
     code = ("import json\n"
             "out = {}\n"
-            "for name in ('numpy', 'pandas', 'scipy', 'statsmodels', 'QuantLib', 'cvxpy', 'arch'):\n"
+            "for name in ('numpy', 'pandas', 'scipy', 'statsmodels', 'QuantLib', 'cvxpy', 'arch',\n"
+            "               'skfolio', 'talib', 'alphalens', 'quantstats', 'empyrical', 'yfinance'):\n"
             "    try:\n"
             "        out[name] = getattr(__import__(name), '__version__', '?')\n"
             "    except Exception:\n"
@@ -121,6 +122,11 @@ def describe(explicit: str | None = None) -> str:
     text = f"{py} → {' / '.join(have) or 'numpy / pandas'}"
     if missing:
         text += f"（未装：{'、'.join(missing)}——对应的高级定价 / 凸优化 / GARCH 配方不可用，其余照常）"
+    labels = {"skfolio": "skfolio", "talib": "TA-Lib", "alphalens": "alphalens", "quantstats": "quantstats",
+              "empyrical": "empyrical", "yfinance": "yfinance"}
+    got = [v for k, v in labels.items() if versions.get(k)]
+    if got:
+        text += f"；独立裁判 / 开源数据已装：{'、'.join(got)}"
     return text
 
 

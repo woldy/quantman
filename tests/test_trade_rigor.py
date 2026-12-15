@@ -86,7 +86,6 @@ def test_query_string_is_stripped_before_write_scan():
 
 def test_read_success_returns_status_and_json_data(monkeypatch):
     """read() 的成功路径：状态码与 JSON body 原样装进返回值（拨号打桩，不连真服务）。"""
-    import io
     import json as _json
 
     payload = {"adapters": [{"id": "qmt"}]}

@@ -75,3 +75,47 @@ tools:
     access: r
     provides: [QuantOptions]
     required: false
+
+  # ---- 2026-12-15 引入的开源金融工具（独立裁判 / 开源数据补路）。许可证逐个打开仓库 LICENSE 原文核过，见 docs/libraries.md。
+  # 产品工具都是 QuantMan 自己的配方；下面这些库只在测试、cross_check 与 tools doctor 里当第二双眼睛——
+  # 没装就如实报不可用，不静默降级成别的算法。
+  - name: empyrical
+    type: adapter
+    description: empyrical-reloaded（可选，Apache-2.0）：绩效指标的独立裁判——夏普 / 年化 / 波动 / 回撤 / 卡玛 / 标准索提诺逐项对拍
+    module: quantman.adapters.empyrical
+    access: r
+    provides: [QuantPerformance]
+    required: false
+
+  - name: quantstats
+    type: adapter
+    description: quantstats（可选，Apache-2.0）：绩效报表与数值裁判；报表在它自己的解释器里出（QUANTSTATS_PYTHON > 数值解释器）
+    module: quantman.adapters.quantstats
+    access: rw
+    write_scope: 研究工作区（.html 报表）
+    provides: [QuantPerformance]
+    required: false
+
+  - name: alphalens
+    type: adapter
+    description: alphalens-reloaded（可选，Apache-2.0，仅维护）：因子诊断的独立裁判——IC / 分层 / 秩自相关 / 换手对拍（ALPHALENS_PYTHON > 数值解释器）
+    module: quantman.adapters.alphalens
+    access: r
+    provides: [QuantFactor]
+    required: false
+
+  - name: skfolio
+    type: adapter
+    description: skfolio（可选，BSD-3）：CVaR / CDaR 组合的独立裁判
+    module: quantman.adapters.skfolio
+    access: r
+    provides: [QuantPortfolio]
+    required: false
+
+  - name: ta-lib
+    type: adapter
+    description: TA-Lib（可选，BSD-2，wheel 自带 C 库）：技术指标的独立裁判
+    module: quantman.adapters.talib
+    access: r
+    provides: [QuantSignals]
+    required: false

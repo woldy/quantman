@@ -10,8 +10,8 @@ QuantMan 的「集成很多工具」不靠给每个工具写一层包装，而�
 | **finhack vendor 插件** | 回测引擎、数据源、因子集 | 按 finhack 的 Vendor 路由约定写插件类；QuantMan 不改 finhack 源码树，走用户覆盖目录或 fork 副本 | qlib 作为回测引擎（路径 A） |
 | **QuantMan 适配器** | 有自己 Python 包的工作流型工具 | `quantman/adapters/<name>.py`：定位解释器、转发命令、不换算口径 | qlib 工作流（路径 B，默认） |
 | **MCP 服务** | 以 MCP 形式提供能力的工具 | 在会话或全局 `.mcp.json` 声明；配置要过 `quantman.trade.guard_mcp_config` 这类守卫 | unitrader（只读工具面） |
-
 | **数值栈配方** | 有自己的 Python 包、但不需要独立运行环境的计算库 | `quantman/lab/<recipe>.py`：在「数值解释器」（装了 `[lab]` extras）里以子进程执行，JSON 进 JSON 出；包一个 `loadn.ext` 工具 | 定价 / 资产定价 / 组合 / 波动率 / 期权（QuantLib、cvxpy、arch 都是可选依赖） |
+| **独立裁判** | 用来核对 QuantMan 自己算得对不对的成熟库 | 产品工具用自己的配方；库只在测试 / `cross_check` 里对同一份数据再算一遍，逐项比。与数值栈同装的走 `quantman/adapters/_lablib.py` 的体检，要独立解释器的走 `quantman/adapters/<name>.py` | alphalens（因子）、empyrical / quantstats（绩效）、skfolio（组合）、TA-Lib（指标） |
 
 数值栈是「适配器」路径的变体：解释器由 `quantman.lab.runtime` 定位（`QUANTMAN_LAB_PYTHON` > QuantMan 自己的解释器 >
 finhack 的解释器），每个配方是一个 `run(params, cwd) -> dict` 函数，统一经 `python -m quantman.lab <recipe>` 执行；
@@ -41,7 +41,8 @@ finhack 的解释器），每个配方是一个 `run(params, cwd) -> dict` 函�
 `quantlab` / `quantlib` / `tushare` 三项是数值栈的体检：数值解释器在哪、装了哪些可选库（没装的会点名——对应的高级配方
 不可用，其余照常）、期权行情源的令牌配了没有（只报「配了 / 没配」，不显示令牌）。
 
-必需项失败退出码为 1；可选项只告警。
+必需项失败退出码为 1；可选项只告警。2026-12-15 起注册表还登记了五个独立裁判（`empyrical` / `quantstats` / `alphalens` /
+`skfolio` / `ta-lib`），未装时如实告警；许可证表 `quantman.doctor.LICENSES` 按仓库 LICENSE 原文更新（见 `docs/libraries.md`）。
 
 ## 写一个 `loadn.ext` 工具
 
@@ -68,3 +69,19 @@ finhack 的解释器），每个配方是一个 `run(params, cwd) -> dict` 函�
 4. 回测的结束日至少比数据集最后一天早一个交易日（每一步要取「下一交易日」做步长终点，否则索引越界）。
 
 体检：`QLIB_PYTHON=/path/to/python quantman tools doctor` 的 qlib 一项应为 ✓，并指出实际使用的解释器。
+
+## 独立裁判适配器（2026-12-15）
+
+产品工具是 QuantMan 自己的配方，裁判只在测试与 `cross_check` 里出现——所以裁判缺席不影响任何产品能力。
+
+- **与数值栈同装**（empyrical / skfolio / TA-Lib / alphalens 0.5.1+）：`quantman/adapters/_lablib.py` 的 `probe_lab_lib(module, dist)`
+  在**数值解释器**里 import 一下（配方是在那里跑的，体检也得看同一个解释器）。每个库一个十来行的适配器模块
+  （`empyrical.py` / `skfolio.py` / `talib.py`），提供 `available()` / `resolved()` 给 `tools doctor`。
+- **要独立解释器**（quantstats；alphalens 也可以）：`quantman/adapters/quantstats.py` 的解析序是
+  `QUANTSTATS_PYTHON` > 数值解释器（装了 quantstats 就用它）；报表由 quantstats 写在工作区里，指标以 JSON 回传。
+  alphalens 是 `ALPHALENS_PYTHON` > 数值解释器，对拍脚本是 `tests/xcheck_alphalens_factor.py`（pip 安装形态不带 `tests/`，
+  所以那一份只能交叉核对到「脚本不在」为止）。
+- **写一个新的裁判**：加 extras（`pyproject.toml`）→ 十来行的适配器 → `packs/tools.yaml` 登记 → `doctor.LICENSES` 按原文登记 →
+  在对应配方的测试里加一条「设了环境变量才跑」的对拍用例 → `docs/libraries.md` 写明版本、许可证、口径差。
+  对拍用例必须**先对齐口径再比**：无风险利率是逐期还是年化、标准差是样本还是总体、年化按期数还是按日历天数——
+  这一轮四处口径差（索提诺的分母、布林带的标准差、TA-Lib 的 MACD 开头、CDaR 的峰值）都是对拍逼出来的。

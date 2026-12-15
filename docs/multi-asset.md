@@ -11,6 +11,8 @@ QuantMan 不只做股票投研。数值栈（`quantman/lab/`）把期权与固�
 ```bash
 pip install -e ".[lab]"            # numpy / pandas / scipy / pyarrow / statsmodels / arch / cvxpy
 pip install -e ".[lab-quantlib]"   # 可选：Heston、美式近似、日历日程债券等高级定价
+# 可选的独立裁判（产品工具不依赖它们；装了测试里就会逐项对拍）：见 docs/libraries.md
+pip install -e ".[lab-factor,lab-perf,lab-portfolio,lab-talib]"   # alphalens / empyrical+quantstats / skfolio / TA-Lib
 ```
 
 数值栈是**可选依赖**：没装时工具如实报「数值栈是可选依赖」，不会悄悄换一种算法。解释器的定位序：
@@ -37,6 +39,9 @@ quantman data open-status
   `source=open` / `hub` 可强制。返回里的 `source` 写明用的是哪边。
 - 口径：A 股个股缺省前复权（新浪 `adjust=qfq`）；指数、ETF（新浪）、期货主力不复权——`per_code[].source` 写明每个代码实际走的路与复权。
   复权与换月口径由数据源决定，研报里要写明。加密 / 外汇 / 宏观 / 财务暂无开源接入（`quantman lab open-data --json '{"action":"sources"}'`）。
+- **港美股的第三条路 yfinance**（可选 `[open-data-yf]`，Apache-2.0，Yahoo 的**非官方**接口）：排在 akshare 两条路之后；
+  美股代码去掉东财的市场前缀（`105.MSFT` → `MSFT`）、港股补足 4 位（`00700.HK` → `0700.HK`）；`qfq` 对应 `auto_adjust=True`，
+  不支持 `hfq`；三条都失败按代码报错、不落盘。本机实测不通（返回空表），如实报。
 - 界面上「它能做什么 → 数据」把开源数据与本机数据中枢分开展示；本机数据中枢是私有数据、只读挂接，不属于开源发布，页面不显示它的绝对路径。
 
 ## 2. 两条入口，同一套配方
@@ -46,7 +51,8 @@ quantman data open-status
 | 研究员（loadn 引擎） | `QuantMarketData` / `QuantPricing` / `QuantAssetPricing` / `QuantPortfolio` / `QuantVol` / `QuantOptions` 六个工具 |
 | 数字员工、脚本、终端 | `quantman lab <recipe> --json '{…}'`（`--params-file` 传大参数；结果 JSON 到 stdout，失败退出码 1） |
 
-配方名：`market-data`、`pricing`、`asset-pricing`、`portfolio`、`volatility`、`options`。每个配方按 `action` 分支：
+配方名：`market-data`、`pricing`、`asset-pricing`、`portfolio`、`volatility`、`options`、`attribution`，以及 2026-12-15 新增的
+`factor`（因子诊断）、`performance`（绩效与对拍）、`signals`（技术指标）。每个配方按 `action` 分支：
 
 ```bash
 quantman lab pricing --json '{"action":"price","kind":"put","style":"american","S":2.6,"K":2.65,"T":0.08,"r":0.02,"q":0,"sigma":0.2,"engine":"python"}'
@@ -114,8 +120,13 @@ quantman data fetch-options --exchanges SSE --start 2015-02-09      # 期权行�
 
 ### 4.3 组合（`portfolio`）
 
-`optimize`（equal / min_variance / mean_variance / max_sharpe / risk_parity / max_diversification / hrp / black_litterman）、
-`backtest`（走样本外、按换手计成本）、`metrics`。凸问题有 cvxpy 时精确解，否则 SLSQP；最大夏普与最大分散本来就不是凸问题。
+`optimize`（equal / min_variance / mean_variance / max_sharpe / risk_parity / max_diversification / hrp / black_litterman；
+**尾部风险类** `cvar` / `cdar`（线性规划精确解，β 缺省 0.95）/ `mdd`（启发式：一组 β 的 CDaR 解里挑真实回撤最小的）/
+`robust`（均值不确定下的鲁棒均值方差，`kappa` 是均值错几个标准差）；`max_assets=k` 最多持有 k 只——子集不超过 3000 个时穷举、
+否则按权重裁剪重解，输出写明是哪一种）、`backtest`（走样本外、按换手计成本）、`metrics`、
+`nested_cv`（嵌套走样本外：参数只在训练窗里靠内层样本外选，报 `optimism_gap` 与不嵌套的对照）。凸问题有 cvxpy 时精确解，否则 SLSQP；
+CVaR / CDaR 是线性规划（cvxpy 或 scipy 的 HiGHS）。输出里的 `tail_risk` 三个数一起看：`cvar`（最差 5% 时期的平均单期损失）、
+`cdar`（最差 5% 时期的平均回撤，**加法口径从峰值算**）、`max_drawdown`（复利净值的最大回撤）。
 
 ### 4.4 波动率（`volatility`）
 
@@ -134,6 +145,27 @@ quantman data fetch-options --exchanges SSE --start 2015-02-09      # 期权行�
 不建模保证金、行权交割与股票佣金——研报的局限里必须写。记账恒等式：权益 = 资金基数 + 账户权益 − 首日账户权益，
 交易日志可逐笔重算现金（测试里就是这样核的）。
 
+### 4.6 因子诊断（`factor`）
+
+`summary` / `ic` / `quantile` / `turnover` / `decay` / `cross_check`。口径：信号日 t 收盘才有因子，**缺省 lag=1**（t+1 日收盘建仓）；
+`lag=0` 是 alphalens 的缺省（按 t 日收盘建仓），用 t 日收盘算的因子在 lag=0 下是前视——`summary` 的 `lag_sensitivity`
+会把两者对照，差一个量级就提示核对因子的输入时点。只给 `ret` 列时必须写 `ret_convention=prev|next`，不写就报错。
+IC 是逐日截面 Spearman；分组缺省按值 `qcut`（并列值同组，与 alphalens 一致）；换手看因子秩自相关与头尾组换手；
+`decay` 把因子往前挪 k 期看信息半衰期。装了 alphalens 时 `cross_check` 让它对同一份数据再算一遍。
+
+### 4.7 绩效与对拍（`performance`）
+
+`stats`：自有指标 + `cross_check`（装了 empyrical 时夏普 / 年化 / 波动 / 最大回撤 / 卡玛 / 标准索提诺逐项对拍，差 > 1e-8 的列出来）。
+两种索提诺并存：`sortino_ddr` 是标准的（分母是全部期数），旧的 `sortino` 是负收益子集的标准差（偏大）——新研报用前者。
+`tearsheet`：自包含的 HTML（指标表、净值、回撤、月度热力图，无外部脚本）；`engine=quantstats` 时改由 quantstats 在它自己的
+解释器里出报表。年化因子按日期频率推断。
+
+### 4.8 技术指标（`signals`）
+
+`indicators`（sma / ema / wma / rsi / roc / vol / macd / boll / atr / kdj / obv；EMA 缺省 SMA 种子、布林带用总体标准差、ROC 是小数、
+KDJ 初值 50），`events`（金叉 / 死叉：今天严格在上（下）、昨天在不高于（不低于）；最早次日才能照此交易），
+`warmup`（把历史逐段截短重算，给出每个指标的 `stable_history`——递推型指标要远多于 warmup 的历史才稳定）。
+
 ## 5. 口径与坑（实测得来）
 
 - 期权价格按最小变动价位报价（ETF 期权 0.0001）：无套利边界的容差取「半个价位 + 标的报价的舍入」，否则深度实值合约
@@ -150,5 +182,7 @@ quantman data fetch-options --exchanges SSE --start 2015-02-09      # 期权行�
 ## 6. 技能与任务
 
 技能：`derivatives-pricing`、`asset-pricing-models`、`portfolio-construction`、`multi-asset-research`。
-任务（`quantman task list`）：期权隐含波动率曲面、备兑与领口、期货 CTA、期货期限结构、协整配对、三因子、风险平价、
-GARCH 目标波动、可转债双低、基金风格分析、跨资产相关性、收益率曲线。
+技能另有 `technical-signals`。任务（`quantman task list`）：期权隐含波动率曲面、备兑与领口、期货 CTA、期货期限结构、协整配对、
+三因子、风险平价、GARCH 目标波动、可转债双低、基金风格分析、跨资产相关性、收益率曲线；2026-12-15 新增（只要有开源行情就能跑）
+`factor-ic-decay`（动量因子在行业 ETF 上的 IC / 换手 / 半衰期）、`portfolio-cvar-vs-variance`（最小方差 vs 最小 CVaR / CDaR）、
+`ma-signal-warmup`（均线金叉死叉，先把 warm-up 量清楚）。

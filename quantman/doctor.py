@@ -322,8 +322,11 @@ def render_json(probes: list[Probe]) -> str:
 # 开源产品集成外部框架时，许可证是硬约束：Commons Clause 不能卖、AGPL 对外提供服务要开源、
 # 「仅非商业」直接不能用。用户往往是在被法务拦下时才知道——体检时就把这件事摆出来。
 LICENSES: dict[str, str] = {
+    # —— 2026-12-15 逐个打开仓库 LICENSE 原文核过（缓存见任务产物 notes/raw/ostools；结论见 docs/libraries.md）——
     "qlib": "MIT（干净）",
     "akshare": "MIT（干净）",
+    "yfinance": "Apache-2.0（干净；但它是 Yahoo 的非官方接口）",
+    "baostock": "BSD（干净；仓库原文未核到）",
     "numpy": "BSD-3（干净）",
     "pandas": "BSD-3（干净）",
     "scipy": "BSD-3（干净）",
@@ -332,15 +335,40 @@ LICENSES: dict[str, str] = {
     "cvxpy": "Apache-2.0（干净）",
     "QuantLib": "BSD-2（干净）",
     "pyarrow": "Apache-2.0（干净）",
+    "scikit-learn": "BSD-3（干净）",
+    "empyrical-reloaded": "Apache-2.0（干净）",
+    "quantstats": "Apache-2.0（干净）",
+    "alphalens-reloaded": "Apache-2.0（干净；官方文档写明只做缺陷 / 安全 / 兼容性维护）",
+    "pyfolio-reloaded": "Apache-2.0（干净）",
+    "zipline_reloaded": "Apache-2.0（干净，但仅维护）",
+    "skfolio": "BSD-3（干净）",
+    "Riskfolio-Lib": "BSD-3（自身干净，但硬依赖带 Commons Clause 的 vectorbt——装它就把受限许可带进来）",
+    "PyPortfolioOpt": "MIT（干净）",
+    "TA-Lib": "BSD-2（ta-lib-python 的 LICENSE；wheel 里的 TA-Lib C 库是 BSD-3）",
+    "pandas_ta": "MIT（PyPI 元数据没写，仓库原文未取到——未核实）",
+    "hmmlearn": "BSD-3（干净；2024-10 后没有发版）",
+    "ruptures": "BSD-2（干净）",
+    "sktime": "BSD-3（干净）",
+    "lightgbm": "MIT（干净）",
+    "shap": "MIT（干净）",
+    "ccxt": "MIT（干净；含下单接口，QuantMan 一期只读不用）",
+    "exchange_calendars": "Apache-2.0（干净）",
+    "pandas-datareader": "BSD-3（干净）",
+    "vnpy": "MIT（干净；实盘交易框架）",
+    "OpenBB": "Apache-2.0（5.0.0 的 PyPI 元数据与仓库 LICENSE；旧版是 AGPL-3.0——装旧版要另核）",
     "loadn": "Apache-2.0（干净）",
-    "backtrader": "GPL-3.0（copyleft，且 2023-04 起停止维护）",
+    "backtrader": "GPL-3.0（copyleft；2023-04-19 起没有再发版）",
     "backtesting": "AGPL-3.0（网络 copyleft：对外提供服务须开源）",
     "vectorbt": "Apache-2.0 + Commons Clause（不能卖，也不能提供价值主要来源于它的服务）",
-    "rqalpha": "定制：仅限非商业",
-    "zipline_reloaded": "Apache-2.0（干净，但仅维护）",
+    "lib-pybroker": "Apache-2.0 + Commons Clause（同上）",
+    "rqalpha": "定制许可：非商业用途按 Apache-2.0，商业用途须米筐科技书面授权——"
+                "PyPI 元数据写的是 Apache-2.0，以仓库 LICENSE 原文为准",
+    "freqtrade": "GPL-3.0-only（copyleft；加密交易机器人，含实盘）",
+    "nautilus_trader": "LGPL-3.0-or-later（动态链接一般可用；含实盘）",
+    "FinancePy": "GPL-3.0-or-later（与 QuantMan 同款，但与 QuantLib 重叠，未引入）",
 }
 # 这些是「装了就要提醒」的：不是干净许可，或者已经不维护
-LICENSE_WATCH = {"backtrader", "backtesting", "vectorbt", "rqalpha"}
+LICENSE_WATCH = {"backtrader", "backtesting", "vectorbt", "lib-pybroker", "rqalpha", "Riskfolio-Lib"}
 
 
 def probe_licenses(python: str | None = None) -> Probe:

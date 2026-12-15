@@ -1,0 +1,261 @@
+"""组合扩展：CVaR / CDaR / 最大回撤 / 鲁棒 / 持仓只数 / 嵌套走样本外。
+
+手算真值当裁判；skfolio（BSD-3）当独立裁判——同一问题两边都解出来比目标值。
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+pytest.importorskip("scipy")
+pytest.importorskip("pyarrow")
+
+from quantman.lab import LabError  # noqa: E402
+from quantman.lab import portfolio as P  # noqa: E402
+
+
+def _cvar_two_assets() -> np.ndarray:
+    """A：8 天 +1%、2 天 −10%；B：8 天 +1%、2 天 −6%（坏日子错开）。β=0.8、T=10 → 最差 2 天的平均损失。"""
+    rA = np.array([-0.10, -0.10] + [0.01] * 8)
+    rB = np.array([0.01, 0.01, -0.06, -0.06] + [0.01] * 6)
+    return np.column_stack([rA, rB])
+
+
+def test_min_cvar_matches_hand_computed_interior_solution():
+    R = _cvar_two_assets()
+    # 权重 x 给 A（A 的坏日子里 B 是 +1%）：最差 2 天的损失 = max(0.11x − 0.01, 0.06 − 0.07x)
+    # 两者相等处最优：0.18x = 0.07 → x = 7/18；CVaR* = 0.11·(7/18) − 0.01 = 0.032778
+    x = 0.07 / 0.18
+    w, note = P.cvar_weights(R, beta=0.8)
+    assert w == pytest.approx([x, 1 - x], abs=1e-5), note
+    assert P._cvar_of(R, w, 0.8) == pytest.approx(0.11 * x - 0.01, abs=1e-6)
+    assert "线性规划" in note
+
+
+def test_min_cvar_highs_fallback_gives_the_same_answer(monkeypatch):
+    monkeypatch.setitem(sys.modules, "cvxpy", None)  # 装作没装 cvxpy：走 scipy 的 HiGHS
+    R = _cvar_two_assets()
+    w, note = P.cvar_weights(R, beta=0.8)
+    assert note.endswith("HiGHS 精确解（未装 cvxpy）") and w == pytest.approx([0.07 / 0.18, 1 - 0.07 / 0.18], abs=1e-6)
+    w_cd, note_cd = P.cdar_weights(np.random.default_rng(1).normal(0.0002, 0.01, (80, 3)), beta=0.9)
+    assert note_cd.endswith("HiGHS 精确解（未装 cvxpy）"), "CDaR 的 HiGHS 分支也要能跑"
+    assert abs(w_cd.sum() - 1) < 1e-6 and (w_cd >= -1e-9).all()
+
+
+def test_cdar_measures_drawdown_from_the_peak_not_loss_since_inception():
+    """单资产、单调上涨：从起点算的「累计损失」是负数，回撤是 0——CDaR 必须是后者。
+
+    实跑教训：最初的实现套用了「累计收益的 CVaR」，在这条序列上给出负的 CDaR（像没有风险）。
+    """
+    up = np.array([[0.001], [0.002], [0.001], [-0.0005], [0.001], [0.002]])
+    w = np.array([1.0])
+    assert P._cdar_of(up, w, 0.5) == pytest.approx(0.0005 / 3, abs=1e-15), "最差一半的回撤 = [0.0005, 0, 0] 的均值"
+    # 有一个 2% 的回撤：最差 1/3 的平均 = 0.02
+    dd = np.array([[0.01], [0.01], [-0.02], [0.005], [0.005], [0.01]])
+    assert P._cdar_of(dd, w, 2 / 3) == pytest.approx((0.02 + 0.015) / 2, abs=1e-15), "最差 1/3 = [0.02, 0.015] 的均值"
+
+
+def test_tail_risk_rejects_bad_beta_and_short_samples():
+    R = _cvar_two_assets()
+    with pytest.raises(LabError, match="beta 须在"):
+        P.cvar_weights(R, beta=1.0)
+    with pytest.raises(LabError, match="观测太少"):
+        P.cvar_weights(R, beta=0.999)  # 10 期里最差 0.1% 不足 1 期
+    with pytest.raises(LabError, match="观测太少"):
+        P.cdar_weights(R, beta=0.999)
+
+
+def _rand_returns(seed: int = 3, t: int = 240, n: int = 4) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    vol = np.linspace(0.008, 0.03, n)
+    corr = np.full((n, n), 0.3)
+    np.fill_diagonal(corr, 1.0)
+    cov = np.outer(vol, vol) * corr
+    x = rng.multivariate_normal(np.linspace(0.0004, 0.0001, n), cov, t)
+    return pd.DataFrame(x, columns=[f"x{i}" for i in range(n)], index=pd.bdate_range("2023-01-02", periods=t))
+
+
+@pytest.mark.parametrize("measure,beta", [("cvar", 0.8), ("cvar", 0.95), ("cdar", 0.8)])
+def test_cross_check_with_skfolio(measure, beta):
+    """独立裁判：skfolio 对同一份数据、同一个 β、同样的只做多与满仓约束解出的权重与目标值。"""
+    pytest.importorskip("skfolio")
+    from skfolio import RiskMeasure
+    from skfolio.optimization import MeanRisk
+
+    df = _rand_returns()
+    R = df.to_numpy()
+    ours, _ = (P.cvar_weights if measure == "cvar" else P.cdar_weights)(R, beta=beta)
+    model = MeanRisk(risk_measure=RiskMeasure.CVAR if measure == "cvar" else RiskMeasure.CDAR,
+                     cvar_beta=beta, cdar_beta=beta, min_weights=0.0, max_weights=1.0)
+    model.fit(df)
+    theirs = np.asarray(model.weights_, dtype=float)
+    obj = P._cvar_of if measure == "cvar" else P._cdar_of
+    obj_ours, obj_theirs = obj(R, ours, beta), obj(R, theirs, beta)
+    assert obj_ours == pytest.approx(obj_theirs, abs=1e-7), "两边目标值必须一致（谁低谁就更优）"
+    assert obj_ours <= obj_theirs + 1e-9
+    assert ours == pytest.approx(theirs, abs=2e-3), (measure, beta, ours, theirs)
+
+
+def test_min_drawdown_heuristic_picks_the_asset_without_drawdowns():
+    rng = np.random.default_rng(5)
+    steady = np.full(60, 0.001)
+    risky = np.concatenate([np.full(30, 0.02), np.full(30, -0.10)]) + rng.normal(0, 0.001, 60)
+    w, info = P.mdd_weights(np.column_stack([steady, risky]))
+    assert w[0] > 0.99 and info["max_drawdown"] < 1e-4, "几乎全仓稳健资产：真实最大回撤接近 0"
+    assert "不是全局最优" in info["note"]
+
+
+def test_robust_shrinks_toward_less_estimation_risk():
+    df = _rand_returns(seed=11)
+    R = df.to_numpy()
+    cov, mu = np.cov(R.T), R.mean(axis=0)
+    mv, _ = P.optimize(cov, mu, "mean_variance", risk_aversion=5.0)
+    same, note = P.robust_weights(cov, mu, kappa=0.0, risk_aversion=5.0, n_obs=len(R))
+    assert same == pytest.approx(mv, abs=1e-5), "κ=0 就是均值方差"
+    rob, note2 = P.robust_weights(cov, mu, kappa=2.0, risk_aversion=5.0, n_obs=len(R))
+    assert "椭球" in note2 and np.abs(rob - mv).sum() > 1e-3
+    est = lambda x: float(np.sqrt(max(x @ (cov / len(R)) @ x, 0.0)))  # noqa: E731
+    assert est(rob) <= est(mv) + 1e-6, "鲁棒解的均值估计风险（均值的标准误）不高于均值方差解"
+    with pytest.raises(LabError, match="n_obs"):
+        P.robust_weights(cov, mu)
+
+
+def test_cardinality_exhausts_subsets_and_matches_hand_computation():
+    vols = np.array([0.10, 0.20, 0.30, 0.40, 0.50])
+    rho = 0.1
+    cov = rho * np.outer(vols, vols) + np.diag(vols ** 2 * (1 - rho))
+    w, info = P.cardinality_weights(2, "min_variance", cov=cov, mu=None)
+    # 等相关下两只资产的最小方差权重：w1 = (σ2² − ρσ1σ2) / (σ1² + σ2² − 2ρσ1σ2)
+    w1 = (0.04 - rho * 0.02) / (0.01 + 0.04 - 2 * rho * 0.02)
+    assert info["picked"] == ["0", "1"], "波动最小的两只"
+    assert w == pytest.approx([w1, 1 - w1, 0, 0, 0], abs=1e-5)
+    assert info["n_nonzero"] == 2 and info["subsets_evaluated"] == 10 and info["selection"].startswith("穷举 10")
+    # 不加约束时五只都有权重——约束确实起了作用
+    full, _ = P.optimize(cov, None, "min_variance")
+    assert (full > 1e-4).sum() == 5
+    _, heur = P.cardinality_weights(2, "min_variance", cov=cov, mu=None, max_subsets=3)
+    assert "启发式" in heur["selection"] and heur["subsets_evaluated"] == 1
+    with pytest.raises(LabError, match="max_assets 须在"):
+        P.cardinality_weights(5, "min_variance", cov=cov, mu=None)
+    with pytest.raises(LabError, match="不支持"):
+        P.cardinality_weights(2, "hrp", cov=cov, mu=None)
+
+
+def test_optimize_action_routes_new_methods_and_reports_tail_risk(tmp_path):
+    df = _rand_returns()
+    p = tmp_path / "r.csv"
+    df.to_csv(p, index_label="date")
+    base = {"action": "optimize", "file": str(p)}
+    out = P.run({**base, "method": "cvar", "beta": 0.9}, tmp_path)
+    assert "CVaR" in out["solver"] and out["tail_risk"]["beta"] == 0.9 and out["tail_risk"]["cvar"] >= 0
+    assert out["in_sample"]["n_periods"] == 240 and abs(out["sum"] - 1) < 1e-6
+    ls = P.run({**base, "method": "min_variance"}, tmp_path)
+    assert out["tail_risk"]["cvar"] <= ls["tail_risk"]["cvar"] + 1e-7, "同一 β 下最小 CVaR 组合的 CVaR 不高于最小方差组合"
+    cd = P.run({**base, "method": "cdar"}, tmp_path)
+    assert "CDaR" in cd["solver"]
+    md = P.run({**base, "method": "mdd"}, tmp_path)
+    assert "启发式" in md["solver"] and md["mdd"]["candidates"]
+    rb = P.run({**base, "method": "robust", "kappa": 2.0}, tmp_path)
+    assert rb["kappa"] == 2.0
+    card = P.run({**base, "method": "min_variance", "max_assets": 2}, tmp_path)
+    assert card["cardinality"]["n_nonzero"] <= 2 and "持仓只数约束" in card["solver"]
+    with pytest.raises(LabError, match="需要每期收益历史"):
+        P.run({"action": "optimize", "method": "cvar", "cov": [[1.0, 0.1], [0.1, 1.0]]}, tmp_path)
+    bt = P.run({**base, "action": "backtest", "method": "cvar", "lookback": 120, "rebalance": 60}, tmp_path)
+    assert bt["rebalances"] == 2 and bt["strategy"]["n_periods"] == 120, "第 120、180 天各调一次"
+    with pytest.raises(LabError, match="method 须是"):
+        P.run({**base, "method": "nope"}, tmp_path)
+
+
+def test_nested_cv_selection_is_recomputable_and_never_peeks_at_the_test_fold():
+    df = _rand_returns(seed=21, t=400, n=3)
+    d = df.index
+    grid = [{"risk_aversion": 1.0}, {"risk_aversion": 5.0}, {"risk_aversion": 50.0}]
+    out = P.nested_cv(df, "mean_variance", grid, train=160, test=40, inner=40)
+    assert out["n_inner_folds"] == 2 and out["n_folds"] == 6
+    assert out["range"] == [str(d[160].date()), str(d[399].date())]
+    f0 = out["folds"][0]
+    assert f0["train"] == [str(d[0].date()), str(d[159].date())] and f0["test"] == [str(d[160].date()), str(d[199].date())]
+    # 独立重算第一折：内层两段样本外的分数、被选中的参数、测试窗上的分数——全部只靠测试窗之前的数据
+    scores = []
+    for p in grid:
+        vals = []
+        for a in (80, 120):  # 内层测试段 [a, a+40)，内层训练段 [a−80, a)
+            block = df.iloc[a - 80:a]
+            w, _ = P.optimize(np.cov(block.to_numpy().T), block.to_numpy().mean(axis=0), "mean_variance",
+                              risk_aversion=p["risk_aversion"])
+            vals.append(P.metrics(df.iloc[a:a + 40].to_numpy() @ w, 252, 0.0)["sharpe"])
+        scores.append(float(np.mean(vals)))
+    assert f0["inner_scores"] == pytest.approx(scores, abs=1e-9)
+    assert f0["picked"] == grid[int(np.argmax(scores))]
+    tr = df.iloc[:160]
+    w, _ = P.optimize(np.cov(tr.to_numpy().T), tr.to_numpy().mean(axis=0), "mean_variance",
+                      risk_aversion=f0["picked"]["risk_aversion"])
+    assert list(f0["weights"].values()) == pytest.approx(list(w), abs=1e-6)
+    assert f0["test_sharpe"] == pytest.approx(P.metrics(df.iloc[160:200].to_numpy() @ w, 252, 0.0)["sharpe"], abs=1e-9)
+    # 外层样本外序列 = 各折测试窗收益首尾相接；乐观差 = 被选中参数的内层分数均值 − 样本外夏普
+    assert out["nested_oos"]["n_periods"] == 240 and out["optimism_gap"] == pytest.approx(
+        np.mean([max(f["inner_scores"]) for f in out["folds"]]) - out["nested_oos"]["sharpe"])
+
+
+def test_nested_cv_reports_the_out_of_sample_number_not_the_inner_score():
+    """参数在训练窗里完美、测试窗里失效：内层分数很高，外层样本外如实报很差——不拿内层分数充当成绩。"""
+    rng = np.random.default_rng(2)
+    n_tr, n_te = 200, 60
+    y = np.concatenate([rng.normal(0.004, 0.005, n_tr), rng.normal(-0.012, 0.005, n_te)])  # 训练窗里的大牛、测试窗里崩掉
+    x = rng.normal(0.0005, 0.002, n_tr + n_te)  # 安静的资产
+    df = pd.DataFrame({"Y": y, "X": x}, index=pd.bdate_range("2023-01-02", periods=n_tr + n_te))
+    grid = [{"risk_aversion": 1.0}, {"risk_aversion": 50.0}]
+    out = P.nested_cv(df, "mean_variance", grid, train=n_tr, test=n_te, inner=60)
+    assert out["n_folds"] == 1
+    f0 = out["folds"][0]
+    assert f0["weights"]["Y"] > 0.8, "内层挑出来的组合重仓 Y（训练窗里的大牛）"
+    assert f0["picked"] == grid[int(np.argmax(f0["inner_scores"]))] and max(f0["inner_scores"]) > 2.0
+    assert out["nested_oos"]["sharpe"] < -3.0, "测试窗里 Y 崩了：样本外的数如实很差"
+    assert out["optimism_gap"] > 5.0, "内层分数与样本外的差就是乐观差"
+    assert out["naive_in_sample_selection"]["sharpe"] == pytest.approx(out["nested_oos"]["sharpe"], abs=1e-9)
+
+
+def test_nested_cv_beats_equal_weight_when_one_asset_really_is_better():
+    rng = np.random.default_rng(4)
+    good = rng.normal(0.001, 0.005, 600)
+    noise = rng.normal(0.0, 0.01, (600, 3))
+    df = pd.DataFrame(np.column_stack([good, noise]), columns=["g", "n1", "n2", "n3"],
+                      index=pd.bdate_range("2022-01-03", periods=600))
+    grid = [{"risk_aversion": 1.0}, {"risk_aversion": 50.0}]
+    out = P.nested_cv(df, "mean_variance", grid, train=300, test=60, inner=60)
+    assert out["folds"][0]["weights"]["g"] > 0.8, "内层挑出来的组合重仓真正好的资产"
+    assert out["nested_oos"]["sharpe"] > out["equal_weight"]["sharpe"], "真有更好的资产：嵌套选出来的组合样本外胜过等权"
+    with pytest.raises(LabError, match="grid 不能为空"):
+        P.nested_cv(df, "mean_variance", [], train=300, test=60, inner=60)
+    with pytest.raises(LabError, match="样本不够"):
+        P.nested_cv(df, "mean_variance", grid, train=560, test=60, inner=60)
+    with pytest.raises(LabError, match="inner"):
+        P.nested_cv(df, "mean_variance", grid, train=300, test=60, inner=300)
+    tmp = Path("/tmp") / "qm_nested_cv_grid_check"
+    tmp.mkdir(exist_ok=True)
+    (tmp / "x.csv").write_text(df.to_csv(index_label="date"), encoding="utf-8")
+    with pytest.raises(LabError, match="grid 须是参数字典的列表"):
+        P.run({"action": "nested_cv", "file": "x.csv", "grid": [1, 2]}, tmp)
+    r = P.run({"action": "nested_cv", "file": "x.csv", "grid": grid, "train": 300, "test": 60, "inner": 60}, tmp)
+    assert r["n_folds"] == 5, "命令行入口：600 期、训练 300、测试 60 → 5 折"
+
+
+def test_flat_series_has_no_sharpe_even_when_bottleneck_is_installed(monkeypatch):
+    """常数收益序列：夏普没有定义（None）、年化波动是 0——不能因为 pandas 走了 bottleneck 就算出 4e15。"""
+    flat = pd.Series([0.01] * 252)
+    for use_bn in (True, False):
+        monkeypatch.setattr(pd, "get_option", lambda key, _u=use_bn: _u)
+        m = P.metrics(flat, 252, 0.0)
+        assert m["sharpe"] is None and m["annual_volatility"] == 0.0, f"bottleneck={use_bn}"
+    import quantman.lab.__main__ as entry
+
+    calls: list = []
+    monkeypatch.setattr(pd, "get_option", lambda key: True)
+    monkeypatch.setattr(pd, "set_option", lambda key, val: calls.append((key, val)))
+    entry._pin_pandas_numeric_backend()
+    assert calls == [("compute.use_bottleneck", False)], "配方入口把 bottleneck 关掉，数值不取决于装没装可选库"

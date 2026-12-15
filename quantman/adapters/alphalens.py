@@ -1,0 +1,64 @@
+"""alphalens-reloaded 适配器（独立裁判）：因子诊断的交叉核对，见 quantman/lab/factor.py 与 tests/test_lab_factor.py。
+
+产品工具是 QuantMan 自己的因子诊断；alphalens 只在测试与 `quantman lab factor --json '{"action": "cross_check", …}'`
+里当裁判。解释器：``ALPHALENS_PYTHON`` > 数值解释器（0.5.1 起不再钉 pandas<3，与数值栈同装可行，实测）> None。
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from time import monotonic
+
+from ..doctor import NO_BYTECODE_ENV, safe_path_flags
+
+_SCRIPT = Path(__file__).resolve().parent.parent.parent / "tests" / "xcheck_alphalens_factor.py"
+
+
+def python_bin(explicit: str | None = None) -> str | None:
+    if explicit:
+        return explicit
+    env = os.environ.get("ALPHALENS_PYTHON")
+    if env:
+        return env
+    from ._lablib import probe_lab_lib
+
+    ok, _ = probe_lab_lib("alphalens", "alphalens-reloaded")
+    return _lab_python() if ok else None
+
+
+def _lab_python() -> str | None:
+    from ..lab import runtime
+
+    return runtime.lab_python()
+
+
+def resolved(explicit: str | None = None) -> tuple[bool, str]:
+    py = python_bin(explicit)
+    if not py:
+        return False, ""
+    try:
+        p = subprocess.run([py, *safe_path_flags(py), "-c", "import alphalens"], capture_output=True, timeout=120, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False, py
+    return p.returncode == 0, py
+
+
+def cross_check(spec: dict, *, python: str | None = None, timeout: float = 600.0) -> dict:
+    """在 alphalens 的解释器里对同一份数据算 IC / 分层 / 秩自相关 / 换手（参数同 tests/xcheck_alphalens_factor.py）。"""
+    py = python_bin(python)
+    if not py:
+        raise FileNotFoundError("未找到装了 alphalens-reloaded 的解释器：设 ALPHALENS_PYTHON，"
+                                "或在数值解释器里 pip install alphalens-reloaded（可选依赖 [lab-factor]）")
+    if not _SCRIPT.is_file():
+        raise FileNotFoundError(f"对拍脚本不在源码树里（pip 安装形态不带 tests/）：{_SCRIPT}")
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL") if k in os.environ}
+    env.update(NO_BYTECODE_ENV)
+    env["MPLBACKEND"] = "Agg"
+    t0 = monotonic()
+    p = subprocess.run([py, *safe_path_flags(py), str(_SCRIPT), json.dumps(spec, ensure_ascii=False)],
+                       capture_output=True, text=True, timeout=timeout, check=False, env=env)
+    if p.returncode != 0:
+        raise RuntimeError(f"alphalens 对拍脚本失败（退出码 {p.returncode}）：{(p.stderr or '')[-600:]}")
+    return {**json.loads(p.stdout.strip().splitlines()[-1]), "python": py, "seconds": round(monotonic() - t0, 2)}

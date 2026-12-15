@@ -1,9 +1,16 @@
-"""组合构建与风险：均值方差 / 最小方差 / 最大夏普 /风险平价 / 最大分散 / HRP / Black-Litterman，绩效指标，
+"""组合构建与风险：均值方差 / 最小方差 / 最大夏普 / 风险平价 / 最大分散 / HRP / Black-Litterman，绩效指标，
 以及按调仓频率走样本外的组合回测（含换手成本）。
+
+尾部风险与约束（2026-12-15 起还有）：最小 CVaR / CDaR 组合、最大回撤启发式、均值不确定下的鲁棒均值方差、
+持仓只数约束、嵌套走样本外验证（``action=nested_cv``）——见「情景类目标」一节。
 
 约定：收益是逐期简单收益的小数；年化用 ``periods_per_year``（日线 252、周线 52、月线 12）；无风险利率
 ``rf`` 是年化小数。优化问题都是「权重和为 1、可上下限」的约束问题——有 cvxpy 就用 cvxpy 精确求解
 （凸问题），否则用 SLSQP（最大夏普与最大分散本来就不是凸问题，两边都用 SLSQP，从多个起点取最优）。
+CVaR / CDaR 是线性规划：有 cvxpy 走 CLARABEL，否则走 scipy 的 HiGHS——两边都是精确解。
+
+独立裁判：skfolio（BSD-3，可选依赖 ``[lab-portfolio]``）对同一问题给出的 CVaR / CDaR / 最大回撤解在
+tests/test_lab_portfolio_plus.py 里逐项对拍。
 """
 from __future__ import annotations
 
@@ -43,6 +50,21 @@ def infer_periods_per_year(index) -> int | None:
     return 1
 
 
+def _sd(x) -> float:
+    """样本标准差，近零记 0。
+
+    常数序列的样本标准差在浮点里不是严格的 0：pandas 装了 bottleneck 时给的是 1e-17 量级
+    （2026-12-15 装 empyrical-reloaded 带进 bottleneck 后实测）——直接拿去做分母，一条不交易的净值能算出
+    夏普 4e15。按序列量级的 1e-12 判零。
+    """
+    x = pd.Series(x, dtype=float).dropna()
+    if len(x) < 2:
+        return 0.0
+    sd = float(x.std(ddof=1))
+    scale = max(float(np.max(np.abs(x.to_numpy()))), 1e-300)
+    return 0.0 if sd <= 1e-12 * scale else sd
+
+
 def metrics(rets, periods_per_year: int | None = None, rf: float = 0.0) -> dict:
     """绩效指标。``periods_per_year`` 不给就按索引频率推断（推断不出回落 252）。"""
     r = pd.Series(rets, dtype=float).dropna()
@@ -54,12 +76,13 @@ def metrics(rets, periods_per_year: int | None = None, rf: float = 0.0) -> dict:
     nav = (1 + r).cumprod()
     total = float(nav.iloc[-1] - 1.0)
     ann = float(nav.iloc[-1] ** (ppy / n) - 1.0) if nav.iloc[-1] > 0 else -1.0
-    vol = float(r.std(ddof=1) * math.sqrt(ppy))
+    sd = _sd(r)
+    vol = float(sd * math.sqrt(ppy))
     ex = r - rf / ppy
-    sharpe = float(ex.mean() / r.std(ddof=1) * math.sqrt(ppy)) if r.std(ddof=1) > 0 else None
+    sharpe = float(ex.mean() / sd * math.sqrt(ppy)) if sd > 0 else None
     downside = r[ex < 0]
-    sortino = float(ex.mean() * ppy / (downside.std(ddof=1) * math.sqrt(ppy))) \
-        if len(downside) > 1 and downside.std(ddof=1) > 0 else None
+    sd_down = _sd(downside)
+    sortino = float(ex.mean() * ppy / (sd_down * math.sqrt(ppy))) if sd_down > 0 else None
     dd = nav / nav.cummax() - 1.0
     mdd = float(dd.min())
     var95 = float(-np.percentile(r, 5))
@@ -242,6 +265,382 @@ def black_litterman(cov: np.ndarray, periods_per_year: int, *, P: list, Q: list,
     return A @ B
 
 
+# ------------------------------------------------------------------ 情景类目标：CVaR / CDaR / 最大回撤
+def _tail_lp(C: np.ndarray, beta: float, lb: float, ub: float) -> tuple[np.ndarray, str]:
+    """min ζ + 1/((1−β)T) Σ_t max(0, L_t − ζ)，其中损失 L_t = −C_t·w（C 是逐期收益）。
+
+    这是 Rockafellar–Uryasev 的 CVaR 线性规划。CDaR 不是「把 C 换成累计收益」——它的回撤要从历史峰值算，见 :func:`cdar_weights`。
+    """
+    T, n = C.shape
+    try:
+        import cvxpy as cp
+    except ImportError:
+        cp = None
+    if cp is not None:
+        w, zeta, u = cp.Variable(n), cp.Variable(), cp.Variable(T)
+        prob = cp.Problem(cp.Minimize(zeta + cp.sum(u) / ((1.0 - beta) * T)),
+                          [u >= -C @ w - zeta, u >= 0, cp.sum(w) == 1, w >= lb, w <= ub])
+        try:
+            prob.solve(solver=cp.CLARABEL)
+        except cp.error.SolverError:
+            prob.solve(solver=cp.SCS)
+        if w.value is not None:
+            return np.clip(w.value, lb, ub), "cvxpy 精确解"
+    from scipy.optimize import linprog
+
+    # 变量 x = [w(n), ζ, u(T)]；u_t ≥ −C_t·w − ζ ⇔ −C_t·w − ζ − u_t ≤ 0
+    A_ub = np.hstack([-C, -np.ones((T, 1)), -np.eye(T)])
+    A_eq = np.hstack([np.ones((1, n)), np.zeros((1, T + 1))])
+    c = np.concatenate([np.zeros(n), [1.0], np.full(T, 1.0 / ((1.0 - beta) * T))])
+    bounds = [(lb, ub)] * n + [(None, None)] + [(0, None)] * T
+    res = linprog(c, A_ub=A_ub, b_ub=np.zeros(T), A_eq=A_eq, b_eq=[1.0], bounds=bounds, method="highs")
+    if not res.success:
+        raise LabError(f"尾部风险线性规划求解失败：{res.message}")
+    return np.clip(res.x[:n], lb, ub), "HiGHS 精确解（未装 cvxpy）"
+
+
+def _tail_mean(values: np.ndarray, beta: float) -> float:
+    """最差 (1−β) 比例的平均（分位数处按权重拆分）——CVaR 与 CDaR 共用的读数。"""
+    v = np.sort(np.asarray(values, dtype=float))[::-1]
+    if len(v) == 0:
+        return float("nan")
+    k = (1.0 - beta) * len(v)
+    full = int(math.floor(k))
+    val = v[:full].sum() + (v[full] * (k - full) if full < len(v) and k > full else 0.0)
+    return float(val / k) if k > 0 else float(v[0])
+
+
+def _cvar_of(R: np.ndarray, w: np.ndarray, beta: float) -> float:
+    """组合的 CVaR_β（损失口径，正数=亏损）：最差 (1−β) 比例期的平均损失。"""
+    return _tail_mean(-(np.asarray(R, dtype=float) @ w), beta)
+
+
+def _drawdowns_additive(R: np.ndarray, w: np.ndarray) -> np.ndarray:
+    """加法口径的逐期回撤：累计收益（逐期相加）从历史峰值（含起点 0）回落了多少。
+
+    CDaR 文献（Chekhlov–Uryasev–Zabarankin 2005）用的是这个口径——它对权重是凸的分段线性，才能进线性规划；
+    复利净值的回撤不是凸的。两者在收益不大时接近，**不是同一个数**。
+    """
+    v = np.cumsum(np.asarray(R, dtype=float) @ w)
+    peak = np.maximum.accumulate(np.maximum(v, 0.0))
+    return peak - v
+
+
+def _cdar_of(R: np.ndarray, w: np.ndarray, beta: float) -> float:
+    """组合的 CDaR_β：最差 (1−β) 比例期的平均回撤（加法口径）。"""
+    return _tail_mean(_drawdowns_additive(R, w), beta)
+
+
+def _max_drawdown_of(R: np.ndarray, w: np.ndarray) -> float:
+    nav = np.cumprod(1.0 + R @ w)
+    return float((nav / np.maximum.accumulate(nav) - 1.0).min())
+
+
+def cvar_weights(R: np.ndarray, lb: float = 0.0, ub: float = 1.0, beta: float = 0.95) -> tuple[np.ndarray, str]:
+    """最小 CVaR 组合：最小化最差 (1−β) 比例期的平均损失。"""
+    R = np.asarray(R, dtype=float)
+    if not 0.0 < beta < 1.0:
+        raise LabError("beta 须在 (0, 1) 之间")
+    if (1.0 - beta) * len(R) < 1.0:
+        raise LabError(f"观测太少：{len(R)} 期里最差 {1 - beta:.0%} 不足 1 期，CVaR 无从定义（放宽 beta 或加长样本）")
+    w, how = _tail_lp(R, beta, lb, ub)
+    return w, f"最小 CVaR（β={beta}，Rockafellar–Uryasev 线性规划），{how}"
+
+
+def cdar_weights(R: np.ndarray, lb: float = 0.0, ub: float = 1.0, beta: float = 0.95) -> tuple[np.ndarray, str]:
+    """最小 CDaR 组合：最差 (1−β) 比例期的平均回撤（加法口径，从历史峰值算）。
+
+    线性规划（Chekhlov–Uryasev–Zabarankin 2005）：记累计损失 L_k = −Σ_{t≤k} r_t·w，谷值 m_k = min(0, min_{j≤k} L_j)
+    （= −峰值），回撤 D_k = L_k − m_k；
+    min ζ + 1/((1−β)T) Σ_k u_k，s.t. u_k ≥ L_k − m_k − ζ，u_k ≥ 0，m_k ≤ L_k，m_k ≤ 0，m_k ≤ m_{k−1}，
+    Σw = 1，上下限。谷值用递推 m_k ≤ m_{k−1} 表达，约束只有 3T 条。
+
+    实跑教训（两版都错在符号上）：先把 CDaR 写成「累计收益的 CVaR」——那是相对起点的损失，正漂移时是负数；
+    改成「峰值的损失 − 当期损失」后又在上涨序列上给出正的「回撤」（把上涨当成了回撤）。
+    回撤永远是「峰值收益 − 当前收益」≥ 0。两次都是手算的小样本与 skfolio 的对拍查出来的。
+    """
+    R = np.asarray(R, dtype=float)
+    if not 0.0 < beta < 1.0:
+        raise LabError("beta 须在 (0, 1) 之间")
+    T = len(R)
+    if (1.0 - beta) * T < 1.0:
+        raise LabError(f"观测太少：{T} 期里最差 {1 - beta:.0%} 不足 1 期，CDaR 无从定义")
+    C = np.cumsum(R, axis=0)
+    n = R.shape[1]
+    try:
+        import cvxpy as cp
+    except ImportError:
+        cp = None
+    if cp is not None:
+        w, zeta, m, u = cp.Variable(n), cp.Variable(), cp.Variable(T), cp.Variable(T)
+        loss = -C @ w
+        prob = cp.Problem(cp.Minimize(zeta + cp.sum(u) / ((1.0 - beta) * T)),
+                          [u >= loss - m - zeta, u >= 0, m <= loss, m <= 0, m[1:] <= m[:-1],
+                           cp.sum(w) == 1, w >= lb, w <= ub])
+        try:
+            prob.solve(solver=cp.CLARABEL)
+        except cp.error.SolverError:
+            prob.solve(solver=cp.SCS)
+        if w.value is not None:
+            how = "cvxpy 精确解"
+            return np.clip(w.value, lb, ub), f"最小 CDaR（β={beta}，Chekhlov–Uryasev–Zabarankin 线性规划，加法口径回撤），{how}"
+    from scipy.optimize import linprog
+
+    # 变量 x = [w(n), ζ, m(T), u(T)]：(a) −C_k·w − ζ − m_k − u_k ≤ 0（即 u_k ≥ L_k − m_k − ζ）；
+    # (b) C_k·w + m_k ≤ 0（即 m_k ≤ L_k）；(c) m_k − m_{k−1} ≤ 0
+    I_T = np.eye(T)
+    a = np.hstack([-C, -np.ones((T, 1)), -I_T, -I_T])
+    b = np.hstack([C, np.zeros((T, 1)), I_T, np.zeros((T, T))])
+    prev, cur = np.zeros((T - 1, T)), np.zeros((T - 1, T))
+    idx = np.arange(T - 1)
+    prev[idx, idx] = 1.0
+    cur[idx, idx + 1] = 1.0
+    c_rows = np.hstack([np.zeros((T - 1, n + 1)), cur - prev, np.zeros((T - 1, T))])
+    A_ub = np.vstack([a, b, c_rows])
+    A_eq = np.concatenate([np.ones((1, n)), np.zeros((1, 1 + 2 * T))], axis=1)
+    obj = np.concatenate([np.zeros(n), [1.0], np.zeros(T), np.full(T, 1.0 / ((1.0 - beta) * T))])
+    bounds = [(lb, ub)] * n + [(None, None)] + [(None, 0.0)] * T + [(0, None)] * T
+    res = linprog(obj, A_ub=A_ub, b_ub=np.zeros(len(A_ub)), A_eq=A_eq, b_eq=[1.0], bounds=bounds, method="highs")
+    if not res.success:
+        raise LabError(f"CDaR 线性规划求解失败：{res.message}")
+    return np.clip(res.x[:n], lb, ub), f"最小 CDaR（β={beta}，Chekhlov–Uryasev–Zabarankin 线性规划，加法口径回撤），HiGHS 精确解（未装 cvxpy）"
+
+
+def mdd_weights(R: np.ndarray, lb: float = 0.0, ub: float = 1.0) -> tuple[np.ndarray, dict]:
+    """低最大回撤组合——**启发式**：对一组 β 的 CDaR 解与最小方差解，按复利净值的真实最大回撤择优。
+
+    为什么不是「最优」：最大回撤目标是非凸的，精确解要混合整数规划；CDaR 在 β→1 时逼近最大回撤
+    （Chekhlov–Uryasev–Zabarankin 2005），所以拿几个高 β 的 CDaR 解当候选。输出里写明这是候选里最好的，
+    不是全局最优。
+    """
+    R = np.asarray(R, dtype=float)
+    cands = []
+    for b in (0.90, 0.95, 0.99, 0.999):
+        if (1.0 - b) * len(R) >= 1.0:
+            cands.append((f"cdar β={b}", cdar_weights(R, lb, ub, b)[0]))
+    cands.append(("min_variance", optimize(np.cov(R.T), None, "min_variance", lb=lb, ub=ub)[0]))
+    scored = [(name, w, _max_drawdown_of(R, w)) for name, w in cands]
+    name, w, mdd = min(scored, key=lambda x: x[2])
+    return w, {"picked": name, "max_drawdown": mdd,
+               "candidates": [{"method": n, "max_drawdown": round(m, 6)} for n, _, m in scored],
+               "note": "启发式：候选（一组 β 的 CDaR 解与最小方差解）里真实最大回撤最小者，不是全局最优"}
+
+
+def robust_weights(cov: np.ndarray, mu: np.ndarray, *, kappa: float = 1.0, risk_aversion: float = 5.0,
+                   lb: float = 0.0, ub: float = 1.0, n_obs: int | None = None) -> tuple[np.ndarray, str]:
+    """均值不确定下的鲁棒均值方差（Lobo & Boyd 2000 的椭球不确定性集）：
+
+    max_w  μᵀw − κ·sqrt(wᵀ Σ_μ w) − (δ/2)·wᵀΣw，其中均值的估计误差协方差 Σ_μ 缺省取 Σ/T（样本均值的抽样误差）。
+    κ 是「均值错到几个标准差」；κ=0 退化成均值方差。Σ_μ 可用 ``mu_cov`` 显式给。
+    """
+    cov = np.asarray(cov, dtype=float)
+    mu = np.asarray(mu, dtype=float)
+    n = len(mu)
+    if n_obs is None or n_obs <= 0:
+        raise LabError("robust 需要 n_obs（估计均值与协方差用的期数）：Σ_μ = Σ / n_obs")
+    mu_cov = cov / float(n_obs)
+    evals, evecs = np.linalg.eigh(mu_cov)
+    root = evecs @ np.diag(np.sqrt(np.clip(evals, 0.0, None)))
+    try:
+        import cvxpy as cp
+    except ImportError:
+        cp = None
+    if cp is not None:
+        w = cp.Variable(n)
+        obj = cp.Maximize(mu @ w - kappa * cp.norm(root @ w) - 0.5 * risk_aversion * cp.quad_form(w, cp.psd_wrap(cov)))
+        prob = cp.Problem(obj, [cp.sum(w) == 1, w >= lb, w <= ub])
+        try:
+            prob.solve(solver=cp.CLARABEL)
+        except cp.error.SolverError:
+            prob.solve(solver=cp.SCS)
+        if w.value is not None:
+            return np.clip(w.value, lb, ub), "鲁棒均值方差（椭球不确定性集，Σ_μ = Σ/T），cvxpy 精确解"
+
+    def neg(x):
+        return -(float(mu @ x) - kappa * math.sqrt(max(float(x @ mu_cov @ x), 0.0))
+                 - 0.5 * risk_aversion * float(x @ cov @ x))
+
+    return _slsqp(neg, n, lb, ub, starts=6)[0], "鲁棒均值方差，SLSQP 近似解（未装 cvxpy）"
+
+
+_CARD_METHODS = ("min_variance", "mean_variance", "max_sharpe", "max_diversification", "cvar")
+SCENARIO_METHODS = ("cvar", "cdar", "mdd", "robust")
+
+
+def weights(method: str, R: np.ndarray | None, cov: np.ndarray, mu: np.ndarray | None, *, lb: float = 0.0,
+            ub: float = 1.0, rf: float = 0.0, ppy: int = 252, risk_aversion: float = 5.0, bl: dict | None = None,
+            beta: float = 0.95, kappa: float = 1.0) -> tuple[np.ndarray, str, dict]:
+    """统一入口：方差系走 :func:`optimize`，情景类（CVaR / CDaR / 最大回撤 / 鲁棒）走各自的求解器。
+
+    返回 (权重, 求解说明, 附加信息)。情景类目标需要**每期收益历史** ``R``——只有协方差算不出来。
+    """
+    if method in ("cvar", "cdar", "mdd"):
+        if R is None:
+            raise LabError(f"{method} 需要每期收益历史（给 file）：只有协方差算不出尾部风险")
+        if method == "cvar":
+            w, note = cvar_weights(R, lb, ub, beta)
+            return w, note, {}
+        if method == "cdar":
+            w, note = cdar_weights(R, lb, ub, beta)
+            return w, note, {}
+        w, info = mdd_weights(R, lb, ub)
+        return w, "低最大回撤组合（启发式）", {"mdd": info}
+    if method == "robust":
+        if R is None or mu is None:
+            raise LabError("robust 需要每期收益历史（估计均值用了多少期）与期望收益 mu")
+        w, note = robust_weights(cov, mu, kappa=kappa, risk_aversion=risk_aversion, lb=lb, ub=ub, n_obs=len(R))
+        return w, note, {"kappa": kappa}
+    w, note = optimize(cov, mu, method, lb=lb, ub=ub, risk_aversion=risk_aversion, rf=rf, periods_per_year=ppy, bl=bl)
+    return w, note, {}
+
+
+def _objective(method: str, w: np.ndarray, cov: np.ndarray, mu: np.ndarray | None, R: np.ndarray | None,
+               rf: float, ppy: int, risk_aversion: float, beta: float) -> float:
+    """持仓只数约束下的子集排序目标（越小越好）。"""
+    var = float(w @ cov @ w)
+    if method == "min_variance":
+        return var
+    if method == "mean_variance":
+        return 0.5 * risk_aversion * var - float(mu @ w)
+    if method == "max_sharpe":
+        return -float((mu - rf / ppy) @ w) / math.sqrt(max(var, 1e-18))
+    if method == "max_diversification":
+        return -float(np.sqrt(np.diag(cov)) @ w) / math.sqrt(max(var, 1e-18))
+    return _cvar_of(R, w, beta)  # cvar
+
+
+def cardinality_weights(k: int, method: str, *, cov: np.ndarray, mu: np.ndarray | None, R: np.ndarray | None = None,
+                        rf: float = 0.0, ppy: int = 252, risk_aversion: float = 5.0, beta: float = 0.95,
+                        lb: float = 0.0, ub: float = 1.0, max_subsets: int = 3000) -> tuple[np.ndarray, dict]:
+    """最多持有 k 只（非零权重 ≤ k）：子集数 ≤ max_subsets 时**穷举**每个子集（子集内凸求解），否则按无约束解的权重裁剪后重解。
+
+    没有混合整数求解器，所以不做分支定界：穷举得到的子集是最优的（在「子集内用同一个优化器」的意义上）；
+    子集太多时是启发式，输出里 ``selection`` 写明是哪一种。
+    """
+    n = len(cov)
+    if method not in _CARD_METHODS:
+        raise LabError(f"持仓只数约束支持 {list(_CARD_METHODS)}，不支持 {method!r}")
+    if k <= 0 or k >= n:
+        raise LabError(f"max_assets 须在 1 与资产数−1 之间（现有 {n} 只）：k ≥ 资产数时约束不起作用")
+    if method in ("mean_variance", "max_sharpe") and mu is None:
+        raise LabError(f"{method} 需要期望收益 mu")
+    if method == "cvar" and R is None:
+        raise LabError("cvar 需要收益历史")
+    base, _ = optimize(cov, mu, method if method != "cvar" else "min_variance", lb=lb, ub=ub, rf=rf,
+                       periods_per_year=ppy, risk_aversion=risk_aversion)
+
+    def solve(idx: list[int]) -> np.ndarray:
+        sub_cov = cov[np.ix_(idx, idx)]
+        sub_mu = None if mu is None else mu[idx]
+        if method == "cvar":
+            w, _ = cvar_weights(R[:, idx], lb, ub, beta)
+        else:
+            w, _ = optimize(sub_cov, sub_mu, method, lb=lb, ub=ub, rf=rf, periods_per_year=ppy,
+                            risk_aversion=risk_aversion)
+        full = np.zeros(n)
+        full[idx] = w
+        return full
+
+    from itertools import combinations
+
+    total = math.comb(n, k)
+    if total <= max_subsets:
+        order = list(combinations(range(n), k))
+        how = f"穷举 {total} 个子集（每个子集内凸求解）——最优"
+    else:
+        top = np.argsort(-np.abs(base))[:k]
+        order = [tuple(sorted(top))]
+        how = f"子集太多（{total} > {max_subsets}）：按无约束解的权重取前 {k} 只重解——启发式"
+    best = None
+    for idx in order:
+        w = solve(list(idx))
+        val = _objective(method, w, cov, mu, R, rf, ppy, risk_aversion, beta)
+        if best is None or val < best[1]:
+            best = (w, val, list(idx))
+    w, val, idx = best
+    return w, {"max_assets": k, "selection": how, "subsets_evaluated": len(order), "picked": [str(i) for i in idx],
+               "n_nonzero": int((w > 1e-9).sum()), "objective": val}
+
+
+def nested_cv(wide: pd.DataFrame, method: str, grid: list[dict], *, train: int, test: int, inner: int,
+              rf: float = 0.0, ppy: int = 252, lb: float = 0.0, ub: float = 1.0, beta: float = 0.95) -> dict:
+    """嵌套走样本外：外层每折用「训练窗」选参数，参数怎么选由训练窗**内部**的走样本外决定，然后在外层测试窗上评估。
+
+    为什么要嵌套：在同一份数据上挑参数再报同一份数据上的分数，分数必然偏高（赢家诅咒）。这里外层测试窗
+    从头到尾不参与任何选择；``naive_in_sample_selection`` 是不嵌套的那种做法——在训练窗上按样本内分数直接挑参数，
+    再放到同一折测试窗上，用来对照。各折持仓在测试窗内逐期再平衡到目标权重。
+    """
+
+    def fit(block: pd.DataFrame, p: dict) -> np.ndarray:
+        R = block.to_numpy(dtype=float)
+        cov, mu = np.cov(R.T), R.mean(axis=0)
+        wts, _, _ = weights(method, R, cov, mu, lb=lb, ub=ub, rf=rf, ppy=ppy,
+                            risk_aversion=float(p.get("risk_aversion", 5.0)), beta=float(p.get("beta", beta)),
+                            kappa=float(p.get("kappa", 1.0)))
+        return wts
+
+    def score(block: pd.DataFrame, wts: np.ndarray) -> tuple[float, np.ndarray]:
+        r = np.nan_to_num(block.to_numpy(dtype=float)) @ wts
+        m = metrics(r, ppy, rf)
+        return (m["sharpe"] if m["sharpe"] is not None else -9.0), r
+
+    if not grid:
+        raise LabError("grid 不能为空：每个候选是一组参数，如 [{\"risk_aversion\": 1}, {\"risk_aversion\": 50}]")
+    T = len(wide)
+    if train + test > T:
+        raise LabError(f"样本不够：{T} 期放不下 train={train} + test={test}")
+    if inner <= 0 or train <= inner:
+        raise LabError("inner（内层每折测试段长度）须 > 0 且小于 train")
+    n_inner = max(int((train - 60) // inner), 1)  # 内层至少留 60 期做训练
+    folds, oos, oos_eq, oos_naive, inner_scores_of_picked = [], [], [], [], []
+    start = train
+    while start + test <= T:
+        tr = wide.iloc[start - train:start]
+        te = wide.iloc[start:start + test]
+        # —— 内层：只在训练窗里走样本外，给每个候选打分 ——
+        inner_scores = []
+        for p in grid:
+            vals = []
+            for j in range(n_inner):
+                a = start - (n_inner - j) * inner  # 内层测试段 [a, a+inner)
+                wts = fit(wide.iloc[a - (train - n_inner * inner):a], p)
+                vals.append(score(wide.iloc[a:a + inner], wts)[0])
+            inner_scores.append(float(np.mean(vals)))
+        picked = grid[int(np.argmax(inner_scores))]
+        wts = fit(tr, picked)
+        s_te, r_te = score(te, wts)
+        w_eq = fit(tr, {"__": 1}) if method == "equal" else np.full(wide.shape[1], 1.0 / wide.shape[1])
+        r_eq = np.nan_to_num(te.to_numpy(dtype=float)) @ w_eq
+        # —— 不嵌套的那种做法：在训练窗上按「样本内分数」直接挑参数（不走出样本外），同一折测试窗上评估 ——
+        naive_scores = [score(tr, fit(tr, p))[0] for p in grid]
+        naive_p = grid[int(np.argmax(naive_scores))]
+        r_naive = np.nan_to_num(te.to_numpy(dtype=float)) @ fit(tr, naive_p)
+        folds.append({"train": [str(tr.index[0].date()), str(tr.index[-1].date())],
+                      "test": [str(te.index[0].date()), str(te.index[-1].date())], "picked": picked,
+                      "naive_picked": naive_p, "inner_scores": inner_scores, "test_sharpe": s_te,
+                      "weights": {str(c): round(float(x), 6) for c, x in zip(wide.columns, wts, strict=True)}})
+        oos.append(r_te)
+        oos_eq.append(r_eq)
+        oos_naive.append(r_naive)
+        inner_scores_of_picked.append(inner_scores[int(np.argmax(inner_scores))])
+        start += test
+    idx = wide.index[train:train + sum(len(x) for x in oos)]
+    ser = pd.Series(np.concatenate(oos), index=idx)
+    ser_eq = pd.Series(np.concatenate(oos_eq), index=idx)
+    ser_naive = pd.Series(np.concatenate(oos_naive), index=idx)
+    out = {"method": method, "grid": grid, "train": train, "test": test, "inner": inner, "n_inner_folds": n_inner,
+           "folds": folds, "n_folds": len(folds),
+           "nested_oos": metrics(ser, ppy, rf), "equal_weight": metrics(ser_eq, ppy, rf),
+           "naive_in_sample_selection": metrics(ser_naive, ppy, rf),
+           "inner_score_of_picked_mean": float(np.mean(inner_scores_of_picked)),
+           "range": [str(ser.index[0].date()), str(ser.index[-1].date())]}
+    out["optimism_gap"] = out["inner_score_of_picked_mean"] - (out["nested_oos"]["sharpe"] or 0.0)
+    out["note"] = ("nested_oos：外层测试窗从头到尾不参与选参数时得到的数；inner_score_of_picked_mean：被选中参数在"
+                   "内层样本外的分数（偏高），optimism_gap = 两者之差；naive_in_sample_selection：不嵌套的那种做法——"
+                   "在训练窗上按样本内分数直接挑参数，再放到同一折测试窗上。持仓在测试窗内逐期再平衡，不计成本。")
+    return out
+
+
 # ------------------------------------------------------------------ 配方
 def _returns_matrix(params: dict, cwd: Path) -> tuple[pd.DataFrame, int, float]:
     df = _read_table(params, cwd)
@@ -274,9 +673,10 @@ def optimize_action(params: dict, cwd: Path) -> dict:
         hist = w
         cov = w.cov().to_numpy(dtype=float)
         mu = w.mean().to_numpy(dtype=float) if params.get("mu") is None else np.asarray(params["mu"], dtype=float)
-    wts, note = optimize(cov, mu, method, lb=float(params.get("lb") or 0.0), ub=float(params.get("ub") or 1.0),
-                         risk_aversion=float(params.get("risk_aversion") or 5.0), rf=rf, periods_per_year=ppy,
-                         bl=params.get("bl"))
+    wts, note, info = weights(method, hist.to_numpy(dtype=float) if hist is not None else None, cov, mu,
+                             lb=float(params.get("lb") or 0.0), ub=float(params.get("ub") or 1.0), rf=rf, ppy=ppy,
+                             risk_aversion=float(params.get("risk_aversion") or 5.0), bl=params.get("bl"),
+                             beta=float(params.get("beta") or 0.95), kappa=float(params.get("kappa") or 1.0))
     out = {"method": method, "solver": note, "weights": {n: round(float(x), 6) for n, x in zip(names, wts, strict=True)},
            "sum": float(wts.sum()), "constraints": {"lb": params.get("lb") or 0.0, "ub": params.get("ub") or 1.0},
            "port_vol_annual": float(math.sqrt(max(wts @ cov @ wts, 0.0) * ppy)),
@@ -286,8 +686,25 @@ def optimize_action(params: dict, cwd: Path) -> dict:
     if mu is not None:
         out["expected_return_annual"] = float(mu @ wts * ppy)
         out["expected_sharpe"] = float((mu @ wts - rf / ppy) / math.sqrt(max(wts @ cov @ wts, 1e-18)) * math.sqrt(ppy))
+    out.update(info)
+    if params.get("max_assets"):
+        wts, card = cardinality_weights(int(params["max_assets"]), method, cov=cov, mu=mu,
+                                        R=hist.to_numpy(dtype=float) if hist is not None else None, rf=rf, ppy=ppy,
+                                        risk_aversion=float(params.get("risk_aversion") or 5.0),
+                                        beta=float(params.get("beta") or 0.95),
+                                        lb=float(params.get("lb") or 0.0), ub=float(params.get("ub") or 1.0))
+        out["weights"] = {n: round(float(x), 6) for n, x in zip(names, wts, strict=True)}
+        out["solver"] += f"；持仓只数约束：{card['selection']}"
+        out["cardinality"] = card
     if hist is not None:
-        out["in_sample"] = metrics(hist.to_numpy() @ wts, ppy, rf)
+        R = hist.to_numpy(dtype=float)
+        beta = float(params.get("beta") or 0.95)
+        out["tail_risk"] = {"beta": beta, "cvar": round(_cvar_of(R, wts, beta), 6),
+                            "cdar": round(_cdar_of(R, wts, beta), 6),
+                            "max_drawdown": round(_max_drawdown_of(R, wts), 6),
+                            "note": "损失口径（正数 = 亏损）；CVaR 是最差 (1−β) 比例期的平均单期损失；CDaR 是最差 "
+                                    "(1−β) 比例期的平均回撤（加法口径）；max_drawdown 是复利净值的最大回撤"}
+        out["in_sample"] = metrics(R @ wts, ppy, rf)
         out["note"] = "in_sample 是用同一段历史算出来的样本内绩效，不是预测；要看样本外用 action=backtest"
     return out
 
@@ -319,7 +736,10 @@ def backtest(params: dict, cwd: Path) -> dict:
             hist = w.iloc[t - lookback:t]
             cov = hist.cov().to_numpy(dtype=float)
             mu = hist.mean().to_numpy(dtype=float)
-            w_new, _ = optimize(cov, mu, method, rf=rf, periods_per_year=ppy, bl=params.get("bl"), **kw)
+            w_new, _, _ = weights(method, hist.to_numpy(dtype=float), cov, mu, rf=rf, ppy=ppy,
+                                  lb=kw.get("lb", 0.0), ub=kw.get("ub", 1.0), risk_aversion=kw.get("risk_aversion", 5.0),
+                                  bl=params.get("bl"), beta=float(params.get("beta") or 0.95),
+                                  kappa=float(params.get("kappa") or 1.0))
             if w_cur is None:
                 w_cur = w_new
                 turn = 0.0
@@ -378,4 +798,15 @@ def run(params: dict, cwd: Path) -> dict:
         return optimize_action(params, cwd)
     if action == "backtest":
         return backtest(params, cwd)
-    raise LabError("action 须是 metrics / optimize / backtest")
+    if action == "nested_cv":
+        w, ppy, rf = _returns_matrix(params, cwd)
+        w = w.select_dtypes(include=[np.number]).dropna(axis=1, how="all").fillna(0.0)
+        grid = params.get("grid") or []
+        if not isinstance(grid, list) or not all(isinstance(g, dict) for g in grid):
+            raise LabError("grid 须是参数字典的列表，如 [{\"risk_aversion\": 1}, {\"risk_aversion\": 50}]")
+        return nested_cv(w, str(params.get("method") or "mean_variance"), grid,
+                         train=int(params.get("train") or 500), test=int(params.get("test") or 60),
+                         inner=int(params.get("inner") or 60), rf=rf, ppy=ppy,
+                         lb=float(params.get("lb") or 0.0), ub=float(params.get("ub") or 1.0),
+                         beta=float(params.get("beta") or 0.95))
+    raise LabError("action 须是 metrics / optimize / backtest / nested_cv")

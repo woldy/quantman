@@ -56,8 +56,8 @@ docker compose run --rm quantman quantman init --finhack-market /mnt/market
 
 | 目标 | 内容 | 实测大小 | 给谁 |
 |---|---|---|---|
-| `app`（缺省，compose 用的就是它） | QuantMan + finhack（独立环境 `/opt/fh`） | 2.12 GB | 想 `docker compose up` 一次把 30 个任务都跑起来的人 |
-| `app-slim` | 只有 QuantMan | 1.15 GB | 不需要 finhack 回测（27/30 个任务照常），或磁盘 / 拉取速度敏感 |
+| `app`（缺省，compose 用的就是它） | QuantMan + finhack（独立环境 `/opt/fh`） | 2.12 GB | 想 `docker compose up` 一次把 33 个任务都跑起来的人 |
+| `app-slim` | 只有 QuantMan | 1.15 GB | 不需要 finhack 回测（30/33 个任务照常），或磁盘 / 拉取速度敏感 |
 | `finhack` | 独立的 finhack 镜像（finhack 0.0.3.dev2 + Python 3.12） | 1.11 GB | 只想单独跑 finhack（命令行 + 自带 HTTP 接口与 `/dashboard`） |
 
 ```bash

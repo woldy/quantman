@@ -75,7 +75,9 @@ def test_all_skills_with_valid_frontmatter():
     assert {p.parent.name for p in skills} == {
         "backtest-validity", "factor-mining", "finhack-operations", "quant-research-playbook", "risk-review",
         # 多品种（2026-12-13）
-        "derivatives-pricing", "asset-pricing-models", "portfolio-construction", "multi-asset-research"}
+        "derivatives-pricing", "asset-pricing-models", "portfolio-construction", "multi-asset-research",
+        # 开源金融工具（2026-12-15）
+        "technical-signals"}
     for p in skills:
         meta, body = parse_frontmatter(p.read_text(encoding="utf-8"))
         assert meta.get("name") == p.parent.name, p

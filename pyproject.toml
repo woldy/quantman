@@ -55,6 +55,25 @@ lab-quantlib = [
 open-data = [
   "akshare>=1.14",
 ]
+# 港美股的第三条路（可选）：Yahoo Finance 的非官方接口，可能被限流或整站不通；不支持后复权
+open-data-yf = [
+  "yfinance>=0.2.40",
+]
+# —— 独立裁判（可选）：产品工具都是 QuantMan 自己的配方；下面这些库只在测试、cross_check 与 tools doctor 里当第二双眼睛。
+# 许可证逐个打开仓库 LICENSE 原文核过（docs/libraries.md）：Apache-2.0 / BSD-3 / BSD-2，均可商用。
+lab-factor = [
+  "alphalens-reloaded>=0.5.1",
+]
+lab-perf = [
+  "empyrical-reloaded>=0.5.11",
+  "quantstats>=0.0.62",
+]
+lab-portfolio = [
+  "skfolio>=1.5",
+]
+lab-talib = [
+  "TA-Lib>=0.6",
+]
 
 [project.scripts]
 quantman = "quantman.cli:main"

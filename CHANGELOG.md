@@ -6,6 +6,35 @@
 
 ## [Unreleased]
 
+### Added — 2026-12-15：第二批开源金融工具（因子诊断 / 绩效对拍 / 尾部风险组合 / 技术指标 / yfinance）
+
+用户：「为我调研并引入更多的开源金融工具。」选型规则先定：许可证是 MIT / BSD / Apache-2.0（**逐个打开仓库 LICENSE 原文**）、
+近期有发版、能与数值栈的 pandas 3.1 同装、不带实盘交易。产品工具仍是 QuantMan 自己的配方，外部库只当**独立裁判**。
+调研与兼容性实测的完整记录在任务产物 `opensource-finance-tools-survey.md`；口径差逐条写在 `docs/libraries.md`。
+
+- **`QuantFactor` 因子诊断**（`quantman lab factor`）：IC（逐日截面 Spearman，持有 1 / 5 / 10 / 20 日）、五分组与多空、
+  因子秩自相关与头尾组换手、IC 衰减（信息半衰期）。**缺省 lag=1**（t 日收盘算因子、t+1 日收盘建仓）；`summary` 对照 lag=0，
+  差一个量级就提示前视——配了一条「偷看下一天的因子在 lag=0 下 IC=1、lag=1 下只剩噪声」的反向用例。只给 `ret` 列时必须写
+  `ret_convention`。与 alphalens-reloaded 0.5.1 对拍：IC / 有效日期数 / 分组均值 / 秩自相关 / 换手逐项差 < 1e-10（lag=0、1 各一遍）。
+- **`QuantPerformance` 绩效与对拍**（`quantman lab performance`）：指标 + 与 empyrical-reloaded、quantstats 两个裁判逐项对拍
+  （< 1e-8），自包含的 HTML tearsheet（无外部脚本）。**两种索提诺并存**：标准的 `sortino_ddr`（下行偏差分母是全部期数）与旧的
+  `sortino`（负收益子集标准差，偏大；四期手算 2.683 对 4.243）。年化因子按日期频率推断；没有日期列又不给年化因子就报错。
+- **组合扩展**（`QuantPortfolio`）：最小 CVaR / CDaR（线性规划；cvxpy 或 scipy HiGHS，都是精确解）、低回撤启发式、
+  鲁棒均值方差（椭球不确定性集）、持仓只数约束（子集 ≤ 3000 时穷举）、`nested_cv` 嵌套走样本外（外层测试窗不参与选参数，
+  报 `optimism_gap`）。CVaR 有手算真值（x=7/18）；与 skfolio 的 CVaR / CDaR 目标值差 < 1e-7。
+  **CDaR 的定义被对拍纠正了两次**：先是「相对起点的累计损失」，后是符号写反——现在是文献口径（回撤从历史峰值算）。
+- **`QuantSignals` 技术指标**（`quantman lab signals`）：SMA / EMA / WMA / RSI / ROC / MACD / 布林带 / ATR / KDJ / OBV，
+  金叉死叉事件，**warm-up 敏感性**（递推型指标要远多于 warmup 的历史才稳定）。与 TA-Lib 0.8.4 逐位对上；四处口径差写明
+  （布林带用总体标准差、TA-Lib 的 MACD 开头约 150 根不同、ROC 的单位、OBV 的首日常数）。
+- **开源数据第三条路 yfinance**（港美股，`[open-data-yf]`，非官方接口）；排在 akshare 之后，三条都失败按代码报错、不落盘。
+- 工具面 14 → 17；注册表多了五个独立裁判；`quantman doctor` 的许可证表按原文更新（RQAlpha 的 PyPI 元数据写 Apache-2.0，
+  原文是商业用途须授权）；Riskfolio-Lib 因硬依赖带 Commons Clause 的 vectorbt 被排除。新增技能 `technical-signals` 与三个
+  开源数据可跑的任务书（任务库 30 → 33，开源数据可跑 21 → 24）。
+- **顺手修掉一个真缺陷**：装 empyrical-reloaded 会带进 bottleneck，pandas 见到就用它算标准差——常数序列的样本标准差从 0 变成
+  1e-17 量级，一条不交易的净值能算出夏普 4e15。配方入口统一关掉 bottleneck，`portfolio.metrics` 对近零波动判零（有对赌用例）。
+- 缺省 Docker 镜像带上全部新 extras 并在构建时 import 自检；`docs/libraries.md` 新增。
+
+
 ### Fixed — 2026-12-15：净室测试——按文档从空环境走到 dashboard，修掉六个会伤到新用户的问题
 
 用户：「使用干净环境完整体验该框架从下载安装配置到使用的全流程，看看是否顺畅、是否存在卡点。」

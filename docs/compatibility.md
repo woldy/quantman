@@ -10,25 +10,35 @@
 | Node（仅构建 dashboard） | 22.21 | 20.19 | MIT（Node 本身） | Vite 8 的要求 |
 | qlib | 未验证 | — | **MIT（干净）** | 可选；适配器 `quantman.adapters.qlib`，未安装时 `quantman tools doctor` 告警 |
 | unitrader | MCP 服务脚本 `/data/code/unitrader/mcp/server.py` | — | 内部 | 只读工具面；`UNITRADER_MCP_TRADE=1` 会被判违规 |
-| **akshare** | 1.20.78 | ≥1.14 | MIT（干净） | 可选依赖 `[open-data]`；开源数据的唯一来源 |
-| **numpy / pandas / scipy / statsmodels / arch / cvxpy / pyarrow / QuantLib** | 见 `[lab]` extras | — | **BSD / Apache / NCSA（均干净）** | 数值栈，可选依赖 |
+| **akshare** | 1.20.78 | ≥1.14 | MIT（干净） | 可选依赖 `[open-data]`；A 股 / 指数 / ETF / 期货的开源数据来源 |
+| **yfinance** | 1.8.0 | ≥0.2.40 | Apache-2.0（干净；非官方接口） | 可选依赖 `[open-data-yf]`；港美股的第三条路，开发机上实测不通 |
+| **numpy / pandas / scipy / statsmodels / arch / cvxpy / pyarrow / QuantLib** | 2.5.5 / 3.1.2 / 1.18.1 / 0.15.0 / 9.0.0 / 1.9.4 / 26.0.1 / 1.44 | 见 `[lab]` extras | **BSD / Apache / NCSA（均干净）** | 数值栈，可选依赖 |
+| **alphalens-reloaded / empyrical-reloaded / quantstats / skfolio / TA-Lib** | 0.5.1 / 0.7.3 / 0.0.86 / 1.17.1 / 0.8.4 | 见各自 extras | **Apache-2.0 / BSD-3 / BSD-2（均干净）** | 独立裁判，可选依赖 `[lab-factor]` `[lab-perf]` `[lab-portfolio]` `[lab-talib]`；都能与 pandas 3.1 同装（实测） |
 
 ## 第三方许可证：哪些能商用、哪些不能
 
 开源产品集成外部框架时，许可证是硬约束——用户往往是在被法务拦下时才知道。
 `quantman doctor` 会把已安装的受限依赖点名（`licenses` 探测项）。
+下表 2026-12-15 逐个打开了仓库的 LICENSE 原文（PyPI 元数据不可全信：RQAlpha 的元数据写 Apache-2.0，原文是商业用途须授权）。
 
-| 组件 | 许可证 | 商业场景的后果 |
+| 组件 | 许可证（原文） | 商业场景的后果 |
 |---|---|---|
-| Qlib / akshare / numpy / pandas / scipy / statsmodels / arch / cvxpy / pyarrow / QuantLib | MIT / BSD / Apache / NCSA | 干净，随便用 |
-| zipline-reloaded / LEAN / hummingbot | Apache-2.0 | 干净（但 zipline-reloaded 仅维护） |
-| **backtrader** | GPL-3.0 | copyleft；且 2023-04 起停止维护 |
+| qlib / akshare / yfinance / numpy / pandas / scipy / statsmodels / arch / cvxpy / pyarrow / QuantLib / scikit-learn / exchange_calendars / pandas-datareader | MIT / BSD / Apache / NCSA | 干净，随便用（yfinance 是 Yahoo 的非官方接口，许可干净但有被封的风险） |
+| alphalens-reloaded / empyrical-reloaded / pyfolio-reloaded / quantstats / zipline-reloaded / OpenBB 5 | Apache-2.0 | 干净（alphalens 仅维护；zipline-reloaded 仅维护；OpenBB 旧版是 AGPL-3.0） |
+| skfolio / Riskfolio-Lib / hmmlearn / sktime | BSD-3 | 自身干净；**Riskfolio-Lib 硬依赖带 Commons Clause 的 vectorbt** |
+| TA-Lib（ta-lib-python）/ ruptures | BSD-2（TA-Lib 的 C 库是 BSD-3） | 干净 |
+| PyPortfolioOpt / LightGBM / shap / ccxt / vn.py | MIT | 干净（ccxt、vn.py 含实盘交易接口，QuantMan 一期只读不用） |
+| **backtrader** | GPL-3.0 | copyleft；且 2023-04-19 起没有再发版 |
 | **backtesting.py** | AGPL-3.0 | 网络 copyleft：对外提供服务须开源 |
 | **vectorbt / PyBroker** | Apache-2.0 **+ Commons Clause** | 不能卖，也不能提供「价值主要来源于它」的服务 |
-| **RQAlpha** | 定制：仅限非商业 | 商业场景直接不能用 |
+| **RQAlpha** | 定制：非商业用途按 Apache-2.0，**商业用途须米筐科技书面授权** | 商业场景直接不能用 |
+| **freqtrade** | GPL-3.0-only | copyleft；加密交易机器人，含实盘 |
+| **nautilus_trader** | LGPL-3.0-or-later | 动态链接一般可用；含实盘 |
+| **FinancePy** | GPL-3.0-or-later | 与 QuantMan 同款，但与 QuantLib 重叠 |
+| pandas-ta | PyPI 元数据没写，仓库原文未取到 | **未核实**，不要当成干净 |
 
-> 上表的许可证信息来自一份 2026-09 仍维护的技术笔记（见需求报告引用 Q1），**没有逐个打开各项目的 LICENSE 原文核对**——
-> 真正选型前请以各仓库的 LICENSE 文件为准。
+QuantMan 是 GPL-3.0-or-later：GPL 类库在许可证上兼容，但产品口径是只把 MIT / BSD / Apache 的库接为可选依赖
+（理由写在 `docs/libraries.md`）。未核实的（pandas-ta）不接。
 
 ## 操作系统适配（2026-12-14 静态审计 + 本机 Linux 实测）
 

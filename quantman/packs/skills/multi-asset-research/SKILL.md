@@ -20,6 +20,11 @@ description: 多品种研究手册（QuantMan）：期货 / 可转债 / 基金 /
 
 A 股财务（资产负债表 / 利润表 / 现金流量表 / 财务指标 / 分红 / 融资融券 / 十大股东）与宏观（CPI、PPI、M2、Shibor、LPR、美债）都在 sqlite。
 
+没有数据中枢的机器：`quantman data fetch-open`（akshare：A 股 / 指数 / ETF / 期货；港美股另有 yfinance 这条
+**非官方**的路，可能被限流或整站不通——拿不到就如实写）。`QuantMarketData kline` 缺省 `source=auto`：有中枢的市场
+优先中枢、开源数据补缺；返回里的 `source` 写明用的是哪边。
+
+
 ## 2. 读数据的口径
 
 - `kline`：按年份分片读取，`codes` 给代码列表（不给就是全市场，可能几百万行——一定配 `out` 落盘）；
@@ -46,3 +51,9 @@ A 股财务（资产负债表 / 利润表 / 现金流量表 / 财务指标 / 分
   `FinhackCLI` 回测时把 `market=cn_future` 传进去（`FINHACK_RULE_MODE=versioned` 照旧），乘数、保证金、T+0 规则由适配器处理。
 - 向量化研究（自写 pandas / numpy，`$QUANTMAN_PYTHON` 里带 numpy / pandas / scipy / statsmodels）要在 `rule_mode` 里明写「未回测，由 work/*.py 计算」。
 - 期权策略回测用 `QuantOptions strategy`（逐日盯市，不走 finhack）。
+
+
+
+不走 finhack 的回测（`QuantPortfolio backtest`、期权策略、自己写的择时脚本）出来的净值 / 收益序列，用
+`QuantPerformance` 的 `stats` 算指标并与 empyrical / quantstats 对拍（装了才有），`tearsheet` 出一份自包含的绩效报告；
+索提诺用标准的 `sortino_ddr`。年化因子按日期频率推断，月度数据不要自己乘 252。

@@ -143,3 +143,71 @@ def test_catalog_and_capabilities_expose_open_data_without_local_paths(tmp_path,
     assert cat["open_data"]["markets"][0]["name"] == "cn_index" and cat["open_data"]["markets"][0]["rows"] == 2
     assert str(tmp_path) in cat["open_data"]["root"]  # 命令行输出里给全路径无妨；dashboard 只显示相对说法
     assert "/tmp/" not in json.dumps(cat["options"]) and "/home/" not in json.dumps(cat["options"]), "期权库不把本机绝对路径带给页面"
+
+
+def _fake_yfinance(monkeypatch, calls: list, frame=None):
+    """假的 yfinance：Ticker(t).history(...) 返回带时区的英文列表；记录请求的代码与复权口径。不打真网。"""
+    mod = types.ModuleType("yfinance")
+
+    class Ticker:
+        def __init__(self, t):
+            self.t = t
+
+        def history(self, start, end, interval, auto_adjust, timeout):
+            calls.append({"ticker": self.t, "start": start, "end": end, "auto_adjust": auto_adjust})
+            if frame is None:
+                raise ConnectionError("Cookie/crumb fetch failed")
+            return frame
+
+    mod.Ticker = Ticker
+    monkeypatch.setitem(sys.modules, "yfinance", mod)
+
+
+def _yf_frame() -> pd.DataFrame:
+    idx = pd.DatetimeIndex(["2024-01-02", "2024-01-03"], tz="America/New_York")
+    return pd.DataFrame({"Open": [180.0, 181.0], "High": [182.0, 183.0], "Low": [179.0, 180.0],
+                         "Close": [181.5, 182.5], "Volume": [1000, 1100]}, index=idx)
+
+
+def test_yfinance_is_the_third_lane_for_us_and_hk_shares(tmp_path, monkeypatch):
+    _hub(tmp_path, monkeypatch)
+    calls: list = []
+    _fake_akshare(monkeypatch, calls)  # 东财与新浪两条路都被限流
+    ycalls: list = []
+    _fake_yfinance(monkeypatch, ycalls, _yf_frame())
+    rec = O.run({"action": "fetch", "market": "us_stock", "codes": ["105.MSFT"], "start": "2024-01-01", "end": "2024-01-05"}, tmp_path)
+    assert rec["rows"] == 2 and rec["per_code"][0]["source"].startswith("yfinance·qfq") and "非官方" in rec["per_code"][0]["source"]
+    assert ycalls[0] == {"ticker": "MSFT", "start": "2024-01-01", "end": "2024-01-06", "auto_adjust": True}, \
+        "去掉东财的市场前缀；end 含当天（yfinance 的 end 不含，多要一天）；qfq → auto_adjust"
+    df = pd.read_parquet(tmp_path / "home" / "data" / "open" / "us_stock" / "1d" / "2024.parquet")
+    assert list(df.columns) == ["time", "code", "open", "high", "low", "close", "volume", "amount"]
+    assert df["close"].tolist() == [181.5, 182.5] and df["volume"].tolist() == [1000, 1100] and df["amount"].isna().all()
+    assert str(df["time"].dt.tz) == "America/New_York" and df["time"].dt.hour.eq(0).all(), "yfinance 自带时区：转换而不是重复本地化"
+    rec = O.run({"action": "fetch", "market": "hk_stock", "codes": ["00700.HK"], "start": "2024-01-01", "end": "2024-01-05", "adjust": "none"}, tmp_path)
+    assert rec["rows"] == 2 and ycalls[-1]["ticker"] == "0700.HK" and ycalls[-1]["auto_adjust"] is False
+    df = pd.read_parquet(tmp_path / "home" / "data" / "open" / "hk_stock" / "1d" / "2024.parquet")
+    assert str(df["time"].dt.tz) == "Asia/Hong_Kong" and df["close"].tolist() == [181.5, 182.5]
+    assert O._yf_code("us_stock", "AAPL") == "AAPL" and O._yf_code("us_stock", "105.BRK.B") == "BRK.B"
+
+
+def test_yfinance_lane_failures_are_reported_not_invented(tmp_path, monkeypatch):
+    _hub(tmp_path, monkeypatch)
+    calls: list = []
+    _fake_akshare(monkeypatch, calls)
+    ycalls: list = []
+    _fake_yfinance(monkeypatch, ycalls)  # yfinance 也不通（本机实测形态：Cookie/crumb 取不到）
+    rec = O.run({"action": "fetch", "market": "us_stock", "codes": ["105.MSFT"], "start": "2024-01-01", "end": "2024-01-05"}, tmp_path)
+    assert rec["rows"] == 0 and "三条路都失败" in rec["errors"][0]["error"]
+    assert "em" in rec["errors"][0]["error"] and "sina" in rec["errors"][0]["error"] and "yfinance" in rec["errors"][0]["error"]
+    assert not (tmp_path / "home" / "data" / "open" / "us_stock").exists(), "拿不到数据就不落盘"
+    _fake_yfinance(monkeypatch, ycalls, _yf_frame())
+    rec = O.run({"action": "fetch", "market": "us_stock", "codes": ["105.MSFT"], "start": "2024-01-01", "end": "2024-01-05",
+                         "adjust": "hfq"}, tmp_path)
+    assert rec["rows"] == 0 and "不支持后复权" in rec["errors"][0]["error"]
+    src = O.run({"action": "sources"}, tmp_path)
+    assert src["yfinance_installed"] is True
+    assert "yfinance" in next(x for x in src["sources"] if x["market"] == "us_stock")["interface"]
+    assert "yfinance" not in next(x for x in src["sources"] if x["market"] == "cn_stock")["interface"], "A 股不走 Yahoo"
+    monkeypatch.setitem(sys.modules, "yfinance", None)
+    src = O.run({"action": "sources"}, tmp_path)
+    assert src["yfinance_installed"] is False

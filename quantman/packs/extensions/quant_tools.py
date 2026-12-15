@@ -15,6 +15,10 @@ QuantBacktest       是      回测结果 pkl → 结构化指标
 QuantReport         否      研报 markdown → 自包含 html / docx（复用 loadn 导出器）
 QuantTrade          是      unitrader 只读查询（行情/账户/持仓/委托/成交）；下单未实现
 QuantQlib           否      用 qlib 自己的解释器跑 qrun 等命令（可选工具，未装则如实报）
+QuantMarketData …   否      数值栈系（QuantMan 自己的配方，JSON 进 JSON 出）
+QuantFactor         否      因子诊断：IC / 分层 / 换手 / 衰减，口径显式（lag、持有期）
+QuantPerformance    否      绩效指标 + 独立对拍（empyrical / quantstats）+ 自包含 tearsheet
+QuantSignals        否      技术指标与信号：warm-up 长度与敏感性、金叉死叉
 ==================  ======  =============================================================
 
 硬规则（与仓库宪法一致）：不采集数据进共享行情目录（collector / kline cache 一律拒绝）；
@@ -387,10 +391,14 @@ class QuantPortfolioTool(Tool):
     description = (
         "组合构建与风险（收益为逐期简单收益的小数，periods_per_year 缺省 252，rf 年化小数）。收益数据给 params.file（宽表）"
         "或 cov / mu 直接给矩阵。params.action：optimize（method=equal|min_variance|mean_variance|max_sharpe|risk_parity|"
-        "max_diversification|hrp|black_litterman；lb / ub 权重上下限；risk_aversion；lookback；bl={P,Q,tau,delta,q_annual} → "
-        "权重、风险贡献、分散化比、样本内指标）；backtest（method、lookback、rebalance=M|Q|Y|天数、cost_bps、out、out_weights → "
-        "走样本外净值、与等权 / 最佳单资产对比、换手）；metrics（assets → 年化收益 / 波动 / 夏普 / 索提诺 / 最大回撤 / "
-        "VaR / CVaR）。样本内指标不等于预测，要看样本外用 backtest。")
+        "max_diversification|hrp|black_litterman，另有尾部风险类 cvar|cdar|mdd 与鲁棒均值方差 robust（这几个必须要 file 的"
+        "每期收益历史；beta 缺省 0.95、robust 的 kappa 是均值错几个标准差、mdd 是启发式）；lb / ub 权重上下限；risk_aversion；"
+        "lookback；bl={P,Q,tau,delta,q_annual}；max_assets=k → 最多持有 k 只（子集少时穷举，多时按权重裁剪重解）"
+        "→ 权重、风险贡献、分散化比、样本内指标、尾部风险 cvar / cdar / max_drawdown）；"
+        "backtest（method、lookback、rebalance=M|Q|Y|天数、cost_bps、out、out_weights → 走样本外净值、与等权 / 最佳单资产"
+        "对比、换手）；metrics（assets → 年化收益 / 波动 / 夏普 / 索提诺 / 最大回撤 / VaR / CVaR）；"
+        "nested_cv（method、grid=[{参数:值}…]、train、test、inner → 嵌套走样本外：外层测试窗不参与选参数，"
+        "并排给出 inner_score_of_picked_mean（偏高）与 optimism_gap）。样本内指标不等于预测，要看样本外用 backtest / nested_cv。")
     input_schema = {"type": "object",
                     "properties": {"action": {"type": "string", "enum": ["optimize", "backtest", "metrics"]},
                                    "params": {"type": "object", "description": "该 action 的参数（见工具说明）"},
@@ -472,9 +480,77 @@ class QuantAttributionTool(Tool):
                                          "timeout_s": args.get("timeout_s")}, ctx)
 
 
+class QuantFactorTool(Tool):
+    name = "QuantFactor"
+    description = (
+        "因子诊断（自研实现，口径显式写回）：信号日 t 收盘才有因子，缺省 lag=1（t+1 日收盘建仓；lag=0 是 alphalens 的缺省，"
+        "用 t 日收盘算的因子在 lag=0 下是前视），持有 h 期收益 = P(t+lag+h)/P(t+lag)−1。数据给 params.prices（宽表价格）"
+        "+ params.factor（date/code/factor 长表），或 params.file 长表含 close；只给 ret 时必须写 ret_convention=prev|next。"
+        "params.action：summary（先看这个：IC、分层、换手、衰减，外加 lag=0 与给定 lag 的对照——差一个量级就提示前视）；"
+        "ic（periods=[1,5,10,20]、method=spearman|pearson、min_obs → 均值 / ICIR / t 值 / 胜率）；"
+        "quantile（quantiles=5、binning=value|rank → 各组平均收益、单调性、多空）；turnover（因子秩自相关、头尾组换手）；"
+        "decay（max_shift → 因子往前挪 k 期的 IC，看信息半衰期）；"
+        "cross_check（装了 alphalens-reloaded 才可用：同一份数据两边算，逐项给最大差）。out 可落 IC / 分层 / 换手序列。"
+        "多期收益相邻信号日重叠，t 值未做重叠修正——研报里要写。")
+    input_schema = {"type": "object",
+                    "properties": {"action": {"type": "string",
+                                              "enum": ["summary", "ic", "quantile", "turnover", "decay", "cross_check"]},
+                                   "params": {"type": "object", "description": "该 action 的参数（见工具说明）"},
+                                   "timeout_s": {"type": "integer", "description": "超时秒数，缺省 900"}},
+                    "required": ["action", "params"]}
+    timeout_s = 960
+
+    async def execute(self, args: dict, ctx: ToolContext) -> str:
+        return _lab_call("factor", {"action": args.get("action"), **(args.get("params") or {}),
+                                    "timeout_s": args.get("timeout_s")}, ctx)
+
+
+class QuantPerformanceTool(Tool):
+    name = "QuantPerformance"
+    description = (
+        "绩效分析与独立对拍：params.file（日期 + 一列或多列每期收益；nav=true 表示输入是净值 / 价格水平）。"
+        "params.action：stats（自有指标 + cross_check：装了 empyrical-reloaded 时夏普 / 年化 / 波动 / 最大回撤 / 卡玛 / "
+        "标准索提诺逐项对拍并列出差异；sortino 是旧口径「负收益子集标准差」，sortino_ddr 才是标准下行偏差——新研报用后者；"
+        "benchmark=列名 → 超额指标）；tearsheet（out=工作区内 .html → 自包含的绩效报告：指标表、净值、回撤、月度热力图；"
+        "engine=quantstats 时改由 quantstats 在它自己的解释器里出报表，口径以它为准）。"
+        "年化因子按日期频率推断，不指定也不会把月度收益按 252 年化。")
+    input_schema = {"type": "object",
+                    "properties": {"action": {"type": "string", "enum": ["stats", "tearsheet"]},
+                                   "params": {"type": "object", "description": "该 action 的参数（见工具说明）"},
+                                   "timeout_s": {"type": "integer", "description": "超时秒数，缺省 900"}},
+                    "required": ["action", "params"]}
+    timeout_s = 960
+
+    async def execute(self, args: dict, ctx: ToolContext) -> str:
+        return _lab_call("performance", {"action": args.get("action"), **(args.get("params") or {}),
+                                         "timeout_s": args.get("timeout_s")}, ctx)
+
+
+class QuantSignalsTool(Tool):
+    name = "QuantSignals"
+    description = (
+        "技术指标与信号（单标的 OHLCV：params.file，列 date / close，可带 open / high / low / volume）。"
+        "indicators 是规格列表：sma(n)、ema(n)、wma(n)、rsi(n)、roc(n)、vol(n)、macd(f,s,sig)、boll(n,k)、atr(n)、kdj(n,m1,m2)、obv；"
+        "EMA 缺省 SMA 种子（TA-Lib 口径，ema_seed=first 换口径），ROC 是小数，KDJ 初值 50。"
+        "params.action：indicators（→ 每个指标的 warmup 与末值，out 可落 parquet / csv）；"
+        "events（fast / slow 是算出来的列名，slow 也可以是数值如 0 → 金叉 / 死叉：今天严格在上（下）、昨天在不高于（不低于），"
+        "相等不算穿越；最早次日才能照此交易）；warmup（→ 把历史逐段截短重算，量末尾几行的差，给出 stable_history："
+        "递推型指标要远多于 warmup 的历史才稳定——回测的 warm-up 不够，样本开头的指标值就与实盘不一致）。")
+    input_schema = {"type": "object",
+                    "properties": {"action": {"type": "string", "enum": ["indicators", "events", "warmup"]},
+                                   "params": {"type": "object", "description": "该 action 的参数（见工具说明）"},
+                                   "timeout_s": {"type": "integer", "description": "超时秒数，缺省 600"}},
+                    "required": ["action", "params"]}
+    timeout_s = 660
+
+    async def execute(self, args: dict, ctx: ToolContext) -> str:
+        return _lab_call("signals", {"action": args.get("action"), **(args.get("params") or {}),
+                                     "timeout_s": args.get("timeout_s")}, ctx)
+
+
 TOOLS = (FinhackCLITool, FinhackAPITool, QuantPanelTool, QuantBacktestTool, QuantReportTool, QuantTradeTool,
          QuantQlibTool, QuantMarketDataTool, QuantPricingTool, QuantAssetPricingTool, QuantPortfolioTool, QuantVolTool,
-         QuantOptionsTool, QuantAttributionTool)
+         QuantOptionsTool, QuantAttributionTool, QuantFactorTool, QuantPerformanceTool, QuantSignalsTool)
 
 
 def load(ext) -> None:

@@ -42,6 +42,9 @@ quantman task run data-health --yolo # 下发
 | `fund-style-analysis` | 三只主动基金的收益归因、滚动风格暴露与风格复制组合 | 行情、分析解释器 | 研究工作区 | **必须通过** |
 | `cross-asset-correlation` | 股 / 债 / 金 / 美元 / 比特币的相关性：平时与压力期、分块 bootstrap 置信区间 | 行情、分析解释器 | 研究工作区 | **必须通过** |
 | `yield-curve-ns` | 美债收益率曲线的 Nelson-Siegel / Svensson 拟合、形态时序与债券久期风险 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `factor-ic-decay` | 一个动量因子在行业 ETF 上的 IC、换手与信息半衰期（`QuantFactor`，lag=0 与 lag=1 对照） | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `portfolio-cvar-vs-variance` | 最小方差 vs 最小 CVaR / CDaR：尾部风险、持仓只数约束、走样本外与嵌套验证 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `ma-signal-warmup` | 均线金叉死叉在沪深 300 上还有没有用：先把指标的 warm-up 量清楚（`QuantSignals`） | 行情、分析解释器 | 研究工作区 | **必须通过** |
 | `stat-arb-pairs` | 黑色系期货的协整配对：Engle-Granger 矩阵、走样本外的配对策略、样本内挑配对的高估 | 行情、分析解释器 | 研究工作区 | **必须通过** |
 
 标了「期权数据」的任务依赖 QuantMan 数据根 `data/options/` 里已采集的期权行情（共享行情目录里只有零星几条）：

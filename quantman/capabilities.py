@@ -16,10 +16,11 @@ from . import __version__
 from .paths import data_root, packs_dir
 
 TOOL_CATEGORIES: dict[str, str] = {
-    "data": "数据", "backtest": "回测与执行", "pricing": "定价", "models": "资产定价与组合", "delivery": "交付与交易",
+    "data": "数据", "backtest": "回测与执行", "pricing": "定价", "models": "资产定价与组合", "factor": "因子与信号",
+    "delivery": "交付与交易",
 }
 
-# 工具矩阵：name → (分类, 一句话, 只读?, 典型用法)。与 packs/extensions/quant_tools.py 的工具面一致（14 个）。
+# 工具矩阵：name → (分类, 一句话, 只读?, 典型用法)。与 packs/extensions/quant_tools.py 的工具面一致（17 个）。
 TOOLS: list[tuple[str, str, str, bool, str]] = [
     ("QuantMarketData", "data", "多品种数据：期货 / 可转债 / 基金 / 指数 / 外汇 / 加密 / 港美股的 K 线与数据中枢的基础表（合约乘数、转债条款、净值、财务、宏观）",
      False, "螺纹钢主力 2016 年以来的日线；沪金合约的乘数"),
@@ -31,8 +32,15 @@ TOOLS: list[tuple[str, str, str, bool, str]] = [
      False, "备兑开券相对持有 50ETF 的收益与回撤"),
     ("QuantAssetPricing", "models", "资产定价：三因子五因子构建、时序回归（Newey-West）、Fama-MacBeth、事件研究、收益复制、协整配对",
      False, "A 股 2015 年以来 SMB / HML 的溢价与 t 值"),
-    ("QuantPortfolio", "models", "组合优化：均值方差 / 最小方差 / 最大夏普 / 风险平价 / HRP / Black-Litterman，走样本外回测",
-     False, "股债金商四类 ETF 的风险平价样本外表现"),
+    ("QuantPortfolio", "models", "组合优化：均值方差 / 最小方差 / 最大夏普 / 风险平价 / HRP / Black-Litterman；"
+     "尾部风险类（最小 CVaR / CDaR、低回撤启发式、鲁棒均值方差）、持仓只数约束、嵌套走样本外验证",
+     False, "股债金商四类 ETF 的风险平价样本外表现；最多持有 3 只的最小 CVaR 组合"),
+    ("QuantPerformance", "models", "绩效与对拍：年化 / 夏普 / 回撤 / 标准索提诺，与 empyrical、quantstats 两个独立库逐项对拍，"
+     "自包含的绩效报告", False, "这条净值曲线的夏普是多少；和 quantstats 算的差在哪"),
+    ("QuantFactor", "factor", "因子诊断：IC（逐日截面 Spearman）、分层收益与多空、换手与秩自相关、IC 衰减；建仓滞后 lag 显式"
+     "（缺省 t+1 收盘），并对照 lag=0 提示前视", False, "这个因子持有 5 天的 IC 与多空收益；把因子往前挪 3 天还剩多少预测力"),
+    ("QuantSignals", "factor", "技术指标与信号：SMA / EMA / RSI / MACD / 布林带 / ATR / KDJ / OBV，每个指标的 warm-up 长度与敏感性，"
+     "金叉死叉事件", False, "5 日均线上穿 20 日均线的日子；RSI(14) 要多少根 K 线才稳定"),
     ("QuantVol", "models", "波动率：GARCH / HAR / EWMA、预测评价、目标波动策略", False, "沪深 300ETF 的 GARCH 参数与 10% 目标波动"),
     ("FinhackCLI", "backtest", "在自建 finhack 项目里跑命令：数据体检、因子计算、训练、回测（自动留运行记录）",
      False, "买入持有 600036.SH 的 2023 年回测"),
@@ -46,8 +54,8 @@ TOOLS: list[tuple[str, str, str, bool, str]] = [
 ]
 
 WORKFLOW: list[dict[str, str]] = [
-    {"title": "任务书", "desc": "内置 30 个任务书（也可以自己写）：研究问题、数据口径、评价方法、要交什么。每个任务是一个可核查的问题，不是一句话。"},
-    {"title": "研究员自主研究", "desc": "loadn 引擎驱动的研究员调 14 个工具：查数据、写脚本、定价、回测、出图；每一步都有事件留痕，每个数字都落盘。"},
+    {"title": "任务书", "desc": "内置 33 个任务书（也可以自己写）：研究问题、数据口径、评价方法、要交什么。每个任务是一个可核查的问题，不是一句话。"},
+    {"title": "研究员自主研究", "desc": "loadn 引擎驱动的研究员调 17 个工具：查数据、写脚本、算因子、定价、回测、出图；每一步都有事件留痕，每个数字都落盘。"},
     {"title": "独立复核", "desc": "审稿人与风控官两个数字员工各复核一遍：结论是否被证据支持、方法是否成立、费用敏感性够不够；问题要么修、要么如实写分歧。"},
     {"title": "确定性门禁", "desc": "五道门由代码裁决，不由模型说了算——引擎说做完了不算做完。"},
 ]
@@ -152,7 +160,8 @@ def _data_catalog() -> dict[str, Any]:
             "options": {k: v for k, v in (cat.get("options") or {}).items() if k != "dir"},
             "open": cat.get("open_data") or {},
             "open_sources": list(SOURCES) if (SOURCES := __import__("quantman.lab.opendata", fromlist=["SOURCES"]).SOURCES) else [],
-            "hub_note": "本机数据中枢（私有数据，只读挂接）——不属于 QuantMan 的开源发布；没有它的机器用开源数据（akshare）"}
+            "hub_note": "本机数据中枢（私有数据，只读挂接）——不属于 QuantMan 的开源发布；没有它的机器用开源数据"
+                        "（akshare：A 股 / 指数 / ETF / 期货；港美股另有 yfinance 这条非官方的路）"}
 
 
 def _environment() -> dict[str, Any]:

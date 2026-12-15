@@ -18,9 +18,15 @@ description: 因子挖掘手册（QuantMan）：因子定义、去极值与标�
 
 ## 3. 评价
 
-- IC：因子值与下期收益的截面相关（Spearman），报均值、ICIR、t 值、胜率。
-- 分层：按因子值分 5 或 10 组，看单调性、多空组合收益与换手。
-- 覆盖率与自相关：因子覆盖的股票比例、因子自相关（决定换手）。
+- 用 `QuantFactor`（命令行 `quantman lab factor`），别每次手写：先看 `summary`，再按需 `ic` / `quantile` / `turnover` / `decay`。
+- **对齐口径先定下来**：因子在 t 日收盘才有，缺省 `lag=1`（t+1 日收盘建仓）；`lag=0` 是「按 t 日收盘建仓」，
+  用 t 日收盘算的因子在 `lag=0` 下是前视。`summary` 的 `lag_sensitivity` 会对照两者——差一个量级就回去查因子输入的时点。
+  只给 `ret` 列时必须写 `ret_convention=prev|next`，不写就报错（对不齐后面全错）。
+- IC：因子值与下期收益的逐日截面 Spearman 相关，报均值、ICIR、t 值、胜率；持有期 1 / 5 / 10 / 20 日各看一遍。
+- 分层：按因子值分 5 组，看单调性（分组序号与各组收益的 Spearman）、多空组合收益；换手看因子秩自相关与头尾组换手。
+- 衰减：`decay` 把因子往前挪 k 期再预测同一段收益，报信息半衰期（`half_life_shift`）。
+- 装了 alphalens 时用 `cross_check` 让它对同一份数据再算一遍，最大差写进研报；没装就写「未做」。
+- 多期收益相邻信号日重叠，t 值没做重叠修正；研报里要写。
 
 ## 4. 去冗余
 
@@ -34,7 +40,7 @@ description: 因子挖掘手册（QuantMan）：因子定义、去极值与标�
 
 因子计算用 finhack 的 `factor run`（表达式引擎）或在面板上用 pandas；在面板上算时用 `$QUANTMAN_PYTHON`
 （见 `finhack-operations` 的「用哪个解释器做面板分析」），结果落 `work/*.json` 并登记进 `attestations.json`
-的 `evidence`；定义与结论写进 `notes/factors.md`，进入研报的数字必须来自落盘的结果文件。
+的 `evidence`；`QuantFactor` 的 IC / 分层 / 换手序列用 `out` 落到 `work/` 再登记；定义与结论写进 `notes/factors.md`，进入研报的数字必须来自落盘的结果文件。
 
 ## 7. 时间对齐（容易错）
 

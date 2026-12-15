@@ -32,6 +32,18 @@
 - [x] 上下文构成遥测
 - [x] 归档后的磁盘释放：`archive export` → `archive purge --apply --yes`（只删有导出且逐文件核对一致的归档）
 
+## 已完成（2026-12-15：开源金融工具第二批）
+
+- [x] 因子诊断 `QuantFactor`（IC / 分层 / 换手 / 衰减，lag 显式；alphalens 对拍）
+- [x] 绩效与对拍 `QuantPerformance`（empyrical / quantstats 两个裁判；自包含 tearsheet）
+- [x] 组合扩展：最小 CVaR / CDaR、低回撤启发式、鲁棒均值方差、持仓只数、嵌套走样本外验证（skfolio 对拍）
+- [x] 技术指标 `QuantSignals`（warm-up 敏感性；TA-Lib 对拍）
+- [x] 开源数据第三条路 yfinance（港美股）
+- [x] 许可证逐个按仓库 LICENSE 原文核对，`docs/libraries.md`
+
+下一批候选（调研结论在任务产物里，未做）：机器学习因子（LightGBM / shap）、市场状态与变点（hmmlearn / ruptures / sktime）、
+第二回测引擎（zipline-reloaded，要另造数据 bundle）、OpenBB 作为外接 MCP。
+
 ## 下一批（候选）
 
 - [ ] 研究资产图的后半：跨问题的血缘（一次研究引用另一次的产物）与图视图；现在只有问题内的逐轮血缘

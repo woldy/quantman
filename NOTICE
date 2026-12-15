@@ -33,5 +33,16 @@ QuantMan is built on the following open-source projects:
   qlib     https://github.com/microsoft/qlib    MIT
            Optional external tool. Not distributed with QuantMan.
 
+  Optional Python dependencies (installed only when the matching extra is
+  requested; none of them is imported by QuantMan's own recipes):
+    alphalens-reloaded   Apache-2.0   https://github.com/stefan-jansen/alphalens-reloaded   (referee for factor diagnostics)
+    empyrical-reloaded   Apache-2.0   https://github.com/stefan-jansen/empyrical-reloaded   (referee for performance stats)
+    quantstats           Apache-2.0   https://github.com/ranaroussi/quantstats               (performance report, run in its own interpreter)
+    skfolio              BSD-3-Clause https://github.com/skfolio/skfolio                     (referee for CVaR / CDaR portfolios)
+    TA-Lib               BSD-2-Clause https://github.com/TA-Lib/ta-lib-python               (referee for technical indicators; bundles the BSD-3 TA-Lib C library)
+    yfinance             Apache-2.0   https://github.com/ranaroussi/yfinance                 (unofficial Yahoo Finance data lane)
+  Each is obtained from PyPI under its own licence; QuantMan does not
+  vendor their source. The default Docker image installs them.
+
   Norma / ARTEX were studied for design ideas only (see the research report in
   the project artifacts); no ARTEX source code (AGPL-3.0) is included here.
