@@ -10,6 +10,7 @@ import json
 import sys
 
 import alphalens
+import numpy as np
 import pandas as pd
 from alphalens.performance import (
     factor_information_coefficient,
@@ -21,7 +22,8 @@ from alphalens.utils import get_clean_factor_and_forward_returns
 
 
 def main() -> int:
-    spec = json.loads(sys.argv[1])
+    raw = sys.argv[1]
+    spec = json.loads(raw) if raw.lstrip().startswith("{") else json.loads(open(raw, encoding="utf-8").read())  # 内联 JSON 或文件路径
     prices = pd.read_csv(spec["prices"], index_col=0, parse_dates=True)
     fd_in = pd.read_csv(spec["factor"])
     factor = pd.Series(
@@ -34,7 +36,18 @@ def main() -> int:
     ic = factor_information_coefficient(fd)
     mq = mean_return_by_quantile(fd, demeaned=False)[0]  # 0.5.x 起返回 (均值, 标准误)
     q = int(spec["quantiles"])
-    out = {"alphalens": alphalens.__version__, "rows_used": int(len(fd)),
+    daily = {}
+    for col, mine in (spec.get("ours_ic") or {}).items():
+        ours = pd.Series([np.nan if v is None else float(v) for v in mine["values"]],
+                         index=pd.to_datetime(mine["dates"]), dtype=float)
+        theirs = ic[str(col) + "D"] if str(col) + "D" in ic.columns else pd.Series(dtype=float)
+        both = pd.concat([ours.rename("ours"), theirs.rename("ref")], axis=1)
+        d = (both["ours"] - both["ref"]).abs()
+        daily[str(col) + "D"] = {"max_abs_diff": (float(d.max()) if d.notna().any() else None),
+                                 "n_dates_diff_over_1e-10": int((d > 1e-10).sum()),
+                                 "only_ours": int((both["ours"].notna() & both["ref"].isna()).sum()),
+                                 "only_ref": int((both["ref"].notna() & both["ours"].isna()).sum())}
+    out = {"alphalens": alphalens.__version__, "rows_used": int(len(fd)), "ic_daily_max_abs_diff": daily,
            "ic_mean": {str(k): float(v) for k, v in ic.mean().items()},
            "ic_n": {str(k): int(v) for k, v in ic.count().items()},
            "quantile_mean": {str(k): float(mq.loc[k].iloc[0]) for k in mq.index},

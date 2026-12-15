@@ -48,6 +48,11 @@ pandas 3.1 同装、不带实盘交易能力。调研与兼容性实测的完整
   （按信号日收盘建仓）。分组缺省按值 `pd.qcut`（并列值落同一组），与 alphalens 一致；`binning=rank` 是 QuantMan 的扩展。
 - 0.5.x 起不再钉 `pandas<3`（0.4.5 钉到 <3.0），所以能与数值栈同装；`mean_return_by_quantile` 在 0.5.x 返回 `(均值, 标准误)` 元组，
   按旧版当 DataFrame 用会报错。
+- **有缺口的数据上两边不是逐位一致**（首次真实实跑才暴露）：alphalens 0.5.1 的 `compute_forward_returns` 先对价格 `ffill`
+  再取首尾价格比（源码注释：Keep legacy pct_change behavior）——缺口日按上一价、当日收益记 0，多期收益跨过缺口照算；
+  QuantMan 逐期复利、缺一天即记缺失。20 只行业 ETF、2018–2026：持有 1 期就有 330 个格子受影响，156 个交易日的逐日 IC 不同
+  （单日最大差 0.19），IC 均值只差 2e-4。`cross_check` 的输出用 `gap_cells_by_period`、`ic_daily_max_abs_diff` 与 `likely_cause`
+  把这件事说清楚；无缺口的数据上逐日逐位一致（对拍用例 < 1e-10）。
 
 ### empyrical-reloaded 与 quantstats（绩效的裁判）
 

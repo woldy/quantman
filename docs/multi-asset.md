@@ -151,7 +151,9 @@ CVaR / CDaR 是线性规划（cvxpy 或 scipy 的 HiGHS）。输出里的 `tail_
 `lag=0` 是 alphalens 的缺省（按 t 日收盘建仓），用 t 日收盘算的因子在 lag=0 下是前视——`summary` 的 `lag_sensitivity`
 会把两者对照，差一个量级就提示核对因子的输入时点。只给 `ret` 列时必须写 `ret_convention=prev|next`，不写就报错。
 IC 是逐日截面 Spearman；分组缺省按值 `qcut`（并列值同组，与 alphalens 一致）；换手看因子秩自相关与头尾组换手；
-`decay` 把因子往前挪 k 期看信息半衰期。装了 alphalens 时 `cross_check` 让它对同一份数据再算一遍。
+`decay` 把因子往前挪 k 期看信息半衰期。装了 alphalens 时 `cross_check` 让它对同一份数据再算一遍——**有缺口的数据上它对不上是口径差**
+（alphalens 先对价格 ffill 再取价格比；QuantMan 缺一天即记缺失），输出里的 `gap_cells_by_period` / `ic_daily_max_abs_diff` /
+`likely_cause` 会说明；多期收益逐期复利，无缺口时等于首尾价格比。
 
 ### 4.7 绩效与对拍（`performance`）
 

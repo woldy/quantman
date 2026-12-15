@@ -16,6 +16,9 @@
   因子秩自相关与头尾组换手、IC 衰减（信息半衰期）。**缺省 lag=1**（t 日收盘算因子、t+1 日收盘建仓）；`summary` 对照 lag=0，
   差一个量级就提示前视——配了一条「偷看下一天的因子在 lag=0 下 IC=1、lag=1 下只剩噪声」的反向用例。只给 `ret` 列时必须写
   `ret_convention`。与 alphalens-reloaded 0.5.1 对拍：IC / 有效日期数 / 分组均值 / 秩自相关 / 换手逐项差 < 1e-10（lag=0、1 各一遍）。
+  **真实数据上才发现的口径差**：alphalens 先对价格 ffill 再取首尾价格比（缺口日收益记 0），QuantMan 缺一天即记缺失——
+  20 只 ETF 的 2018–2026 样本上 156 个交易日的逐日 IC 不同、单日最大差 0.19、均值只差 2e-4。`cross_check` 现在给出
+  `gap_cells_by_period`、逐日 IC 最大差与 `likely_cause`；对拍参数改走临时文件（几千个点的逐日 IC 走 argv 会超长）。
 - **`QuantPerformance` 绩效与对拍**（`quantman lab performance`）：指标 + 与 empyrical-reloaded、quantstats 两个裁判逐项对拍
   （< 1e-8），自包含的 HTML tearsheet（无外部脚本）。**两种索提诺并存**：标准的 `sortino_ddr`（下行偏差分母是全部期数）与旧的
   `sortino`（负收益子集标准差，偏大；四期手算 2.683 对 4.243）。年化因子按日期频率推断；没有日期列又不给年化因子就报错。

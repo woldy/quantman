@@ -484,7 +484,7 @@ class QuantFactorTool(Tool):
     name = "QuantFactor"
     description = (
         "因子诊断（自研实现，口径显式写回）：信号日 t 收盘才有因子，缺省 lag=1（t+1 日收盘建仓；lag=0 是 alphalens 的缺省，"
-        "用 t 日收盘算的因子在 lag=0 下是前视），持有 h 期收益 = P(t+lag+h)/P(t+lag)−1。数据给 params.prices（宽表价格）"
+        "用 t 日收盘算的因子在 lag=0 下是前视），持有 h 期收益 = P(t+lag+h)/P(t+lag)−1（逐期复利；持有期里缺行情即记缺失，不跳过缺口）。数据给 params.prices（宽表价格）"
         "+ params.factor（date/code/factor 长表），或 params.file 长表含 close；只给 ret 时必须写 ret_convention=prev|next。"
         "params.action：summary（先看这个：IC、分层、换手、衰减，外加 lag=0 与给定 lag 的对照——差一个量级就提示前视）；"
         "ic（periods=[1,5,10,20]、method=spearman|pearson、min_obs → 均值 / ICIR / t 值 / 胜率）；"

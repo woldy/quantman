@@ -150,6 +150,21 @@ def _wide_csv(tmp_path, df: pd.DataFrame, name: str) -> str:
     return str(p)
 
 
+def test_a_gap_inside_the_holding_window_makes_the_forward_return_missing(tmp_path):
+    """持有期里缺一天：复利口径记缺失，不拿首尾价格比跳过缺口（那是 alphalens 的口径）——gap_cells 数得出这种格子。"""
+    P, _ = _predictive_panel(n_dates=12, extra=8)
+    P2 = P.copy()
+    P2.iloc[6, 0] = np.nan  # S00 在第 6 天缺行情
+    fw = FCT.forward(P2.shift(-1) / P2 - 1.0, lag=2, h=5)
+    assert np.isnan(fw.loc[P.index[3], "S00"]), "窗口 [5, 9] 里第 6 天缺 → 记缺失"
+    clean = FCT.forward(P.shift(-1) / P - 1.0, 2, 5)
+    assert [str(d.date()) for d in P.index[fw["S00"].isna() & clean["S00"].notna()]] == [str(d.date()) for d in P.index[:5]], \
+        "缺的一天让两个单期收益为缺失，落在信号日 0–4 的持有窗口里"
+    assert float(fw.loc[P.index[5], "S00"]) == pytest.approx(float(clean.loc[P.index[5], "S00"]), rel=1e-12), "窗口不含缺口的日子照常"
+    # alphalens 的口径：先 ffill 再取首尾价格比——缺口日照算（信号日 4 的建仓价被填成第 5 天的价），所以是 5 个格子
+    assert FCT.gap_cells(P2, 2, 5) == 5 and FCT.gap_cells(P, 2, 5) == 0
+
+
 def test_forward_return_multi_period_compounds(tmp_path):
     """5 期前瞻收益 = 五个单期收益复利 − 1（与逐期连乘逐位一致）。"""
     P, _ = _predictive_panel(n_dates=12, extra=8)
@@ -250,5 +265,10 @@ def test_cross_check_with_alphalens(tmp_path, lag):
         assert row["mean_per_period"] == pytest.approx(ref["quantile_mean"][k], abs=1e-12), f"第 {k} 组均值"
     ours_t = FCT.run({"action": "turnover", "prices": px, "factor": str(fl), "lag": lag, "quantiles": 5}, tmp_path)
     assert ours_t["rank_autocorrelation"]["mean"] == pytest.approx(ref["rank_autocorr_mean"], abs=1e-10)
+    assert all(v["max_abs_diff"] < 1e-10 and v["n_dates_diff_over_1e-10"] == 0 for v in ref["ic_daily_max_abs_diff"].values()), \
+        "无缺口的数据：逐日 IC 也逐位一致"
+    cc = FCT.run({"action": "cross_check", "prices": px, "factor": str(fl), "lag": lag, "periods": [1, 5], "quantiles": 5}, tmp_path)
+    assert cc["status"] == "match" and cc["likely_cause"] is None and cc["gap_cells_by_period"] == {1: 0, 5: 0}
+    assert max(v["max_abs_diff"] for v in cc["ic_daily_max_abs_diff"].values()) < 1e-10
     assert ours_t["top_quantile_turnover"]["mean"] == pytest.approx(ref["turnover_top_mean"], abs=1e-10)
     assert ours_t["bottom_quantile_turnover"]["mean"] == pytest.approx(ref["turnover_bottom_mean"], abs=1e-10)

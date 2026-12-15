@@ -6,7 +6,10 @@
 - ``lag``（缺省 1）：建仓日相对信号日后移的交易日数。持有 ``h`` 期的前瞻收益 = P(t+lag+h) / P(t+lag) − 1。
   ``lag=0`` 是 alphalens 的缺省——它假设「按 t 日收盘价建仓」；用 t 日收盘价本身算出来的因子在 ``lag=0``
   下是前视。``lag=1`` 是「t 日收盘算因子、t+1 日收盘建仓」，只靠收盘价能做到的最保守口径。
-- ``periods``：持有期 h（交易日）。多期收益是累计的，相邻信号日的 h 期收益互相重叠——t 值没有做重叠修正。
+- ``periods``：持有期 h（交易日）。多期收益是逐期复利的累计，相邻信号日的 h 期收益互相重叠——t 值没有做重叠修正。
+  没有缺口时它等于 P(t+lag+h) / P(t+lag) − 1；**持有期里缺任何一个交易日的行情，该标的当日的前瞻收益记缺失**
+  （不拿首尾价格比跳过缺口——那会把 5 期收益和 4 期收益混在一起）。IC 按当期可用的配对逐日算，不是全标的 listwise。
+  （2026-12-15 首次真实实跑时，研究员用这两种口径手算对账，差在有缺口的那几天。）
 
 输入三种给法（文件都在研究工作区里）：
 
@@ -127,7 +130,9 @@ def load(params: dict, cwd: Path) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
         raise LabError("有效因子数据不足 3 个交易日")
     meta = {"input": how, "lag": lag, "n_codes": int(len(cols)), "n_dates": int(len(valid)),
             "range": [str(valid.index[0].date()), str(valid.index[-1].date())],
-            "label": f"P(t+lag+h) / P(t+lag) − 1，lag={lag}"}
+            "label": f"∏(1 + 逐期收益) − 1，从 t+lag 起 h 期（无缺口时等于 P(t+lag+h) / P(t+lag) − 1），lag={lag}",
+            "gaps": "持有期里缺任何一个交易日的行情，该标的当日的前瞻收益记缺失（不拿首尾价格比跳过缺口）；"
+                    "IC 按当期可用的配对逐日计算（min_obs），不是全标的 listwise"}
     return F, RN, meta
 
 
@@ -153,6 +158,20 @@ def forward(RN: pd.DataFrame, lag: int, h: int) -> pd.DataFrame:
         return base
     lp = np.log1p(base.where(base > -1.0))  # 收益 ≤ −100% 是坏数据：不参与复利
     return np.expm1(lp.rolling(h, min_periods=h).sum().shift(-(h - 1)))
+
+
+def gap_cells(prices: pd.DataFrame, lag: int, h: int) -> int:
+    """alphalens 口径下有值、而 QuantMan 记缺失的 (日期, 标的) 格子数——都来自持有期里的缺口。
+
+    alphalens 0.5.1 的 ``compute_forward_returns`` 先对价格做 ``ffill`` 再取「首尾价格比」（源码注释：Keep legacy
+    pct_change behavior）：缺口日按上一价、当日收益记 0，多期收益跨过缺口照算。QuantMan 逐期复利、缺一天即记缺失。
+    有缺口时两边的 IC / 分组均值必然对不上，差的量级由这个数解释（2026-12-15 首次真实实跑：20 只 ETF、2018–2026，
+    h=1 有 156 个交易日的逐日 IC 不同、单日最大差 0.19，IC 均值只差 2e-4）。
+    """
+    pf = prices.ffill()
+    ratio = pf.shift(-(lag + h)) / pf.shift(-lag) - 1.0
+    comp = forward(prices.shift(-1) / prices - 1.0, lag, h)
+    return int((ratio.notna() & comp.isna()).to_numpy().sum())
 
 
 def ic_series(F: pd.DataFrame, FW: pd.DataFrame, min_obs: int = 5, method: str = "spearman") -> pd.Series:
@@ -345,22 +364,29 @@ def cross_check_action(params: dict, cwd: Path) -> dict:
     """独立裁判：alphalens-reloaded 对同一份数据算 IC / 分层 / 秩自相关 / 换手，与本配方逐项比。
 
     口径对应：本配方的 ``lag=L`` ⇔ alphalens 传入 ``prices.shift(-L)``；分组缺省按值 qcut（并列值同组）。
+    **缺口处理两边不同**：alphalens 先对价格 ffill 再取首尾价格比，QuantMan 缺一天即记缺失——有缺口的数据上
+    对不上是口径差，输出里用 ``gap_cells_by_period`` 与 ``likely_cause`` 说明；无缺口的数据上逐位一致。
     没装 alphalens 就如实报不可用——产品结论不依赖它，它只是第二双眼睛。
     """
     from ..adapters import alphalens
 
     if not (params.get("prices") and params.get("factor")):
         raise LabError("cross_check 需要 prices + factor 两个文件（alphalens 的入口要宽表价格与长表因子）")
-    periods, q = periods_of(params)[:2], int(params.get("quantiles") or 5)
+    periods, q = periods_of(params), int(params.get("quantiles") or 5)
+    F_, RN_, meta_ = load(params, cwd)
+    ours_series = {h: ic_series(F_, forward(RN_, meta_["lag"], h), int(params.get("method") and 5 or 5),
+                                str(params.get("method") or "spearman")) for h in periods}
     spec = {"prices": str(read_input(str(params["prices"]), cwd)), "factor": str(read_input(str(params["factor"]), cwd)),
-            "lag": int(params.get("lag", 1)), "periods": periods, "quantiles": q}
+            "lag": meta_["lag"], "periods": periods, "quantiles": q,
+            "ours_ic": {h: {"dates": [d.strftime("%Y-%m-%d") for d in s.index], "values": [None if v != v else float(v) for v in s.to_numpy()]}
+                        for h, s in ours_series.items()}}
     try:
         ref = alphalens.cross_check(spec)
     except (FileNotFoundError, RuntimeError) as e:
         raise LabError(f"alphalens 对拍不可用：{e}") from e
-    ours_ic = ic(*load(params, cwd)[:2], {**params, "periods": periods}, load(params, cwd)[2], cwd)
-    ours_q = quantile(*load(params, cwd)[:2], {**params, "periods": periods[:1], "quantiles": q}, load(params, cwd)[2], cwd)
-    ours_t = turnover(load(params, cwd)[0], {**params, "quantiles": q}, load(params, cwd)[2], cwd)
+    ours_ic = {"ic": [{"period": h, **ic_stats(s)} for h, s in ours_series.items()]}
+    ours_q = quantile(F_, RN_, {**params, "periods": periods[:1], "quantiles": q, "out": None}, meta_, cwd)
+    ours_t = turnover(F_, {**params, "quantiles": q, "out": None}, meta_, cwd)
     diffs = {"ic": max(abs(r["ic_mean"] - ref["ic_mean"][f"{r['period']}D"]) for r in ours_ic["ic"]),
              "ic_dates": max(abs(r["n_dates"] - ref["ic_n"][f"{r['period']}D"]) for r in ours_ic["ic"]),
              "quantile_mean": max(abs(r["mean_per_period"] - ref["quantile_mean"][str(r["quantile"])]) for r in ours_q["by_quantile"]),
@@ -368,16 +394,26 @@ def cross_check_action(params: dict, cwd: Path) -> dict:
              "turnover_top": abs(ours_t["top_quantile_turnover"]["mean"] - ref["turnover_top_mean"]),
              "turnover_bottom": abs(ours_t["bottom_quantile_turnover"]["mean"] - ref["turnover_bottom_mean"])}
     bad = {k: v for k, v in diffs.items() if v > (0 if k == "ic_dates" else 1e-8)}
-    return {"status": "match" if not bad else "differences", "referee": {"engine": "alphalens-reloaded", "version": ref["alphalens"],
-                                                                          "python": ref["python"], "seconds": ref["seconds"],
-                                                                          "rows_used": ref["rows_used"]},
-            "referee_numbers": {k: v for k, v in ref.items() if k not in ("python", "seconds", "alphalens")},
+    prices = _wide(_read(str(params["prices"]), cwd), "close")
+    gaps = {h: gap_cells(prices, meta_["lag"], h) for h in periods}
+    daily = ref.get("ic_daily_max_abs_diff") or {}
+    cause = None
+    if bad and sum(gaps.values()) > 0 and max((v for k, v in bad.items() if k != "ic_dates"), default=0.0) < 1e-2:
+        cause = (f"持有期缺口（{sum(gaps.values())} 个格子）：alphalens 先对价格 ffill 再取首尾价格比（缺口日按上一价、当日收益记 0），"
+                 "QuantMan 逐期复利、缺一天即记缺失——汇总数的差都在 1e-2 以内，逐日 IC 的差看 ic_daily_max_abs_diff；"
+                 "无缺口的数据上两边逐位一致（对拍用例 < 1e-10）")
+    return {"status": "match" if not bad else "differences", "likely_cause": cause,
+            "gap_cells_by_period": gaps, "ic_daily_max_abs_diff": daily,
+            "referee": {"engine": "alphalens-reloaded", "version": ref["alphalens"],
+                        "python": ref["python"], "seconds": ref["seconds"], "rows_used": ref["rows_used"]},
+            "referee_numbers": {k: v for k, v in ref.items() if k not in ("python", "seconds", "alphalens", "ours_ic")},
             "ours": {"ic": ours_ic["ic"], "quantile": ours_q["by_quantile"],
                      "rank_autocorrelation": ours_t["rank_autocorrelation"]["mean"],
                      "top_quantile_turnover": ours_t["top_quantile_turnover"]["mean"],
                      "bottom_quantile_turnover": ours_t["bottom_quantile_turnover"]["mean"]},
-            "max_abs_diff": diffs, "differences": bad, "alignment": ours_ic["alignment"],
-            "note": "IC / 分层均值 / 秩自相关 / 换手的最大绝对差；超过 1e-8（有效日期数超过 0）记 differences"}
+            "max_abs_diff": diffs, "differences": bad, "alignment": meta_,
+            "note": "max_abs_diff 是汇总数（IC 均值、分组均值、秩自相关、换手）的最大绝对差，超过 1e-8（有效日期数超过 0）"
+                    "记 differences；ic_daily_max_abs_diff 是逐日 IC 的最大绝对差（有缺口时它大而汇总数小）"}
 
 
 def run(params: dict, cwd: Path) -> dict:

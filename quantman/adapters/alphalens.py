@@ -57,8 +57,17 @@ def cross_check(spec: dict, *, python: str | None = None, timeout: float = 600.0
     env.update(NO_BYTECODE_ENV)
     env["MPLBACKEND"] = "Agg"
     t0 = monotonic()
-    p = subprocess.run([py, *safe_path_flags(py), str(_SCRIPT), json.dumps(spec, ensure_ascii=False)],
-                       capture_output=True, text=True, timeout=timeout, check=False, env=env)
+    # 参数走临时文件而不走 argv：真实数据的逐日 IC 有几千个点，命令行会超长（Errno 7 Argument list too long）
+    import tempfile
+
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as fh:
+        json.dump(spec, fh, ensure_ascii=False)
+        spec_path = fh.name
+    try:
+        p = subprocess.run([py, *safe_path_flags(py), str(_SCRIPT), spec_path],
+                           capture_output=True, text=True, timeout=timeout, check=False, env=env)
+    finally:
+        os.unlink(spec_path)
     if p.returncode != 0:
         raise RuntimeError(f"alphalens 对拍脚本失败（退出码 {p.returncode}）：{(p.stderr or '')[-600:]}")
     return {**json.loads(p.stdout.strip().splitlines()[-1]), "python": py, "seconds": round(monotonic() - t0, 2)}
