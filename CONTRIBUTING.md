@@ -6,7 +6,7 @@
 
 ```bash
 python3.12 -m venv .venv
-.venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"
+.venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@d949466"
 .venv/bin/pip install -e ".[dev,lab]"
 .venv/bin/quantman init          # 建数据根（~/.quantman）
 .venv/bin/quantman model set --preset <预设> --api-key-stdin

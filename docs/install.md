@@ -28,7 +28,7 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 
 ```bash
 python3.12 -m venv .venv                                 # 要 Python 3.11–3.12；系统没有时怎么装见 README 快速开始第 0 步
-.venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"   # 白标缝发版前钉源码提交；装不上见下方排错
+.venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@d949466"   # 白标缝发版前钉源码提交；装不上见下方排错
 .venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"     # 数值栈 / QuantLib / 开源数据接口；不需要的可以去掉
 (cd web && npm ci && npm run lint && npm run build)      # dashboard 是前端产物，源码检出要自己构建（需要 Node；约 10 秒）
 .venv/bin/quantman init && .venv/bin/quantman demo seed && .venv/bin/quantman model set --preset deepseek --api-key-stdin
@@ -68,7 +68,7 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 
 **`docker compose build` 拉不到东西**
 构建要从 GitHub 取 loadn 与 finhack 的源码、从 PyPI 装依赖。到不了 GitHub 时用本地源码包：
-`deploy/make-loadn-tarball.sh f447907` 与 `deploy/make-finhack-tarball.sh <提交>`（后者要在有 finhack 检出的机器上跑），再在 `.env` 里写
+`deploy/make-loadn-tarball.sh d949466` 与 `deploy/make-finhack-tarball.sh <提交>`（后者要在有 finhack 检出的机器上跑），再在 `.env` 里写
 `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<提交>.tar.gz`；finhack 的源码包放进 `deploy/finhack/` 构建会自动优先用。
 PyPI 慢就给构建加镜像源：`docker compose build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`。
 

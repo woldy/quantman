@@ -278,13 +278,19 @@ writes: workspace              # read-only / workspace（只写研究工作区�
 **预算**写在任务书的 front-matter：
 
 ```yaml
-budget: {max_turns: 60, max_backtests: 6, max_tokens: 3000000, max_resumes: 2}
+budget: {max_turns: 60, max_backtests: 6, max_tokens: 3000000, max_resumes: 2, task_timeout_s: 3600}
 ```
 
 - `max_turns` / `max_backtests`：下发时的缺省上限（原有）。
 - `max_tokens`：累计 token（含缓存读写）到了就**不再自动续跑**（退出码 5，`work/budget.json` 记下用量）；用到 80% 时下一轮
   的指令会写成「强制收尾」——只许核对产物、补齐声明、给出结论，不许再开新的分析。
 - `max_resumes`：自动续跑的次数上限（不给 `--attempts` 时替代缺省的 2 轮）。
+- `task_timeout_s`：研究员**派出的单个子代理**（审稿人、风控官、调研员）最多跑多少秒，30–86400。到点被掐的子代理
+  成果不回传——写死的 300 秒曾把两个研究任务的独立复核连掐 6 次。取值由高到低：
+  `quantman task run --task-timeout` > 任务书 `budget.task_timeout_s` > 数据根 `config.yaml` 的
+  `engines.loadn.task_timeout_s`（环境变量 `LOADN_TASK_TIMEOUT_S` 同义）> 引擎缺省 3600。
+  这一轮用了多少记在 `work/session.json` 的 `task_timeout_s`。研究员自己派单时还可以给 `Task` 写更小的 `timeout_s`。
+  需要 loadn 认 `--task-timeout`（2026-12-15 起）：`quantman doctor` 的 `loadn_task_timeout` 一项会如实告警。
 
 **停下来问人**：无人值守的研究里，研究员遇到只有你能定的事（两张表口径二选一、范围取舍、要不要为补数据花钱）会写
 `work/ASK.md` 并收尾本轮，运行以退出码 3 停下、研究记录标成「等你回答」。在详情页的回答框里回答（或

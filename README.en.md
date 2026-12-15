@@ -42,8 +42,8 @@ ARTEX was studied for design ideas only (general agent kernel + domain product);
 # 1) install into a venv
 python3.12 -m venv .venv
 # loadn's two white-label seams ship in v0.7.94 on PyPI, but that release's completion gate mis-fires (finished work gets
-# bounced up to 8 times) — pin source commit f447907 (= v0.7.94 + the fix):
-.venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"
+# bounced up to 8 times) — pin source commit d949466 (= v0.7.94 + the fix + configurable subagent timeout):
+.venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@d949466"
 .venv/bin/pip install -e ".[dev]"
 
 # 2) data root (~/.quantman): config, tool packs, own finhack project (idempotent)

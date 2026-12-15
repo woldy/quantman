@@ -102,7 +102,7 @@ docker compose -f deploy/finhack/compose.yaml exec finhack finhack check --targe
 
 | 上游 | 缺省 | 本地源码包 |
 |---|---|---|
-| loadn（Apache-2.0） | 源码提交 `f447907`（= v0.7.94 + 完工自检两类误判修复；白标缝自 v0.7.94 起随版发布，发版后可换 `loadn[webui]>=0.7.94`） | `deploy/make-loadn-tarball.sh <commit>` → `.env` 里 `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz` |
+| loadn（Apache-2.0） | 源码提交 `d949466`（= v0.7.94 + 完工自检两类误判修复 + 可配的 Task 子代理超时；白标缝自 v0.7.94 起随版发布，发版后可换 `loadn[webui]>=0.7.94`） | `deploy/make-loadn-tarball.sh <commit>` → `.env` 里 `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz` |
 | finhack（GPL-3.0 / 商业双授权） | GitHub 上游 `new` 分支的公开提交 `71e16e1`（Dockerfile 的 `FINHACK_REF`；可用 `.env` 改） | `deploy/make-finhack-tarball.sh <commit>` → 生成 `deploy/finhack/finhack-src.tar.gz`，构建自动优先用它 |
 
 finhack 的 PyPI 版本是 2024 年的旧包，只能从源码装；镜像里是 **finhack 0.0.3.dev2、Python 3.12.16、非 editable 安装**，

@@ -373,7 +373,11 @@ def config_overrides(root: Path, base_env: dict[str, str] | None = None) -> dict
 # 控制面起引擎时会自己读这一段（build_env），命令行这条路不读——在这里补齐，否则「改了配置文件，
 # 命令行研究还是打不到自己的端点」。进程里已有的同名变量优先（容器/CI 用环境变量显式配置时不被覆盖）。
 LLM_ENV_MAP = {"provider": "LOADN_PROVIDER", "base_url": "LOADN_BASE_URL",
-               "api_key": "LOADN_API_KEY", "model": "LOADN_MODEL"}
+               "api_key": "LOADN_API_KEY", "model": "LOADN_MODEL",
+               # 研究员派出的单个子代理的上限（秒）：部署级缺省，走引擎的环境变量层——
+               # 任务书 budget.task_timeout_s / 命令行 --task-timeout 给了则以旗标为准（引擎侧旗标优先）。
+               # 控制面那条路同样读这个键（loadn 的 engines.loadn.task_timeout_s → build_env），两路同一份配置
+               "task_timeout_s": "LOADN_TASK_TIMEOUT_S"}
 
 
 def llm_overrides(root: Path, base_env: dict[str, str] | None = None) -> dict[str, str]:

@@ -20,7 +20,7 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install "loadn[webui]>=0.7.94" \
-            || pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"
+            || pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@d949466"
       - name: 安装 QuantMan（含数值栈：定价 / 资产定价 / 组合 / 波动率 / 期权的用例要真算）
         run: pip install -e ".[dev,lab,lab-quantlib]"
       - name: ruff

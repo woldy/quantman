@@ -7,6 +7,8 @@
    （``server.frontend_dist`` 与 entry point 组 ``loadn.webui.routers``）。
    读包内源码文本判断，**不 import** ``loadn_webui.api.app``（它会读取当前
    进程环境指向的数据根配置）；只 import 无副作用的包 ``__init__``；
+2b. ``loadn_task_timeout``（可选）——已安装的 loadn 是否支持可配的子代理超时（``--task-timeout``）；
+   不支持只告警（Task 子代理单次 300 秒即被挨、成果不回传）；
 3. ``finhack``（必需）——finhack 可执行文件与其解释器版本（显式指定 > 环境变量 > 数据根配置 > conda
    环境候选 > 镜像自带的 ``/opt/fh`` > ``PATH``）；
 4. ``finhack_server``（可选）——finhack 自带 HTTP 服务的探活，离线只告警；
@@ -105,6 +107,33 @@ def probe_loadn_engine() -> Probe:
     return Probe(
         "loadn_engine", "fail", True, f"{' '.join(cmd)} --version 退出码 {rc}：{out or '无输出'}",
         "pip install 'loadn[webui]'，或设 LOADN_ENGINE_BIN 指向 loadn 可执行文件")
+
+
+# 探测认的旗标：与 agent.build_cmd 写入 argv 的同名（两处漂移由测试对赌）
+TASK_TIMEOUT_FLAG = "--task-timeout"
+
+
+def probe_loadn_task_timeout() -> Probe:
+    """已安装的 loadn 是否支持可配的子代理超时（``--task-timeout``）。可选项：不支持只告警。
+
+    不支持的版本把 Task 子代理单次上限写死在 300 秒：研究员派出的审稿人 / 风控官做到一半被掐、
+    成果不回传（2026-12-15 两个研究任务的独立复核连掐 6 次的实证）。其余功能照常，所以不列为必需。
+    认旗标不认版本号：发布版与源码提交的对应关系会漂，``--help`` 里有没有这个旗标是唯一靠得住的事实。
+    """
+    hint = ("升级 loadn 到含该能力的提交（2026-12-15 起），或用 LOADN_ENGINE_BIN 指向新版 loadn；"
+            "在那之前让研究员把子任务拆小（任务书写明）")
+    cmd = resolve_loadn_bin()
+    try:
+        p = subprocess.run([*cmd, "--help"], capture_output=True, text=True, timeout=RUN_TIMEOUT_S,
+                           check=False, env={**os.environ, **NO_BYTECODE_ENV})
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return Probe("loadn_task_timeout", "warn", False, f"无法向 loadn --help 探测：{e!r}", hint)
+    if TASK_TIMEOUT_FLAG in ((p.stdout or "") + (p.stderr or "")):
+        return Probe("loadn_task_timeout", "ok", False,
+                     f"{cmd[0]} 支持可配的子代理超时（--task-timeout / LOADN_TASK_TIMEOUT_S）")
+    return Probe("loadn_task_timeout", "warn", False,
+                 "已安装的 loadn 不支持可配的子代理超时（缺 --task-timeout）——"
+                 "Task 子代理单次 300 秒即被掐、成果不回传", hint)
 
 
 def _seam_sources(pkg_dir) -> tuple[str, str] | str:
@@ -282,6 +311,7 @@ def run_all(finhack_bin: str | None = None,
     calls = [
         ("loadn_engine", True, lambda: probe_loadn_engine()),
         ("loadn_seams", True, lambda: probe_loadn_seams()),
+        ("loadn_task_timeout", False, probe_loadn_task_timeout),
         ("llm", True, lambda: probe_llm(root, online=online)),
         ("finhack", True, lambda: probe_finhack(finhack_bin, root)),
         ("finhack_server", False, lambda: probe_finhack_server(finhack_server)),

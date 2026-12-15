@@ -81,6 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-grind", action="store_true",
                    help="关闭引擎完工自检（缺省开：模型以纯文本收工前核对任务里提到的产物是否真的存在）")
     p.add_argument("--timeout", type=float, help="墙钟上限（秒）：超时终止引擎进程组，退出码 124，可 --resume 续跑")
+    p.add_argument("--task-timeout", type=float, help="研究员派出的单个子代理（审稿人 / 风控官 / 调研员）的上限（秒）：到点被掐、成果不回传；不给走引擎缺省（3600 或环境变量 LOADN_TASK_TIMEOUT_S）")
 
     p = sub.add_parser("task", help="内置的量化投研任务库：list / show / run")
     ksub = p.add_subparsers(dest="kcmd")
@@ -111,6 +112,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "研究员停下来问人时，用它带上 --note 回答）")
     k.add_argument("--note", help="给研究员的补充要求：续跑时这一轮按它来；首次下发时追加在任务书后面")
     k.add_argument("--timeout", type=float, help="每轮的墙钟上限（秒）：超时终止引擎进程组并按未完成处理")
+    k.add_argument("--task-timeout", type=float,
+                   help="单个子代理的上限（秒）：到点被掐、成果不回传；不给走引擎缺省（3600 或环境变量 "
+                        "LOADN_TASK_TIMEOUT_S）。缺省取任务书 budget.task_timeout_s")
     k.add_argument("--no-wait-endpoints", action="store_true",
                    help="端点池里的端点都在限流冷却时不等待，直接以退出码 4 停下（缺省等到最早恢复再续跑）")
 
@@ -1113,6 +1117,7 @@ def _task_cmd(args: argparse.Namespace) -> int:
                                   max_turns=args.max_turns or (task.max_turns or None),
                                   session_id=sid, resume=resume, grind=not args.no_grind,
                                   timeout_s=args.timeout, tag=task.id,
+                                  task_timeout_s=(args.task_timeout or task.task_timeout_s or None),
                                   endpoint=ep.env() if ep else None, endpoint_name=ep.name if ep else "", steer=True)
         except ValueError as e:
             print(f"quantman task：{e}", file=sys.stderr)
@@ -1398,7 +1403,7 @@ def main(argv: list[str] | None = None) -> int:
             rc, _ = research(args.idea, root=_home(args), workspace=ws, provider=args.provider,
                              yolo=args.yolo, model=args.model, max_turns=args.max_turns,
                              session_id=args.session_id, resume=args.resume, grind=not args.no_grind,
-                             timeout_s=args.timeout)
+                             timeout_s=args.timeout, task_timeout_s=args.task_timeout)
         except ValueError as e:
             print(f"quantman research：{e}", file=sys.stderr)
             return 2

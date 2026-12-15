@@ -44,6 +44,10 @@ ENGINE_FILES = frozenset({"stream.jsonl", "stderr.log", "steer.jsonl", "session.
 BRIEF_FILE = "CLAUDE.md"                       # 任务书：引擎读作项目宪法
 BRIEF_TEMPLATE = "prompts/research-brief.md"   # 数据根 prompts/ 优先，其次仓库 packs/
 PROFILE_FILE = "profiles/quant-researcher.md"
+# 研究员派出的单个子代理的上限（秒）取值域——与引擎 resolve_task_timeout 一致（那里是 (0, 86400]，
+# 这里下限收到 30：再短连一次工具轮都跑不完，没有意义）
+TASK_TIMEOUT_MIN_S = 30
+TASK_TIMEOUT_MAX_S = 86400
 
 
 def engine_env(root: Path) -> dict[str, str]:
@@ -82,11 +86,13 @@ def research_env(root: Path, provider: str | None = None) -> dict[str, str]:
 
 def build_cmd(idea: str, *, session_id: str | None = None, resume: str | None = None,
               model: str | None = None, max_turns: int | None = None, yolo: bool = False,
-              grind: bool = True) -> list[str]:
+              grind: bool = True, task_timeout_s: float | None = None) -> list[str]:
     """argv 契约：想法恒为 argv[-1]，全部旗标在 ``--`` 之前（同 loadn-web 的 build_argv）。
 
     ``--grind``（缺省开）：引擎的完工自检——模型想以纯文本收工时，核对任务里提到的产物路径是否真的存在，
     不存在就续战。研究任务的「做完了」不能只凭模型一句话。
+    ``--task-timeout``：研究员派出的单个子代理（审稿人 / 风控官 / 调研员）最多跑多少秒；给了才传
+    （没给走引擎自己的缺省或环境变量 ``LOADN_TASK_TIMEOUT_S``，也保证指到旧引擎时零影响）。
     别人的研究目录的拒绝规则不走 argv，而是写进引擎数据根的全局 ``settings.json``（见 :func:`research`）。
     """
     cmd = [*resolve_loadn_bin(), "-p", "--verbose", "--output-format", "stream-json"]
@@ -98,6 +104,8 @@ def build_cmd(idea: str, *, session_id: str | None = None, resume: str | None = 
         cmd += ["--model", model]
     if max_turns:
         cmd += ["--max-turns", str(max_turns)]
+    if task_timeout_s:
+        cmd += ["--task-timeout", str(int(task_timeout_s))]
     if resume:
         cmd += ["--resume", resume]
     else:
@@ -211,7 +219,8 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
              max_turns: int | None = None, session_id: str | None = None, resume: str | None = None,
              grind: bool = True, timeout_s: float | None = None, tag: str | None = None,
              endpoint: dict[str, str] | None = None, endpoint_name: str = "", steer: bool = True,
-             env_extra: dict[str, str] | None = None, out=print) -> tuple[int, dict[str, Any]]:
+             env_extra: dict[str, str] | None = None, out=print,
+             task_timeout_s: float | None = None) -> tuple[int, dict[str, Any]]:
     """跑一次研究。返回 (退出码, result 事件)；没有 result 事件时第二个值为空字典。
 
     续跑（``resume``）或在一个已有工作区里起新会话时，事件流与 stderr **追加**到同一份文件，每一轮的会话
@@ -224,9 +233,15 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     ``endpoint``：端点池选出的端点（``quantman.pool.Endpoint.env()``），盖过配置里的缺省端点；``endpoint_name``
     只用于落盘记录这一轮用的是谁。``steer``：给引擎设插话文件（loadn 的 ``LOADN_STEER_FILE``），运行中可经
     ``quantman.steer.append`` 追加；命令行的自由研究关掉它（没有页面往里写）。
+
+    ``task_timeout_s``：研究员派出的单个子代理的上限（秒）→ ``--task-timeout``。到点被掐的子代理成果不回传
+    ——写死的 300 秒把两个研究任务的独立复核（审稿人 / 风控官）连掐 6 次就是这么来的；不给则走引擎缺省
+    （3600，或环境变量 ``LOADN_TASK_TIMEOUT_S``）。
     """
     if not idea or not idea.strip():
         raise ValueError("想法不能为空")
+    if task_timeout_s is not None and not TASK_TIMEOUT_MIN_S <= task_timeout_s <= TASK_TIMEOUT_MAX_S:
+        raise ValueError(f"task_timeout_s 需在 {TASK_TIMEOUT_MIN_S}-{TASK_TIMEOUT_MAX_S} 秒（收到 {task_timeout_s!r}）")
     root = Path(root) if root is not None else data_root()
     (root / "engine_home").mkdir(parents=True, exist_ok=True)
     ws = Path(workspace) if workspace is not None else new_workspace(root, idea)
@@ -249,12 +264,12 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     if private:
         write_engine_rules(root, private)
     cmd = build_cmd(idea, session_id=session_id, resume=resume, model=model,
-                    max_turns=max_turns, yolo=yolo, grind=grind)
+                    max_turns=max_turns, yolo=yolo, grind=grind, task_timeout_s=task_timeout_s)
     sid = resume or session_id or cmd[cmd.index("--session-id") + 1]
     meta: dict[str, Any] = {"idea": idea, "session_id": sid, "workspace": str(ws),
                             "provider": (endpoint or {}).get("LOADN_PROVIDER") or provider or env.get("LOADN_PROVIDER"),
                             "endpoint": endpoint_name, "yolo": yolo, "grind": grind, "resumed": bool(resume),
-                            "tag": tag, "steer": bool(steer),
+                            "tag": tag, "steer": bool(steer), "task_timeout_s": task_timeout_s,
                             "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     out(f"[工作区] {ws}" + (f"（续跑会话 {sid}）" if resume else ""))
     result: dict[str, Any] = {}

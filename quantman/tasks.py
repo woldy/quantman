@@ -57,6 +57,7 @@ class Task:
     max_backtests: int = 0
     max_tokens: int = 0         # 累计 token 上限（含缓存读写）：到了就不再自动续跑，并记 work/budget.json
     max_resumes: int = 0        # 自动续跑次数上限（任务书没写时沿用命令行的 --attempts）
+    task_timeout_s: int = 0     # 研究员派出的单个子代理的上限（秒）→ --task-timeout；0 = 不给（走引擎缺省）
     beginner: bool = False    # 新手路径（G8）：五个任务的精选，从「数据体检」到「一次完整回测」
 
     @property
@@ -74,13 +75,16 @@ class Task:
         needs = "、".join(self.needs) or "—"
         budget = ""
         parts = []
-        if self.max_turns or self.max_backtests or self.max_tokens or self.max_resumes:
+        if (self.max_turns or self.max_backtests or self.max_tokens or self.max_resumes
+                or self.task_timeout_s):
             parts.append(f"{self.max_turns or '—'} 轮")
             if self.max_tokens:
                 parts.append(f"{self.max_tokens:,} token")
             parts.append(f"{self.max_backtests or '—'} 次回测")
             if self.max_resumes:
                 parts.append(f"续跑 ≤{self.max_resumes}")
+            if self.task_timeout_s:
+                parts.append(f"子代理 ≤{self.task_timeout_s}s")
             budget = "｜预算：" + " / ".join(parts)
         return f"{self.id:22s} {self.title}（需要：{needs}｜门禁：{self.gate}｜写入：{self.writes}{budget}）"
 
@@ -119,8 +123,15 @@ def parse_task(text: str, source: str = "") -> Task:
     max_backtests = int(budget.get("max_backtests") or 0)
     max_tokens = int(budget.get("max_tokens") or 0)
     max_resumes = int(budget.get("max_resumes") or 0)
-    if min(max_turns, max_backtests, max_tokens, max_resumes) < 0:
-        raise TaskError(f"{source}：budget.max_turns / max_backtests / max_tokens / max_resumes 不能为负")
+    task_timeout_s = int(budget.get("task_timeout_s") or 0)
+    if min(max_turns, max_backtests, max_tokens, max_resumes, task_timeout_s) < 0:
+        raise TaskError(f"{source}：budget.max_turns / max_backtests / max_tokens / max_resumes / "
+                        "task_timeout_s 不能为负")
+    # 子代理上限：0 = 不给（引擎缺省）；给了就得在取值域内（与 agent.research 同一把尺）
+    from .agent import TASK_TIMEOUT_MAX_S, TASK_TIMEOUT_MIN_S
+    if task_timeout_s and not TASK_TIMEOUT_MIN_S <= task_timeout_s <= TASK_TIMEOUT_MAX_S:
+        raise TaskError(f"{source}：budget.task_timeout_s 需在 {TASK_TIMEOUT_MIN_S}-{TASK_TIMEOUT_MAX_S} 秒"
+                        "（单个子代理的上限；不给则走引擎缺省）")
     beginner = bool(meta.get("beginner"))
     body = m.group(2).strip()
     problems = []
@@ -140,7 +151,7 @@ def parse_task(text: str, source: str = "") -> Task:
         raise TaskError(f"{source}：" + "；".join(problems))
     return Task(id=tid, title=title, needs=needs, gate=gate, writes=writes, body=body, source=source,
                 domain=domain, max_turns=max_turns, max_backtests=max_backtests, max_tokens=max_tokens,
-                max_resumes=max_resumes, beginner=beginner)
+                max_resumes=max_resumes, task_timeout_s=task_timeout_s, beginner=beginner)
 
 
 def load_tasks(root: Path | None = None) -> list[Task]:

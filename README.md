@@ -45,8 +45,8 @@ QuantMan 不 import finhack：把它当独立程序调用（命令行 + HTTP）�
 python3.12 -m venv .venv
 
 # 1) 装进虚拟环境（要能访问 GitHub 与 PyPI；装不上看 docs/install.md 的排错）
-# loadn 的白标缝自 v0.7.94 起随 PyPI 发布，但 v0.7.94 的完工自检有误判（交付齐全也被连续打回）——钉源码提交 f447907（= v0.7.94 + 修复）：
-.venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907"
+# loadn 的白标缝自 v0.7.94 起随 PyPI 发布，但 v0.7.94 的完工自检有误判（交付齐全也被连续打回）——钉源码提交 d949466（= v0.7.94 + 修复 + 可配的子代理超时）：
+.venv/bin/pip install "loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@d949466"
 .venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"     # 数值栈、QuantLib、开源数据接口（akshare）
 # 可选：独立裁判与港美股数据（alphalens / empyrical+quantstats / skfolio / TA-Lib / yfinance，都是 MIT·BSD·Apache）
 .venv/bin/pip install -e ".[lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf]"

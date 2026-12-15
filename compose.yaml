@@ -15,7 +15,7 @@ services:
         # loadn 白标缝发版前（< v0.7.94）：缺省钉含缝的源码提交（与 Dockerfile 一致，需能访问 github.com）。
         # 构建网络 clone 不稳时：deploy/make-loadn-tarball.sh 生成源码包，再在 .env 里设
         #   LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz
-        LOADN_SPEC: ${LOADN_SPEC:-loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@f447907}
+        LOADN_SPEC: ${LOADN_SPEC:-loadn[webui] @ git+https://github.com/loadn-ai/loadn.git@d949466}
         # finhack 源码：缺省从 GitHub 取这个公开提交的源码包（与 Dockerfile 一致）；构建网络到不了 GitHub 时
         #   deploy/make-finhack-tarball.sh <commit> 生成 deploy/finhack/finhack-src.tar.gz，构建自动优先用它
         FINHACK_REF: ${FINHACK_REF:-71e16e1cd56717284c8b32ff9e9debed68f3ac48}
