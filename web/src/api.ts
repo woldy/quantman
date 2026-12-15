@@ -1,5 +1,6 @@
 // QuantMan dashboard 的 HTTP 与 SSE 封装：只走控制面的同源接口，不持有任何密钥。
 // 远程访问时把控制面的访问令牌填在页头（只存浏览器本地）。
+import { useEffect, useState } from 'react'
 
 const TOKEN_KEY = 'quantman.token'
 
@@ -20,12 +21,37 @@ export class ApiError extends Error {
   }
 }
 
+// 401 的单一出口：任何一个接口回了 401 就置位（页面显示「需要访问令牌」的门），存好令牌后整页刷新即清。
+// 2026-12-15 实况：换网络 / 换浏览器打开面板，接口全 401，页面上只有一行
+// 「请求失败：{"error":"unauthorized"}」加一堆 0——用户以为「登录上去就 401」，其实从没被提示要填令牌。
+let unauthorized = false
+const authListeners = new Set<() => void>()
+
+function setUnauthorized(v: boolean): void {
+  if (unauthorized === v) return
+  unauthorized = v
+  authListeners.forEach((f) => f())
+}
+
+export function useUnauthorized(): boolean {
+  const [v, setV] = useState(unauthorized)
+  useEffect(() => {
+    const f = () => setV(unauthorized)
+    authListeners.add(f)
+    return () => {
+      authListeners.delete(f)
+    }
+  }, [])
+  return v
+}
+
 function authHeaders(): Record<string, string> {
   const t = token()
   return t ? { Authorization: `Bearer ${t}` } : {}
 }
 
 async function fail(r: Response): Promise<never> {
+  if (r.status === 401) setUnauthorized(true)
   const text = await r.text().catch(() => r.statusText)
   throw new ApiError(r.status, text.slice(0, 400))
 }

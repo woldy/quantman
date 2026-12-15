@@ -261,6 +261,52 @@ a {
   gap: 8px;
 }
 
+/* 401 的门：没有可用令牌时主区只剩这一张卡（居中、限宽可读）——不让人对着一行 unauthorized 猜 */
+.authgate {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 70vh;
+  padding: 24px;
+}
+
+.authgate-card {
+  max-width: 620px;
+  width: 100%;
+  padding: 28px 32px;
+}
+
+.authgate-card h2 {
+  margin: 0 0 10px;
+}
+
+.authgate-card ol {
+  margin: 10px 0 18px;
+  padding-left: 22px;
+  line-height: 1.75;
+}
+
+.authgate-card code {
+  font-size: var(--fs-sm);
+  word-break: break-all;
+}
+
+.authgate-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.authgate-form input {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.authgate-form button[type='submit'] {
+  flex: 0 0 auto;
+}
+
 main {
   /* 宽屏：内容铺到视口边。过去卡在 1440px——1920 的屏右边空 276px，2560 的屏空 916px（三分之一多的屏是空白），
      网格的列数也永远不变。现在只在超过 2400px（带状屏）时居中限宽，免得一行横跨整块屏；

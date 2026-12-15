@@ -10,7 +10,7 @@
 // 对比 #/compare。返回按钮回来源页（文案就是来源页的名字）。旧的 #/backtests /#/factors /#/data 落到「它能做什么」页尾的
 // 原始记录区——那是排错用的引擎内部状态，不再配一级入口。
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { ApiError, type Health, type Session, post, setToken, token } from './api'
+import { ApiError, type Health, type Session, post, setToken, token, useUnauthorized } from './api'
 import { SessionView } from './session'
 import { CapabilitiesPage, type RawId } from './capabilities'
 import { HomePage } from './home'
@@ -193,10 +193,56 @@ const decode = (s: string): string => {
   }
 }
 
+/** 401 的门：没有可用令牌时整块主区换成它——以前只有侧栏脚一行「请求失败：…」，用户以为「登录上去就 401」。 */
+function AuthGate({ tok, setTok }: { tok: string; setTok: (s: string) => void }): ReactNode {
+  const [show, setShow] = useState(false)
+  const save = (e: FormEvent) => {
+    e.preventDefault()
+    setToken(tok.trim())
+    location.reload()
+  }
+  return (
+    <div className="authgate" data-testid="auth-gate">
+      <div className="card authgate-card">
+        <h2>需要访问令牌</h2>
+        <p>
+          远程打开这台控制面要带访问令牌。这个浏览器里没有存，或者存的已失效——所以每个接口都回 401。
+        </p>
+        <ol>
+          <li>
+            在跑着 QuantMan 的那台机器上取令牌：<code>cat ~/.quantman/var/server_token</code>（或 <code>loadn-web token show</code>
+            ）。不是你部署的，就找部署它的人要。
+          </li>
+          <li>粘贴到下面，保存后页面自动刷新。令牌只保存在这台浏览器的本地存储里，不经过任何第三方。</li>
+        </ol>
+        <form className="token authgate-form" onSubmit={save}>
+          <input
+            value={tok}
+            onChange={(e) => setTok(e.target.value)}
+            placeholder="粘贴访问令牌"
+            type={show ? 'text' : 'password'}
+            autoComplete="off"
+            autoFocus
+            aria-label="访问令牌"
+          />
+          <button type="button" className="ghost small" onClick={() => setShow(!show)}>
+            {show ? '隐藏' : '显示'}
+          </button>
+          <button type="submit" className="primary" disabled={!tok.trim()}>
+            保存并刷新
+          </button>
+        </form>
+        <p className="muted">令牌只对这一台控制面有效；换了网络、浏览器或隐身窗口要重新填一次，控制面重装或换了数据根要重新取。</p>
+      </div>
+    </div>
+  )
+}
+
 export default function App(): ReactNode {
   const [path, navigate] = useHashRoute()
   const [theme, toggleTheme] = useTheme()
   const [tok, setTok] = useState(token())
+  const denied = useUnauthorized()
   // 来源页：只记列表页，不记详情页——从问题详情点进某次研究，返回的是问题列表，不是又一层返回。
   // 空串 = 还没有来源（直接打开的深链、刷新过的详情页）：这时返回按钮回该类详情的缺省列表，而不是概览
   const [lastPage, setLastPage] = useState('')
@@ -247,7 +293,10 @@ export default function App(): ReactNode {
         <div className="side-foot">
           <div className="row">
             <span>
-              v{health.data?.version ?? '…'} · powered by <span className="powered">loadn</span>
+              {denied
+                ? '需要访问令牌'
+                : `v${health.data?.version ?? '…'} · powered by`}{!denied && ' '}
+              {!denied && <span className="powered">loadn</span>}
             </span>
             <button type="button" className="ghost small" onClick={toggleTheme} title="切换明暗主题">
               <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={14} />
@@ -271,7 +320,9 @@ export default function App(): ReactNode {
         </div>
       </aside>
       <main>
-        {compareRoute ? (
+        {denied ? (
+          <AuthGate tok={tok} setTok={setTok} />
+        ) : compareRoute ? (
           <ComparePage back={backTo('/studies')} />
         ) : runRoute ? (
           <RunPage key={runRoute[1]} slug={runRoute[1]} back={backTo('/studies')} />

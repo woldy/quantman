@@ -50,6 +50,7 @@ export function usePolling<T>(path: string | null, ms: number): { data: T | null
     if (!path) return
     let timer: number | undefined
     const tick = async () => {
+      let halted = false
       try {
         const d = await get<T>(path)
         if (alive.current) {
@@ -58,8 +59,11 @@ export function usePolling<T>(path: string | null, ms: number): { data: T | null
         }
       } catch (e: unknown) {
         if (alive.current) setError(e instanceof ApiError ? e.message : String(e))
+        // 401 = 没有可用令牌：停轮询（存好令牌会整页刷新，轮询随之重来）。
+        // 不停的话一个开着没人管的页面每 15 秒打一轮 401——2026-12-15 实测几分钟 90 个。
+        halted = e instanceof ApiError && e.status === 401
       } finally {
-        if (alive.current) timer = window.setTimeout(() => void tick(), ms)
+        if (alive.current && !halted) timer = window.setTimeout(() => void tick(), ms)
       }
     }
     void tick()
