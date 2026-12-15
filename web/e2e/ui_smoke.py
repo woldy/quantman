@@ -452,7 +452,11 @@ with sync_playwright() as p:
         report["endpoint_error_notice"] = "HTTP 401" in txt and "密钥" in txt
         goto(page, "/studies")
         page.wait_for_selector("tbody tr", timeout=20000)
-        report["endpoint_error_badge"] = page.locator("tr:has(a[href='#/runs/20260101-000000-ui-authfail']) >> text=密钥无效").count() == 1
+        # 徽标由前端在拿到 runs 列表后异步渲染：行先出现、徽标后到——瞬时 count 会随机读到 0
+        # （2026-12-15 连跑实证约半数失败）。等徽标出现再数，断言不变（恰好 1 个）。
+        badge = page.locator("tr:has(a[href='#/runs/20260101-000000-ui-authfail']) >> text=密钥无效")
+        badge.first.wait_for(timeout=15000)
+        report["endpoint_error_badge"] = badge.count() == 1
     except Exception as e:  # noqa: BLE001
         report["endpoint_error_notice"] = False
         report["endpoint_error_badge"] = False

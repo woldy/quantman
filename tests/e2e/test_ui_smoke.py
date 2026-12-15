@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -82,9 +83,16 @@ def served(tmp_path_factory):
 @pytest.mark.skipif(_playwright_python() is None, reason="没有带 playwright 的解释器")
 def test_dashboard_end_to_end(served, tmp_path):
     base, home, fake_dir = served
+    # Chromium 在没有 XDG_RUNTIME_DIR 的干净环境（env -i / 某些 CI）下截图会报
+    # "Page.captureScreenshot: Unable to capture screenshot"（2026-12-15 体检实证）；
+    # 本用例自备 0700 的运行目录兜底，不让环境决定截图能否成功。
+    env = {**os.environ}
+    xdg = tmp_path / "xdg-runtime"
+    xdg.mkdir(mode=0o700, exist_ok=True)
+    env.setdefault("XDG_RUNTIME_DIR", str(xdg))
     report_text = subprocess.run(
         [_playwright_python(), str(SCRIPT), base, str(tmp_path / "ui.png"), str(fake_dir), str(home)],
-        capture_output=True, text=True, timeout=900)
+        capture_output=True, text=True, timeout=900, env=env)
     assert report_text.returncode == 0, (report_text.stdout[-3000:] + report_text.stderr[-2000:])
     report = json.loads(report_text.stdout)
     assert report["PASS"] is True
