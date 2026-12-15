@@ -293,7 +293,9 @@ def test_init_calls_finhack_project_create_only_when_missing(tmp_path):
     src = tmp_path / "market_src"
     src.mkdir()
     rep = init(root, finhack_bin="/fake/finhack", market_src=src, runner=fake_runner)
-    assert rep.finhack_project == "created" and rep.warnings == []
+    assert rep.finhack_project == "created"
+    # dashboard 没构建时 init 另有一条「未构建」告警（CI 上就是这样）——与 finhack 无关，不算在这里
+    assert not [w for w in rep.warnings if "dashboard" not in w]
     assert (root / "finhack_project" / "data" / "market").resolve() == src
     rep2 = init(root, finhack_bin="/fake/finhack", market_src=src, runner=fake_runner)
     assert rep2.finhack_project == "已存在"
@@ -305,7 +307,8 @@ def test_init_reports_finhack_create_failure_instead_of_crashing(tmp_path):
         return 1, "boom: template missing"
     rep = init(tmp_path / "home", finhack_bin="/fake/finhack", runner=bad_runner)
     assert rep.finhack_project.startswith("failed") and "boom" in rep.finhack_project
-    assert rep.warnings and "failed" in rep.warnings[0]
+    # 不假设它是第一条：dashboard 未构建等环境告警可能排在前面（CI 上即如此，曾让公开仓库的 CI 一直红）
+    assert any("failed" in w for w in rep.warnings)
 
 
 def test_init_without_finhack_binary_warns_with_doc_pointer(tmp_path, monkeypatch):

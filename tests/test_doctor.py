@@ -30,13 +30,15 @@ def test_finhack_explicit_missing_bin_fails_with_hint():
     assert "finhack" in p.hint
 
 
-def test_finhack_resolve_prefers_explicit_then_path(monkeypatch):
+def test_finhack_resolve_prefers_explicit_then_path(monkeypatch, tmp_path):
     assert doctor.resolve_finhack_bin("/x/finhack") == "/x/finhack"
+    monkeypatch.delenv(doctor.FINHACK_BIN_ENV, raising=False)
     monkeypatch.setattr(doctor, "FINHACK_BIN_CANDIDATES", ())
     monkeypatch.setattr(doctor.shutil, "which", lambda name: f"/usr/bin/{name}")
-    assert doctor.resolve_finhack_bin() == "/usr/bin/finhack"
+    # root 指到空目录：别读这台机器真实数据根的 config.yaml——那里配了 finhack_bin 时这条用例会假红
+    assert doctor.resolve_finhack_bin(root=tmp_path) == "/usr/bin/finhack"
     monkeypatch.setattr(doctor.shutil, "which", lambda name: None)
-    assert doctor.resolve_finhack_bin() is None
+    assert doctor.resolve_finhack_bin(root=tmp_path) is None
 
 
 def test_finhack_candidate_must_be_executable(monkeypatch, tmp_path):
