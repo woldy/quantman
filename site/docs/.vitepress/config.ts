@@ -18,6 +18,10 @@ const DOCS = [
 
 const GITHUB = 'https://github.com/woldy/quantman'
 
+// quantman.cn 部署在中国内地主机上，按备案要求在页脚标出备案号并指向工信部的备案系统
+const ICP =
+  '<a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">京ICP备2023035860号-7</a>'
+
 export default defineConfig({
   title: 'QuantMan',
   titleTemplate: ':title · QuantMan 量化研究智能体',
@@ -36,6 +40,9 @@ export default defineConfig({
   metaChunk: true,
   sitemap: { hostname: 'https://quantman.cn' },
   themeConfig: {
+    // 文档只有中文版：语言切换不按路径对应（否则在 /docs/… 上点「English」会指到不存在的 /en/docs/…），
+    // 一律切到对方语言的首页，锚点保留
+    i18nRouting: false,
     logo: '/logo.svg',
     nav: [
       { text: '它能做什么', link: '/#features', activeMatch: /^\/$/ },
@@ -46,7 +53,26 @@ export default defineConfig({
       { text: '更新日志', link: `${GITHUB}/blob/main/CHANGELOG.md` },
     ],
     sidebar: { '/docs/': [{ text: '文档', items: DOCS }] },
-    search: { provider: 'local' },
+    // 站点是中文的：搜索框与 404 页的文案也要是中文（默认主题这两处不带中文）
+    search: {
+      provider: 'local',
+      options: {
+        translations: {
+          button: { buttonText: '搜索文档', buttonAriaLabel: '搜索文档' },
+          modal: {
+            noResultsText: '没有找到相关结果',
+            resetButtonTitle: '清除查询条件',
+            footer: { selectText: '选择', navigateText: '切换', closeText: '关闭' },
+          },
+        },
+      },
+    },
+    notFound: {
+      title: '页面不存在',
+      quote: '这个地址没有对应的页面。可能是链接写错了，或者内容已经换了位置。',
+      linkLabel: '回到首页',
+      linkText: '回到首页',
+    },
     outline: { level: [2, 3], label: '本页目录' },
     docFooter: { prev: '上一篇', next: '下一篇' },
     lastUpdatedText: '最近更新',
@@ -60,7 +86,7 @@ export default defineConfig({
       { icon: { svg: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 2.5 21.5 7v10L12 21.5 2.5 17V7L12 2.5Zm0 2.3L4.7 8.2 12 11.6l7.3-3.4L12 4.8ZM4.5 9.8v6l6.5 3V13l-6.5-3.2Zm8.5 9 6.5-3v-6L13 13v5.8Z" fill="currentColor"/></svg>' }, link: '/docs/mcp', ariaLabel: 'MCP' },
     ],
     footer: {
-      message: 'GPL-3.0-or-later · 研究工具，不构成投资建议 · <a href="/docs/compatibility">依赖与许可证</a>',
+      message: `GPL-3.0-or-later · 研究工具，不构成投资建议 · <a href="/docs/compatibility">依赖与许可证</a> · ${ICP}`,
       copyright: '© 2026 QuantMan 贡献者 · <a href="https://github.com/woldy/quantman/blob/main/TRADEMARK.md">商标</a> · <a href="https://github.com/woldy/quantman/blob/main/SECURITY.md">安全</a>',
     },
   },
@@ -88,7 +114,7 @@ export default defineConfig({
         lightModeSwitchTitle: 'Switch to light theme',
         darkModeSwitchTitle: 'Switch to dark theme',
         footer: {
-          message: 'GPL-3.0-or-later · A research tool, not investment advice',
+          message: `GPL-3.0-or-later · A research tool, not investment advice · ${ICP}`,
           copyright: '© 2026 QuantMan contributors · <a href="https://github.com/woldy/quantman/blob/main/SECURITY.md">Security</a>',
         },
       },

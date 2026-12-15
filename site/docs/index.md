@@ -51,11 +51,14 @@ features:
   <img src="/assets/screenshots/overview.jpg" alt="QuantMan dashboard 概览：研报数量、覆盖领域、研究流程与最近过门禁的研究">
 </p>
 
+<!-- 徽章是随站点一起发布的静态 SVG（site/scripts/make_badges.py 生成）。不直接引用 shields.io 与 github.com 的图片：
+     那两处对中国大陆的访客经常很慢或超时，徽章位置长时间空白，还会拖住首页的 load 事件。
+     CI 的实时状态会变，所以徽章上不写「通过」，只链到 Actions 页面。 -->
 <div class="qm-badges">
-  <img src="https://github.com/woldy/quantman/actions/workflows/ci.yml/badge.svg" alt="CI 状态">
-  <img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg" alt="许可证 GPL-3.0-or-later">
-  <img src="https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg" alt="Python 3.11 / 3.12">
-  <img src="https://img.shields.io/badge/status--pre--alpha-orange.svg" alt="Pre-Alpha">
+  <a href="https://github.com/woldy/quantman/actions/workflows/ci.yml"><img src="/badges/ci.svg" width="114" height="20" alt="持续集成：到 GitHub Actions 查看每次提交的结果"></a>
+  <img src="/badges/license.svg" width="148" height="20" alt="许可证 GPL-3.0-or-later">
+  <img src="/badges/python.svg" width="121" height="20" alt="Python 3.11 / 3.12">
+  <img src="/badges/status.svg" width="107" height="20" alt="项目状态：pre-alpha">
 </div>
 
 ## 它能做什么 {#features}

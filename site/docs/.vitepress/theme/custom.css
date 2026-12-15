@@ -81,7 +81,7 @@
 /* ---- 能力卡 */
 .qm-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 16px;
   margin: 28px auto 0;
 }
@@ -110,7 +110,7 @@
 /* ---- 四步流程 */
 .qm-steps {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
   gap: 16px;
   margin: 28px auto 0;
   counter-reset: step;
@@ -152,10 +152,11 @@
   line-height: 1.75;
 }
 
-/* ---- 截图墙 */
+/* ---- 截图墙
+   三处网格的最小列宽都用 min(…, 100%) 封顶：写死 440px 时 390px 宽的手机放不下一列，整页跟着横向滚动 */
 .qm-shots {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr));
   gap: 16px;
   margin: 28px auto 0;
 }

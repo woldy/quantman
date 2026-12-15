@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="114" height="20" role="img" aria-label="CI: GitHub Actions">
+  <title>CI: GitHub Actions</title>
+  <clipPath id="r-ci"><rect width="114" height="20" rx="3" fill="#fff"/></clipPath>
+  <g clip-path="url(#r-ci)">
+    <rect width="22" height="20" fill="#555"/>
+    <rect x="22" width="92" height="20" fill="#2088ff"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="110">
+    <text x="110" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="120">CI</text>
+    <text x="110" y="140" transform="scale(.1)" textLength="120">CI</text>
+    <text x="680" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="820">GitHub Actions</text>
+    <text x="680" y="140" transform="scale(.1)" textLength="820">GitHub Actions</text>
+  </g>
+</svg>
