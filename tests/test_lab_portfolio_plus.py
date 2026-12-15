@@ -259,3 +259,32 @@ def test_flat_series_has_no_sharpe_even_when_bottleneck_is_installed(monkeypatch
     monkeypatch.setattr(pd, "set_option", lambda key, val: calls.append((key, val)))
     entry._pin_pandas_numeric_backend()
     assert calls == [("compute.use_bottleneck", False)], "配方入口把 bottleneck 关掉，数值不取决于装没装可选库"
+
+
+def test_min_drawdown_picks_the_candidate_with_the_smallest_drawdown(monkeypatch):
+    """真实实跑（portfolio-cvar-vs-variance）查出的符号错误：回撤是负数，按有符号数取 min 选中的是回撤最深的候选。"""
+    # 两个资产：资产 0 有一段 −10% 的回撤，资产 1 最大回撤只有 −2%
+    nav0 = np.r_[np.ones(30), np.cumprod(np.full(10, 1 - 0.0105)), np.full(30, (1 - 0.0105) ** 10)]
+    nav1 = np.r_[np.ones(30), np.cumprod(np.full(10, 1 - 0.00202)), np.full(30, (1 - 0.00202) ** 10)]
+    R = np.diff(np.column_stack([nav0, nav1]), axis=0) / np.column_stack([nav0, nav1])[:-1]  # 逐期简单收益
+    monkeypatch.setattr(P, "cdar_weights", lambda rr, lb=0.0, ub=1.0, beta=0.95: (np.array([1.0, 0.0]), "x"))
+    monkeypatch.setattr(P, "optimize", lambda *a, **k: (np.array([0.0, 1.0]), "x"))
+    w, info = P.mdd_weights(R)
+    assert info["picked"] == "min_variance" and w == pytest.approx([0.0, 1.0]), "候选里回撤最小的是最小方差解"
+    assert info["max_drawdown"] == pytest.approx((1 - 0.00202) ** 10 - 1, abs=1e-6)
+    assert {c["method"]: c["max_drawdown"] for c in info["candidates"]}["cdar β=0.9"] == pytest.approx((1 - 0.0105) ** 10 - 1, abs=1e-6)
+
+
+def test_nested_cv_skips_candidates_that_cannot_be_solved_on_a_window():
+    """β=0.99 的 CVaR 至少要 100 期：内层训练窗不够时这个候选在那一折算不出来——记进 grid_errors，不让整次验证报错。"""
+    rng = np.random.default_rng(12)
+    df = pd.DataFrame(rng.normal(0.0003, 0.01, (420, 3)), columns=list("abc"), index=pd.bdate_range("2023-01-02", periods=420))
+    grid = [{"beta": 0.95}, {"beta": 0.99}]
+    # train=300、inner=120 → 内层 2 折、训练窗 300−240=60 期：β=0.95 能算（60 ≥ 20），β=0.99 不能（要 100 期）
+    out = P.nested_cv(df, "cvar", grid, train=300, test=60, inner=120)
+    assert set(out["grid_errors"]) == {"{\"beta\": 0.99}"} and "内层第 1 折" in out["grid_errors"]["{\"beta\": 0.99}"]
+    assert all(f["picked"] == {"beta": 0.95} for f in out["folds"]), "算不出来的候选不参与选择"
+    assert out["folds"][0]["inner_scores"][0] > -1e9 and out["folds"][0]["inner_scores"][1] == float("-inf")
+    assert "grid_errors" in out["note_grid_errors"]
+    with pytest.raises(LabError, match="所有候选在内层都算不出来"):
+        P.nested_cv(df, "cvar", [{"beta": 0.99}], train=300, test=60, inner=120)

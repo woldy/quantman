@@ -420,7 +420,9 @@ def mdd_weights(R: np.ndarray, lb: float = 0.0, ub: float = 1.0) -> tuple[np.nda
             cands.append((f"cdar β={b}", cdar_weights(R, lb, ub, b)[0]))
     cands.append(("min_variance", optimize(np.cov(R.T), None, "min_variance", lb=lb, ub=ub)[0]))
     scored = [(name, w, _max_drawdown_of(R, w)) for name, w in cands]
-    name, w, mdd = min(scored, key=lambda x: x[2])
+    # 回撤是负数或 0：「回撤最小」= 取值最大。2026-12-15 真实实跑（portfolio-cvar-vs-variance）查出这里原来按有符号数
+    # 取 min——选中的是回撤最深的那个候选（−3.72%），而候选表里明明有 −2.15% 的。
+    name, w, mdd = max(scored, key=lambda x: x[2])
     return w, {"picked": name, "max_drawdown": mdd,
                "candidates": [{"method": n, "max_drawdown": round(m, 6)} for n, _, m in scored],
                "note": "启发式：候选（一组 β 的 CDaR 解与最小方差解）里真实最大回撤最小者，不是全局最优"}
@@ -571,18 +573,30 @@ def nested_cv(wide: pd.DataFrame, method: str, grid: list[dict], *, train: int, 
     再放到同一折测试窗上，用来对照。各折持仓在测试窗内逐期再平衡到目标权重。
     """
 
-    def fit(block: pd.DataFrame, p: dict) -> np.ndarray:
+    errors: dict[str, str] = {}
+
+    def fit(block: pd.DataFrame, p: dict, where: str) -> np.ndarray | None:
+        """在一个窗口上解权重；候选在这个窗口上算不出来（如 β=0.99 而训练期不足 100 期）返回 None 并记下原因。"""
         R = block.to_numpy(dtype=float)
         cov, mu = np.cov(R.T), R.mean(axis=0)
-        wts, _, _ = weights(method, R, cov, mu, lb=lb, ub=ub, rf=rf, ppy=ppy,
-                            risk_aversion=float(p.get("risk_aversion", 5.0)), beta=float(p.get("beta", beta)),
-                            kappa=float(p.get("kappa", 1.0)))
+        try:
+            wts, _, _ = weights(method, R, cov, mu, lb=lb, ub=ub, rf=rf, ppy=ppy,
+                                risk_aversion=float(p.get("risk_aversion", 5.0)), beta=float(p.get("beta", beta)),
+                                kappa=float(p.get("kappa", 1.0)))
+        except LabError as e:
+            errors.setdefault(json_key(p), f"{where}：{e}")
+            return None
         return wts
 
     def score(block: pd.DataFrame, wts: np.ndarray) -> tuple[float, np.ndarray]:
         r = np.nan_to_num(block.to_numpy(dtype=float)) @ wts
         m = metrics(r, ppy, rf)
         return (m["sharpe"] if m["sharpe"] is not None else -9.0), r
+
+    def json_key(p: dict) -> str:
+        import json
+
+        return json.dumps(p, sort_keys=True, ensure_ascii=False)
 
     if not grid:
         raise LabError("grid 不能为空：每个候选是一组参数，如 [{\"risk_aversion\": 1}, {\"risk_aversion\": 50}]")
@@ -603,18 +617,29 @@ def nested_cv(wide: pd.DataFrame, method: str, grid: list[dict], *, train: int, 
             vals = []
             for j in range(n_inner):
                 a = start - (n_inner - j) * inner  # 内层测试段 [a, a+inner)
-                wts = fit(wide.iloc[a - (train - n_inner * inner):a], p)
+                wts = fit(wide.iloc[a - (train - n_inner * inner):a], p, f"内层第 {j + 1} 折")
+                if wts is None:
+                    continue
                 vals.append(score(wide.iloc[a:a + inner], wts)[0])
-            inner_scores.append(float(np.mean(vals)))
+            inner_scores.append(float(np.mean(vals)) if vals else float("-inf"))  # 每一折都算不出来的候选不参与选择
+        if all(v == float("-inf") for v in inner_scores):
+            raise LabError("所有候选在内层都算不出来：" + "；".join(f"{k} → {v}" for k, v in errors.items()))
         picked = grid[int(np.argmax(inner_scores))]
-        wts = fit(tr, picked)
+        wts = fit(tr, picked, "外层训练窗")
+        if wts is None:
+            raise LabError(f"被选中的候选 {json_key(picked)} 在外层训练窗上算不出来：{errors.get(json_key(picked))}")
         s_te, r_te = score(te, wts)
-        w_eq = fit(tr, {"__": 1}) if method == "equal" else np.full(wide.shape[1], 1.0 / wide.shape[1])
+        w_eq = np.full(wide.shape[1], 1.0 / wide.shape[1])
         r_eq = np.nan_to_num(te.to_numpy(dtype=float)) @ w_eq
         # —— 不嵌套的那种做法：在训练窗上按「样本内分数」直接挑参数（不走出样本外），同一折测试窗上评估 ——
-        naive_scores = [score(tr, fit(tr, p))[0] for p in grid]
+        naive_scores = []
+        naive_fits = []
+        for p in grid:
+            w_p = fit(tr, p, "外层训练窗")
+            naive_fits.append(w_p)
+            naive_scores.append(score(tr, w_p)[0] if w_p is not None else float("-inf"))
         naive_p = grid[int(np.argmax(naive_scores))]
-        r_naive = np.nan_to_num(te.to_numpy(dtype=float)) @ fit(tr, naive_p)
+        r_naive = np.nan_to_num(te.to_numpy(dtype=float)) @ naive_fits[int(np.argmax(naive_scores))]
         folds.append({"train": [str(tr.index[0].date()), str(tr.index[-1].date())],
                       "test": [str(te.index[0].date()), str(te.index[-1].date())], "picked": picked,
                       "naive_picked": naive_p, "inner_scores": inner_scores, "test_sharpe": s_te,
@@ -633,8 +658,12 @@ def nested_cv(wide: pd.DataFrame, method: str, grid: list[dict], *, train: int, 
            "nested_oos": metrics(ser, ppy, rf), "equal_weight": metrics(ser_eq, ppy, rf),
            "naive_in_sample_selection": metrics(ser_naive, ppy, rf),
            "inner_score_of_picked_mean": float(np.mean(inner_scores_of_picked)),
+           "grid_errors": errors,
            "range": [str(ser.index[0].date()), str(ser.index[-1].date())]}
     out["optimism_gap"] = out["inner_score_of_picked_mean"] - (out["nested_oos"]["sharpe"] or 0.0)
+    if errors:
+        out["note_grid_errors"] = ("grid_errors：某个候选在某个窗口上算不出来的原因（如 β=0.99 而训练期不足 100 期）——"
+                                   "该折不计入这个候选的内层分数；每一折都算不出来的候选不参与选择")
     out["note"] = ("nested_oos：外层测试窗从头到尾不参与选参数时得到的数；inner_score_of_picked_mean：被选中参数在"
                    "内层样本外的分数（偏高），optimism_gap = 两者之差；naive_in_sample_selection：不嵌套的那种做法——"
                    "在训练窗上按样本内分数直接挑参数，再放到同一折测试窗上。持仓在测试窗内逐期再平衡，不计成本。")

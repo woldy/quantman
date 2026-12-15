@@ -23,7 +23,7 @@ budget:
 3. **约束**：`max_assets=2` 重解最小方差与最小 CVaR；输出 `cardinality.selection` 写明是穷举还是启发式。
 4. **样本外**：`action=backtest`（lookback=250、按季度调仓、cost_bps=10）对比四种方法的样本外年化 / 波动 /
    最大回撤 / 换手；再用 `action=nested_cv`（method=cvar、grid=[{beta:0.90},{beta:0.95},{beta:0.99}]、
-   train=500、test=60、inner=60）看 β 该怎么选、内层分数比样本外乐观多少（`optimism_gap`）。
+   train=500、test=60、inner=120）看 β 该怎么选、内层分数比样本外乐观多少（`optimism_gap`）。**别用 inner=60**：内层训练窗只剩 80 期，β=0.99 的 CVaR 至少要 100 期（算不出来的折会记在 `grid_errors` 里）。
 5. **对拍**（装了 skfolio 时）：同一份数据、同一个 β，skfolio 的 MeanRisk(CVAR / CDAR) 解与 QuantMan 的解比目标值；
    没装就写「未做」。
 6. **留痕**：权重、净值与指标落 `work/*.json` / `work/*.csv`，登记进 `attestations.json` 的 `evidence`；

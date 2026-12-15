@@ -33,6 +33,9 @@
 - 工具面 14 → 17；注册表多了五个独立裁判；`quantman doctor` 的许可证表按原文更新（RQAlpha 的 PyPI 元数据写 Apache-2.0，
   原文是商业用途须授权）；Riskfolio-Lib 因硬依赖带 Commons Clause 的 vectorbt 被排除。新增技能 `technical-signals` 与三个
   开源数据可跑的任务书（任务库 30 → 33，开源数据可跑 21 → 24）。
+- **真实实跑（`portfolio-cvar-vs-variance`）查出 `mdd` 启发式的择优符号错误**：回撤是负数，按有符号数取 `min` 选中的是回撤最深的候选
+  （−3.72%），候选表里明明有 −2.15% 的。改成取值最大（回撤最小），补对赌用例；同一次实跑里 β=0.99 的 CVaR 在内层训练窗不足 100 期时
+  算不出来——`nested_cv` 现在把算不出来的候选按折记进 `grid_errors`、不让整次验证报错，任务书的 `inner` 从 60 改成 120。
 - **顺手修掉一个真缺陷**：装 empyrical-reloaded 会带进 bottleneck，pandas 见到就用它算标准差——常数序列的样本标准差从 0 变成
   1e-17 量级，一条不交易的净值能算出夏普 4e15。配方入口统一关掉 bottleneck，`portfolio.metrics` 对近零波动判零（有对赌用例）。
 - 缺省 Docker 镜像带上全部新 extras 并在构建时 import 自检；`docs/libraries.md` 新增。
