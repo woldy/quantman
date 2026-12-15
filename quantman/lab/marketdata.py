@@ -358,29 +358,32 @@ def kline(params: dict, cwd: Path) -> dict:
         raise LabError("freq 只支持 1d / 1m")
     if params.get("adjusted") and (market != "cn_stock" or freq != "1d"):
         raise LabError("adjusted 只支持 cn_stock 的日线——数据中枢只有 A 股的复权因子表（指数 / ETF 不需要，港股美股没有）")
-    root = market_root()
-    if root is None:
-        raise LabError("找不到行情目录（设 QUANTMAN_MARKET）；期权请用 quantman data fetch-options 采集")
-    codes = [str(c) for c in (params.get("codes") or [])]
-    start, end = str(params.get("start") or ""), str(params.get("end") or "")
-    cols = [str(c) for c in (params.get("columns") or [])] or None
-    preview = int(params.get("preview") or 12)
-    base = root / "kline" / "codebased" / market / freq
     source = str(params.get("source") or "auto")
     if source not in ("auto", "hub", "open"):
         raise LabError("source 须是 auto（有数据中枢用中枢，否则用开源数据）/ hub / open")
     from .paths import home as _home
 
+    # 找不到行情目录 = 这台机器没有数据中枢（新部署就是这样）：auto / open 直接读开源数据。
+    # 净室实测卡在这里：没有数据中枢的机器用 fetch-open 拉完数据，这一步仍然报「找不到行情目录」，
+    # 「有开源行情就能跑」的任务第一步就断。只有明确要数据中枢（source=hub）时才把它当错误。
+    root = market_root()
+    if root is None and source == "hub":
+        raise LabError("本机没有数据中枢的行情目录（没有挂接点，也没设 QUANTMAN_MARKET）；"
+                       "开源数据请去掉 source=hub，或 quantman data fetch-open 拉日线")
+    codes = [str(c) for c in (params.get("codes") or [])]
+    start, end = str(params.get("start") or ""), str(params.get("end") or "")
+    cols = [str(c) for c in (params.get("columns") or [])] or None
+    preview = int(params.get("preview") or 12)
+    base = (root / "kline" / "codebased" / market / freq) if root is not None else None
     open_base = _home() / "data" / "open" / market / freq
-    if source == "open" or (source == "auto" and not base.is_dir()):
+    # 两边都有（auto）：中枢在前、开源数据在后合并——开源数据是使用者自己拉的、更新，
+    # 重复的 (time, code) 以开源数据为准（见下面的 drop_duplicates(keep="last")）
+    if source == "open" or (source == "auto" and (base is None or not base.is_dir())):
         base = open_base  # 开源数据（akshare 拉到 QuantMan 数据根，同一种分片格式）
         if not base.is_dir():
             hint = (f"先拉开源数据：quantman data fetch-open --market {market} --codes …" if source == "open"
                     else f"本机既没有数据中枢的 {market}，也没拉过开源数据：quantman data fetch-open --market {market} --codes …")
             raise LabError(f"行情目录里没有这个市场 / 频率：{base}；{hint}")
-    if source == "auto" and base.is_dir() and open_base.is_dir():
-        # 两边都有：开源数据是使用者自己拉的、更新，放在后面（重复的 (time, code) 以后写的为准）
-        pass
     if not base.is_dir():
         raise LabError(f"行情目录里没有这个市场 / 频率：{base}")
     y0 = int(start[:4]) if len(start) >= 4 else 0
@@ -684,8 +687,14 @@ def audit_frame(df: pd.DataFrame, *, today: str | None = None, gap_days: int = 2
 def _audit(params: dict, cwd: Path) -> dict:
     """数据体检：给 file（CSV/parquet，长表含 time/code）或 panel（面板现取）或行情参数。"""
     if params.get("file"):
-        from .assetpricing import _read_table
-        return audit_frame(_read_table(params, cwd).rename(columns={"date": "time"}))
+        # 体检要的是行情长表本身（time、code，可选 close / adj_factor）——不走收益表的读取器：
+        # 那个会把日期列设成索引、只留收益列。净室实测：对 fetch-open 落下的开源日线分片报「缺列 time」
+        from .assetpricing import read_input
+
+        p = read_input(str(params["file"]), cwd)
+        df = pd.read_parquet(p) if str(p).endswith(".parquet") else pd.read_csv(p)
+        df = df.rename(columns={c: str(c).lower() for c in df.columns})
+        return audit_frame(df if "time" in df.columns else df.rename(columns={"date": "time"}))
     if str(params.get("source") or "panel") == "panel":
         # 面板体检不走 _from_panel（它要 start/end 且会算一堆因子列）——直接读 parquet，
         # 只取体检要的四列，按年份分片扫，避免一次性把 1200 万行读进内存
@@ -694,7 +703,8 @@ def _audit(params: dict, cwd: Path) -> dict:
         from .paths import panel_path
         pp = panel_path()
         if pp is None:
-            raise LabError("找不到面板 parquet（设 QUANTMAN_PANEL，或 quantman init --panel）")
+            raise LabError("找不到面板 parquet（设 QUANTMAN_PANEL，或 quantman init --panel）——面板是私有数据；"
+                           "开源数据用 file 指向数据根 data/open/<市场>/1d/<年>.parquet")
         start = str(params.get("start") or "")
         end = str(params.get("end") or "")
         cols = ["time", "code", "close"]

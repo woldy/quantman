@@ -453,3 +453,19 @@ def test_recursive_scans_over_private_dirs_are_denied(tmp_path, monkeypatch):
     # 引擎规则的已知局限：管道 / 多段命令里只要有一段不在规则内就不拦——那道缝由进程内钩子补
     # （packs/extensions/qm_guard.py，用例见 tests/test_guard.py）
     assert eng.check("Bash", {"command": f"find {base} -maxdepth 2 -name x | head"}).allowed
+
+
+def test_init_leaves_no_foreign_market_path_when_source_is_missing(tmp_path):
+    """新部署：缺省的行情源在这台机器上不存在——配置里不留一个别人机器上的路径（留空）。"""
+    root = tmp_path / "home"
+    rep = init(root, skip_finhack=True, market_src=str(tmp_path / "nowhere" / "market"))
+    text = (root / CONFIG_NAME).read_text(encoding="utf-8")
+    assert 'finhack_market_readonly: ""' in text, text[-700:]
+    assert "nowhere" not in text
+    assert rep.finhack_project.startswith("skipped")
+    # 行情源真的存在：照旧写进去（本机有数据中枢的人不受影响）
+    src = tmp_path / "market_src"
+    src.mkdir()
+    root2 = tmp_path / "home2"
+    init(root2, skip_finhack=True, market_src=src)
+    assert str(src) in (root2 / CONFIG_NAME).read_text(encoding="utf-8")

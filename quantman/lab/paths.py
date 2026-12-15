@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from ..paths import DEFAULT_FINHACK_MARKET_SRC, DEFAULT_PANEL, data_root
+from ..paths import DEFAULT_PANEL, data_root
 from . import LabError
 
 
@@ -17,12 +17,17 @@ def home() -> Path:
 
 
 def market_root() -> Path | None:
-    """数据中枢的行情目录（``QUANTMAN_MARKET`` > 数据根里 finhack 项目的挂接点 > 本机示例位置）。"""
+    """数据中枢的行情目录：``QUANTMAN_MARKET`` > 数据根里 finhack 项目的挂接点（``quantman init`` 建的符号链接）。
+
+    都没有就返回 None——这台机器没有数据中枢，行情由调用方改读开源数据。这里不再回落到任何写死的示例位置：
+    运行时悄悄用上真实数据中枢，「没有数据中枢的机器」这种情形在自己的机器上就永远测不到
+    （要把本机数据遮掉才能复现新部署）。本机有数据中枢的人由 ``quantman init`` 在安装时显式挂接。
+    """
     env = os.environ.get("QUANTMAN_MARKET")
     if env:
         return Path(env).expanduser()
-    cands = [home() / "finhack_project" / "data" / "market", Path(DEFAULT_FINHACK_MARKET_SRC)]
-    return next((c for c in cands if c.is_dir()), None)
+    c = home() / "finhack_project" / "data" / "market"
+    return c if c.is_dir() else None
 
 
 def hub_root() -> Path | None:

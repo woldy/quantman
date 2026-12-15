@@ -240,3 +240,56 @@ def test_audit_refuses_table_without_time_or_code():
         audit_frame(pd.DataFrame({"x": [1]}))
     with pytest.raises(LabError, match="没有可用行"):
         audit_frame(pd.DataFrame({"time": ["not-a-date"], "code": ["A"]}))
+
+
+# ------------------------------------------------------------------ 新部署：没有数据中枢
+def test_kline_reads_open_data_on_a_machine_without_hub(tmp_path, monkeypatch):
+    """新部署的机器上没有数据中枢、没有挂接点，只拉开了源数据：行情工具必须读得到。
+
+    净室实测（把本机私有数据目录遮掉）卡在这里——之前行情目录解析的最后候选是一个写死的示例位置，
+    在开发机上恰好存在，所以「没有数据中枢」这种情形在自己的机器上从来没被走到过。
+    """
+    from quantman.lab import marketdata as M
+    from quantman.lab.paths import market_root
+
+    home = tmp_path / "home"
+    open_dir = home / "data" / "open" / "cn_index" / "1d"
+    open_dir.mkdir(parents=True)
+    _frame(2024, ["000300.SH"], tz="Asia/Shanghai").to_parquet(open_dir / "2024.parquet", index=False)
+    monkeypatch.setenv("QUANTMAN_HOME", str(home))
+    monkeypatch.delenv("QUANTMAN_MARKET", raising=False)
+    assert market_root() is None, "没有挂接点就不该找到行情目录（不许回落到写死的示例位置）"
+
+    rec = M.run({"action": "kline", "market": "cn_index", "codes": ["000300.SH"], "start": "2024-01-01"}, tmp_path)
+    assert rec["rows"] == 3 and rec["source"] == "open" and rec["source_note"].startswith("开源数据")
+    rec = M.run({"action": "kline", "market": "cn_index", "codes": ["000300.SH"], "source": "open"}, tmp_path)
+    assert rec["rows"] == 3 and rec["source"] == "open"
+    # 数据地图：没有中枢也要把开源数据列出来
+    rec = M.run({"action": "catalog"}, tmp_path)
+    assert rec["market_root"] is None and rec["open_data"]["markets"][0]["name"] == "cn_index"
+    # 没拉开源数据的市场：说清下一步
+    with pytest.raises(LabError, match="fetch-open"):
+        M.run({"action": "kline", "market": "cn_future", "codes": ["AU.SHF"]}, tmp_path)
+    # 明确要数据中枢而没有：如实说没有，不拿开源数据冒充
+    with pytest.raises(LabError, match="没有数据中枢"):
+        M.run({"action": "kline", "market": "cn_index", "codes": ["000300.SH"], "source": "hub"}, tmp_path)
+
+
+def test_audit_accepts_a_market_long_table_file(tmp_path):
+    """体检 --file 给的是行情长表（开源日线分片就是这样：time、code、开高低收量）：要能直接体检。
+
+    净室实测：对 fetch-open 落下的分片跑 `quantman data audit --file` 报「缺列 time」——
+    体检借用了收益表的读取器，它把日期列设成了索引、只留收益列。
+    """
+    from quantman.lab import marketdata as M
+
+    f = tmp_path / "2024.parquet"
+    _frame(2024, ["000300.SH", "000001.SH"], tz="Asia/Shanghai", dup=True).to_parquet(f, index=False)
+    rec = M.run({"action": "audit", "file": str(f)}, tmp_path)
+    assert rec["rows"] == 7 and rec["codes"] == 2
+    assert "duplicate" in [i["kind"] for i in rec["issues"]], rec["issues"]
+    # 只有 date 列、没有 time 列的长表也认
+    f2 = tmp_path / "2025.parquet"
+    pd.read_parquet(f).rename(columns={"time": "date"}).to_parquet(f2, index=False)
+    rec = M.run({"action": "audit", "file": str(f2)}, tmp_path)
+    assert rec["rows"] == 7 and rec["codes"] == 2

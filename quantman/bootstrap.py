@@ -600,10 +600,13 @@ def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str
         return str((((read_config(root, whole=True).get("server") or {}).get("frontend_dist"))) or "")
 
     fe_before = _fe()
+    # 行情源在这台机器上不存在（新部署就没有数据中枢）：配置里不留一个别人机器上的路径，留空。
+    # 面板同理（见上：存在才挂）。行情改用 quantman data fetch-open 拉开源数据。
+    market_cfg = str(market_src) if market_src and Path(market_src).is_dir() else ""
     try:
         rep.config_written, rep.frontend_dist = ensure_config(
             root, port=port, finhack_bin=finhack_bin, finhack_server=finhack_server,
-            market_readonly=str(market_src), panel=panel_cfg, private_dirs=private_dirs, force=force)
+            market_readonly=market_cfg, panel=panel_cfg, private_dirs=private_dirs, force=force)
     except OSError as e:
         rep.warnings.append(f"config.yaml 写入失败：{e!r}")
     fe_after = _fe()
