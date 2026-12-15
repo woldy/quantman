@@ -1,0 +1,164 @@
+---
+layout: home
+
+title: QuantMan · 量化研究智能体
+titleTemplate: ':title'
+description: 开源的量化研究智能体：给它一个投研任务，它交回一份可核查的研报。研究员自己查数据、写脚本、做回测，独立复核之后由确定性门禁裁决。
+
+hero:
+  name: QuantMan
+  text: 给它一个投研任务，它交回一份可核查的研报。
+  tagline: 开源的量化研究智能体。研究员自己查数据、写脚本、做回测、出图，独立复核之后由确定性门禁裁决——研报里每个数字都能回溯到脚本与结果文件。
+  actions:
+    - theme: brand
+      text: 快速开始
+      link: /docs/install
+    - theme: alt
+      text: 它能做什么
+      link: /#features
+    - theme: alt
+      text: GitHub
+      link: https://github.com/woldy/quantman
+
+features:
+  - icon: 🛡️
+    title: 可核查的研报
+    details: 研究跑完由确定性门禁裁决，不听模型自评：声明齐全、回测走版本化规则、股票池含退市股、没有前视写法，研报里每个带小数或百分号的数字都能回溯到结果文件或登记的证据。
+  - icon: 📚
+    title: 33 个内置任务书
+    details: 期权、期货、因子、组合、波动率、可转债与基金、宏观、跨资产——每份任务书写明需要什么数据、写入哪里、怎么验收。其中 24 个只要有开源行情就能跑。
+  - icon: 🔬
+    title: 独立复核，不是自说自话
+    details: 审稿人与风控官两个数字员工各自复核一遍：结论是否有证据支持、方法是否成立、费用与敏感性够不够。子代理的超时、轮数与预算都可配。
+  - icon: 🧮
+    title: 不止股票
+    details: 数值栈覆盖期权与固收定价、资产定价、组合优化、波动率与期权策略回测；接了 qlib、finhack 与 alphalens、empyrical、skfolio、TA-Lib 等开源工具，并在测试里逐项对拍。
+  - icon: 🌏
+    title: 开源数据缺省可用
+    details: 不假设你有私有数据：一条命令把 A 股、指数、ETF、期货主力、港美股日线拉进自己的数据根。本机有数据中枢时自动只读挂接，界面标明哪些是私有数据。
+  - icon: 📈
+    title: 研究看得见、管得住
+    details: 每一次研究的结论、过程、证据与文件都在同一页；同一问题的多次尝试并排对比；七个带已知真值的基准用例盯着结论对不对。跑偏了可以插话，拿不准它会停下来问你。
+  - icon: 🔌
+    title: 接进你已有的流程
+    details: 声明式自定义工具（十几行 YAML）、作为 MCP 服务被 Claude Code / Cursor 调用、定时任务与成本面板。交易一期只读：只查行情、账户、持仓、委托、成交。
+  - icon: 🧩
+    title: 三层都是开源的
+    details: agent 层 loadn（Apache-2.0）、量化投研层 finhack、产品层本仓库（GPL-3.0-or-later）。不依赖任何闭源服务——模型端点你自己配。
+---
+
+<p class="qm-hero-shot">
+  <img src="/assets/screenshots/overview.jpg" alt="QuantMan dashboard 概览：研报数量、覆盖领域、研究流程与最近过门禁的研究">
+</p>
+
+<div class="qm-badges">
+  <img src="https://github.com/woldy/quantman/actions/workflows/ci.yml/badge.svg" alt="CI 状态">
+  <img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg" alt="许可证 GPL-3.0-or-later">
+  <img src="https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg" alt="Python 3.11 / 3.12">
+  <img src="https://img.shields.io/badge/status--pre--alpha-orange.svg" alt="Pre-Alpha">
+</div>
+
+## 它能做什么 {#features}
+
+QuantMan 是一个会自己做量化研究的智能体。你给它一个任务——「检验低波动因子在 A 股 2023 年的表现」「这条均线的金叉死叉在沪深 300 上还有没有用」「最小 CVaR 组合相对最小方差的优势在样本外还在不在」——它交回一份研报、回测结果、图表与全部脚本，并接受确定性门禁的裁决。
+
+<div class="qm-shots">
+  <figure>
+    <img src="/assets/screenshots/studies.jpg" alt="研究记录：全部记录、案例、按问题三种看法">
+    <figcaption>研究记录：同一批研究的三种看法——全部记录、案例（结论先行）、按问题（同一问题的所有尝试）</figcaption>
+  </figure>
+  <figure>
+    <img src="/assets/screenshots/run-result.jpg" alt="一次研究的详情：结论、过程、证据、文件">
+    <figcaption>一次研究：结论 / 过程 / 证据 / 文件 / 上下文，都在同一个详情页</figcaption>
+  </figure>
+  <figure>
+    <img src="/assets/screenshots/tasks.jpg" alt="任务库：按领域分组的任务书">
+    <figcaption>任务库：33 个任务书按领域分组，写明数据依赖、验收门禁与预算</figcaption>
+  </figure>
+  <figure>
+    <img src="/assets/screenshots/bench.jpg" alt="研究基准：带已知真值的合成用例">
+    <figcaption>研究基准：七个带已知真值的用例，盯着「结论对不对」</figcaption>
+  </figure>
+</div>
+
+截图来自 `quantman demo seed` 生成的示例数据根（合成数据，不含任何真实研究内容）。
+
+## 怎么工作 {#how-it-works}
+
+<div class="qm-steps">
+  <div class="qm-step">
+    <span class="num">1</span>
+    <h3>任务书</h3>
+    <p>内置任务或你自己写的一份任务书：研究问题、数据从哪来、要产出什么、怎么验收、预算多少。</p>
+  </div>
+  <div class="qm-step">
+    <span class="num">2</span>
+    <h3>研究员自主研究</h3>
+    <p>研究员调十七个领域工具：查数据、先做数据体检、写脚本、算指标、跑回测、出图。每一步都有留痕。</p>
+  </div>
+  <div class="qm-step">
+    <span class="num">3</span>
+    <h3>独立复核</h3>
+    <p>审稿人与风控官各复核一遍：结论有没有证据支持、方法是否成立、费用与敏感性够不够。问题多就打回修。</p>
+  </div>
+  <div class="qm-step">
+    <span class="num">4</span>
+    <h3>确定性门禁</h3>
+    <p>五道门逐关裁决，退出码即结论。门禁只管数字可溯源；结论对不对由研究基准来管。</p>
+  </div>
+</div>
+
+模型说「做完了」不算做完：收尾前引擎还有完工自检，声称的产物要真的存在。拿不准的事——两张表口径二选一、要不要为补数据花钱——研究员会停下来写清楚问题与选项，等你回答再继续。
+
+## 快速开始 {#quickstart}
+
+需要 Python 3.11–3.12、Node 22（构建 dashboard）与一个大模型端点（智谱 / DeepSeek / 通义 / Moonshot / OpenAI / Ollama / vLLM 等，内置预设）。
+
+```bash
+git clone https://github.com/woldy/quantman.git && cd quantman
+python3.12 -m venv .venv
+
+# 装进虚拟环境（loadn 会从 PyPI 一起装好；要能访问 GitHub 与 PyPI）
+.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"
+
+# dashboard 是前端产物，源码检出要自己构建（约 10 秒）
+(cd web && npm ci && npm run build)
+
+# 建数据根、配模型端点、体检、启动
+.venv/bin/quantman init
+.venv/bin/quantman demo seed                 # 可选：示例数据，先看看产品长什么样
+.venv/bin/quantman model set --preset deepseek --api-key-stdin
+.venv/bin/quantman doctor
+.venv/bin/quantman serve                     # http://127.0.0.1:8793
+```
+
+用 Docker（缺省镜像自带 finhack，宿主上不用另装）：
+
+```bash
+cp .env.example .env                         # 在这里配模型端点
+docker compose up -d --build                 # 打开 http://127.0.0.1:8793
+```
+
+完整步骤、排错与云主机部署见 [安装](/docs/install) 与 [部署](/docs/deploy)。
+
+## 三层结构
+
+| 层 | 是什么 | 许可 |
+|---|---|---|
+| agent 层 | [loadn](https://github.com/loadn-ai/loadn)：agent 引擎 + Web 控制面 + 安全栈 | Apache-2.0 |
+| 量化投研层 | [finhack](https://github.com/FinHackCN/finhack)：数据采集、因子、挖掘、训练、回测（外部程序，命令行 / HTTP 调用） | GPL-3.0 / 商业双授权 |
+| 产品层 | 本仓库：`quantman` 命令行、`web/` dashboard、`quantman/packs/` 工具包 | GPL-3.0-or-later |
+
+QuantMan 不 import finhack：把它当独立程序调用，回测写在自己建的 finhack 项目里，行情目录以只读方式挂接。
+
+## 现状与边界
+
+- **Pre-Alpha。** 命令行、研究门禁与 dashboard 已可用，接口与配置仍可能变。
+- Linux（Ubuntu 22.04 / 24.04）实测最充分；macOS 与 Windows 能装，但没有系统测试过。
+- 需要一个大模型端点。研究质量取决于模型：会查数据、会写脚本、会说「做不到」的模型才跑得出像样的研报。
+- 交易一期只读：只查行情、账户、持仓、委托、成交；下单未实现，也没有打开它的开关。
+- 它是研究工具，输出的研报不构成投资建议。
+
+## 参与与许可
+
+代码以 GPL-3.0-or-later 发布。发现问题请提 [issue](https://github.com/woldy/quantman/issues)，改动请先读 [贡献指南](https://github.com/woldy/quantman/blob/main/CONTRIBUTING.md)；安全问题走 [SECURITY.md](https://github.com/woldy/quantman/blob/main/SECURITY.md)。项目名称与标识的使用见 [TRADEMARK.md](https://github.com/woldy/quantman/blob/main/TRADEMARK.md)，治理方式见 [GOVERNANCE.md](https://github.com/woldy/quantman/blob/main/GOVERNANCE.md)。

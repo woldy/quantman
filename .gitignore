@@ -30,3 +30,10 @@ deploy/loadn/*.tar.gz
 # 镜像构建缺省从 finhack 上游仓库钉住的公开提交取）
 deploy/finhack/finhack-src.tar.gz
 deploy/finhack/finhack-src.tar.gz.sha256
+
+# 官网（site/）：依赖、构建产物、从 docs/ 同步出来的文档与截图副本——都由构建生成（npm run build）
+site/node_modules/
+site/docs/.vitepress/dist/
+site/docs/.vitepress/cache/
+site/docs/docs/
+site/docs/public/assets/

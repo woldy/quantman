@@ -1,0 +1,16 @@
+{
+  "name": "quantman-site",
+  "private": true,
+  "description": "QuantMan 官网与文档站（quantman.cn）：VitePress 静态站点，文档区从仓库 docs/ 同步而来",
+  "type": "module",
+  "scripts": {
+    "sync": "python3 scripts/sync-docs.py",
+    "dev": "python3 scripts/sync-docs.py && vitepress dev docs",
+    "build": "python3 scripts/sync-docs.py && vitepress build docs",
+    "preview": "vitepress preview docs"
+  },
+  "devDependencies": {
+    "vitepress": "^1.6.4",
+    "vue": "^3.5.13"
+  }
+}
