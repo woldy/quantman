@@ -90,7 +90,17 @@ if [ "$START" = 1 ]; then
     [ -n "$key" ] && sed -i "s|^LOADN_API_KEY=$|LOADN_API_KEY=$key|" "$DIR/.env"
   fi
   say "拉镜像并启动（第一次要几分钟）"
-  ( cd "$DIR" && docker compose up -d )
+  if docker pull "$IMAGE" >/dev/null 2>&1; then
+    ( cd "$DIR" && docker compose up -d )
+  else
+    # 预构建镜像拉不到（还没发布 / 包仍是私有 / 到不了 ghcr.io）：退到源码构建，别让人卡在一句 pull 失败上
+    say "预构建镜像拉不到（$IMAGE）——改为从源码构建：要 git，第一次约 10–20 分钟（模型端点沿用你刚填的 .env）"
+    rm -rf "$DIR/src"
+    git clone --depth 1 https://github.com/woldy/quantman.git "$DIR/src" || die "源码也拉不下来：检查能不能访问 github.com，或手动下载 zip 后 docker compose up -d --build"
+    cp "$DIR/.env" "$DIR/src/.env"
+    DIR="$DIR/src"
+    ( cd "$DIR" && docker compose up -d --build )
+  fi
   if [ "$WITH_DEMO" = 1 ]; then
     say "放示例数据（合成行情 + 三份示例研究）"
     ( cd "$DIR" && docker compose exec -T quantman quantman demo seed ) || say "示例数据没放上：之后执行 docker compose exec quantman quantman demo seed"
