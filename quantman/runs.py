@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from . import research_files as rf
+from ._cache import BoundedCache
 from .paths import data_root
 from .sessions import RunInfo, load_runs
 
@@ -35,19 +36,24 @@ DOMAINS: dict[str, tuple[str, str]] = {
 GATE_LABELS = {
     "attestations": "声明齐全", "rule_mode": "规则模式", "universe": "股票池含退市",
     "lookahead": "前视偏差扫描", "numbers": "数字可溯源",
+    # 警告级诊断（不参与裁决）：记号 [!] 提醒 / [‼] 风险
+    "diag:non_causal": "诊断·非因果写法", "diag:warmup_sensitivity": "诊断·起点敏感性",
+    "diag:decl:attempts_missing": "声明·试验台账", "diag:decl:backtests_understated": "声明·累计回测次数",
+    "diag:decl:multiple_testing": "声明·多重检验", "diag:decl:model_missing": "声明·所用模型",
+    "diag:decl:cutoff_unknown": "声明·知识截止日", "diag:decl:backtest_start_missing": "声明·回测起点",
+    "diag:decl:cutoff_violation": "声明·参数化前视", "diag:decl:model_mismatch": "声明·模型与会话记录不一致",
+    "diag:decl:report_section_missing": "声明·研报缺「研究声明」一节",
 }
 _INVALID_MARK = "【作废"
 _HEADLINE_MAX = 420
 
 # 读文件的缓存：键带 (路径, 大小, 修改时间)，文件变了自然失效。dashboard 每 10 秒轮询一次运行列表，
-# 不缓存的话每次都要重读几十份研报与在跑研究的事件流（每次 2–5 秒）。条目超过上限整体清空（够用，不做 LRU）。
-_CACHE: dict[tuple, Any] = {}
-_CACHE_MAX = 4000
+# 不缓存的话每次都要重读几十份研报与在跑研究的事件流（每次 2–5 秒）。满了淘汰最久没用的（不是整体清空）。
+_CACHE_MAX = 10_000
+_CACHE = BoundedCache(_CACHE_MAX)
 
 
 def _cached(key: tuple, fn: Callable[[], Any]) -> Any:
-    if len(_CACHE) > _CACHE_MAX:
-        _CACHE.clear()
     if key not in _CACHE:
         _CACHE[key] = fn()
     return _CACHE[key]
@@ -258,8 +264,12 @@ def _gates(ws: Path) -> list[dict]:
     out = []
     for g in d.get("gates") or []:
         if isinstance(g, dict):
-            out.append({"gate": str(g.get("gate") or ""), "label": GATE_LABELS.get(str(g.get("gate")), str(g.get("gate"))),
-                        "passed": bool(g.get("passed")), "detail": str(g.get("detail") or "").strip()})
+            name = str(g.get("gate") or "")
+            out.append({"gate": name, "label": GATE_LABELS.get(name, name),
+                        "passed": bool(g.get("passed")), "detail": str(g.get("detail") or "").strip(),
+                        # 警告级诊断的分级：warn 提醒（琥珀）/ risk 关系不满足（红）；裁决类为空串
+                        "severity": str(g.get("severity") or ""),
+                        "diagnostic": name.startswith("diag:")})
     return out
 
 
@@ -465,15 +475,22 @@ def _unfinished_workspaces(ls: list[Any], known: set[Path], base: Path) -> list[
 
 
 def runs(limit: int = 40, root: Path | None = None) -> dict[str, Any]:
+    """研究列表。一次请求只把研究目录扫**一遍**：``total``、集合差与分页切片都从同一份结果上取。
+
+    实测过的问题：合成 1,000 个工作区下一次列表请求 552 毫秒，其中「加载研究记录」被调了 3 次（2 次不带 limit
+    的全量扫描），只为了算 ``total`` 与在跑研究的集合差。返回内容与重复扫描时逐字段相同。
+    """
     base = Path(root) if root is not None else data_root()
     from .launcher import launches as list_launches
 
     tasks = task_index(base)
     ls = list_launches(base)
-    rs = load_runs(limit=max(1, min(int(limit), 200)), root=base)
+    cap = max(1, min(int(limit), 200))
+    all_runs = load_runs(root=base)                       # 等价于原先的 load_runs(limit=cap) 的超集：前 cap 条逐字段相同
+    rs = all_runs[:cap]
     rs = _unfinished_workspaces(ls, {r.workspace for r in rs}, base) + rs
-    return {"total": len(load_runs(root=base)) + len(_unfinished_workspaces(ls, {r.workspace for r in load_runs(root=base)}, base)),
-            "runs": [enrich(r, tasks, ls) for r in rs[:max(1, min(int(limit), 200))]]}
+    return {"total": len(all_runs) + len(_unfinished_workspaces(ls, {r.workspace for r in all_runs}, base)),
+            "runs": [enrich(r, tasks, ls) for r in rs[:cap]]}
 
 
 def run_detail(slug: str, root: Path | None = None) -> dict | None:
@@ -561,7 +578,9 @@ def compare(slugs: list[str], root: Path | None = None) -> dict:
         out.append({k: d.get(k) for k in (
             "slug", "task_id", "title", "domain", "started_at", "finished_at", "verdict", "verdict_at",
             "invalidated", "has_report", "rounds", "turns", "duration_s", "input_tokens", "output_tokens",
-            "headline", "points", "running", "workspace")} | {"gates": d.get("gates") or []})
+            "headline", "points", "running", "workspace")}
+            # 对比页的「门禁逐关」只列裁决类：警告级诊断每次研究的条目不同，列出来是一张稀疏表
+            | {"gates": [g for g in (d.get("gates") or []) if not str(g.get("gate") or "").startswith("diag:")]})
     common = sorted(set.intersection(*files_by_slug.values())) if len(files_by_slug) >= 2 else []
     common_csv = [p for p in common if p.lower().endswith(".csv")][:12]
     common_img = [p for p in common if Path(p).suffix.lower() in rf._IMAGE_TYPES][:12]

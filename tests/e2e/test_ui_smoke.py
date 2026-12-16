@@ -114,6 +114,45 @@ def test_dashboard_end_to_end(served, tmp_path):
 
 
 @pytest.mark.skipif(_playwright_python() is None, reason="没有带 playwright 的解释器")
+def test_dashboard_gate_severity_declarations_and_broken_tasks(served, tmp_path):
+    """门禁条目的分级（! 提醒 / ‼ 风险标红）、研究声明清单、任务库对写错任务书的点名——都要真的渲染出来。
+    放在本文件最后一个跑：往共享的数据根里加了一份写错的任务书。"""
+    base, home, _fake = served
+    ws = home / "research" / "20260101-000000-ui-decl"
+    for sub in ("work", "artifacts", "notes"):
+        ws.joinpath(sub).mkdir(parents=True)
+    ws.joinpath("work", "session.json").write_text(json.dumps({
+        "idea": "ui decl", "session_id": "s-decl", "started_at": "2026-01-01T00:00:00+0800",
+        "finished_at": "2026-01-01T00:01:00+0800", "exit_code": 0, "model": "glm-4.6"}), encoding="utf-8")
+    ws.joinpath("artifacts", "report.md").write_text("# 研报\n\n## 研究声明\n\n略。\n", encoding="utf-8")
+    ws.joinpath("attestations.json").write_text(json.dumps({
+        "lookahead": "无负向 shift", "survivorship": "股票池含退市", "rule_mode": "versioned",
+        "attempt": 3, "cumulative_backtests": 7, "model": "glm-4.6", "knowledge_cutoff": "2025-04",
+        "backtest_start": "2018-01-02"}, ensure_ascii=False), encoding="utf-8")
+    judged = [{"gate": g, "passed": True, "detail": "通过"} for g in
+              ("attestations", "rule_mode", "universe", "lookahead", "numbers")]
+    ws.joinpath("work", "verdict.json").write_text(json.dumps({
+        "verdict": "pass", "code": 0, "at": "2026-01-01T00:02:00+0800", "by": "quantman task run", "gates": [
+            *judged,
+            {"gate": "diag:decl:multiple_testing", "passed": True, "severity": "warn",
+             "detail": "这是第 3 次尝试、累计 7 次回测，研报没有说明多重检验的影响（警告，不参与裁决）"},
+            {"gate": "diag:decl:cutoff_violation", "passed": True, "severity": "risk",
+             "detail": "回测起点（2018-01-02）早于模型知识截止日（2025-04）：参数化前视无法排除（风险提示，不参与裁决）"},
+        ]}, ensure_ascii=False), encoding="utf-8")
+    (home / "tasks" / "zz-broken.md").write_text("---\nid: zz-broken\ntitle: 坏: 标题\n---\n正文\n", encoding="utf-8")
+    env = {**os.environ}
+    xdg = tmp_path / "xdg-runtime"
+    xdg.mkdir(mode=0o700, exist_ok=True)
+    env.setdefault("XDG_RUNTIME_DIR", str(xdg))
+    out = subprocess.run(
+        [_playwright_python(), str(REPO / "web" / "e2e" / "ui_decl.py"), base, str(tmp_path / "decl.png"), ws.name],
+        capture_output=True, text=True, timeout=300, env=env)
+    assert out.returncode == 0, (out.stdout[-3000:] + out.stderr[-2000:])
+    report = json.loads(out.stdout)
+    assert report["PASS"] is True, report["failed_checks"]
+
+
+@pytest.mark.skipif(_playwright_python() is None, reason="没有带 playwright 的解释器")
 def test_dashboard_token_gate(tmp_path):
     """远程访问的 401 必须是一扇看得见的门（2026-12-15 实况：换网络打开面板，接口全 401，页面上只有一行
     unauthorized——用户以为「登录上去就 401」）。真起一份带访问令牌的控制面：无令牌 → 门 + 取令牌方法 +

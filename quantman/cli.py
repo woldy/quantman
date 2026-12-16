@@ -131,7 +131,7 @@ def build_parser() -> argparse.ArgumentParser:
     gsub = p.add_subparsers(dest="gcmd")
     g = gsub.add_parser("check", help="检查一个研究工作区（退出码即裁决）")
     g.add_argument("--diagnostics", action="store_true",
-                   help="附上警告级诊断（非因果写法 / warm-up 敏感性）——不参与裁决，但把「已检查过什么」显出来")
+                   help="附上警告级诊断（非因果写法 / warm-up 敏感性 / 研究声明：尝试次数、模型、知识截止日）——不参与裁决，但把「已检查过什么」显出来")
     g.add_argument("research_dir")
     g.add_argument("--json", action="store_true")
     g.add_argument("--no-numbers", action="store_true", help="跳过数字溯源门")
@@ -609,7 +609,9 @@ def _tools_custom_cmd(args: argparse.Namespace) -> int:
 
     specs, problems = ct.load_specs(_home(args) or data_root())
     if args.json:
-        print(json.dumps({"tools": [{k: v for k, v in s.items() if k != "script"} for s in specs], "problems": problems},
+        # exe / exe_real 是说明里登记的可执行文件解析结果（调用时核对用），不是给人配的：不进 JSON
+        print(json.dumps({"tools": [{k: v for k, v in s.items() if k not in ("script", "exe", "exe_real")}
+                                    for s in specs], "problems": problems},
                          ensure_ascii=False, indent=2))
         return 1 if problems else 0
     print(ct.render_cli(specs, problems))
@@ -906,8 +908,8 @@ def _gate_verdict(rdir: Path, *, numbers: bool = True, as_json: bool = False,
                   diagnostics: bool = False) -> tuple[int, str]:
     """对一个研究工作区跑门禁，返回 (退出码, 裁决文本)。退出码：0 通过 / 1 不通过 / 2 目录不存在。
 
-    ``diagnostics=True``：附上警告级诊断（非因果写法 / warm-up 敏感性）——不参与裁决，
-    只是把「已检查过什么」显出来。
+    ``diagnostics=True``：附上警告级诊断（非因果写法 / warm-up 敏感性 / 研究声明）——不参与裁决，
+    只是把「已检查过什么」显出来；记号 ``[!]`` 是提醒、``[‼]`` 是关系不满足的风险（页面上标红）。
     """
     from . import finhack as fh
     from . import gates
@@ -977,11 +979,9 @@ def _task_cmd(args: argparse.Namespace) -> int:
     if args.kcmd is None:
         print("用法：quantman task list | show <id> | run <id> [--yolo …]", file=sys.stderr)
         return 2
-    try:
-        tasks = tk.load_tasks(_home(args))
-    except tk.TaskError as e:
-        print(f"quantman task：{e}", file=sys.stderr)
-        return 1
+    # 写错的任务书不加载、也不拖垮整个任务库：原因在这里点名（研究列表、下发接口同理）
+    tasks = tk.load_tasks(_home(args))
+    problems = tk.task_problems(_home(args))
     if args.kcmd == "list":
         track = str(getattr(args, "track", "") or "").strip()
         want = str(getattr(args, "data", "") or "").strip()
@@ -1008,10 +1008,17 @@ def _task_cmd(args: argparse.Namespace) -> int:
             # 没加任何筛选：给全景——几个现在就能跑、其余的卡在什么数据 / 环境上
             print()
             print("\n".join(tk.data_summary(tasks)))
+        if problems:
+            print(f"\n{len(problems)} 份任务书写错了，没有加载（其余任务不受影响；改好后再跑）：", file=sys.stderr)
+            for p in problems:
+                print(f"✗ {p}", file=sys.stderr)
+            return 1
         return 0
     task = next((t for t in tasks if t.id == args.id), None)
     if task is None:
-        print(f"quantman task：没有任务 {args.id!r}（`quantman task list` 看有哪些）", file=sys.stderr)
+        print(f"quantman task：没有任务 {args.id!r}（`quantman task list` 看有哪些"
+              + (f"；另有 {len(problems)} 份写错的任务书没有加载，原因见 `quantman task list`" if problems else "")
+              + ")", file=sys.stderr)
         return 2
     if args.kcmd == "show":
         print(task.body)
@@ -1049,7 +1056,8 @@ def _task_cmd(args: argparse.Namespace) -> int:
         ask = _read_ask(ws)
         verdict = ""
         if task.gate == "required":
-            code, verdict = _gate_verdict(ws)
+            # 带上警告级诊断：研究声明（尝试次数 / 模型 / 知识截止日）缺失时，趁回灌这一轮让研究员补齐
+            code, verdict = _gate_verdict(ws, diagnostics=True)
             if code != 2:
                 _record_verdict(ws, code, verdict)
             print("[门禁] 先看上一轮的产物过不过门禁：\n" + verdict)
@@ -1145,7 +1153,8 @@ def _task_cmd(args: argparse.Namespace) -> int:
             return 3
         if task.gate == "required":
             # 裁决归门禁：引擎异常退出（如网关限流）但产物齐全且过门禁 = 完成；不过才回灌续跑
-            code, verdict = _gate_verdict(ws)
+            # 带警告级诊断：研究声明缺了，趁回灌这一轮让研究员补上；过了门禁但带警告的，也落盘给页面看
+            code, verdict = _gate_verdict(ws, diagnostics=True)
             if code != 2:
                 _record_verdict(ws, code, verdict)
             print("[门禁] 任务要求过研究门禁：\n" + verdict)
@@ -1289,10 +1298,14 @@ def _record_verdict(ws: Path, code: int, verdict: str) -> None:
 
     gates = []
     for line in verdict.splitlines():
-        if line.startswith("[✓]") or line.startswith("[✗]"):
+        # [✓] 通过 / [✗] 不通过 / [!] 提醒 / [‼] 风险：后两种是警告级诊断，不参与裁决，但要落盘给页面看
+        if line.startswith(("[✓]", "[✗]", "[!]", "[‼]")):
             parts = line.split(" ", 2)
-            gates.append({"gate": parts[1], "passed": line.startswith("[✓]"),
-                          "detail": parts[2] if len(parts) > 2 else ""})
+            mark = parts[0][1]
+            item = {"gate": parts[1], "passed": mark != "✗", "detail": parts[2] if len(parts) > 2 else ""}
+            if mark != "✓":
+                item["severity"] = "warn" if mark == "!" else ("risk" if mark == "‼" else "")
+            gates.append(item)
     rec = {"verdict": "pass" if code == 0 else "fail", "code": code, "gates": gates,
            "at": _time.strftime("%Y-%m-%dT%H:%M:%S%z"), "by": "quantman task run"}
     if code == 0:

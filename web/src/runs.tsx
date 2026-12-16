@@ -2,13 +2,13 @@
 // 证据（门禁 / 声明 / 证据文件 / 日志）、文件、上下文（构成遥测）。
 // 数据来自 /api/qm/runs/{slug}（只读）；在跑的研究每 8 秒重取。研报与文件经 preview.tsx 的沙箱预览。
 // 「案例」卡片、「问题」页里的每一次尝试、任务库的「看结果」、基准的「看它怎么做的」点进来都是这一个页面。
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ApiError, fetchBlob, get, post } from './api'
 import { Icon, toolIcon } from './icons'
 import { SeriesCharts } from './charts'
 import { ContextTab } from './context'
 import { PreviewPane, fmtSize, type Preview } from './preview'
-import type { RunDetail, RunFile, Step, TaskItem } from './types'
+import type { Gate, RunDetail, RunFile, Step, TaskItem } from './types'
 import { DetailHead, DomainChip, Empty, VerdictBadge, ago, fmtDur, fmtTokens, useApi, when } from './ui'
 
 const KIND_LABEL: Record<string, string> = {
@@ -199,9 +199,31 @@ function EvidenceActions({ run }: { run: RunDetail }): ReactNode {
   )
 }
 
+// 门禁条目的记号与配色：✓ 通过 / ✗ 不通过 / ! 提醒 / ‼ 风险（关系不满足，标红）——后两种不参与裁决
+function gateTone(g: Gate): string {
+  if (!g.passed) return 'fail'
+  if (g.severity === 'risk') return 'risk'
+  if (g.severity === 'warn') return 'warn'
+  return 'pass'
+}
+
+function gateMark(g: Gate): string {
+  if (!g.passed) return '✗'
+  if (g.severity === 'risk') return '‼'
+  if (g.severity === 'warn') return '!'
+  return '✓'
+}
+
+const DECLARATION_FIELDS: [string, string][] = [
+  ['attempt', '本次尝试'], ['cumulative_backtests', '累计回测'], ['model', '所用模型'],
+  ['knowledge_cutoff', '模型知识截止日'], ['backtest_start', '回测 / 样本起点'],
+]
+
 function Evidence({ run }: { run: RunDetail }): ReactNode {
   const att = run.attestations || {}
   const evidence = Array.isArray(att.evidence) ? (att.evidence as { script?: string; result?: string; note?: string }[]) : []
+  // 研究声明（attestations.json 的五个可选键）：有没有声明过的，决定下面显示清单还是提醒
+  const declared = DECLARATION_FIELDS.filter(([k]) => k in att)
   const [open, setOpen] = useState<Record<string, boolean>>({ lookahead: true })
   // 五块原来竖着損成一根长条；宽屏下两栏并排（见 styles.css 的 .evidence-grid），窄屏仍是单列
   return (
@@ -216,8 +238,8 @@ function Evidence({ run }: { run: RunDetail }): ReactNode {
         ) : (
           <div className="gates">
             {run.gates.map((g) => (
-              <div key={g.gate} className={`gate ${g.passed ? 'pass' : 'fail'}`}>
-                <span className="mk">{g.passed ? '✓' : '✗'}</span>
+              <div key={g.gate} className={`gate ${gateTone(g)}`}>
+                <span className="mk">{gateMark(g)}</span>
                 <b>{g.label}</b>
                 <span className="det">{g.detail}</span>
               </div>
@@ -240,6 +262,18 @@ function Evidence({ run }: { run: RunDetail }): ReactNode {
                 <p>{typeof att[k] === 'string' ? String(att[k]) : JSON.stringify(att[k])}</p>
               </details>
             ))}
+            {declared.length > 0 ? (
+              <dl className="decl">
+                {DECLARATION_FIELDS.filter(([k]) => k in att).map(([k, name]) => (
+                  <Fragment key={k}>
+                    <dt>{name}</dt>
+                    <dd>{att[k] === null || att[k] === '' ? '（未写）' : String(att[k])}</dd>
+                  </Fragment>
+                ))}
+              </dl>
+            ) : (
+              <p className="muted small">没有研究声明（尝试次数 / 累计回测 / 模型 / 知识截止日 / 回测起点）——跑一次 <code>quantman gate check . --diagnostics</code> 会逐条提醒。</p>
+            )}
           </div>
         )}
       </div>

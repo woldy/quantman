@@ -154,18 +154,77 @@ def parse_task(text: str, source: str = "") -> Task:
                 max_resumes=max_resumes, task_timeout_s=task_timeout_s, beginner=beginner)
 
 
-def load_tasks(root: Path | None = None) -> list[Task]:
-    """读出任务库里的全部任务（按 id 排序）。文件名与 id 不一致报错——任务库是产品面。"""
+def scan_tasks(root: Path | None = None) -> tuple[list[Task], list[str]]:
+    """读出任务库里的全部任务（按 id 排序）+ 写错的文件的原因列表。
+
+    一个坏文件**不拖垮整个任务库**（与声明式工具的「坏一个不影响其余」同一口径）：读不出来的那份跳过并点名，
+    其余照常返回。实测过的问题：一份标题里带半角冒号的任务书（由「存为任务」手拼 YAML 写出）让 ``load_tasks``
+    整体抛错，任务列表、下发接口、研究列表全部 500，直到有人手工删文件。文件名与 id 不一致同样按坏文件处理。
+    """
     d = tasks_dir(root)
     if d is None:
-        return []
+        return [], []
     tasks: list[Task] = []
+    problems: list[str] = []
     for f in sorted(d.glob("*.md")):
-        t = parse_task(f.read_text(encoding="utf-8"), source=str(f))
-        if t.id != f.stem:
-            raise TaskError(f"{f}：文件名与 id 不一致（{t.id}）")
+        try:
+            t = parse_task(f.read_text(encoding="utf-8"), source=str(f))
+            if t.id != f.stem:
+                raise TaskError(f"{f}：文件名与 id 不一致（{t.id}）")
+        except TaskError as e:
+            problems.append(str(e))
+            continue
+        except (OSError, UnicodeDecodeError) as e:
+            problems.append(f"{f}：读不出（{e}）")
+            continue
         tasks.append(t)
-    return sorted(tasks, key=lambda t: t.id)
+    return sorted(tasks, key=lambda t: t.id), problems
+
+
+def load_tasks(root: Path | None = None) -> list[Task]:
+    """任务库里的全部任务（按 id 排序）。写错的文件不加载——原因看 :func:`task_problems`。"""
+    return scan_tasks(root)[0]
+
+
+def task_problems(root: Path | None = None) -> list[str]:
+    """任务库里写错的文件与原因（空列表 = 全部可读）。"""
+    return scan_tasks(root)[1]
+
+
+TITLE_MAX = 80
+
+
+def normalize_title(title: object, *, fallback: str = "") -> str:
+    """标题单行化并截断：换行、制表符、连续空白压成一个空格，最多 TITLE_MAX 个字符。"""
+    text = " ".join(str(title or "").split())[:TITLE_MAX].rstrip()
+    return text or fallback
+
+
+def render_task_file(*, task_id: str, title: str, gate: str, writes: str, domain: str = "",
+                     needs: list[str] | None = None, budget: dict[str, int] | None = None,
+                     body: str) -> str:
+    """把一份任务书渲染成文件文本：front-matter 走结构化序列化（不手拼），写出去之前先按任务库的读法回读一遍。
+
+    手拼 front-matter 的实证：标题「收益: 年化 20%」写出的文件不是合法 YAML；标题以 ``#`` 开头会丢标题；
+    换行可以覆盖前面的 ``id`` 键。这里回读不回来的直接抛 TaskError——坏文件不出厂。
+    """
+    try:
+        import yaml
+    except ImportError:  # pragma: no cover — loadn[webui] 依赖 pyyaml
+        raise TaskError("任务库需要 pyyaml") from None
+    meta: dict[str, object] = {"id": task_id, "title": normalize_title(title), "gate": gate, "writes": writes}
+    if needs:
+        meta["needs"] = list(needs)
+    if domain:
+        meta["domain"] = domain
+    if budget:
+        meta["budget"] = {k: int(v) for k, v in budget.items() if v}
+    head = yaml.safe_dump(meta, allow_unicode=True, sort_keys=False, width=1000).rstrip("\n")
+    text = f"---\n{head}\n---\n\n{body.strip()}\n"
+    t = parse_task(text, source=f"{task_id}.md")
+    if t.title != meta["title"] or t.id != task_id or t.gate != gate or t.writes != writes:
+        raise TaskError(f"{task_id}.md：回读结果与要写的内容不一致（title={t.title!r} id={t.id!r}）")
+    return text
 
 
 def get_task(task_id: str, root: Path | None = None) -> Task | None:

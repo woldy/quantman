@@ -66,8 +66,74 @@ def test_filename_must_match_id(tmp_path):
     d.mkdir()
     (d / "a.md").write_text(
         "---\nid: b\ntitle: t\nneeds: []\ngate: none\nwrites: read-only\n---\n正文\n", encoding="utf-8")
-    with pytest.raises(tk.TaskError, match="文件名与 id 不一致"):
-        tk.load_tasks(tmp_path)
+    assert tk.load_tasks(tmp_path) == [] and any("文件名与 id 不一致" in p for p in tk.task_problems(tmp_path))
+
+
+def test_one_bad_file_does_not_take_the_whole_library_down(tmp_path, capsys):
+    """实测过的事故：一份标题里带半角冒号的任务书（由「存为任务」手拼 YAML 写出）让 load_tasks 整体抛错，
+    任务列表、下发接口、研究列表全部 500，直到有人手工删文件。现在：坏的那份跳过并点名，其余照常。"""
+    d = tmp_path / "tasks"
+    d.mkdir()
+    for i in range(3):
+        (d / f"good-{i}.md").write_text(
+            f"---\nid: good-{i}\ntitle: 任务 {i}\ngate: none\nwrites: read-only\n---\n正文 {i}\n", encoding="utf-8")
+    (d / "colon.md").write_text("---\nid: colon\ntitle: 收益: 年化 20%\ngate: none\nwrites: read-only\n---\n正文\n",
+                                encoding="utf-8")
+    (d / "mismatch.md").write_text(
+        "---\nid: other\ntitle: t\ngate: none\nwrites: read-only\n---\n正文\n", encoding="utf-8")
+    (d / "bytes.md").write_bytes(b"---\nid: bytes\xff\xfe\n---\n\x00\n")
+    ts, problems = tk.scan_tasks(tmp_path)
+    assert [t.id for t in ts] == ["good-0", "good-1", "good-2"], "坏文件不拖垮其余任务"
+    assert len(problems) == 3
+    assert any("colon.md" in p and "YAML" in p for p in problems)
+    assert any("mismatch.md" in p and "文件名与 id 不一致" for p in problems)
+    assert any("bytes.md" in p for p in problems), "连文件都读不出来的也要点名"
+    assert tk.load_tasks(tmp_path) == ts and tk.task_problems(tmp_path) == problems
+    assert tk.get_task("good-1", tmp_path) is not None and tk.get_task("colon", tmp_path) is None
+    capsys.readouterr()
+    assert main(["task", "list", "--home", str(tmp_path)]) == 1, "有写错的：退出码 1，但列表照常给出"
+    out, err = capsys.readouterr()
+    assert "good-0" in out and "任务库为空" not in out
+    assert "3 份任务书写错了" in err and "✗" in err and "colon.md" in err
+    assert main(["task", "show", "colon", "--home", str(tmp_path)]) == 2
+    assert "另有 3 份写错的任务书没有加载" in capsys.readouterr().err
+    assert main(["task", "show", "good-2", "--home", str(tmp_path)]) == 0, "好的任务照常可用"
+    assert "正文 2" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("title", [
+    "收益: 年化 20%",            # 半角冒号：手拼时写出非法 YAML
+    "# 以井号开头的标题",          # 手拼时被当成注释，标题丢失
+    "第一行\nid: injected\n第三行",   # 换行：手拼时可以覆盖前面的 id 键
+    "很长的标题" * 3000,          # 一万字：原样接受
+    "  多个   空白\t与制表符  ",
+    "'引号' 与 \"双引号\" 和 \\ 反斜杠",
+    "true",                      # 会被 YAML 当成布尔的字符串
+    "2026-12-16",                # 会被当成日期的字符串
+])
+def test_render_task_file_round_trips_hostile_titles(title):
+    body = "检验一个想法。\n\n- 要点一\n"
+    got = tk.render_task_file(task_id="mine", title=title, gate="required", writes="workspace", domain="ops",
+                              budget={"max_turns": 120, "max_backtests": 20}, body=body)
+    t = tk.parse_task(got, source="mine.md")
+    assert t.id == "mine" and t.gate == "required" and t.writes == "workspace" and t.body == body.strip()
+    assert t.max_turns == 120 and t.max_backtests == 20
+    assert t.title == tk.normalize_title(title) and "\n" not in t.title and len(t.title) <= tk.TITLE_MAX
+    assert got.startswith("---\nid: mine\n"), "id 在第一行，不受标题影响"
+    if "injected" in title:
+        assert t.title.startswith("第一行 id: injected"), "标题里的换行被压成空格：造不出第二个键（id 回读仍是 mine）"
+
+
+def test_render_task_file_refuses_what_cannot_be_read_back(tmp_path):
+    """回读不回来的不出厂：非法 gate / 空 id / 正文为空，都在写文件之前抛出来。"""
+    for kw, why in (({"gate": "maybe"}, "gate"), ({"task_id": "Bad_ID"}, "id"),
+                    ({"writes": "anywhere"}, "writes"), ({"title": "  "}, "title")):
+        with pytest.raises(tk.TaskError, match=why):
+            tk.render_task_file(task_id=kw.get("task_id", "x"), title=kw.get("title", "t"),
+                                gate=kw.get("gate", "none"), writes=kw.get("writes", "read-only"), body="正文")
+    with pytest.raises(tk.TaskError, match="正文"):
+        tk.render_task_file(task_id="x", title="t", gate="none", writes="read-only", body="   ")
+    assert tk.normalize_title(" 甲\t乙\n丙 ") == "甲 乙 丙" and tk.normalize_title(None, fallback="缺省") == "缺省"
 
 
 def test_cli_task_list_and_show(capsys, tmp_path):
@@ -216,7 +282,13 @@ def test_engine_error_with_complete_products_is_judged_by_the_gate(tmp_path, cap
     assert "异常中断" in out.err and "门禁结论：通过" in out.out
     ws = calls[0]["ws"]
     verdict = json.loads((ws / "work" / "verdict.json").read_text(encoding="utf-8"))
-    assert verdict["verdict"] == "pass" and len(verdict["gates"]) == 5 and verdict["by"] == "quantman task run"
+    judged = [g for g in verdict["gates"] if not g["gate"].startswith("diag:")]
+    warned = [g for g in verdict["gates"] if g.get("severity")]
+    assert verdict["verdict"] == "pass" and len(judged) == 5 and all(g["passed"] for g in judged)
+    assert verdict["by"] == "quantman task run"
+    assert warned and all(g["passed"] and g["gate"].startswith("diag:decl:") for g in warned), \
+        "研究声明的缺项作为警告落盘（不参与裁决）——这份合规工作区没有写五个声明键"
+    assert "[!]" in out.out, "终端里也能看到提醒"
     assert not (ws / "work" / "verdict.json.tmp").exists()
 
 

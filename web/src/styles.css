@@ -1349,6 +1349,42 @@ td.head {
   color: var(--bad);
 }
 
+/* 警告级诊断：! 提醒（琥珀）/ ‼ 风险（红）——都不参与裁决，记号与命令行一致 */
+.gate.warn .mk {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.gate.risk {
+  border-color: var(--bad-line);
+}
+
+.gate.risk .mk {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.gate.risk .det {
+  color: var(--fg-2);
+}
+
+.decl {
+  margin: 10px 0 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  font-size: 12.5px;
+}
+
+.decl dt {
+  color: var(--muted);
+}
+
+.decl dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .gate b {
   font-weight: 650;
 }

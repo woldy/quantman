@@ -20,6 +20,7 @@ fail-closed：缺文件、缺记录、读不出结果，都算不通过。所有
 """
 from __future__ import annotations
 
+import calendar
 import json
 import re
 from dataclasses import asdict, dataclass
@@ -47,6 +48,7 @@ class GateResult:
     gate: str
     passed: bool
     detail: str
+    severity: str = ""      # 只对警告级诊断有意义：warn（提醒）/ risk（关系不满足，页面上标红）；裁决只看 passed
 
 
 def _text(v: object) -> str:
@@ -401,6 +403,142 @@ def _first_nav_series(research_dir: Path) -> list[float] | None:
     return None
 
 
+# ------------------------------------------------------------------ 研究声明（警告级，不参与裁决）
+# 评审点名的两处最致命、成本却最低的专业缺口：
+# ① 参数化前视——模型的训练语料里可能已经含有回测期**之后**的事，样本内收益因此虚高；代码里的前视扫描
+#    查的是「写法」，查不出「权重里记住了未来」。唯一的办法是让研报声明所用模型与知识截止日，再拿它和回测起点比。
+# ② 多重试验——同一个问题试了很多次才碰上的好结果含选择偏差；不记「这是第几次尝试」，就没法按次数缩水业绩。
+# 两条都只做声明与核对，不改裁决：数据攒够了再谈按次数缩水。
+DECLARATION_KEYS = ("attempt", "cumulative_backtests", "model", "knowledge_cutoff", "backtest_start")
+DECLARATION_LABELS = {"attempt": "本次是第几次尝试", "cumulative_backtests": "累计回测次数", "model": "所用模型",
+                      "knowledge_cutoff": "模型知识截止日", "backtest_start": "回测 / 样本区间起点"}
+DECLARATION_HEADING = "研究声明"
+_UNKNOWN_CUTOFF = ("", "unknown", "未知", "不详", "不清楚", "n/a", "na", "none", "null", "-")
+_MULTIPLE_TESTING_RE = re.compile(
+    r"多重检验|多重比较|选择偏差|数据窥探|试验次数|尝试次数|p-hacking|data\s*snooping|"
+    r"multiple\s+(?:testing|comparisons?|hypoth)|bonferroni|benjamini|\bBH\b|\bFDR\b|deflated\s*sharpe|\bPBO\b|"
+    r"white'?s?\s*reality|romano|\bwolf\b|缩水", re.IGNORECASE)
+_PERIOD_RE = re.compile(r"\s*(\d{4})\s*年?(?:\s*[-/.]?\s*(\d{1,2})\s*月?)?(?:\s*[-/.]?\s*(\d{1,2})\s*日?)?\s*")
+
+
+def _int(v: object) -> int | None:
+    try:
+        return int(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _period(text: object, *, end: bool) -> tuple[int, int, int] | None:
+    """``YYYY`` / ``YYYY-MM`` / ``YYYY-MM-DD`` → (年, 月, 日)；认不出来返回 None。
+
+    只写到月或年时取对研究者最不利的方向：知识截止日按期末算（可能见过那个月底之前的数据），
+    回测起点按期初算（样本从那个月初就开始）。
+    """
+    m = _PERIOD_RE.fullmatch(str(text or ""))
+    if not m:
+        return None
+    y = int(m.group(1))
+    mo = int(m.group(2)) if m.group(2) else (12 if end else 1)
+    if not (1900 <= y <= 2200 and 1 <= mo <= 12):
+        return None
+    try:
+        d = int(m.group(3)) if m.group(3) else (calendar.monthrange(y, mo)[1] if end else 1)
+    except ValueError:
+        return None
+    if not 1 <= d <= calendar.monthrange(y, mo)[1]:
+        return None
+    return (y, mo, d)
+
+
+def declarations(research_dir: Path) -> list[dict]:
+    """研究声明核对（**警告级**）：尝试次数与累计回测次数、所用模型 / 知识截止日 / 回测起点。
+
+    返回 ``[{"kind", "severity", "detail", "hint"}]``，没有问题返回空列表。``severity="risk"`` 表示「关系不满足」
+    ——回测起点早于模型知识截止日，参数化前视无法排除，页面上标红；其余是提醒。全部是确定性核对，不调模型。
+    """
+    research_dir = Path(research_dir)
+    att = load_attestations(research_dir)
+    att = att if isinstance(att, dict) else {}
+    out: list[dict] = []
+    reports = find_reports(research_dir)
+    try:
+        report_text = "\n".join(p.read_text(encoding="utf-8") for p in reports)
+    except (OSError, UnicodeDecodeError):
+        report_text = ""
+
+    # ① 试验台账：这是第几次尝试、累计回测多少次
+    attempt = _int(att.get("attempt"))
+    cumulative = _int(att.get("cumulative_backtests"))
+    n_backtests = sum(1 for r in load_runs(research_dir) if _is_backtest(r))
+    if attempt is None or cumulative is None:
+        absent = "与".join(DECLARATION_LABELS[k] for k, v in (("attempt", attempt), ("cumulative_backtests", cumulative))
+                           if v is None)
+        out.append({"kind": "attempts_missing", "severity": "warn",
+                    "detail": f"attestations.json 没有声明{absent}：没有试验台账，同一个问题试了很多次才碰上的好结果没法按次数缩水",
+                    "hint": f"补 attempt（{DECLARATION_LABELS['attempt']}，第一次就写 1）与 "
+                            f"cumulative_backtests（{DECLARATION_LABELS['cumulative_backtests']}，含此前放弃的候选）"})
+    else:
+        if cumulative < n_backtests:
+            out.append({"kind": "backtests_understated", "severity": "warn",
+                        "detail": f"声明的累计回测次数（{cumulative}）少于本工作区已有的回测运行记录（{n_backtests} 条）：台账少记了",
+                        "hint": "把此前各次尝试与被放弃的候选都算进去，重写 cumulative_backtests"})
+        if (attempt >= 2 or cumulative >= 2) and not _MULTIPLE_TESTING_RE.search(report_text):
+            out.append({"kind": "multiple_testing", "severity": "warn",
+                        "detail": f"这是第 {attempt} 次尝试、累计 {cumulative} 次回测，研报没有说明多重检验的影响："
+                                  "试出来的好结果含选择偏差",
+                        "hint": "做多重检验校正（BH / Bonferroni / Deflated Sharpe）并写出校正后的结论；"
+                                "没做就如实写「未做」，业绩按缩水看"})
+
+    # ② 参数化前视：所用模型 / 知识截止日 / 回测起点
+    model = "" if att.get("model") is None else str(att["model"]).strip()
+    cutoff_raw = "" if att.get("knowledge_cutoff") is None else str(att["knowledge_cutoff"]).strip()
+    start_raw = "" if att.get("backtest_start") is None else str(att["backtest_start"]).strip()
+    cutoff = _period(cutoff_raw, end=True) if cutoff_raw.lower() not in _UNKNOWN_CUTOFF else None
+    start = _period(start_raw, end=False) if start_raw and start_raw.lower() not in _UNKNOWN_CUTOFF else None
+    if not model:
+        out.append({"kind": "model_missing", "severity": "warn",
+                    "detail": "attestations.json 没有声明所用模型（model）：读者无法判断这份研报的结论出自谁手",
+                    "hint": "写本轮实际使用的模型名（任务书环境指针里有；换了端点以会话记录为准）"})
+    if cutoff is None:
+        out.append({"kind": "cutoff_unknown", "severity": "warn",
+                    "detail": (f"模型知识截止日未知（knowledge_cutoff={cutoff_raw or '未声明'}）：无法排除参数化前视"
+                               "——模型的训练语料里可能已经含有回测期之后的事，样本内收益可能虚高"),
+                    "hint": "查到截止日就写成 YYYY-MM（写进 knowledge_cutoff）；确实查不到就保留 unknown，"
+                            "并在研报里写明「结论只能当作假设，不作为业绩证据」"})
+    if start is None and n_backtests:
+        out.append({"kind": "backtest_start_missing", "severity": "warn",
+                    "detail": f"有 {n_backtests} 条回测记录，但 attestations.json 没有声明回测 / 样本区间的起点（backtest_start）："
+                              "没法判断它和模型知识截止日的先后",
+                    "hint": "写样本区间的第一天（YYYY-MM-DD）"})
+    if cutoff is not None and start is not None and start < cutoff:
+        out.append({"kind": "cutoff_violation", "severity": "risk",
+                    "detail": f"回测起点（{start_raw}）早于模型知识截止日（{cutoff_raw}）：模型可能记得这段时间之后发生的事，"
+                              "参数化前视无法排除，这段样本内的收益不能当作「无前视」的证据",
+                    "hint": "在研报里写明这一点，并给出只用截止日之后数据的对照；结论降级为假设"})
+    recorded = ""
+    try:
+        rec = json.loads((research_dir / "work" / "session.json").read_text(encoding="utf-8"))
+        recorded = str(rec.get("model") or "") if isinstance(rec, dict) else ""
+    except (OSError, ValueError):
+        pass
+    if model and recorded and model.lower() not in recorded.lower() and recorded.lower() not in model.lower():
+        out.append({"kind": "model_mismatch", "severity": "warn",
+                    "detail": f"声明的模型（{model}）与会话记录里实际使用的（{recorded}）不一致",
+                    "hint": "以会话记录为准改写 model；一份研报经过多个模型时写最终定稿的那个"})
+    # ③ 研报里的那一节：读研报的人不打开 attestations.json 也看得到这几项
+    if reports:
+        try:
+            has_section = any(DECLARATION_HEADING in p.read_text(encoding="utf-8") for p in reports)
+        except (OSError, UnicodeDecodeError):
+            has_section = True          # 读不出来的那份不在这里点名：数字门会点名
+        if not has_section:
+            out.append({"kind": "report_section_missing", "severity": "warn",
+                        "detail": f"研报没有「{DECLARATION_HEADING}」一节：尝试次数、所用模型、知识截止日、回测起点只在 attestations.json 里，"
+                                  "读研报的人看不到",
+                        "hint": f"在「结论先行」之后加一节「{DECLARATION_HEADING}」，照 attestations.json 的五项写一遍"})
+    return out
+
+
 def check(research_dir: Path, results: dict[str, dict] | None = None, *, numbers: bool = True,
           diagnostics: bool = False) -> list[GateResult]:
     """跑全部门。``results``：回测结果文件路径 → 指标字典（调用方用 finhack.read_backtest_result 读取）。
@@ -423,7 +561,11 @@ def check(research_dir: Path, results: dict[str, dict] | None = None, *, numbers
     ]
     if diagnostics:
         for d in diagnose(research_dir):
-            gates.append(GateResult(f"diag:{d['kind']}", True, d["detail"] + "（警告，不参与裁决）"))
+            gates.append(GateResult(f"diag:{d['kind']}", True, d["detail"] + "（警告，不参与裁决）", severity="warn"))
+        for d in declarations(research_dir):
+            tail = "（风险提示，不参与裁决）" if d["severity"] == "risk" else "（警告，不参与裁决）"
+            gates.append(GateResult(f"diag:decl:{d['kind']}", True, d["detail"] + "；" + d["hint"] + tail,
+                                    severity=d["severity"]))
     return gates
 
 
@@ -431,8 +573,15 @@ def passed(results: list[GateResult]) -> bool:
     return all(r.passed for r in results)
 
 
+def mark_of(r: GateResult) -> str:
+    """一行裁决的记号：✓ 通过 / ✗ 不通过 / ! 提醒 / ‼ 风险（关系不满足）。后两种只出现在警告级诊断里。"""
+    if not r.passed:
+        return "✗"
+    return {"warn": "!", "risk": "‼"}.get(r.severity, "✓")
+
+
 def render(results: list[GateResult]) -> str:
-    lines = [f"[{'✓' if r.passed else '✗'}] {r.gate:13s} {r.detail}" for r in results]
+    lines = [f"[{mark_of(r)}] {r.gate:18s} {r.detail}" for r in results]
     lines.append("门禁结论：" + ("通过" if passed(results) else "不通过"))
     return "\n".join(lines)
 

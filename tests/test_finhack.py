@@ -101,7 +101,12 @@ def test_panel_slice_rejects_bad_output_format(tmp_path):
                        out=tmp_path / "x.txt", finhack="/bin/true")
 
 
-@pytest.mark.skipif(resolve_finhack_bin() is None, reason="本机没有 finhack")
+# 跳过条件与执行上下文用同一个解析结果（同 tests/e2e/test_acceptance.py）：用例在临时数据根里跑，
+# finhack 只登记在真实数据根配置里的机器上，只按全局解析判跳过会是 FAILED 而不是 SKIPPED（实测）。
+FH_BIN = resolve_finhack_bin()
+
+
+@pytest.mark.skipif(FH_BIN is None, reason="本机没有 finhack")
 def test_real_backtest_round_trip(tmp_path):
     """真实小样本：自建项目 → buyhold 回测（一个月）→ 读回指标。行情目录只读挂接。"""
     from quantman.bootstrap import init
@@ -111,7 +116,7 @@ def test_real_backtest_round_trip(tmp_path):
     res = fh.run_cli(
         ["trader", "run", "--vendor=backtest", "market=cn_stock", "start_time=2024-01-02",
          "end_time=2024-01-31", "freq=1d", "strategy=buyhold"],
-        root=tmp_path, timeout=240, runs_dir=runs)
+        root=tmp_path, finhack=FH_BIN, timeout=240, runs_dir=runs)
     assert res.returncode == 0, res.stderr_tail
     assert res.saved_result.endswith(".pkl") and res.record
     data = fh.read_backtest_result(res.saved_result)

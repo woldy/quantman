@@ -15,7 +15,10 @@ from quantman import finhack as fh
 from quantman.bootstrap import DEFAULT_FINHACK_MARKET_SRC, init
 from quantman.doctor import resolve_finhack_bin
 
-pytestmark = pytest.mark.skipif(resolve_finhack_bin() is None, reason="本机没有 finhack")
+# 跳过条件与执行上下文用同一个解析结果：用例在临时数据根里跑，按「全局能不能解析」判跳过的话，
+# finhack 只登记在真实数据根配置里的机器上就是 FAILED 而不是 SKIPPED（实测）。这里显式把解析到的可执行文件交给调用层。
+FH_BIN = resolve_finhack_bin()
+pytestmark = pytest.mark.skipif(FH_BIN is None, reason="本机没有 finhack")
 
 
 def _newer_than(root: Path, marker: Path, maxdepth: int = 4) -> list[str]:
@@ -38,7 +41,7 @@ def test_real_small_sample_research_passes_the_gates(tmp_path, capsys):
     res = fh.run_cli(
         ["trader", "run", "--vendor=backtest", "market=cn_stock", "start_time=2024-01-02",
          "end_time=2024-02-29", "freq=1d", "strategy=buyhold", "cash=1000000"],
-        root=home, timeout=300, runs_dir=ws / fh.RUNS_DIR)
+        root=home, finhack=FH_BIN, timeout=300, runs_dir=ws / fh.RUNS_DIR)
     assert res.returncode == 0, res.stderr_tail
     assert res.saved_result.endswith(".pkl")
     assert res.env["FINHACK_RULE_MODE"] == "versioned"

@@ -44,5 +44,21 @@ QuantMan is built on the following open-source projects:
   Each is obtained from PyPI under its own licence; QuantMan does not
   vendor their source. The default Docker image installs them.
 
+  Open data (optional dependency `[open-data]`):
+    akshare               MIT          https://github.com/akfamily/akshare
+           Used by `quantman data fetch-open` to pull public daily bars (A-shares,
+           indices, funds, futures) into the QuantMan data root. akshare calls the
+           public web interfaces of the data providers; those interfaces are
+           unofficial and may change, be rate-limited or stop without notice.
+
+  Numerical stack (optional dependencies `[lab]` and `[lab-quantlib]`):
+    numpy, pandas, scipy, pyarrow, statsmodels, arch, cvxpy
+                          BSD-3-Clause / Apache-2.0
+    QuantLib              BSD-3-Clause https://github.com/lballabio/QuantLib
+  Each is obtained from PyPI under its own licence; QuantMan's own recipes
+  (`quantman.lab`) import them. The default Docker image installs them.
+  Licence details and the commercial-use verdicts for every optional tool are
+  listed in `docs/compatibility.md`.
+
   Norma / ARTEX were studied for design ideas only (see the research report in
   the project artifacts); no ARTEX source code (AGPL-3.0) is included here.

@@ -21,9 +21,10 @@ description: 量化研究全流程手册（QuantMan）：想法→假设→数�
 5. **稳健性**：样本外、分年度、费用敏感性、换手与容量——见 `risk-review` 技能。
 6. **独立复核**：派 `qm-审稿人`（方法与数字）与 `qm-风控官`（费用敏感性、稳健性、门禁）各复核一遍，
    把结论写进研报的「独立复核」一节；被指出的问题要么修、要么如实写明分歧。
-7. **研报**：写到 `artifacts/`（英文 slug 文件名），结构：结论先行 → 方法 → 结果表 → 稳健性 →
+7. **研报**：写到 `artifacts/`（英文 slug 文件名），结构：结论先行 → **研究声明** → 方法 → 结果表 → 稳健性 →
    独立复核 → 局限 → 复现命令。数字一律取自 `QuantBacktest` 的输出或落盘的结果文件，不凭印象写。
-8. **过门禁**：写 `attestations.json`（见下），然后 `quantman gate check <工作区>`，退出码 0 才算完成。
+8. **过门禁**：写 `attestations.json`（见下），然后 `quantman gate check <工作区>`，退出码 0 才算完成；
+   `--diagnostics` 会把研究声明的缺项逐条点出来，逐条补齐再收工。
 
 ## attestations.json（门禁必读）
 
@@ -31,11 +32,28 @@ description: 量化研究全流程手册（QuantMan）：想法→假设→数�
 {"lookahead": "标签用未来收益的负向 shift；财务因子按公告日 +1 对齐",
  "survivorship": "股票池取自 panel.parquet，含退市股",
  "rule_mode": "回测均设置 FINHACK_RULE_MODE=versioned",
- "evidence": [{"result": "work/ic_summary.json", "script": "work/vol_ic.py"}]}
+ "evidence": [{"result": "work/ic_summary.json", "script": "work/vol_ic.py"}],
+ "attempt": 1,
+ "cumulative_backtests": 1,
+ "model": "glm-4.6",
+ "knowledge_cutoff": "2025-04",
+ "backtest_start": "2018-01-02"}
 ```
 
 `evidence` 登记「脚本 → 结果文件」：门禁核对结果文件读得出、脚本在、结果不早于脚本。没有回测记录时，
 `rule_mode` 里要明写「未回测」（例如「本研究为因子筛洗，未回测；组合收益由 work/quantile.py 计算」）。
+
+后五个键是**研究声明**（门禁逐条核对，缺了会点名）：
+
+- `attempt` / `cumulative_backtests`——试验台账。这是同一个问题的第几次尝试、累计回测了多少次（含此前放弃的候选；
+  本工作区的回测记录门禁会数）。尝试次数大于 1 时研报里要说明多重检验的影响；没做校正就如实写「未做」。
+- `model` / `knowledge_cutoff`——写出这份研报的模型与它的知识截止日（`YYYY-MM`，查不到写 `unknown`，不要猜）。
+- `backtest_start`——样本 / 回测区间的第一天；未回测写 `null`。
+
+为什么要这几项：模型的训练语料里可能已经含有回测期**之后**发生的事，样本内收益因此虚高；代码里的前视扫描
+只查写法，查不出「权重里记住了未来」（参数化前视）。回测起点早于知识截止日时（上面这个例子就是——模型越新、
+截止日越晚，这是常态），门禁会把它标红：研报必须写明这一点并给出只用截止日之后数据的对照——结论降级为假设，
+不作为业绩证据。模型名写进研报时用反引号包住（形如 glm-4.6 的名字里带小数点，不包起来数字门会把它当成待溯源的数字）。
 
 ## 硬规则
 

@@ -107,3 +107,56 @@ def test_tail_is_bounded_and_tolerates_missing_file(tmp_path):
     f = tmp_path / "x.log"
     f.write_text("y" * 100, encoding="utf-8")
     assert tail(str(f), 10) == "y" * 10 and tail(str(tmp_path / "none")) == ""
+
+
+def _whole_file_tail(path, n: int) -> str:
+    """修复前的实现：整份读进内存再切尾部。尾部定位的结果必须与它逐字符一致。"""
+    from pathlib import Path
+
+    try:
+        data = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return data[-n:] if n else ""
+
+
+@pytest.mark.parametrize("content", [
+    b"",
+    b"abc",
+    b"\r\n\r",
+    b"line1\r\nline2\rline3\r\n",
+    ("量化研究日志：门禁通过。\n" * 40).encode("utf-8"),
+    ("汉字汉字汉字🙂🙂🙂\n" * 30).encode("utf-8"),
+    b"\xe2\x82\xac" * 9 + b"\xe2\x82",                         # 文件尾本身就是半个欧元符号
+    bytes(range(256)) * 40,                                     # 大量非法字节
+    b"\x80\x80\x80\x80" + ("x" * 50).encode() + b"\xf0\x9f\x99\x82" * 5,
+])
+def test_tail_matches_reading_the_whole_file(tmp_path, content):
+    """从尾部按字节读的结果与整份读取逐字符一致：多字节字符被截在起点、换行归一、非法字节、文件比 n 短。"""
+    f = tmp_path / "x.log"
+    f.write_bytes(content)
+    for n in (0, 1, 2, 3, 5, 7, 13, 64, 400, 10_000):
+        assert tail(str(f), n) == _whole_file_tail(f, n), f"n={n}"
+    assert tail(str(f)) == _whole_file_tail(f, 6000)
+
+
+def test_tail_of_a_105mb_log_is_instant_and_does_not_load_the_file(tmp_path):
+    """实测过的问题：105 MB 的日志取末尾 4000 字符要 171 毫秒、峰值内存 420 MB（整份 read_text）；
+    控制面的「任务运行」页一次读 12 份这样的日志要 2.1 秒。"""
+    import time
+    import tracemalloc
+
+    f = tmp_path / "big.log"
+    with open(f, "wb") as fh:
+        fh.seek(105 * 1024 * 1024 - 4)            # 稀疏文件：中间不落盘，瞬间得到 105 MB
+        fh.write(b"end\n")
+    assert f.stat().st_size == 105 * 1024 * 1024
+    tracemalloc.start()
+    t0 = time.perf_counter()
+    out = tail(str(f), 4000)
+    elapsed = time.perf_counter() - t0
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert len(out) == 4000 and out.endswith("end\n") and out.strip("\x00") == "end\n"
+    assert elapsed < 0.05, f"尾部定位应当与文件大小无关，实测 {elapsed * 1000:.1f} 毫秒"
+    assert peak < 1 << 20, f"峰值内存应当不到 1 MB，实测 {peak / 1024:.0f} KB"

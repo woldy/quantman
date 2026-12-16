@@ -196,6 +196,8 @@ function TaskCard({ task, run, onBrief, onLaunch, onOpen }: { task: TaskItem; ru
 // ---------------------------------------------------------------- 页面
 export function TasksPage({ onOpen }: { onOpen: (slug: string) => void }): ReactNode {
   const [tasks, setTasks] = useState<TaskItem[]>([])
+  // 写错的任务书（服务端点名文件与原因）：不加载、不拖垮列表，但在页面上说清楚
+  const [problems, setProblems] = useState<string[]>([])
   const [launches, setLaunches] = useState<Launch[]>([])
   const [runs, setRuns] = useState<RunSummary[]>([])
   const [error, setError] = useState('')
@@ -214,11 +216,12 @@ export function TasksPage({ onOpen }: { onOpen: (slug: string) => void }): React
   const refresh = useCallback(async () => {
     try {
       const [t, l, r] = await Promise.all([
-        get<{ tasks: TaskItem[] }>('/api/qm/tasks'),
+        get<{ tasks: TaskItem[]; problems?: string[] }>('/api/qm/tasks'),
         get<{ runs: Launch[] }>('/api/qm/task-runs'),
         get<{ runs: RunSummary[] }>('/api/qm/runs?limit=80'),
       ])
       setTasks(t.tasks)
+      setProblems(t.problems ?? [])
       setLaunches(l.runs)
       setRuns(r.runs)
       setError('')
@@ -285,6 +288,14 @@ export function TasksPage({ onOpen }: { onOpen: (slug: string) => void }): React
         </p>
       )}
       <ErrorNote error={error} />
+      {problems.length > 0 && (
+        <p className="notice" style={{ marginBottom: 12 }}>
+          {problems.length} 份任务书写错了，没有加载（其余任务不受影响；改好后再跑）：
+          <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+            {problems.map((x) => (<li key={x}>{x}</li>))}
+          </ul>
+        </p>
+      )}
       <PageHead
         title="任务库"
         sub={`这里是模板：${tasks.length || '…'} 个写好的研究任务书，点一下就能下发。这一页只有模板和此刻在跑的；跑过的结果在「研究记录」里。`}

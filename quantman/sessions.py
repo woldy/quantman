@@ -10,6 +10,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from ._cache import BoundedCache
 from .paths import data_root
 
 
@@ -73,14 +74,16 @@ def _rounds(ws: Path) -> list[dict]:
 
 
 _RESULT_PREFIX = b'{"type": "result"'
-_RESULTS_CACHE: dict[tuple, list[dict]] = {}
+# 每条只存事件流里的 result 事件（每个会话收尾一条，几个字典）：上限放到一万个工作区也占不了多少内存。
+# 2026-12-16 前是「超过 500 条整体清空」——一千个工作区时命中率 0%。
+_RESULTS_CACHE = BoundedCache(10_000)
 
 
 def _results_from_stream(ws: Path) -> list[dict]:
     """事件流里全部 result 事件（每个会话收尾一条）：没有审计链文件的老工作区用它还原各轮。
 
     事件流一份几十 MB、每次请求要读几十份（dashboard 每 10 秒轮询）：按 (路径, 大小, 修改时间) 缓存；
-    扫描时只按行首字节判断、命中的才解码（逐行 decode 要多花一倍时间）。
+    扫描时只按行首字节判断、命中的才解码（逐行 decode 要多花一倍时间）。命中一次就刷新它在缓存里的位置。
     """
     stream = ws / "work" / "stream.jsonl"
     if not stream.is_file():
@@ -101,8 +104,6 @@ def _results_from_stream(ws: Path) -> list[dict]:
                     out.append(json.loads(line))
                 except ValueError:
                     continue
-    if len(_RESULTS_CACHE) > 500:
-        _RESULTS_CACHE.clear()
     _RESULTS_CACHE[key] = out
     return out
 

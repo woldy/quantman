@@ -216,10 +216,7 @@ class RunRequest(BaseModel):
 def _task_ids() -> list[str]:
     from . import tasks as tk
 
-    try:
-        return [t.id for t in tk.load_tasks()]
-    except tk.TaskError as e:
-        raise HTTPException(status_code=500, detail=f"任务库有问题：{e}") from None
+    return [t.id for t in tk.load_tasks()]      # 写错的任务书不加载（原因见 /tasks 的 problems），不会整体抛错
 
 
 def _declared(ws) -> bool:
@@ -247,7 +244,8 @@ def list_tasks() -> dict[str, Any]:
     running = sorted({x.task_id for x in launches() if x.running})
     return {"tasks": [
         {"id": t.id, "title": t.title, "needs": t.needs, "gate": t.gate, "writes": t.writes, "body": t.body,
-         "domain": t.domain, "running": t.id in running, "open_data_ready": t.open_data_ready} for t in ts]}
+         "domain": t.domain, "running": t.id in running, "open_data_ready": t.open_data_ready} for t in ts],
+        "problems": tk.task_problems()}      # 写错的任务书：点名文件与原因（不加载，也不拖垮列表）
 
 
 @router.post("/tasks/{task_id}/run", status_code=202)
@@ -388,10 +386,15 @@ def save_run_as_task(slug: str, body: dict[str, Any] | None = None) -> dict[str,
     tid = str(body_in.get("id") or "").strip() or re.sub(r"[^a-z0-9-]", "-", slug.lower()).strip("-")[:40]
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", tid):
         raise HTTPException(status_code=422, detail=f"id 不合法：{tid!r}（小写字母/数字/连字符）")
-    title = str(body_in.get("title") or "").strip() or str(d.get("title") or slug)[:80]
+    title = str(body_in.get("title") or "").strip() or str(d.get("title") or slug)
     budget = body_in.get("budget") if isinstance(body_in.get("budget"), dict) else {}
-    max_turns = int(budget.get("max_turns") or 120)
-    max_backtests = int(budget.get("max_backtests") or 20)
+    try:
+        max_turns = int(budget.get("max_turns") or 120)
+        max_backtests = int(budget.get("max_backtests") or 20)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="budget.max_turns / max_backtests 须是整数") from None
+    if not (0 <= max_turns <= 100_000 and 0 <= max_backtests <= 100_000):
+        raise HTTPException(status_code=422, detail="budget.max_turns / max_backtests 须在 0–100000 之间")
     dest_dir = base / tk.TASKS_DIR
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / f"{tid}.md"
@@ -407,22 +410,21 @@ def save_run_as_task(slug: str, body: dict[str, Any] | None = None) -> dict[str,
     gate = str(body_in.get("gate") or "").strip() or ("required" if d.get("has_report") else "none")
     if gate not in ("required", "none"):
         raise HTTPException(status_code=422, detail="gate 只能是 required / none")
-    text = (
-        "---\n"
-        f"id: {tid}\n"
-        f"title: {title}\n"
-        f"gate: {gate}\n"
-        "writes: workspace\n"
-        f"domain: {d.get('domain') or 'ops'}\n"
-        "budget:\n"
-        f"  max_turns: {max_turns}\n"
-        f"  max_backtests: {max_backtests}\n"
-        "---\n"
-        f"{body_md}\n")
+    domain = str(d.get("domain") or "ops")
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", domain):
+        domain = "ops"
+    # front-matter 不手拼：标题里的冒号、井号、换行、超长文本由结构化序列化兜住，写出去之前先按任务库的读法回读一遍。
+    # 实测过的事故：标题「收益: 年化 20%」写出的文件不是合法 YAML，一份坏文件让整个任务库读不出来。
+    try:
+        text = tk.render_task_file(task_id=tid, title=title, gate=gate, writes="workspace", domain=domain,
+                                   budget={"max_turns": max_turns, "max_backtests": max_backtests}, body=body_md)
+    except tk.TaskError as e:
+        raise HTTPException(status_code=422, detail=f"这份任务书写不成合法的任务书：{e}") from None
     tmp = dest.with_name(dest.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, dest)
-    return {"ok": True, "path": str(dest), "id": tid, "title": title, "gate": gate,
+    saved = tk.parse_task(dest.read_text(encoding="utf-8"), source=str(dest))
+    return {"ok": True, "path": str(dest), "id": saved.id, "title": saved.title, "gate": saved.gate,
             "note": "已写进数据根 tasks/，quantman task list 立刻能看到；要改就直接编辑这个文件"}
 
 

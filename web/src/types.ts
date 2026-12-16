@@ -112,6 +112,10 @@ export interface Gate {
   label: string
   passed: boolean
   detail: string
+  /** 警告级诊断的分级：warn 提醒 / risk 关系不满足（标红）；裁决类为空串 */
+  severity?: string
+  /** true = 不参与裁决的诊断项（非因果写法 / 起点敏感性 / 研究声明） */
+  diagnostic?: boolean
 }
 
 export interface RunFile {

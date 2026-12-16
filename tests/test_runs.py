@@ -187,6 +187,50 @@ def test_unfinished_workspaces_are_filled_in_from_the_launch_stamp(tmp_path):
     assert rw._unfinished_workspaces([running], {out[0].workspace}, tmp_path) == [], "已有运行记录的不重复补"
 
 
+def test_runs_scans_the_research_dir_once_and_returns_the_same_payload(tmp_path, monkeypatch):
+    """实测过的问题：合成 1,000 个工作区下一次列表请求 552 毫秒，「加载研究记录」被调 3 次（2 次不带 limit 的全量扫描），
+    只为了算 total 与在跑研究的集合差。修法：一次请求只扫一遍，切片与计数都从同一份结果上取，返回内容逐字段不变。"""
+    import os
+
+    from quantman.launcher import launches as list_launches
+
+    root = tmp_path / "root"
+    for i in range(400):
+        ws = root / "research" / f"2026{1 + i % 12:02d}{1 + i % 28:02d}-{i % 86400:06d}-task-{i:04d}"
+        (ws / "work").mkdir(parents=True)
+        (ws / "work" / "session.json").write_text(json.dumps({
+            "idea": f"想法 {i}", "session_id": f"s{i}", "started_at": "2026-01-01T00:00:00+0800",
+            "finished_at": "2026-01-01T00:01:00+0800", "exit_code": 0,
+            "result": {"subtype": "success", "num_turns": 2, "duration_ms": 1200,
+                       "usage": {"input_tokens": 10, "output_tokens": 5}}}), encoding="utf-8")
+    (root / "research" / "20261231-235959-live-task" / "work").mkdir(parents=True)      # 在跑：还没写会话记录
+    (root / "var" / "task-runs").mkdir(parents=True)
+    (root / "var" / "task-runs" / "20261231-235959-live-task-abc.json").write_text(json.dumps({
+        "token": "20261231-235959-live-task-abc", "task_id": "live-task", "pid": os.getpid(),
+        "started_at": "2026-12-31T23:59:59+0800", "log": "", "args": []}), encoding="utf-8")
+    real = rw.load_runs
+    calls: list = []
+
+    def counting(*a, **k):
+        calls.append(k.get("limit"))
+        return real(*a, **k)
+
+    monkeypatch.setattr(rw, "load_runs", counting)
+    out = rw.runs(limit=40, root=root)
+    assert calls == [None], "一次请求只加载一遍（不带 limit），切片从它上面取"
+    assert out["total"] == 401 and len(out["runs"]) == 40 and out["runs"][0]["running"] is True
+    # 与修复前的算法（带 limit 的一遍 + 为算 total 再全量扫两遍）逐字段相同
+    monkeypatch.setattr(rw, "load_runs", real)
+    ls, tasks = list_launches(root), rw.task_index(root)
+    old_rs = real(limit=40, root=root)
+    old_rs = rw._unfinished_workspaces(ls, {r.workspace for r in old_rs}, root) + old_rs
+    everything = real(root=root)
+    old = {"total": len(everything) + len(rw._unfinished_workspaces(ls, {r.workspace for r in everything}, root)),
+           "runs": [rw.enrich(r, tasks, ls) for r in old_rs[:40]]}
+    dump = lambda d: json.dumps(d, ensure_ascii=False, sort_keys=True, default=str)  # noqa: E731
+    assert dump(out) == dump(old)
+
+
 @pytest.mark.parametrize("slug", ["..", "a b", "x/y", ""])
 def test_run_detail_rejects_unsafe_slugs_before_touching_the_disk(slug):
     assert rw.run_detail(slug, root=Path("/nonexistent")) is None
@@ -318,6 +362,45 @@ def test_save_run_as_task_writes_a_reusable_task_file(tmp_path, monkeypatch):
     assert t.gate == "required" and t.max_turns == 120 and t.max_backtests == 20
     assert "年化 12.3%" in t.body, "把上次的结论带进去，下一个人知道做到什么程度算做完"
     assert out["gate"] == "required"
+
+
+def test_save_run_as_task_survives_hostile_titles_and_keeps_the_library_readable(tmp_path, monkeypatch):
+    """实证过的事故（R4 / R5）：标题「收益: 年化 20%」经手拼 YAML 写出的任务书读不回来，一份坏文件让整个任务库
+    （任务列表、下发接口、研究列表）读不出来，直到有人手工删文件。四种恶意输入：要么 422，要么写出的文件回读正确；
+    任务库始终可读。"""
+    import pytest
+    from fastapi import HTTPException
+
+    from quantman import api
+    from quantman import runs as rw
+    from quantman import tasks as tk
+
+    monkeypatch.setattr("quantman.paths.data_root", lambda: tmp_path)
+    monkeypatch.setattr("quantman.tasks.data_root", lambda: tmp_path)     # tasks 模块按名字持有 data_root：不带 root 的调用也落到这里
+    _mk_run_with_report(tmp_path, "20261214-000000-a")
+    hostile = ["收益: 年化 20%", "# 以井号开头", "第一行\nid: injected\n第三行", "很长的标题" * 3000]
+    for i, title in enumerate(hostile):
+        out = api.save_run_as_task("20261214-000000-a", {"id": f"hostile-{i}", "title": title})
+        t = tk.parse_task((tmp_path / "tasks" / f"hostile-{i}.md").read_text(encoding="utf-8"))
+        assert t.id == f"hostile-{i}" and t.title == out["title"] == tk.normalize_title(title)
+        assert t.gate == "required" and t.writes == "workspace" and "\n" not in t.title and len(t.title) <= tk.TITLE_MAX
+    ids = [f"hostile-{i}" for i in range(4)]
+    assert [x.id for x in tk.load_tasks(tmp_path)] == ids and tk.task_problems(tmp_path) == []
+    assert rw.runs(root=tmp_path)["total"] == 1, "研究列表照常（它也读任务库）"
+    for body in ({"budget": {"max_turns": "many"}}, {"budget": {"max_backtests": -1}}, {"gate": "maybe"}):
+        with pytest.raises(HTTPException) as e:
+            api.save_run_as_task("20261214-000000-a", {"id": "rejected", **body})
+        assert e.value.status_code == 422, body
+    assert not (tmp_path / "tasks" / "rejected.md").exists(), "被拒的输入不落文件"
+    # 第二层防护：任务库里混进一份坏文件（手工编辑写坏的），其余任务与各接口照常，坏的那份被点名
+    (tmp_path / "tasks" / "zz-broken.md").write_text("---\nid: zz-broken\ntitle: 坏: 标题\n---\n正文\n", encoding="utf-8")
+    assert [x.id for x in tk.load_tasks(tmp_path)] == ids
+    problems = tk.task_problems(tmp_path)
+    assert len(problems) == 1 and "zz-broken.md" in problems[0]
+    listed = api.list_tasks()
+    assert [t["id"] for t in listed["tasks"]] == ids and len(listed["problems"]) == 1
+    assert api._task_ids() == ids, "下发接口的「库内任务」核对照常"
+    assert rw.runs(root=tmp_path)["total"] == 1, "研究列表不受坏任务书影响"
 
 
 def test_save_run_as_task_refuses_bad_id_and_existing_file(tmp_path, monkeypatch):

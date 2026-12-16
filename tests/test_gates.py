@@ -283,3 +283,100 @@ def test_check_with_diagnostics_never_fails_the_verdict():
     (ws / "attestations.json").write_text("{}", encoding="utf-8")
     gates = check(ws, diagnostics=True)
     assert all(g.passed for g in gates if g.gate.startswith("diag:")), "诊断是警告，不能参与裁决"
+
+
+# ------------------------------------------------------------------ 研究声明（警告级：参数化前视 / 试验台账）
+# 评审点名的两处最致命、成本却最低的缺口：模型的知识截止日此前没有任何声明要求；试验次数只写在部分任务书的
+# 「如实讨论」里，门禁既不记「这是第几次尝试」也不数回测次数。
+DECLARED = {**ATT, "attempt": 1, "cumulative_backtests": 1, "model": "glm-4.6",
+            "knowledge_cutoff": "2017-12", "backtest_start": "2018-01-02"}
+DECLARED_REPORT = ("# 研报\n\n## 研究声明\n\n本次第 1 次尝试，累计 1 次回测；模型 `glm-4.6`，知识截止 2017-12，"
+                   "回测起点 2018-01-02。\n\n" + REPORT)
+
+
+def _kinds(ws):
+    return {d["kind"]: d for d in gates.declarations(ws)}
+
+
+def test_declarations_are_clean_when_declared_consistently(tmp_path):
+    ws = _research(tmp_path, att=DECLARED, report=DECLARED_REPORT)
+    _write_json(ws / "work/session.json", {"session_id": "s", "model": "glm-4.6"})
+    assert gates.declarations(ws) == []
+    res = gates.check(ws, RESULTS, diagnostics=True)
+    assert gates.passed(res) and not [g for g in res if g.gate.startswith("diag:decl:")]
+
+
+def test_missing_declarations_are_named_with_how_to_fix(tmp_path):
+    ws = _research(tmp_path)
+    hit = _kinds(ws)
+    assert {"attempts_missing", "model_missing", "cutoff_unknown", "backtest_start_missing",
+            "report_section_missing"} <= set(hit), hit.keys()
+    assert "attempt" in hit["attempts_missing"]["hint"] and "cumulative_backtests" in hit["attempts_missing"]["hint"]
+    res = gates.check(ws, RESULTS, diagnostics=True)
+    assert gates.passed(res), "声明缺失只是警告，不参与裁决"
+    assert all(g.passed and g.severity == "warn" for g in res if g.gate.startswith("diag:"))
+    text = gates.render(res)
+    assert "[!]" in text and "[‼]" not in text
+    assert json.loads(gates.to_json(res))["gates"][-1]["severity"] == "warn", "分级随 JSON 一起落盘"
+
+
+def test_backtest_start_before_knowledge_cutoff_is_flagged_red(tmp_path):
+    """参数化前视：模型的训练语料里可能已经含有回测期之后的事，样本内收益不能当作无前视的证据——关系不满足的标红。"""
+    ws = _research(tmp_path, att={**DECLARED, "knowledge_cutoff": "2025-04", "backtest_start": "2024-06"},
+                   report=DECLARED_REPORT)
+    hit = _kinds(ws)
+    assert hit["cutoff_violation"]["severity"] == "risk" and "参数化前视" in hit["cutoff_violation"]["detail"]
+    res = gates.check(ws, RESULTS, diagnostics=True)
+    red = [g for g in res if g.severity == "risk"]
+    assert red and all(g.passed for g in red), "标红，但不参与裁决"
+    assert "[‼]" in gates.render(res) and "风险提示" in gates.render(res)
+    # 截止日只写到月：按那个月底算（可能见过月底之前的数据）——同月里的起点也算早于
+    assert "cutoff_violation" in _kinds(_research(tmp_path, att={**DECLARED, "knowledge_cutoff": "2018-01"},
+                                                  report=DECLARED_REPORT, name="r2"))
+    # 起点不早于截止日：不点名；只写到年时截止日按 12-31、起点按 01-01
+    assert "cutoff_violation" not in _kinds(_research(tmp_path, att={**DECLARED, "knowledge_cutoff": "2018-01",
+                                                       "backtest_start": "2018-02-01"},
+                                                       report=DECLARED_REPORT, name="r3"))
+    assert "cutoff_violation" not in _kinds(_research(tmp_path, att={**DECLARED, "knowledge_cutoff": "2017",
+                                                                  "backtest_start": "2018"},
+                                                       report=DECLARED_REPORT, name="r4"))
+
+
+def test_unknown_or_unparseable_cutoff_is_a_warning_not_a_guess(tmp_path):
+    for i, value in enumerate(("unknown", "未知", "", None, "2024Q1")):
+        hit = _kinds(_research(tmp_path, att={**DECLARED, "knowledge_cutoff": value}, report=DECLARED_REPORT, name=f"u{i}"))
+        assert "cutoff_unknown" in hit and "cutoff_violation" not in hit, value
+    assert "backtest_start_missing" in _kinds(_research(tmp_path, att={**DECLARED, "backtest_start": None},
+                                                         report=DECLARED_REPORT, name="u9"))
+    # 没有回测记录的研究（纯因子筛洗）不要求回测起点
+    no_bt = _kinds(_research(tmp_path, att={**DECLARED, "backtest_start": None}, run=None,
+                             report=DECLARED_REPORT, name="u10"))
+    assert "backtest_start_missing" not in no_bt
+
+
+def test_trial_ledger_counts_backtests_and_asks_about_multiple_testing(tmp_path):
+    """声明齐全时：累计回测次数少于本工作区的回测记录 = 台账少记；多次尝试而研报不提多重检验 = 点名。"""
+    assert "backtests_understated" in _kinds(_research(tmp_path, att={**DECLARED, "attempt": 3, "cumulative_backtests": 0},
+                                                        report=DECLARED_REPORT))
+    hit = _kinds(_research(tmp_path, att={**DECLARED, "attempt": 3, "cumulative_backtests": 12},
+                           report=DECLARED_REPORT, name="m1"))
+    assert hit["multiple_testing"]["severity"] == "warn" and "第 3 次尝试" in hit["multiple_testing"]["detail"]
+    fixed = _research(tmp_path, att={**DECLARED, "attempt": 3, "cumulative_backtests": 12},
+                      report=DECLARED_REPORT.replace("## 研究声明", "## 研究声明\n\n经 BH（Benjamini-Hochberg）多重检验校正后不显著。"),
+                      name="m2")
+    assert "multiple_testing" not in _kinds(fixed)
+    assert "multiple_testing" not in _kinds(_research(tmp_path, att=DECLARED, report=DECLARED_REPORT, name="m3")), \
+        "第一次尝试、一次回测：不要求多重检验"
+    half = _kinds(_research(tmp_path, att={**DECLARED, "cumulative_backtests": "many"}, report=DECLARED_REPORT, name="m4"))
+    assert "attempts_missing" in half and "累计回测次数" in half["attempts_missing"]["detail"], "写成字符串的次数读不出来：点名"
+
+
+def test_declared_model_is_checked_against_the_session_record(tmp_path):
+    ws = _research(tmp_path, att=DECLARED, report=DECLARED_REPORT)
+    _write_json(ws / "work/session.json", {"session_id": "s", "model": "deepseek-chat"})
+    hit = _kinds(ws)
+    assert "model_mismatch" in hit and "deepseek-chat" in hit["model_mismatch"]["detail"]
+    _write_json(ws / "work/session.json", {"session_id": "s", "model": "GLM-4.6"})
+    assert "model_mismatch" not in _kinds(ws), "大小写差异不算不一致"
+    (ws / "work/session.json").unlink()
+    assert "model_mismatch" not in _kinds(ws), "没有会话记录（手工放进来的工作区）不乱点"
