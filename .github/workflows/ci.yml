@@ -40,6 +40,10 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install -c constraints.txt -e ".[dev,lab,lab-quantlib]" coverage pip-audit
+      - name: 约束文件要覆盖全部可选依赖（只做安装预演，不落盘）
+        run: |
+          pip install --dry-run -c constraints.txt \
+            -e ".[ci,dev,lab,lab-factor,lab-perf,lab-portfolio,lab-quantlib,lab-talib,open-data,open-data-yf]" build
       - name: ruff
         run: ruff check .
       - name: pytest 在覆盖率下跑（LLM 侧零 token；finhack / qlib / playwright 相关用例在缺环境时自动跳过）

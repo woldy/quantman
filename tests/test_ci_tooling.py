@@ -119,6 +119,68 @@ def test_audit_ignore_list_is_reasoned():
         assert re.match(r"^(GHSA|PYSEC)-[0-9A-Za-z-]+$", ident) and reason.strip(), ln
 
 
+def _pyproject() -> dict:
+    import tomllib
+
+    return tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+
+
+def test_constraints_are_resolved_against_every_optional_extra():
+    """python 作业要按约束把**全部**可选依赖做一次安装预演。
+
+    约束文件里多是间接依赖：某个包把它们提到「别的包不接受」的版本，只看 pyproject 的直接依赖发现不了。
+    实测：peewee 提到 4.5.3 的更新请求五道全绿——而持续集成装的几组里没有对拍库（它要求 peewee<3.17.4），
+    按约束装就对不上。预演覆盖的可选依赖必须与 pyproject 声明的一致，新加一组不会被漏掉。
+    """
+    ci = _yaml(WORKFLOWS["ci.yml"])
+    runs = [s.get("run", "") for s in ci["jobs"]["python"]["steps"] if isinstance(s, dict)]
+    dry = [r for r in runs if "pip install --dry-run -c constraints.txt" in r]
+    assert len(dry) == 1, "python 作业里要恰好有一步按约束对全部可选依赖做安装预演"
+    extras = set(re.search(r"\.\[([^\]]+)\]", dry[0]).group(1).split(","))
+    declared = set(_pyproject()["project"]["optional-dependencies"])
+    assert extras == declared, f"少了 {sorted(declared - extras)}，多了 {sorted(extras - declared)}"
+
+
+def test_constraint_pins_satisfy_requirements_of_installed_packages():
+    """约束文件里的钉版本必须满足本环境已安装包对它的版本要求（装了哪组可选依赖就核对到哪一组）。
+
+    这是在开发环境里跑的那一半：装了全部可选依赖时，它抓得住「约束把某个间接依赖提到对拍库不接受的版本」。
+    """
+    import importlib.metadata as md
+
+    import pytest
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+    from packaging.version import InvalidVersion, Version
+
+    pins: dict[str, str] = {}
+    for ln in (REPO / "constraints.txt").read_text(encoding="utf-8").splitlines():
+        s = ln.strip()
+        if s and not s.startswith("#"):
+            name, _, version = s.partition("==")
+            pins[canonicalize_name(name)] = version.strip()
+    assert len(pins) >= 100, len(pins)
+    checked, violations = 0, []
+    for dist in md.distributions():
+        for req_line in dist.requires or []:
+            req = Requirement(req_line)
+            if req.marker is not None and not req.marker.evaluate({"extra": ""}):
+                continue
+            pinned = pins.get(canonicalize_name(req.name))
+            if pinned is None or not req.specifier:
+                continue
+            try:
+                have = Version(pinned)
+            except InvalidVersion:
+                continue
+            checked += 1
+            if have not in req.specifier:
+                violations.append(f"{dist.metadata['Name']} 要求 {req}，约束钉的是 {pinned}")
+    if checked < 50:
+        pytest.skip(f"本环境装的包太少（核对了 {checked} 条），装上全部可选依赖再跑")
+    assert not violations, "\n".join(sorted(set(violations)))
+
+
 def _gate():
     spec = importlib.util.spec_from_file_location("qm_typecheck_gate", REPO / "scripts" / "typecheck_gate.py")
     mod = importlib.util.module_from_spec(spec)

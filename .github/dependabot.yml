@@ -3,6 +3,8 @@ version: 2
 # 合并请求要过持续集成才算数——这是「两次安装解析出同一套依赖」与「上游有新版本」之间的桥：
 # 机器人改 pyproject、constraints.txt（它把约束文件当依赖清单更新，实测：peewee 的升级请求改的就是它）
 # 与动作哈希；持续集成按新的约束重跑，红了的更新不会进来。
+# 约束文件里多是间接依赖：某个包把它们提到「别的包不接受」的版本时，只有按约束把全部可选依赖装一遍才看得出来
+# （实测：peewee 提到 4.5.3 后对拍库装不上，而持续集成装的几组里没有它）——ci.yml 里那一步安装预演就是为此。
 # 动作的大版本升级（setup-python 5 → 7 这类）也照提：合不合由所有者看持续集成结果定。
 # 基镜像只接受补丁级更新：QuantMan 支持的 Python 是 3.11–3.12、构建用的是 Node 22（docs/compatibility.md）——
 # 换大版本等于换运行环境，不走机器人。
@@ -19,6 +21,10 @@ updates:
     groups:
       python-minor:
         update-types: ["minor", "patch"]
+    ignore:
+      # 对拍库 empyrical-reloaded 0.7.3 要求 peewee<3.17.4：约束里已经是它允许的最高版（3.17.3）。
+      # 等对拍库放开上界再删这一条——到时「约束文件覆盖全部可选依赖」那一步会从红变绿，提醒我们可以升。
+      - dependency-name: peewee
 
   - package-ecosystem: github-actions
     directory: "/"
