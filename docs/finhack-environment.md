@@ -48,7 +48,7 @@ quantman init --finhack-bin "$PWD/.venv-finhack/bin/finhack"    # 写进数据�
 `quantman doctor` 会自动探测常见的 conda 环境路径；也可以在命令行显式指定：
 
 ```bash
-quantman doctor --finhack-bin /root/anaconda3/envs/finhack-dev/bin/finhack
+quantman doctor --finhack-bin /opt/conda/envs/finhack-dev/bin/finhack
 ```
 
 在容器里用宿主环境的做法（三个挂载必须同路径只读）见 [部署 · 接入宿主上的 finhack 环境](deploy.md#接入宿主上的-finhack-环境可选)。

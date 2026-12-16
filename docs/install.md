@@ -15,14 +15,14 @@ docker compose exec quantman quantman demo seed     # 可选：示例数据，�
 - 缺省镜像自带 finhack（独立环境 `/opt/fh`），不需要宿主上另装；构建机要能访问 GitHub 与 PyPI。细节与离线包见 [部署](deploy.md)。
 - 确认：`docker compose exec quantman quantman doctor`——`llm`、`loadn_engine`、`loadn_seams`、`finhack` 四个必需项都 ✓。
 
-## 路二：一键脚本（预构建镜像；镜像随第一个正式标签发布）
+## 路二：一键脚本（预构建镜像）
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo
 ```
 
 脚本做四件事：检查 docker 与 compose；在 `~/quantman` 放一份 `compose.yaml`（拉 `ghcr.io/woldy/quantman` 的预构建镜像）与 `.env` 模板；
-问你要模型端点写进 `.env`；`docker compose up -d`。装完打印访问地址与 `doctor` 的结果。看脚本原文再跑：[install.sh](../install.sh)。
+问你要模型端点写进 `.env`；`docker compose up -d`。装完打印访问地址与 `doctor` 的结果。预构建镜像是公开的（`ghcr.io/woldy/quantman`：`latest` 跟随主分支，每次推送另带一个提交号标签）；拉不到时脚本回退到源码构建并明说。看脚本原文再跑：[install.sh](../install.sh)。
 
 ## 路三：pip（源码检出）
 
@@ -31,7 +31,8 @@ python3.12 -m venv .venv                                 # 要 Python 3.11–3.1
 .venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"     # 数值栈 / QuantLib / 开源数据接口；不需要的可以去掉。loadn（>=0.7.96）作为依赖从 PyPI 一起装
 (cd web && npm ci && npm run lint && npm run build)      # dashboard 是前端产物，源码检出要自己构建（需要 Node；约 10 秒）
 .venv/bin/quantman init && .venv/bin/quantman demo seed && .venv/bin/quantman model set --preset deepseek --api-key-stdin
-.venv/bin/quantman doctor && .venv/bin/quantman serve    # 端口被占：serve --port 18793
+.venv/bin/quantman doctor                                   # pip 安装没带 finhack：这一项是 ✗、退出码 1，属预期，不影响下一步
+.venv/bin/quantman serve                                    # 端口被占：serve --port 18793
 ```
 
 Windows：`python3.12` → `py -3.12`，`.venv/bin/` → `.venv\Scripts\`。
@@ -40,6 +41,39 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 或直接用带 finhack 的 Docker 镜像。没有 finhack 时 33 个内置任务里 30 个不依赖 finhack（`quantman task list --no-finhack`；其中 24 个只要有开源行情就能跑：`quantman task list --data open`）；
 其中哪些在你这台机器上跑得动，还取决于有没有对应的行情 / 面板 / 期权数据——任务清单每行的「需要：」写着它要什么，
 只有开源数据时先 `quantman data fetch-open` 把日线拉到数据根。
+
+## 环境变量一览
+
+绝大多数设置在 `config.yaml` 里（`quantman init` 生成，所有子命令都读它）。下面这些是**环境变量**，设了就优先于配置文件；
+每一行都写了不设时的行为。容器部署把其中几个写进 `.env`（模板是仓库根目录的 `.env.example`）。
+
+| 变量 | 作用 | 不设时 | 说明 |
+|---|---|---|---|
+| `QUANTMAN_HOME` | 数据根 | `~/.quantman` | 配置、任务包、研究工作区都在这里 |
+| `QUANTMAN_PORT` | 宿主端口（容器） | `8793` | 只用于 Compose 的端口映射；源码安装用 `quantman serve --port` |
+| `QUANTMAN_INIT_FLAGS` | 首次启动的初始化参数（容器） | 无 | 只在容器的第一次启动读一次，见 [部署](deploy.md) |
+| `QUANTMAN_BUILD_TARGET` | 构建哪个镜像目标（容器） | `app`（自带 finhack） | 不要 finhack 时设 `app-slim` |
+| `QUANTMAN_FINHACK_AUTOSTART` | 入口脚本是否顺带起 finhack 服务（容器） | 起 | 设 `0` 关闭 |
+| `QUANTMAN_FINHACK_MARKET` | 行情目录在容器里的位置（容器） | `/mnt/market` | 没挂这个目录就只告警 |
+| `QUANTMAN_FINHACK_BIN` | finhack 可执行文件 | 自动探测常见的 conda 位置 | 用 `quantman init --finhack-bin` / `doctor --finhack-bin` 指定，写进配置后由它带出 |
+| `QUANTMAN_FINHACK_SERVER` | finhack 自带 HTTP 服务的地址 | `http://127.0.0.1:5000` | 与配置里的 `finhack.server` 同义，环境变量优先 |
+| `QUANTMAN_MARKET` | 行情目录（只读） | 数据根里 `quantman init` 建的挂接点 | 指到不存在的路径＝「这台机器没有数据中枢」，行情改读开源数据 |
+| `QUANTMAN_DB` | 数据中枢的 sqlite（只读） | `<数据中枢>/db/tushare.sqlite` | 要单独指定一个库文件时用 |
+| `QUANTMAN_PANEL` | 面板目录（只读，私有数据） | 数据根里的挂接点 | 面板不属于开源发布；没有它，面板类任务跑不了 |
+| `QUANTMAN_OPTIONS_DIR` | 期权行情的落盘目录 | `<数据根>/data/options` | `quantman data` 的期权采集写到这里 |
+| `QUANTMAN_PACKS` | 任务包目录 | 随包的 `quantman/packs` | 非 editable 安装、或要换一份任务包时用 |
+| `QUANTMAN_WEB_DIST` | 前端构建产物目录 | `<源码>/web/dist`，其次包内 `static` | 都没有时 `init` 落一个占位页 |
+| `QUANTMAN_PYTHON` | 带 pandas / pyarrow 的解释器 | QuantMan 自己的解释器 | 面板分析用；探测不到就不设 |
+| `QUANTMAN_LAB_PYTHON` | 数值栈解释器 | QuantMan 自己的解释器 | 装了 `[lab]` 就不必设 |
+| `QUANTMAN_UNITRADER` | 交易网关（只读）的地址 | `http://127.0.0.1:8000` | 行情 / 持仓预览走它；QuantMan 不下单 |
+| `TUSHARE_TOKEN` | tushare 令牌 | 无 | 不落盘、不打印 |
+| `QUANTMAN_TUSHARE_CONF` | 含 `[ts] token=…` 的 ini | 无 | 与 `TUSHARE_TOKEN` 二选一 |
+| `ALPHALENS_PYTHON` / `QUANTSTATS_PYTHON` / `QLIB_PYTHON` | 对拍库、qlib 所在的解释器 | 自动探测 | 见 [工具接入](tool-integration.md) |
+| `LOADN_ENGINE_BIN` | 引擎可执行文件 | `PATH` 上的 `loadn` | 换一份引擎时才需要 |
+| `LOADN_TASK_TIMEOUT_S` | 子代理的超时秒数 | 引擎缺省（3600） | 另有两个更高优先级的入口，见 [给它任务](tasks.md) |
+| `LOADN_PROVIDER` / `LOADN_BASE_URL` / `LOADN_API_KEY` / `LOADN_MODEL` | 模型端点 | 无 | 容器写在 `.env`；源码安装用 `quantman model set`，见 [模型端点配置](llm.md) |
+
+`quantman doctor --online` 会把必需项的真实状态列出来；改了环境变量不生效时先看它的「←」标注——每一项都写着值是从哪来的。
 
 ## 支持边界
 
@@ -81,14 +115,8 @@ PyPI 慢就给构建加镜像源：`docker compose build --build-arg PIP_INDEX_U
 `docker compose run --rm quantman quantman init --finhack-market /mnt/market`。33 个内置任务里 30 个不依赖它。
 
 **`pip install` 报 Python 版本不符**
-QuantMan 要 3.11+；loadn 白标缝发版前钉的源码提交要 3.11+；finhack 要 3.11.5–3.13（3.10 及以下、3.14 都不行）。三个解释器可以各用各的。
+QuantMan 要 3.11+；finhack 要 3.11.5–3.13（3.10 及以下、3.14 都不行）。两个解释器可以各用各的。
 Ubuntu 22.04 自带的是 3.10，`python3.12` 找不到时先装：`sudo add-apt-repository ppa:deadsnakes/ppa && sudo apt update && sudo apt install python3.12 python3.12-venv`。
-
-**`pip install "loadn[webui] @ git+https://github.com/…"` 失败（`git clone … exit code 128`、TLS connection was non-properly terminated）**
-这一步靠 git 走 HTTPS 拉 GitHub，网络到不了或中途被断就会这样。给 git 配上代理再试（`git config --global http.proxy http://127.0.0.1:7890`，端口换成你的），
-或者换一个能访问 GitHub 的网络。**不要改用 GitHub 的「Download ZIP / tarball」再本地 pip install**：那个包里带着一个指向开发机路径的符号链接
-（`vendor-refs`），pip 会直接拒绝——`ERROR: Invalid member in the tar file … 'vendor-refs' is a link to an absolute path`。
-这是 loadn 上游仓库的已知问题，修复后这里会换成新的钉子。
 
 **`quantman init` 之后打开的还是「Dashboard 尚未构建」的占位页**
 源码检出要先构建前端（`cd web && npm ci && npm run build`），再跑一次 `quantman init`——它会把配置里的前端目录从占位页切到 `web/dist`

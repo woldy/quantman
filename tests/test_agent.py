@@ -223,3 +223,20 @@ def test_wall_clock_timeout_kills_the_engine_process_group(tmp_path, monkeypatch
     assert not [x for x in left if int(x) != os.getpid()], left
     meta = json.loads(next((tmp_path / "research").glob("*/work/session.json")).read_text(encoding="utf-8"))
     assert meta["exit_code"] == 124 and meta["timed_out"] is True
+
+
+def test_brief_without_panel_says_so_instead_of_a_machine_path(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    agent.write_brief(ws, "看看动量", tmp_path, {})
+    brief = (ws / agent.BRIEF_FILE).read_text(encoding="utf-8")
+    assert "/data/" not in brief and "panel.parquet" not in brief, "没配面板时任务书里不得出现任何机器上的面板路径"
+    assert "本机未配置面板" in brief and "{{PANEL}}" not in brief
+
+
+def test_brief_with_panel_names_the_configured_path(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    agent.write_brief(ws, "看看动量", tmp_path, {"QUANTMAN_PANEL": "/somewhere/panel.parquet"})
+    brief = (ws / agent.BRIEF_FILE).read_text(encoding="utf-8")
+    assert "`/somewhere/panel.parquet`" in brief and "本机未配置面板" not in brief

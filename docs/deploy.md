@@ -133,24 +133,24 @@ finhack 的 PyPI 版本是 2024 年的旧包，只能从源码装；镜像里是
 
 镜像自带 finhack 之后，这条路只在你想用宿主上那份（例如带未提交改动的开发版）时才需要。三个挂载都必须落在**同一路径**上：
 
-- finhack 的 conda 环境（如 `/root/anaconda3/envs/finhack-dev`）——`finhack` 入口脚本的 shebang 是绝对路径，挪了就跑不起来；
+- finhack 的 conda 环境（如 `/opt/conda/envs/finhack-dev`，换成你的路径）——`finhack` 入口脚本的 shebang 是绝对路径，挪了就跑不起来；
 - finhack 源码树（环境里 `finhack.egg-link` 指向目录的上一级，如 `/path/to/finhack-dev`）——包元数据在源码树里，路径不同会报「No package metadata」；
 - 行情目录挂到容器内的 `/mnt/market`。
 
 ```yaml
 # compose.yaml 的 quantman 服务里加：
 volumes:
-  - /root/anaconda3/envs/finhack-dev:/root/anaconda3/envs/finhack-dev:ro
+  - /opt/conda/envs/finhack-dev:/opt/conda/envs/finhack-dev:ro
   - /path/to/finhack-dev:/path/to/finhack-dev:ro
   - /path/to/finhack-dev/demo_project/data/market:/mnt/market:ro
 environment:
-  QUANTMAN_INIT_FLAGS: --finhack-bin /root/anaconda3/envs/finhack-dev/bin/finhack --finhack-market /mnt/market
+  QUANTMAN_INIT_FLAGS: --finhack-bin /opt/conda/envs/finhack-dev/bin/finhack --finhack-market /mnt/market
 ```
 
 `QUANTMAN_INIT_FLAGS` 只在首次启动生效；之后所有子命令都从数据根的 `config.yaml` 读 finhack 路径（数据根配置优先于
 镜像自带的那份）。环境目录在 `/root` 下时容器要以 root 运行（`user: root`，或给那个目录遍历权限）。
 
-一条命令实测这条路：`deploy/finhack-smoke.sh`（缺省读 `/root/anaconda3/envs/finhack-dev`；可传环境目录与行情目录）。
+一条命令实测这条路：`deploy/finhack-smoke.sh <finhack 环境目录> [行情目录]`（环境目录必填——脚本不猜任何一台机器上的路径）。
 
 ## 实测记录
 

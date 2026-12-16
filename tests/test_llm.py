@@ -94,7 +94,7 @@ def _init_home(tmp_path: Path) -> Path:
 def test_set_config_writes_0600_and_keeps_other_sections(tmp_path):
     root = _init_home(tmp_path)
     cfg = set_config(root, provider=OPENAI_COMPAT, base_url="https://api.deepseek.com/v1",
-                     api_key="sk-test-1234567890", model="deepseek-chat")
+                     api_key="sk-test-1234567890", model="deepseek-chat")  # gitleaks:allow 测试用假密钥
     assert cfg.base_url == "https://api.deepseek.com/v1"
     assert cfg.sources["api_key"] == "config.yaml"
     mode = stat.S_IMODE((root / "config.yaml").stat().st_mode)
@@ -134,7 +134,7 @@ def test_resolve_reports_claude_fallback_without_merging_it(tmp_path, monkeypatc
     monkeypatch.setattr(llm, "CLAUDE_SETTINGS", tmp_path / "claude.json")
     (tmp_path / "claude.json").write_text(json.dumps(
         {"env": {"ANTHROPIC_BASE_URL": "https://claude.example",
-                 "ANTHROPIC_AUTH_TOKEN": "sk-claude-123456"}}), encoding="utf-8")
+                 "ANTHROPIC_AUTH_TOKEN": "sk-claude-123456"}}), encoding="utf-8")  # gitleaks:allow 测试用假密钥
     cfg = resolve(root, environ={})
     assert cfg.fallback and cfg.configured is False
     assert cfg.base_url == "https://claude.example"

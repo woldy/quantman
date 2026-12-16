@@ -5,6 +5,24 @@
 
 ## [Unreleased]
 
+### Fixed — 2026-12-17：开源项目自检——照抄安装页会断在 `doctor && serve`；环境变量第一次有了完整的表
+
+- **安装页照抄会断**：`docs/install.md` 的 pip 路径把体检和启动写成一行 `quantman doctor && quantman serve`。pip 安装不带 finhack，
+  体检里 finhack 一项是 ✗、退出码 1，`&&` 后面的 `serve` 根本不会执行——全新环境按文档首装时实测确认。
+  改成两行，并写明这一项 ✗ 属预期（33 个内置任务里 30 个不需要 finhack）；README 中英的注释同步说明。
+- **环境变量一览**（安装页新增一节，中英都有）：源码读取的 20 个环境变量里，此前有 5 个全仓文档都没提
+  （`QUANTMAN_DB`、`QUANTMAN_OPTIONS_DIR`、`QUANTMAN_UNITRADER`、`QUANTMAN_WEB_DIST`，以及只在开发用的浏览器脚本里出现的 `QM_GATE_TOKEN`），
+  另有几个只出现在变更记录里。现在每个变量一行：作用、不设时的行为、说明。
+- **过时内容**：安装页还在教「`pip install "loadn[webui] @ git+https://…"` 失败怎么办」——loadn 早已从 PyPI 装，这条排错删掉；
+  「一键脚本的预构建镜像随第一个正式标签发布」改成实际情况（镜像公开，`latest` 跟随主分支，每次推送另带提交号标签，拉不到时回退源码构建）。
+- **示例里的作者机器路径**：部署、finhack 环境、工具接入三篇文档与 `.env.example` 里的 `/root/anaconda3/envs/finhack-dev`
+  改成中性的 `/opt/conda/envs/finhack-dev`；`deploy/finhack-smoke.sh` 的 finhack 环境目录从「缺省读某一台机器上的路径」改为必填参数。
+- **密钥扫描**：gitleaks 扫近 200 个提交报的 6 条全是测试里的假密钥（`sk-test-…` 一类，逐条核过）；加 `.gitleaksignore`（按提交指纹）
+  并在那 6 行标注 `gitleaks:allow`——复核后 123 个提交 0 条。
+
+验证：全新环境（遮掉本机数据、空 HOME、`env -i`）按文档从 pip 走到 dashboard 与零 token 冒烟，各步退出码都有记录；
+同一环境全量测试 701 过、0 失败（装到的是 loadn 0.7.101）；文档一致性 8 例、站点构建与产物断言全过。
+
 ### Changed — 2026-12-16：依赖更新机器人开出的请求逐个核过，七个合并、一个挡回；约束文件开始覆盖全部可选依赖
 
 依赖更新机器人（`dependabot.yml`）上线后开出的请求逐个处置，这是主分支**第一批经合并请求进来的改动**
