@@ -85,7 +85,10 @@ jobs:
         working-directory: dist
         run: |
           cosign sign-blob --yes --output-signature SHA256SUMS.sig --output-certificate SHA256SUMS.pem SHA256SUMS
-          cosign verify-blob --cert SHA256SUMS.pem --signature SHA256SUMS.sig SHA256SUMS
+          # 自验：证书里的身份必须是本仓库的工作流（防「签了个别的证书」），签发方是 GitHub 的 OIDC
+          cosign verify-blob --cert SHA256SUMS.pem --signature SHA256SUMS.sig \
+            --certificate-identity-regexp 'https://github.com/woldy/quantman/.*' \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # actions/upload-artifact v4
         with:
           name: dist

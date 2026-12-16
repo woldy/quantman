@@ -535,6 +535,7 @@ def cardinality_weights(k: int, method: str, *, cov: np.ndarray, mu: np.ndarray 
         sub_cov = cov[np.ix_(idx, idx)]
         sub_mu = None if mu is None else mu[idx]
         if method == "cvar":
+            assert R is not None            # 上面已判过空；嵌套函数里 mypy 不继承 narrowing（没装数值栈的环境会多报一条）
             w, _ = cvar_weights(R[:, idx], lb, ub, beta)
         else:
             w, _ = optimize(sub_cov, sub_mu, method, lb=lb, ub=ub, rf=rf, periods_per_year=ppy,
