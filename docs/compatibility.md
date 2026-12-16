@@ -3,7 +3,7 @@
 | 组件 | 已验证版本 | 最低要求 | 许可证 | 说明 |
 |---|---|---|---|---|
 | QuantMan | 0.1.0.dev0 | — | GPL-3.0-or-later | 本表对应提交见 CHANGELOG |
-| loadn | `>= 0.7.96`（PyPI；含白标缝、完工自检两类误判修复，以及可配的 Task 子代理超时 `--task-timeout`——研究员派出的审稿人 / 风控官不再被写死的 300 秒掐掉） | 下个 minor 版本（接口若有破坏性变更会在这里写明） | Apache-2.0 | QuantMan 依赖 `server.frontend_dist` 与 entry point 组 `loadn.webui.routers`；直接从 PyPI 装。控制面与引擎契约见 loadn `docs/PROTOCOL.md` v1 |
+| loadn | `>= 0.7.96, < 0.8`（PyPI；含白标缝、完工自检两类误判修复，以及可配的 Task 子代理超时 `--task-timeout`——研究员派出的审稿人 / 风控官不再被写死的 300 秒掐掉） | `< 0.8`（控制面与引擎的契约按 minor 版本走；上游有破坏性变更时在这里写明并抬上界） | Apache-2.0 | QuantMan 依赖 `server.frontend_dist` 与 entry point 组 `loadn.webui.routers`；直接从 PyPI 装。控制面与引擎契约见 loadn `docs/PROTOCOL.md` v1 |
 | Python | 3.12.14 | 3.11 | PSF-2.0 | loadn 要求 ≥ 3.11；finhack 的解释器另算 |
 | finhack | 0.0.3.dev2（宿主：独立检出的 finhack，Python 3.13.5；镜像：源码提交 `f06219a`，Python 3.12.16，装在 `/opt/fh`） | 以 finhack 上游为准（Python 3.11.5–3.13） | GPL-3.0 / 商业双授权 | 外部程序，不 import；经命令行与 HTTP 接口调用。命令与结果结构按该提交核对 |
 | finhack 自带 HTTP 服务 | 89 条路由（`/api`） | — | 同 finhack | 只读白名单端点：markets / factors / backtests / strategies / data_coverage 等 |

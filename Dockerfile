@@ -3,7 +3,7 @@
 #
 # 三个构建目标：
 #   app       （缺省）QuantMan + finhack——回测类任务与 finhack 页面开箱即用，不需要宿主上有 finhack 环境
-#   app-slim  只有 QuantMan——镜像小一半以上；30 个任务里 27 个不需要 finhack，照常能跑
+#   app-slim  只有 QuantMan——镜像小一半以上；33 个任务里 30 个不需要 finhack，照常能跑
 #   finhack   独立的 finhack 镜像（finhack + Python 3.12）：
 #             docker build --target finhack -t quantman-finhack:<标签> .
 #             docker compose -f deploy/finhack/compose.yaml up -d --build
@@ -67,12 +67,12 @@ FROM python:3.12-slim-bookworm AS app-slim
 # loadn 的白标缝（server.frontend_dist / loadn.webui.routers）自 v0.7.94 起随 PyPI 发布；
 # >=0.7.96 另含完工自检两类误判修复与可配的 Task 子代理超时（--task-timeout——研究员派出的审稿人 / 风控官
 # 不再被 300 秒掐掉）。
-#   缺省：LOADN_SPEC="loadn[webui]>=0.7.96"（从 PyPI 装）
+#   缺省：LOADN_SPEC="loadn[webui]>=0.7.96,<0.8"（从 PyPI 装；上界与 pyproject 的依赖声明同一口径）
 #   构建网络到不了 PyPI 时用本地源码包：deploy/make-loadn-tarball.sh <commit> 生成
 #      deploy/loadn/loadn-<commit>.tar.gz，然后 .env 里写
 #      LOADN_SPEC="loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz"
 COPY deploy/loadn/ /tmp/loadn-src/
-ARG LOADN_SPEC="loadn[webui]>=0.7.96"
+ARG LOADN_SPEC="loadn[webui]>=0.7.96,<0.8"
 # git 只在从 VCS 源装 loadn 时需要：装完即卸，不留在最终镜像
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \

@@ -1,17 +1,21 @@
 name: image
 
-# 把缺省镜像（QuantMan + 自带 finhack）推到 ghcr.io/woldy/quantman：main 上每次推送更新 latest 与 <短 sha>，
-# 打 v* 标签时另出 <版本号>。install.sh 与 docs/install.md 的「一键安装」拉的就是它。
-# 首次推送后包默认是私有的——仓库所有者要到 package 设置里改一次 public，匿名 docker pull 才能成功。
+# 把缺省镜像（QuantMan + 自带 finhack）推到 ghcr.io/woldy/quantman：main 上每次推送更新 latest 与 <短 sha>。
+# install.sh 与 docs/install.md 的「一键安装」拉的就是它。
+#
+# **不打版本标签**：v* 标签的镜像（:<版本> / :slim-<版本> / finhack）只由 release.yml 写。
+# 此前两条流水线在同一个标签上都写 :<版本>、彼此没有共享互斥组——第一个正式发布的镜像可能被另一条覆盖。
+# 手工触发（workflow_dispatch）也只认 main：在标签上触发会被下面的条件拦下。
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
   contents: read
   packages: write
+  attestations: write      # 镜像的构建证明与物料清单（SBOM）作为证明附在 registry 里
+  id-token: write
 
 concurrency:
   group: image-${{ github.ref }}
@@ -19,27 +23,27 @@ concurrency:
 
 jobs:
   push:
-    name: image · 推送 ghcr.io/${{ github.repository }} 
+    name: image · 推送 ghcr.io/${{ github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # actions/checkout v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # docker/setup-buildx-action v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # docker/login-action v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051  # docker/metadata-action v5
         with:
           images: ghcr.io/woldy/quantman
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,prefix=,format=short,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
+            type=raw,value=latest
+            type=sha,prefix=,format=short
       # 缺省目标 app = QuantMan + finhack：loadn 从 PyPI、finhack 从上游钉住的公开提交取源码包，都要能出网
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # docker/build-push-action v6
         with:
           context: .
           push: true
@@ -47,3 +51,5 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          provenance: true
+          sbom: true

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞 / 行为准则举报
+    url: https://github.com/woldy/quantman/blob/main/SECURITY.md
+    about: 不要在公开 issue 里写可被利用的细节——按 SECURITY.md「报告漏洞」走私密渠道。
+  - name: 安装或配置卡住了
+    url: https://github.com/woldy/quantman/blob/main/docs/install.md
+    about: 按报错原文排错的清单；多数「装不上 / 起不来」在里面有对应条目。

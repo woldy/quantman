@@ -7,6 +7,9 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+# 覆盖率数据（`coverage run` 在仓库根产生；报告看终端，不入库）
+.coverage
+.coverage.*
 
 # 运行期数据（数据根在 ~/.quantman，不进仓库）
 var/
@@ -37,3 +40,6 @@ site/docs/.vitepress/dist/
 site/docs/.vitepress/cache/
 site/docs/docs/
 site/docs/public/assets/
+# 英文文档区的页面同样由 sync-docs.py 从 docs/en/ 生成；英文首页 index.md 是站点自己写的
+site/docs/en/*
+!site/docs/en/index.md

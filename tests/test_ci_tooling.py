@@ -1,0 +1,147 @@
+"""持续集成自身的对赌用例：工作流与门禁脚本必须满足它们对外承诺的东西。
+
+这些不是「配置文件长得好看」：开源安全健康度里有四项直接读这些——动作有没有钉到提交哈希、有没有危险触发器、
+权限是不是最小、依赖更新机器人有没有开；镜像与发布两条流水线曾在同一个标签上双写（已修，这里守住）。
+"""
+from __future__ import annotations
+
+import importlib.util
+import re
+from collections import Counter
+from pathlib import Path
+
+import yaml
+
+REPO = Path(__file__).resolve().parents[1]
+WORKFLOWS = {p.name: p for p in (REPO / ".github" / "workflows").glob("*.yml")}
+SHA = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _yaml(path: Path) -> dict:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(data, dict), path
+    return data
+
+
+def _on(data: dict) -> dict:
+    """触发器：PyYAML 把键 `on` 读成布尔 True。"""
+    triggers = data.get("on") or data.get(True)
+    assert isinstance(triggers, dict), triggers
+    return triggers
+
+
+def _uses(line: str) -> str | None:
+    m = re.match(r"\s*-?\s*uses:\s*([^\s#]+)", line)
+    return m.group(1) if m else None
+
+
+def test_every_action_is_pinned_to_a_commit_hash_and_named():
+    """动作引用形如 `owner/repo@<40 位提交哈希>  # owner/repo vX`：标签可以被移动，提交哈希不会。"""
+    assert WORKFLOWS, "找不到工作流"
+    used = 0
+    for name, path in sorted(WORKFLOWS.items()):
+        for ln, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            ref = _uses(line)
+            if ref is None:
+                continue
+            used += 1
+            where = f"{name}:{ln}"
+            action, _, version = ref.partition("@")
+            assert SHA.match(version), f"{where}: {ref} 没有钉到提交哈希"
+            repo = "/".join(action.split("/")[:2])        # 子动作（github/codeql-action/init）按仓库注释
+            assert f"# {repo} " in line, f"{where}: {ref} 缺「# owner/repo vX」注释——升级的人要知道它对应哪个版本"
+    assert used >= 20, used
+
+
+def test_workflows_declare_least_privilege_and_no_dangerous_triggers():
+    """每条工作流显式声明权限；没有 pull_request_target（拿着写权限去跑 forks 的代码）。"""
+    for name, path in sorted(WORKFLOWS.items()):
+        data = _yaml(path)
+        triggers = _on(data)
+        assert triggers, f"{name}: 没有触发器"
+        assert "pull_request_target" not in triggers, f"{name}: pull_request_target 会拿着写权限跑外部分支的代码"
+        perms = data.get("permissions")
+        assert isinstance(perms, dict) and perms or perms == "read-all", f"{name}: 没有显式声明 permissions（最小权限）"
+        for job, spec in (data.get("jobs") or {}).items():
+            perms = spec.get("permissions")
+            if perms is not None:
+                assert perms not in ("write-all", {"all": "write"}), f"{name}/{job}: 作业级权限开成了全部可写"
+    codeql = _yaml(WORKFLOWS["codeql.yml"])
+    assert codeql["permissions"]["security-events"] == "write" and codeql["permissions"]["contents"] == "read"
+    for name in ("ci.yml", "nightly.yml", "site.yml"):
+        perms = _yaml(WORKFLOWS[name])["permissions"]
+        assert perms == "read-all" or (isinstance(perms, dict) and all(v == "read" or v is False for v in perms.values())), \
+            (name, perms)
+
+
+def test_only_the_release_workflow_writes_tag_images():
+    """镜像工作流只在 main 上写 latest / 短 sha；v* 标签的镜像只由发布工作流写——两条流水线曾在同一个标签上双写。"""
+    image = _yaml(WORKFLOWS["image.yml"])
+    push = _on(image)["push"]
+    assert push.get("branches") == ["main"] and "tags" not in push, "image.yml 不得在标签上触发"
+    assert "!startsWith(github.ref, 'refs/tags/')" in str(image["jobs"]["push"]["if"]), "手工触发也不许在标签上写镜像"
+    release = _yaml(WORKFLOWS["release.yml"])
+    assert _on(release)["push"]["tags"] == ["v*"]
+    names = {s.get("name", "") for j in release["jobs"].values() for s in j.get("steps", [])}
+    assert any("标签版本必须等于 pyproject" in n for n in names), "标签版本与 pyproject 对不上时要失败"
+    assert any("物料清单" in n for n in names) and any("校验和" in n for n in names), "发布要有物料清单与校验和"
+    assert any("签名" in n for n in names), "校验和要签名"
+    assert set(release["jobs"]["release"]["needs"]) == {"package", "images"}, "发布页要等包与镜像都成"
+
+
+def test_ci_has_the_three_gates_and_the_browser_job():
+    ci = _yaml(WORKFLOWS["ci.yml"])
+    assert set(ci["jobs"]) >= {"python", "types", "web", "e2e", "docker"}
+    text = WORKFLOWS["ci.yml"].read_text(encoding="utf-8")
+    assert "coverage run -m pytest" in text and "coverage report" in text, "pytest 要在覆盖率下跑并过门禁"
+    assert "scripts/typecheck_gate.py" in text, "类型检查基线棘轮"
+    assert "pip-audit" in text, "依赖漏洞审计"
+    assert "playwright install --with-deps chromium" in text and "pytest tests/e2e" in text, "端到端要在持续集成里真跑"
+    assert "constraints.txt" in text, "依赖按约束文件钉版本"
+    pyproject = (REPO / "pyproject.toml").read_text(encoding="utf-8")
+    assert "fail_under = 80" in pyproject
+
+
+def test_dependabot_is_configured_for_every_ecosystem_in_use():
+    cfg = yaml.safe_load((REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    got = {(u["package-ecosystem"], u["directory"]) for u in cfg["updates"]}
+    assert {("pip", "/"), ("github-actions", "/"), ("npm", "/web"), ("docker", "/")} <= got, got
+
+
+def test_audit_ignore_list_is_reasoned():
+    """接受的漏洞逐条带原因；空行与注释不算。"""
+    lines = (REPO / "scripts" / "audit-ignore.txt").read_text(encoding="utf-8").splitlines()
+    for ln in lines:
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        ident, _, reason = s.partition(" ")
+        assert re.match(r"^(GHSA|PYSEC)-[0-9A-Za-z-]+$", ident) and reason.strip(), ln
+
+
+def _gate():
+    spec = importlib.util.spec_from_file_location("qm_typecheck_gate", REPO / "scripts" / "typecheck_gate.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_typecheck_gate_counts_by_multiset_not_by_line_number():
+    """基线不带行号：代码挪位置不算新增；同一条错误多出一次才算新增。"""
+    gate = _gate()
+    base = Counter({"a.py: error: x [union-attr]": 2, "b.py: error: y [arg-type]": 1})
+    new, fixed = gate.diff(Counter({"a.py: error: x [union-attr]": 2, "b.py: error: y [arg-type]": 1}), base)
+    assert not new and not fixed, "原样：既没新增也没修掉"
+    new, fixed = gate.diff(Counter({"a.py: error: x [union-attr]": 3}), base)
+    assert new == Counter({"a.py: error: x [union-attr]": 1}) and fixed == Counter({"b.py: error: y [arg-type]": 1})
+    new, _fixed = gate.diff(Counter({"c.py: error: z [misc]": 1}), base)
+    assert new == Counter({"c.py: error: z [misc]": 1})
+
+
+def test_mypy_baseline_has_no_line_numbers_and_is_sorted():
+    lines = [ln for ln in (REPO / ".mypy-baseline.txt").read_text(encoding="utf-8").splitlines()
+             if ln.strip() and not ln.startswith("#")]
+    assert lines, "基线是空的就删掉这个文件与棘轮，改成必须零错误"
+    assert lines == sorted(lines)
+    assert not any(re.match(r"^[^:]+:\d+: ", ln) for ln in lines), "基线带行号：代码挪位置就会被当成新增错误"
+    assert all(ln.endswith("]") for ln in lines), "基线条目要带错误码"

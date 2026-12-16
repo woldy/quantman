@@ -135,7 +135,7 @@ QuantMan 是一个 agent：你给它具体的研究任务，它调工具去做�
 仓库自带一个任务库（`quantman/packs/tasks/`，可在数据根 `tasks/` 下增删改）：
 
 ```bash
-quantman task list                     # 18 个：数据体检 · 回测 · 因子 · 指数与择时 · 定投 · 日历与宽度 · 幸存者偏差 · 独立复核 …
+quantman task list                     # 33 个：数据体检 · 回测 · 因子 · 指数与择时 · 定投 · 日历与宽度 · 幸存者偏差 · 独立复核 …
 quantman task show low-vol-factor      # 看任务正文（即下发给研究员的任务书）
 quantman task run data-health --yolo   # 下发；会写文件的任务要 --yolo 才能自主写（没有平台策略层兜底）
 ```
@@ -157,7 +157,7 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 | **镜像自带 finhack**（缺省镜像，不需要宿主上的 finhack 环境）：首次启动自动建自建项目、数据体检、真实回测（命令行透传与研究工具两条路径）、finhack 服务与 dashboard 取数、compose 一条命令 | 已实测，一条命令 `deploy/finhack-image-smoke.sh`；另有可单独构建的 finhack 镜像（`docker build --target finhack`） |
 | 研究基准：七个合成用例（参考算法独立算出的真值；参考答卷全过、判分器的反向用例全拦）；真实模型首轮得分见 [基准](docs/bench.md) | 已实现；合成数据零 token 用例 + 真实模型实跑 |
 | MCP stdio 服务（只读 + 下发任务）：用官方客户端 SDK 真握手 | 已实现并实测 |
-| 声明式自定义工具（command / script / http） | 已实现，22 例；示例见 docs/custom-tools.md |
+| 声明式自定义工具（command / script / http） | 已实现，每条守卫都配了反向用例（占位符绕过、重定向、只读白名单旁路都实测过已关）；示例见 docs/custom-tools.md |
 | 宿主 finhack 环境只读挂进容器：建自建项目、数据体检、真实回测、自带 HTTP 服务与 dashboard 取数 | 已实测，一条命令 `deploy/finhack-smoke.sh` |
 | qlib（可选工具）端到端：finhack 日线 → qlib 小样本 → `qrun` LightGBM 工作流 → 预测 / IC / 组合指标 | 已实测（pyqlib 0.9.7），样例在 `examples/qlib/`；容器内未验证 |
 
@@ -168,12 +168,22 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 
 **深一层**：[研究基准](docs/bench.md) · [自定义工具](docs/custom-tools.md) · [MCP 服务](docs/mcp.md)
 
+**English**：上手三篇有英文版（命令与中文版一致）：[Install & troubleshoot](docs/en/install.md) · [Model endpoint](docs/en/llm.md) ·
+[Give it a task](docs/en/tasks.md)；其余文档目前只有中文。
+
 **深入**：[架构](ARCHITECTURE.md)（三层与两条硬边界 / 一次研究的数据流 / 两条执行路径为什么必须同源）·
 [工具接入](docs/tool-integration.md) · [finhack 环境准备](docs/finhack-environment.md) ·
 [变更记录](CHANGELOG.md)
 
 **参与**：[贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [治理](GOVERNANCE.md) ·
-[行为准则](CODE_OF_CONDUCT.md) · [路线图](ROADMAP.md)
+[行为准则](CODE_OF_CONDUCT.md) · [路线图](ROADMAP.md) · [引用](CITATION.cff)
+
+## 免责声明
+
+QuantMan 是**研究工具**：它产出的研报、回测与指标不构成投资建议，也不构成任何形式的法律、税务或会计意见。
+历史回测不代表未来收益；样本内结果可能因前视偏差、幸存者偏差、过拟合，或模型「记得」训练语料里回测期之后的事而虚高
+（[研究门禁与研究声明](docs/tasks.md)会把能查的查出来，查不出的要求研报写明）。
+交易能力一期只读：QuantMan 不下单、不撤单。据此做出的任何决策由你自己负责。
 
 ## 许可与商标
 

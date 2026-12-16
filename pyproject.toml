@@ -5,36 +5,62 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "quantman"
 version = "0.1.0.dev0"
-description = "QuantMan: open-source quant research agent built on loadn (sole agent framework) with finhack as the quant research backend"
+description = "QuantMan: an open-source quantitative research agent — give it a research task and it returns a report whose every number can be traced to a result file (built on loadn; finhack / qlib as pluggable research backends)"
 readme = "README.md"
 # 许可裁决（2026-12-12 用户选定）：GPL-3.0，与 finhack 同款。or-later 还是 only 待权利人确认。
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 authors = [{ name = "QuantMan contributors" }]
-keywords = ["quant", "agent", "loadn", "finhack", "research", "factor", "backtest"]
+# 关键词按国际检索习惯写：PyPI 与搜索引擎上，别人搜的是「quantitative research」「LLM agent」「backtesting」，不是只有中文圈认识的项目名
+keywords = ["quantitative-research", "quantitative-finance", "llm-agent", "ai-agent", "factor-investing",
+            "backtesting", "research-reproducibility", "lookahead-bias", "survivorship-bias", "portfolio",
+            "quant", "loadn", "finhack"]
 classifiers = [
   "Development Status :: 2 - Pre-Alpha",
   "Environment :: Console",
   "Intended Audience :: Financial and Insurance Industry",
   "Intended Audience :: Science/Research",
+  "Intended Audience :: Developers",
+  "Natural Language :: Chinese (Simplified)",
+  "Natural Language :: English",
   "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Topic :: Office/Business :: Financial :: Investment",
+  "Topic :: Scientific/Engineering",
 ]
 # loadn 是唯一的 agent 框架依赖（PyPI）。>=0.7.96：白标缝（server.frontend_dist / loadn.webui.routers）、
 # 完工自检两类误判修复、可配的 Task 子代理超时（--task-timeout）都在里面；`quantman doctor` 会探测并给出提示。
+# <0.8：兼容上界——控制面与引擎的契约（server.frontend_dist、routers 入口点组、stream-json 事件名）按 minor 版本走，
+# 上游出破坏性变更时由本项目的夜间回归先红，而不是让每一个 `pip install` 的用户先红。
 # finhack 不作为 Python 依赖（外部程序，CLI/HTTP 调用）。
+# 注意：[project.urls] 这样的表头必须放在这些键之后——表头之后的键都归那张表（实测踩过：dependencies 被挤进 urls，包就没有依赖了）。
 dependencies = [
-  "loadn[webui]>=0.7.96",
+  "loadn[webui]>=0.7.96,<0.8",
 ]
+[project.urls]
+Homepage = "https://quantman.cn"
+Documentation = "https://quantman.cn/docs/"
+Repository = "https://github.com/woldy/quantman"
+Issues = "https://github.com/woldy/quantman/issues"
+Security = "https://github.com/woldy/quantman/blob/main/SECURITY.md"
+Changelog = "https://github.com/woldy/quantman/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = [
   "pytest>=8",
   "ruff>=0.4",
+]
+# 持续集成与发布用的工具（用户不需要）：覆盖率门、类型检查基线、依赖审计、物料清单、构建 sdist。
+# 版本在 constraints.txt 里钉死（mypy 的结果随版本与 typeshed 变，基线只对同一版本有意义）。
+ci = [
+  "coverage>=7.6",
+  "mypy>=1.14",
+  "pip-audit>=2.7",
+  "cyclonedx-bom>=9",
+  "build>=1.2",
 ]
 # 数值栈（quantman/lab）：期权与固收定价、资产定价、组合优化、波动率、期权策略。
 # 都是可选依赖——不装时工具如实报「数值栈是可选依赖」，不静默降级成别的算法。
@@ -94,6 +120,30 @@ quantman = ["py.typed", "packs/**/*", "static/**/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["-q"]
+
+[tool.coverage.run]
+# 持续集成里 `coverage run -m pytest` 后 `coverage report` 走这里：分支覆盖率，只量 quantman 包。
+# 子进程里执行的代码（命令行冒烟起的 quantman、引擎）不在统计内——cli.py 的数字是下界。
+branch = true
+source = ["quantman"]
+
+[tool.coverage.report]
+# 门禁线 80%：2026-12-16 实测分支覆盖率 85.08%（代码评审复算一致）。没有门禁时它会无声往下掉。
+fail_under = 80
+show_missing = false
+exclude_also = [
+  "if __name__ == .__main__.:",
+  "pragma: no cover",
+]
+
+[tool.mypy]
+# 类型检查是「基线棘轮」而不是「必须零错误」：代码是逐步加上类型注解的，一次性修完一百多处会掩盖真正的行为改动。
+# scripts/typecheck_gate.py 对照 .mypy-baseline.txt：不许比基线多，修掉了就收紧基线。
+python_version = "3.11"
+ignore_missing_imports = true
+show_error_codes = true
+hide_error_context = true
+pretty = false
 
 [tool.ruff]
 line-length = 100

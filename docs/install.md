@@ -78,7 +78,7 @@ PyPI 慢就给构建加镜像源：`docker compose build --build-arg PIP_INDEX_U
 
 **行情没挂上：`doctor` 或 init 提示「行情源不存在，未挂接：/mnt/market」**
 把行情目录只读挂进容器（`compose.yaml` 里取消注释那一行，容器内路径缺省 `/mnt/market`）。已有数据根之后才挂的，补一条：
-`docker compose run --rm quantman quantman init --finhack-market /mnt/market`。没有任何 finhack 格式的行情也能用：30/33 个任务不依赖它。
+`docker compose run --rm quantman quantman init --finhack-market /mnt/market`。33 个内置任务里 30 个不依赖它。
 
 **`pip install` 报 Python 版本不符**
 QuantMan 要 3.11+；loadn 白标缝发版前钉的源码提交要 3.11+；finhack 要 3.11.5–3.13（3.10 及以下、3.14 都不行）。三个解释器可以各用各的。

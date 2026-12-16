@@ -5,7 +5,7 @@
 #   没给时：镜像自带 finhack（完整镜像，装在独立环境 /opt/fh）就用它建自建项目；精简镜像没有 finhack，
 #   用 --skip-finhack。
 # - 行情目录只读挂进容器时（缺省挂在 /mnt/market，可用 QUANTMAN_FINHACK_MARKET 改）首次启动一并挂接；
-#   没挂就只告警，任务照常起（30 个任务里 27 个不需要 finhack）。
+#   没挂就只告警，任务照常起（33 个任务里 30 个不需要 finhack）。
 # - 数据根里有自建 finhack 项目时，顺带在后台起它的只读 HTTP 服务——回测 / 因子 / 数据源页面的数据来源。
 #   不需要（另起了独立服务）就设 QUANTMAN_FINHACK_AUTOSTART=0。
 set -eu

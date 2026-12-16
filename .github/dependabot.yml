@@ -1,0 +1,52 @@
+version: 2
+# 依赖更新机器人：每周开合并请求升级依赖（Python / 动作 / 前端 / 镜像基镜像 / 官网）。
+# 合并请求要过持续集成才算数——这是「两次安装解析出同一套依赖」（constraints.txt）与「上游有新版本」之间的桥：
+# 机器人改 pyproject / 锁文件 / 动作哈希，持续集成用 constraints.txt 重跑，红了的更新不会进来。
+# constraints.txt 本身不由机器人改（它不支持约束文件）：升级约束走 nightly.yml 的答案 + 人工提交。
+
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      python-minor:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: "chore(ci)"
+
+  - package-ecosystem: npm
+    directory: "/web"
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: "chore(web)"
+    groups:
+      npm-dev:
+        dependency-type: development
+
+  - package-ecosystem: npm
+    directory: "/site"
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "chore(site)"
+
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: "chore(docker)"

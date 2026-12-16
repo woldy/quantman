@@ -101,6 +101,16 @@ def test_dist(dist: Path) -> None:
     docs_md = sorted(p for p in (REPO / "docs").glob("*.md"))
     missing = [p.name for p in docs_md if not (dist / "docs" / f"{p.stem}.html").is_file()]
     check(f"docs/ 的 {len(docs_md)} 篇文档都有页面", bool(docs_md) and not missing, ", ".join(missing))
+    # 英文文档区（docs/en/，由 sync-docs.py 同步）：每一篇都有页面，语言标记是英文，带英文侧栏
+    docs_en = sorted(p for p in (REPO / "docs" / "en").glob("*.md"))
+    missing_en = [p.name for p in docs_en if not (dist / "en" / f"{p.stem}.html").is_file()]
+    check(f"docs/en/ 的 {len(docs_en)} 篇英文文档都有页面", not missing_en, ", ".join(missing_en))
+    for p in docs_en:
+        html = (dist / "en" / f"{p.stem}.html").read_text(encoding="utf-8")
+        check(f"en/{p.stem}.html 语言标记是英文、带英文侧栏", 'lang="en-US"' in html and "Install and troubleshoot" in html)
+    # 英文文档里指向中文文档的链接要落到 /docs/ 下（不是站内不存在的 ../<名>）
+    stray_en = sorted(p.name for p in (dist / "en").glob("*.html") if 'href="../' in p.read_text(encoding="utf-8"))
+    check("英文文档页没有残留的相对上一级链接（../）", not stray_en, ", ".join(stray_en[:4]))
 
     # 站点地图
     locs = re.findall(r"<loc>([^<]+)</loc>", (dist / "sitemap.xml").read_text(encoding="utf-8"))

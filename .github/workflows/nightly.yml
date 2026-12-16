@@ -1,0 +1,73 @@
+name: nightly
+
+# 每天一次「区间内的最新版本还过不过」：持续集成按 constraints.txt 钉死了版本，回答不了这个问题。
+#   latest  不带约束装（只受 pyproject 的版本区间约束）→ 全量测试
+#   loadn   连 loadn 的兼容上界也不认（上界之外的新版本）→ 全量测试：上界该不该抬，这里先给答案
+#   audit   依赖漏洞每日一查（新披露的漏洞不等到下一次合并请求才发现）
+# 失败会出现在 Actions 页；不会阻塞任何合并请求。
+
+on:
+  schedule:
+    - cron: "17 19 * * *"      # UTC 19:17 = 北京时间 03:17
+  workflow_dispatch:
+
+permissions: read-all
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  latest:
+    name: latest · 不带约束装区间内的最新依赖
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # actions/checkout v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # actions/setup-python v5
+        with:
+          python-version: "3.12"
+      - name: 安装（不带 constraints.txt）
+        run: |
+          pip install --upgrade pip
+          pip install -e ".[dev,lab,lab-quantlib,open-data]"
+      - name: 实际装到了什么版本
+        run: python -m pip list | grep -iE "^(loadn|numpy|pandas|scipy|akshare|QuantLib|fastapi|uvicorn|pydantic) "
+      - name: 全量测试（零 token）
+        run: python -m pytest tests/ -p no:cacheprovider
+
+  loadn:
+    name: loadn · 上界之外的新版本
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # actions/checkout v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # actions/setup-python v5
+        with:
+          python-version: "3.12"
+      - name: 安装（去掉 pyproject 里 loadn 的上界后照常安装：拿到的是最新的 loadn 与全套可选依赖）
+        run: |
+          pip install --upgrade pip
+          # 上界的写法变了就让它在这里失败，而不是悄悄测回了区间内的版本
+          grep -n 'loadn\[webui\]>=0.7.96,<0.8' pyproject.toml
+          sed -i 's/"loadn\[webui\]>=0.7.96,<0.8"/"loadn[webui]>=0.7.96"/' pyproject.toml
+          pip install -e ".[dev,lab,lab-quantlib,open-data]"
+      - name: 实际装到了什么版本
+        run: python -m pip list | grep -iE "^(loadn|fastapi|uvicorn|pydantic) "
+      - name: 全量测试（零 token）：过了就说明兼容上界可以抬
+        run: python -m pytest tests/ -p no:cacheprovider
+
+  audit:
+    name: audit · 依赖漏洞每日一查
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # actions/checkout v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # actions/setup-python v5
+        with:
+          python-version: "3.12"
+      - name: 安装并审计
+        run: |
+          pip install --upgrade pip
+          pip install -e ".[dev,lab,lab-quantlib,open-data]" pip-audit
+          pip-audit --progress-spinner off

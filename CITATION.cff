@@ -1,0 +1,25 @@
+# 引用信息（CITATION.cff 1.2.0）。研究里用到 QuantMan 时按下面的条目引用。
+# 还没有 DOI：第一个正式版本发布并登记到 Zenodo（或同类）之后，在这里补 identifier 与 date-released。
+cff-version: 1.2.0
+message: >-
+  If you use QuantMan in your research, please cite it using the metadata in this file.
+title: "QuantMan"
+type: software
+authors:
+  - name: "QuantMan contributors"
+    website: "https://github.com/woldy/quantman"
+repository-code: "https://github.com/woldy/quantman"
+website: "https://quantman.cn"
+abstract: >-
+  QuantMan is an open-source quantitative research agent. You give it a research task;
+  it uses tools to do the work, leaves checkable artefacts behind (scripts, result files,
+  a report), and a deterministic gate delivers the verdict. Built on loadn, with finhack
+  and qlib as pluggable research backends. Trading is read-only.
+keywords:
+  - "quantitative research"
+  - "LLM agent"
+  - "backtesting"
+  - "factor investing"
+  - "research reproducibility"
+license: "GPL-3.0-or-later"
+version: "0.1.0-dev"

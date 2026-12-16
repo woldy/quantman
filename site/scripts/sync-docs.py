@@ -2,9 +2,11 @@
 """把仓库 docs/ 同步进站点（单一真源仍是 docs/）：vitepress build 之前跑。
 
 - docs/<name>.md → site/docs/docs/<name>.md（站点「文档」区；首页是站点自己写的 index.md）；
+- docs/en/<name>.md → site/docs/en/<name>.md（英文文档区：目前译了上手三篇；英文首页 index.md 是站点自己写的，不覆盖）；
 - docs/assets/screenshots/* → site/docs/public/assets/screenshots/（文档里按站点根路径 /assets/… 引用）；
 - 文档里指向仓库其他文件的相对链接（../web/…、../quantman/…）改写成 GitHub 的固定链接（跟着 main）；
-- 文档里互链的 .md 保持相对（同在 docs/ 下，vitepress 会解析成站内路由）。
+- 中文文档里互链的 .md 保持相对（同在 docs/ 下，vitepress 会解析成站内路由）；
+  英文文档里指向中文文档的相对链接（../install.md）改成站点上的 ../docs/install.md。
 
 用法：python3 site/scripts/sync-docs.py            # 在仓库任意位置执行均可
 """
@@ -17,7 +19,9 @@ from pathlib import Path
 SITE = Path(__file__).resolve().parents[1]
 REPO = SITE.parent
 DOCS = REPO / "docs"
+DOCS_EN = DOCS / "en"
 OUT = SITE / "docs" / "docs"
+OUT_EN = SITE / "docs" / "en"
 PUBLIC = SITE / "docs" / "public" / "assets"
 
 # 「文档」区的顺序与标题（侧栏）；没列进来的文档也会被同步，但不上侧栏
@@ -35,21 +39,50 @@ NAV = [
     ("finhack-environment.md", "finhack 环境"),
     ("tool-integration.md", "工具接入约定"),
 ]
+# 英文文档区的顺序与标题：docs/en 下每一篇都要在这里（tests/test_docs_consistency.py 会核对两边一致）
+NAV_EN = [
+    ("install.md", "Install and troubleshoot"),
+    ("llm.md", "Model endpoint"),
+    ("tasks.md", "Give it a task"),
+]
 
 LINK = re.compile(r"\]\((\.\./(?P<path>[^)#\s]+))(?P<frag>#[^)]*)?\)")
 BLOB_BASE = "https://github.com/woldy/quantman/blob/main/"   # 指向仓库其他文件的相对链接改写到这里
 
 
+def _github(m: re.Match) -> str:
+    return f"]({BLOB_BASE}{m.group('path')}{m.group('frag') or ''})"
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     n = 0
-    base = BLOB_BASE
-    rewrite = lambda m: f"]({base}{m.group('path')}{m.group('frag') or ''})"   # noqa: E731
     for md in sorted(DOCS.glob("*.md")):
-        text = md.read_text(encoding="utf-8")
-        text = LINK.sub(rewrite, text)
+        text = LINK.sub(_github, md.read_text(encoding="utf-8"))
         (OUT / md.name).write_text(text, encoding="utf-8")
         n += 1
+
+    # 英文文档区：先清掉上一次生成的页面（英文首页 index.md 是手写的，不动），再逐篇同步
+    OUT_EN.mkdir(parents=True, exist_ok=True)
+    for old in OUT_EN.glob("*.md"):
+        if old.name != "index.md":
+            old.unlink()
+    n_en = 0
+
+    def rewrite_en(m: re.Match) -> str:
+        name = m.group("path")
+        if (DOCS / name).is_file():          # 指向中文文档：站点上它们在 /docs/ 下
+            return f"](../docs/{name}{m.group('frag') or ''})"
+        return _github(m)
+
+    for md in sorted(DOCS_EN.glob("*.md")):
+        text = LINK.sub(rewrite_en, md.read_text(encoding="utf-8"))
+        (OUT_EN / md.name).write_text(text, encoding="utf-8")
+        n_en += 1
+    missing = [name for name, _ in NAV if not (OUT / name).is_file()]
+    missing += [f"en/{name}" for name, _ in NAV_EN if not (OUT_EN / name).is_file()]
+    if missing:
+        raise SystemExit(f"同步后缺文档：{missing}")
     shots = DOCS / "assets" / "screenshots"
     if shots.is_dir():
         dst = PUBLIC / "screenshots"
@@ -57,10 +90,8 @@ def main() -> int:
         for f in shots.iterdir():
             if f.is_file():
                 shutil.copy2(f, dst / f.name)
-    missing = [name for name, _ in NAV if not (OUT / name).is_file()]
-    if missing:
-        raise SystemExit(f"同步后缺文档：{missing}")
-    print(f"synced {n} docs → {OUT.relative_to(REPO)}；截图 {len(list((PUBLIC / 'screenshots').glob('*')))} 张")
+    print(f"synced {n} docs → {OUT.relative_to(REPO)}，{n_en} 篇英文 → {OUT_EN.relative_to(REPO)}；"
+          f"截图 {len(list((PUBLIC / 'screenshots').glob('*')))} 张")
     return 0
 
 

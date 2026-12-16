@@ -39,13 +39,22 @@ ARTEX was studied for design ideas only (general agent kernel + domain product);
 ## Quick start (four steps, ~5 minutes)
 
 ```bash
+# 0) Python 3.11–3.12 (Ubuntu 22.04 ships 3.10 — see docs/install.md); on Windows use `py -3.12` and .venv\Scripts\
 # 1) install into a venv
 python3.12 -m venv .venv
-# loadn (the agent framework, >=0.7.96) is pulled from PyPI as a dependency
-.venv/bin/pip install -e ".[dev]"
+# loadn (the agent framework, >=0.7.96) is pulled from PyPI as a dependency;
+# lab / lab-quantlib / open-data = the numerical stack, QuantLib and the open-data interface (akshare) —
+# pricing and factor tasks do not run without them
+.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"
+# optional referees and US/HK data (alphalens / empyrical+quantstats / skfolio / TA-Lib / yfinance — MIT · BSD · Apache)
+.venv/bin/pip install -e ".[lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf]"
+
+# 1b) the dashboard is a built front end — a source checkout has to build it (Node 22; about 10 seconds)
+cd web && npm ci && npm run lint && npm run build && cd ..       # output: web/dist; `quantman init` picks it up
 
 # 2) data root (~/.quantman): config, tool packs, own finhack project (idempotent)
 .venv/bin/quantman init
+.venv/bin/quantman demo seed                          # optional: sample data + three sample studies
 
 # 3) configure the model endpoint — QuantMan is an agent, nothing runs without it
 .venv/bin/quantman model presets                     # 11 built-in: GLM / DeepSeek / Qwen / OpenAI / Ollama / vLLM …
@@ -136,7 +145,7 @@ and a deterministic gate delivers the verdict. A task library ships with the rep
 it under `<data root>/tasks/`):
 
 ```bash
-quantman task list                     # 30 built-ins: data health · backtests · factors · index & timing · DCA · calendar & breadth · survivorship · options · futures CTA & carry · FF3 · risk parity · GARCH · convertible bonds · fund style · cross-asset · yield curves · stat-arb pairs …
+quantman task list                     # 33 built-ins: data health · backtests · factors · index & timing · DCA · calendar & breadth · survivorship · options · futures CTA & carry · FF3 · risk parity · GARCH · convertible bonds · fund style · cross-asset · yield curves · stat-arb pairs …
 quantman task show low-vol-factor      # the task text handed to the researcher
 quantman task run data-health --yolo   # run it; tasks that write files need --yolo (no platform policy layer underneath)
 ```
@@ -154,26 +163,35 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 |---|---|
 | `doctor`, `init`, `serve`, `research`, `task`, `finhack --`, `loadn --`, `gate check`, `tools`, `sessions` / `cost` / `status` | implemented |
 | dashboard: ten sidebar entries (Research: task library / direct chat / research records / lessons; Capability: what it can do / benchmark; System: schedules / cost / settings); three views of research records (all / cases / by question); one detail page for studies, chats, questions and comparisons (result / process / evidence / files / context); direct chat (create + live stream + messages + **history** + todo list + **plan card** + **approval card** + artefact preview + file upload); rename / delete sessions; schedules; cost panel; settings with the endpoint pool; the built-in engine's raw records (folded away at the bottom of "what it can do") | implemented |
-| built-in tasks run with a real model — 13 equity studies and 11 multi-asset studies (option IV surface, covered call & collar, futures CTA, term structure, cointegration pairs, FF3, risk parity, fund style, GARCH targeting, convertible double-low, cross-asset, yield curves), all through the gate | run for real — see [Give it a task](docs/tasks.md) |
+| built-in tasks run with a real model — 13 equity studies and 11 multi-asset studies (option IV surface, covered call & collar, futures CTA, term structure, cointegration pairs, FF3, risk parity, fund style, GARCH targeting, convertible double-low, cross-asset, yield curves), all through the gate | run for real — see [Give it a task](docs/en/tasks.md) |
 | **finhack inside the image** (the default image; no host finhack needed): first start creates the own project, data check, real backtests over both the CLI pass-through and the research-tool path, finhack service + dashboard data, one-command compose | verified — `deploy/finhack-image-smoke.sh`; a standalone finhack image is available too (`docker build --target finhack`) |
 | benchmark, steering, endpoint pool, evidence sealing, lessons, by-question view, context telemetry: CLI + API + dashboard | implemented, unit tests and real-browser smoke |
 | MCP stdio server (read-only + launch): real handshake with the official client SDK | implemented and verified |
-| declarative custom tools (command / script / http) | implemented, 22 cases |
+| declarative custom tools (command / script / http) | implemented, with a negative case for every guard (placeholder bypass, redirects and the read-only allowlist bypass were reproduced and closed) |
 | host finhack environment mounted read-only into the container: own project, data check, real backtest, built-in HTTP service, dashboard data | verified — `deploy/finhack-smoke.sh` |
 | qlib (optional tool) end to end: finhack daily bars → small qlib dataset → `qrun` LightGBM workflow → predictions / IC / portfolio metrics | verified (pyqlib 0.9.7), sample under `examples/qlib/`; not verified inside a container |
 
 ## Documentation
 
-**Getting started**: [Model endpoint](docs/llm.md) · [Give it a task](docs/tasks.md) ·
-[Multi-asset quant](docs/multi-asset.md) · [Deployment](docs/deploy.md) ·
-[Compatibility matrix](docs/compatibility.md)
+**Getting started (English)**: [Install & troubleshooting](docs/en/install.md) · [Model endpoint](docs/en/llm.md) ·
+[Give it a task](docs/en/tasks.md) — same commands as the Chinese originals
 
-**Going deeper**: [Architecture](ARCHITECTURE.md) (three layers and two hard boundaries / the data flow of one
-research run / why the two execution paths must share one config) · [Tool integration](docs/tool-integration.md) ·
-[finhack environment](docs/finhack-environment.md)
+**Getting started (中文)**: [安装与排错](docs/install.md) · [模型端点](docs/llm.md) · [给它任务](docs/tasks.md) ·
+[多品种量化](docs/multi-asset.md) · [部署](docs/deploy.md) · [版本兼容矩阵](docs/compatibility.md) · [研究基准](docs/bench.md)
+
+**Going deeper (中文)**: [架构](ARCHITECTURE.md)（三层与两条硬边界 / 一次研究的数据流 / 两条执行路径为什么必须同源）·
+[工具接入](docs/tool-integration.md) · [finhack 环境准备](docs/finhack-environment.md) · [变更记录](CHANGELOG.md)
 
 **Contributing**: [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Governance](GOVERNANCE.md) ·
-[Code of conduct](CODE_OF_CONDUCT.md) · [Roadmap](ROADMAP.md)
+[Code of conduct](CODE_OF_CONDUCT.md) · [Roadmap](ROADMAP.md) · [Cite](CITATION.cff)
+
+## Disclaimer
+
+QuantMan is a **research tool**. The reports, backtests and metrics it produces are not investment advice, nor legal,
+tax or accounting advice. Past backtest results do not predict future returns; in-sample results may be inflated by
+look-ahead bias, survivorship bias, overfitting, or by a model that "remembers" what happened after the backtest window
+from its training data ([the research gate](docs/en/tasks.md) checks what can be checked and requires reports to declare the rest).
+Trading is read-only in this release: QuantMan never places or cancels orders. Decisions you make are your own.
 
 ## License and trademark
 

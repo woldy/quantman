@@ -16,6 +16,26 @@ const DOCS = [
   { text: '工具接入约定', link: '/docs/tool-integration' },
 ]
 
+// 英文文档区（docs/en/，目前译了上手三篇）；顺序与 scripts/sync-docs.py 的 NAV_EN 一致。
+// 没有英文版的文档在侧栏里如实标出是中文。
+const DOCS_EN = [
+  { text: 'Install and troubleshoot', link: '/en/install' },
+  { text: 'Model endpoint', link: '/en/llm' },
+  { text: 'Give it a task', link: '/en/tasks' },
+  {
+    text: 'More documentation (中文)',
+    items: [
+      { text: '部署（Docker / 云主机）', link: '/docs/deploy' },
+      { text: '开源金融工具与许可证', link: '/docs/libraries' },
+      { text: '多品种研究', link: '/docs/multi-asset' },
+      { text: '自定义工具', link: '/docs/custom-tools' },
+      { text: '作为 MCP 服务', link: '/docs/mcp' },
+      { text: '研究基准', link: '/docs/bench' },
+      { text: '兼容性', link: '/docs/compatibility' },
+    ],
+  },
+]
+
 const GITHUB = 'https://github.com/woldy/quantman'
 
 // quantman.cn 部署在中国内地主机上，按备案要求在页脚标出备案号并指向工信部的备案系统
@@ -40,8 +60,8 @@ export default defineConfig({
   metaChunk: true,
   sitemap: { hostname: 'https://quantman.cn' },
   themeConfig: {
-    // 文档只有中文版：语言切换不按路径对应（否则在 /docs/… 上点「English」会指到不存在的 /en/docs/…），
-    // 一律切到对方语言的首页，锚点保留
+    // 文档区中英不一一对应（英文目前只有上手三篇，且在 /en/<名> 而不是 /en/docs/<名>）：语言切换不按路径对应
+    // （否则在 /docs/… 上点「English」会指到不存在的 /en/docs/…），一律切到对方语言的首页，锚点保留
     i18nRouting: false,
     logo: '/logo.svg',
     nav: [
@@ -101,11 +121,13 @@ export default defineConfig({
           { text: 'Features', link: '/en/#features', activeMatch: /^\/en\/$/ },
           { text: 'How it works', link: '/en/#how-it-works' },
           { text: 'Quick start', link: '/en/#quickstart' },
+          { text: 'Documentation', link: '/en/install', activeMatch: '^/en/(?!$)' },
           { text: 'Docs (中文)', link: '/docs/install' },
           { text: 'Roadmap', link: `${GITHUB}/blob/main/ROADMAP.md` },
           { text: 'Changelog', link: `${GITHUB}/blob/main/CHANGELOG.md` },
         ],
         outline: { level: [2, 3], label: 'On this page' },
+        sidebar: { '/en/': [{ text: 'Documentation', items: DOCS_EN }] },
         docFooter: { prev: 'Previous', next: 'Next' },
         lastUpdatedText: 'Last updated',
         returnToTopLabel: 'Back to top',

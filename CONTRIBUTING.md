@@ -32,21 +32,34 @@ cd web && npm ci                 # dashboard
 3. **数值模块用「手算得出」的数当真值。** 不许拿「跑通了」代替「算对了」。
    例：`tests/test_lab_attribution.py` 里两行业的 Brinson 三效应是 0.003 / 0.005 / 0.003。
 
+还有一条不针对代码：**文档里的数字不靠记忆。** 任务数、工具数这类会变的数字，改了源头就同步改文档——
+`tests/test_docs_consistency.py` 会拿任务库的实际数量去对 README、部署文档与镜像文件里的写法，不一致直接判红。
+
 ## 提交
 
 - 格式：`type(scope): 一句话说清改了什么`，`type` 用 `feat / fix / docs / test / refactor / chore`。
   正文写**为什么**，不是复述 diff。
 - 一次提交只做一件事。分而治之，别把五个修复塞进一个 commit。
+- 每个提交带一行 `Signed-off-by`（`git commit -s`，[DCO 1.1](https://developercertificate.org/)）：你声明有权提交这段代码。
+  能签名就签名（`git commit -S`，GPG / SSH 均可）——主分支保护开启后合并进主分支的提交要求带签名。
 - 改了行为就更新 `CHANGELOG.md` 的 `[Unreleased]`。
 - 新增依赖要说明理由，并尽量放进 optional extras（`[lab]` `[open-data]` …）——
   最小安装不应该被迫拖进 pandas/scipy。
 
 ## PR
 
-1. 先开 issue 说清楚问题与方案，尤其是会改架构的。
-2. PR 描述里写：解决什么问题、怎么验证的（跑了什么、看到什么）、有什么没做。
-3. CI 必须绿（ruff + pytest）。涉及数值的改动请附上对赌用例。
+1. 先开 issue 说清楚问题与方案；**会改架构的先开设计提案**（模板见下一节）。
+2. PR 描述按模板写：解决什么问题、怎么验证的（跑了什么、看到什么）、有什么没做。
+3. CI 必须绿（ruff + pytest；分支保护开启后以必需检查为准）。涉及数值的改动请附上对赌用例。
 4. 不要求 squash，但请保持提交历史可读。
+5. **评审时限**：维护者的目标是 7 天内给出首次回应；超时你可以在 PR 里 @ 维护者催一下。
+   「请求修改」后两周没有回应的 PR 会被标成 `stale`，再两周关闭——随时可以重开。
+
+## 提案（会改架构的改动）
+
+新依赖、新的一层、改数据流、改许可或安全边界、改门禁的裁决规则——先用
+[设计提案模板](https://github.com/woldy/quantman/issues/new?template=proposal.md) 开一个 `rfc` issue：
+要解决什么问题、方案、不做什么、怎么验证（可判定的验收）、风险与回滚。判定规则见 [GOVERNANCE.md](GOVERNANCE.md)「决策」。
 
 ## 边界（不要提的 PR）
 
@@ -55,8 +68,13 @@ cd web && npm ci                 # dashboard
 - **不要把私有数据路径带进代码或文档。** 开源发布不含任何本地数据。
 - **不要提交密钥。** `.env` 在 `.gitignore` 里，但 `config.yaml` 也可能在你的工作区——提交前看一眼 `git status`。
 
+## 行为与安全
+
+参与本项目即同意 [行为准则](CODE_OF_CONDUCT.md)。安全问题**不要**开公开 issue：按 [SECURITY.md](SECURITY.md)「报告漏洞」
+走私密渠道（优先用仓库页的 **Security → Report a vulnerability**）。
+
 ## 报告问题
 
 提 issue 时请给：`quantman doctor` 的输出、`quantman model show` 的输出（密钥是指纹，安全）、
 复现步骤、`quantman --version` 与 `loadn` 版本。涉及某次研究跑坏了，把工作区的 `work/stderr.log`
-尾部贴上（注意别贴私有数据）。
+尾部贴上（注意别贴私有数据）。仓库页的 **New issue** 里有缺陷报告、需求、设计提案三种模板。
