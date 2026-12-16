@@ -33,6 +33,8 @@ def test_init_writes_isolated_config_and_is_idempotent(tmp_path, monkeypatch):
     assert "port: 9999" in cfg
     assert 'frontend_dist: "%s"' % (root / "web_placeholder") in cfg   # 白标：绝对路径
     assert "default: loadn" in cfg and "sandbox: off" in cfg
+    assert "pass_env: [SSH_AUTH_SOCK, MYAPP_]" in cfg, "生成的配置要提到 pass_env：它有消费点（研究子进程的环境透传）"
+    assert bootstrap.pass_env_of(root) == (set(), ()), "注释掉的示例不生效；生成完的配置本身合法"
     for sub in ("var", "profiles", "skills", "engine_home", "research"):
         assert (root / sub).is_dir(), sub
     assert (root / MANIFEST_NAME).is_file()

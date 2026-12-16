@@ -70,9 +70,9 @@ params:
 | `description` | 是 | 研究员靠它判断什么时候用——至少写清楚「干什么、什么时候用」 |
 | `kind` | 是 | `command` / `script` / `http` |
 | `params` | 否 | 参数名 → `{type, description, required, default, enum}`；`type` 取 string / integer / number / boolean；最多 20 个 |
-| `argv` | command 必填 | 字符串列表；第一项是可执行文件（PATH 里找得到，或绝对路径）；`{参数名}` 占位符只能是声明过的参数 |
+| `argv` | command 必填 | 字符串列表；第一项是可执行文件（PATH 里找得到，或绝对路径），**不能含占位符**；`{参数名}` 占位符只能是声明过的参数 |
 | `script` | script 必填 | 一段 Python（几行以上） |
-| `http` | http 必填 | `method`（GET / POST）、`url`（http(s)）、可选 `headers` |
+| `http` | http 必填 | `method`（GET / POST）、`url`（http(s)；协议与主机位置不能含占位符，占位符只能出现在路径与查询串）、可选 `headers` |
 | `timeout_s` | 否 | 1–3600 秒，缺省 300 |
 | `writes` | 否 | `none`（只读，缺省）/ `workspace`（会写研究工作区） |
 | `enabled` | 否 | `false` 时不注册 |
@@ -80,8 +80,13 @@ params:
 ## 守卫（与内置工具同一口径）
 
 - **不经 shell**：`argv` 逐项渲染后直接执行；参数里带分号、管道、反引号都只是字符。
-- **占位符只能来自声明的参数**：`{undeclared}` 直接判这份说明不合法。
-- **会写共享行情目录的 finhack 命令不接**（`finhack collector` / `finhack kline cache`）。
+- **占位符只能来自声明的参数，且只能出现在参数位置**：`{undeclared}` 直接判这份说明不合法；`argv` 的第一项（可执行文件）
+  与 `http.url` 的协议、主机位置放占位符也不合法——研究员能借它把工具换成任意程序、把请求打到任意地址。
+- **可执行文件以说明里登记的为准**：加载说明时解析一次并登记；每次调用再解析一次，不是同一个文件就拒绝（PATH 里换了同名程序也算）。
+- **会写共享行情目录的 finhack 命令不接**（`finhack collector` / `finhack kline cache`）：按解析到的真实文件名判，绝对路径与改了名字的符号链接一样。
+- **HTTP 工具不跟随重定向**：说明里写的是哪个地址就只打哪个地址（要打别的地址就再写一个工具）。
+- **地址落在 finhack 自带服务上时，只放行只读端点**：与 `FinhackAPI` 工具同一套白名单（行情 / 因子 / 回测结果等查询类），
+  触发类与删除类路径（`/run/`、`delete`）一律拒——自定义工具不能成为绕开只读白名单的后门。
 - **输出只回末尾 6000 字符**，超时按 `timeout_s` 终止；`http` 只允许 http(s)。
 - **写错的说明不注册、不阻塞引擎**：`quantman tools custom` 逐个点名原因（`✗ mytool.yaml：找不到可执行文件：'mytool'`）。
 

@@ -119,6 +119,11 @@ def test_http_tool_get_and_post(http_url, tmp_path):
     (lambda d: d.update(writes="anywhere"), "writes 须是"),
     (lambda d: d.update(kind="http", http={"method": "GET", "url": "file:///etc/passwd"}), "http.url 必须"),
     (lambda d: d.update(kind="http", http={"method": "DELETE", "url": "http://x/"}), "GET / POST"),
+    (lambda d: d.update(argv=["{bin}", "-c", "print(1)"]), "可执行文件位置不能放占位符"),
+    (lambda d: d.update(argv=["{bin}", "collector", "run"]), "可执行文件位置不能放占位符"),
+    (lambda d: d.update(kind="http", http={"method": "GET", "url": "http://{host}/x"}), "协议与主机位置不能放占位符"),
+    (lambda d: d.update(kind="http", http={"method": "GET", "url": "https://user:{pw}@notes.internal/x"}), "协议与主机位置"),
+    (lambda d: d.update(kind="http", http={"method": "GET", "url": "http://"}), "缺主机名"),
     (lambda d: d.update(kind="script", script="print(1)"), "script 需要"),
 ])
 def test_spec_guards(mutate, needle):
@@ -126,6 +131,130 @@ def test_spec_guards(mutate, needle):
     mutate(d)
     with pytest.raises(ct.ToolSpecError, match=needle):
         _spec(d)
+
+
+def test_guard_bypass_via_placeholder_in_executable_position_is_closed(tmp_path):
+    """实证过的绕过（R3）：说明写 argv: ["{bin}", "-c", "<任意代码>"] 能通过校验且被标成只读——传 bin=sh 就是一条
+    无需审批的命令执行通道，「不经 shell、只读、占位符只来自声明的参数」三条承诺同时失效。占位符只能出现在参数位置。"""
+    for bad in (["{bin}", "-c", "import os;print(1)"], ["/bin/{tool}", "x"], ["{bin}"]):
+        d = json.loads(json.dumps(CMD))
+        d["argv"] = bad
+        with pytest.raises(ct.ToolSpecError, match="可执行文件位置不能放占位符") as e:
+            _spec(d)
+        assert "x.yaml" in str(e.value), "错误信息带文件名"
+    # 参数位置的占位符照常：第一项是字面量
+    spec = _spec(CMD)
+    assert spec["exe"] == "/bin/echo" and spec["exe_real"].endswith("/echo")
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="用 /bin/sh 脚本，POSIX 专属")
+def test_finhack_refusal_judges_by_the_resolved_file_name(tmp_path):
+    """finhack 的 collector / kline cache 会写共享行情目录：按解析到的真实文件名判——绝对路径
+    （/opt/fh/bin/finhack collector）与改了名字的符号链接都算，只看字面 startswith 时这两种写法直接绕过。"""
+    exe = tmp_path / "finhack"
+    exe.write_text("#!/bin/sh\necho finhack\n", encoding="utf-8")
+    exe.chmod(0o755)
+    link = tmp_path / "fh"
+    link.symlink_to(exe)
+    for argv0, needle in ((str(exe), "collector"), (str(link), "kline cache")):
+        tail = ["collector", "run"] if needle == "collector" else ["kline", "cache", "x"]
+        with pytest.raises(ct.ToolSpecError, match=needle):
+            _spec({**CMD, "name": "FhTool", "argv": [argv0, *tail]})
+    ok = _spec({**CMD, "name": "FhTool", "argv": [str(link), "trader", "run", "{text}"]})
+    assert ok["exe_real"] == str(exe.resolve()), "符号链接登记的是真实文件"
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="用 /bin/sh 脚本，POSIX 专属")
+def test_runtime_rechecks_the_resolved_executable(tmp_path, monkeypatch):
+    """运行期核对：说明登记之后 PATH 里换成了另一个同名程序——调用时拦下，不执行。"""
+    for name, body in (("d1", "#!/bin/sh\necho good\n"), ("d2", "#!/bin/sh\necho swapped\n")):
+        d = tmp_path / name
+        d.mkdir()
+        f = d / "qm-probe"
+        f.write_text(body, encoding="utf-8")
+        f.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path / "d1"))
+    spec = _spec({"name": "Pinned", "description": "运行期核对可执行文件（测试用）", "kind": "command", "argv": ["qm-probe"]})
+    assert _run_sync(_run(spec, {}, tmp_path)).endswith("good\n"), "登记时解析到的就是它：正常执行"
+    monkeypatch.setenv("PATH", str(tmp_path / "d2"))
+    out = _run_sync(_run(spec, {}, tmp_path))
+    assert "与说明里登记的不一致" in out and "swapped" not in out, "换了程序：拒绝，且没有执行"
+    monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
+    assert "运行期找不到可执行文件" in _run_sync(_run(spec, {}, tmp_path))
+
+
+@pytest.fixture()
+def redirect_server():
+    """会重定向的接口：/hop → 302 → /target；/target 被打到就记账。"""
+    hits: list[str] = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            if self.path == "/hop":
+                self.send_response(302)
+                self.send_header("Location", "/target")
+                self.end_headers()
+                return
+            hits.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *a):  # noqa: ANN002, ANN201
+            return
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    yield f"http://127.0.0.1:{srv.server_port}", hits
+    srv.shutdown()
+
+
+def test_http_tool_does_not_follow_redirects(redirect_server, tmp_path):
+    """说明里写的是哪个地址就只打哪个地址：跟随重定向等于把地址的决定权交给远端（只读工具可被引到任意路径）。"""
+    base, hits = redirect_server
+    spec = _spec({"name": "ApiHop", "description": "打一个会重定向的接口（测试用）", "kind": "http",
+                  "http": {"method": "GET", "url": base + "/hop"}})
+    out = _run_sync(_run(spec, {}, tmp_path))
+    assert "退出码 1" in out and "不跟随重定向" in out and "/target" in out
+    assert hits == [], "重定向目标没有被请求"
+
+
+def test_http_tool_on_the_finhack_server_only_reaches_read_only_endpoints(http_url, tmp_path, monkeypatch):
+    """实证过的旁路（R3）：固定地址的自定义 http 工具不经过 FinhackAPI 的只读白名单，/api/backtests/run/1 也能打。
+    地址落在 finhack 自带服务上（按配置的基址判）时，与 FinhackAPI 同一套白名单：说明阶段与调用时各判一次。"""
+    monkeypatch.setenv(ct.FINHACK_SERVER_ENV, http_url)        # 配置里的 finhack 基址 → 测试服务
+    rule = {"name": "FhApi", "description": "查 finhack 自带接口（测试用）", "kind": "http"}
+    for method, url, needle in (("GET", "/api/backtests/run/1", "触发或删除类端点"),
+                                ("GET", "/api/vendors/delete_all", "触发或删除类端点"),
+                                ("POST", "/api/vendors", "只放行只读端点（GET）"),
+                                ("GET", "/api/login", "只放行只读端点"),                  # 不在只读前缀里
+                                ("GET", "/api/backtests/../run/9", ".. 路径段")):
+        with pytest.raises(ct.ToolSpecError, match=needle):
+            _spec({**rule, "http": {"method": method, "url": http_url + url}})
+    hit: list[str] = []
+    # 路径里的占位符调用时才渲染出来：说明阶段只看得出前缀合法，触发类路径要到调用时才露出来
+    spec = _spec({**rule, "http": {"method": "GET", "url": http_url + "/api/backtests/{rest}"},
+                  "params": {"rest": {"type": "string", "description": "路径余下部分"}}})
+    out = _run_sync(_run(spec, {"rest": "run/9"}, tmp_path))
+    assert "触发或删除类端点" in out and hit == [], "渲染后是触发类路径：拒绝，且没有发出请求"
+    assert ct.finhack_readonly_rule("GET", http_url + "/api/markets/600000.SH") == ""
+    assert ct.finhack_readonly_rule("GET", http_url.replace("127.0.0.1", "notes.internal") + "/api/x") == "", \
+        "不在 finhack 主机上：不管"
+    monkeypatch.delenv(ct.FINHACK_SERVER_ENV)
+    monkeypatch.setattr("quantman.bootstrap.read_config", lambda root: {})     # 数据根没配 finhack_server
+    assert ct._finhack_base() == ct.FINHACK_SERVER_DEFAULT, "没配就是缺省地址：与 FinhackAPI 工具同一口径"
+
+
+def test_http_tool_refuses_when_rendering_changes_the_host(http_url, tmp_path, monkeypatch):
+    """纵深：参数值经百分号编码后不可能改写主机；万一渲染结果的主机与说明不一致，拒绝请求（不出网）。"""
+    spec = _spec({"name": "ApiCk", "description": "核对渲染后的主机（测试用）", "kind": "http",
+                  "http": {"method": "GET", "url": http_url + "/x/{code}"}, "params": {"code": {"type": "string", "description": "代码"}}})
+    real = ct._render
+    monkeypatch.setattr(ct, "_render", lambda template, params, *, quote_url=False:
+                        "http://10.9.9.9/x" if quote_url else real(template, params, quote_url=quote_url))
+    out = _run_sync(_run(spec, {"code": "600000.SH"}, tmp_path))
+    assert "与说明里的主机不一致" in out and "退出码 0" not in out
 
 
 def test_enum_and_too_many_params():

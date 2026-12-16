@@ -9,8 +9,11 @@
 - ``script``：一段 Python，参数以 JSON 从标准输入进去，脚本把结果打印出来（在研究工作区里跑）；
 - ``http``：GET / POST 一个 HTTP 接口（JSON 入 JSON 出），只允许 http(s)。
 
-守卫（与内置工具同一口径）：名字不得与内置工具重名；占位符必须是声明过的参数；可执行文件必须解析得到；会写共享行情目录的
-命令（finhack 的 collector / kline cache）照样拒绝；超时与输出长度有上限；``enabled: false`` 的不注册。
+守卫（与内置工具同一口径）：名字不得与内置工具重名；占位符必须是声明过的参数，且**只能出现在参数位置**——可执行文件位置
+（``argv[0]``）与 HTTP 地址的协议、主机位置一律不放（研究员能借它把工具换成任意程序、把请求打到任意地址）；可执行文件
+必须解析得到，调用时再核对一遍还是说明里登记的那一个；会写共享行情目录的命令（finhack 的 collector / kline cache）照样拒绝
+（按解析到的真实文件名判）；HTTP 工具不跟随重定向，地址落在 finhack 自带服务上时只放行只读端点；超时与输出长度有上限；
+``enabled: false`` 的不注册。
 """
 from __future__ import annotations
 
@@ -22,8 +25,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlencode
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.parse import quote, unquote, urlencode, urlsplit
+from urllib.request import HTTPError, HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 DIR = "tools.d"
 KINDS = ("command", "script", "http")
@@ -34,6 +37,8 @@ REFUSED = {"collector": "采集行情会写入共享的只读挂接目录", ("kl
 MAX_TIMEOUT_S = 3600
 TAIL = 6000
 RESERVED = {"Bash", "Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Task", "Skill", "TodoWrite", "WebFetch"}
+FINHACK_SERVER_ENV = "QUANTMAN_FINHACK_SERVER"
+FINHACK_SERVER_DEFAULT = "http://127.0.0.1:5000"
 
 
 class ToolSpecError(ValueError):
@@ -55,6 +60,54 @@ def _placeholders(obj: Any) -> set[str]:
         for v in obj:
             out |= _placeholders(v)
     return out
+
+
+def _exe(argv0: str) -> str | None:
+    """``argv[0]`` 解析到的可执行文件（PATH 里找，或绝对路径）；找不到返回 None。"""
+    return shutil.which(argv0) or (argv0 if Path(argv0).is_absolute() and Path(argv0).is_file() else None)
+
+
+def _finhack_names(argv0: str) -> list[str]:
+    """``argv[0]`` 可能对应的 finhack 文件名：字面文件名 + 解析后的真实文件名（符号链接、绝对路径都算）。
+
+    只看字面 ``startswith("finhack")`` 时，``/opt/fh/bin/finhack collector`` 这种写法直接绕过守卫。
+    """
+    real = os.path.realpath(_exe(argv0) or argv0)
+    return [Path(argv0).name.lower(), Path(real).name.lower()]
+
+
+def _finhack_base() -> str:
+    """finhack 自带服务的基址：环境变量 > 数据根 config.yaml 的 quantman.finhack_server > 缺省（与 FinhackAPI 工具同一口径）。"""
+    base = os.environ.get(FINHACK_SERVER_ENV, "").strip()
+    if base:
+        return base
+    from .bootstrap import read_config
+    from .paths import data_root
+
+    return str(read_config(data_root()).get("finhack_server") or "").strip() or FINHACK_SERVER_DEFAULT
+
+
+def finhack_readonly_rule(method: str, url: str) -> str:
+    """地址落在 finhack 自带服务上时，只放行与 ``FinhackAPI`` 工具同一套只读端点；返回拒绝理由，合规返回空串。
+
+    自定义 HTTP 工具不经过 :func:`quantman.finhack.api_get`——没有这一道，一份固定地址的说明就能打到
+    ``/api/backtests/run/1`` 这类触发类端点（实证），「只读白名单」被旁路。路径先做百分号解码再判，``..`` 路径段一律不接。
+    """
+    if urlsplit(url).netloc.lower() != urlsplit(_finhack_base()).netloc.lower():
+        return ""
+    if method != "GET":
+        return "finhack 自带服务只放行只读端点（GET）：写接口不接"
+    path = unquote(urlsplit(url).path) or "/"
+    if ".." in path.split("/"):
+        return "finhack 自带服务的只读端点不接受 .. 路径段"
+    from . import finhack as fh
+
+    if not path.startswith(fh.API_READ_PREFIXES):
+        return f"finhack 自带服务只放行只读端点（{'、'.join(fh.API_READ_PREFIXES[:4])} …），拒绝：{path}"
+    bare = path.lower()
+    if "/run/" in bare or "delete" in bare:
+        return f"只读通道不接受触发或删除类端点：{path}"
+    return ""
 
 
 def parse_spec(raw: Any, path: Path) -> dict[str, Any]:
@@ -102,12 +155,20 @@ def parse_spec(raw: Any, path: Path) -> dict[str, Any]:
         argv = raw.get("argv")
         if not isinstance(argv, list) or not argv or not all(isinstance(x, str) for x in argv):
             raise _err(path, "command 需要 argv（字符串列表，第一项是可执行文件）")
-        if argv[0].startswith("finhack") and any(a == "collector" or a == "cache" for a in argv[1:3]):
+        if PLACEHOLDER_RE.search(argv[0]):
+            # 实证：argv: ["{bin}", "-c", "<任意代码>"] 能通过校验，且工具被标成只读——传 bin=sh 就是一条无需审批的命令执行通道
+            raise _err(path, f"可执行文件位置不能放占位符：{argv[0]!r}——研究员就能把它换成任何程序，"
+                             "「不经 shell、只读、占位符只来自声明的参数」三条承诺同时失效")
+        if any(n.startswith("finhack") for n in _finhack_names(argv[0])) and any(
+                a == "collector" or a == "cache" for a in argv[1:3]):
             raise _err(path, "会写共享行情目录的 finhack 命令不接（collector / kline cache）")
-        exe = shutil.which(argv[0]) or (argv[0] if Path(argv[0]).is_absolute() and Path(argv[0]).is_file() else None)
-        if not exe and "{" not in argv[0]:
+        exe = _exe(argv[0])
+        if not exe:
             raise _err(path, f"找不到可执行文件：{argv[0]!r}")
         spec["argv"] = argv
+        # 登记解析结果：调用时再解析一遍，必须还是这一个（PATH 变了、文件被换成别的程序，都在调用时拦下）
+        spec["exe"] = exe
+        spec["exe_real"] = os.path.realpath(exe)
     elif kind == "script":
         code = str(raw.get("script") or "").strip()
         if len(code) < 10 or "\n" not in code:
@@ -121,6 +182,16 @@ def parse_spec(raw: Any, path: Path) -> dict[str, Any]:
             raise _err(path, "http.method 须是 GET / POST")
         if not url.startswith(("http://", "https://")):
             raise _err(path, "http.url 必须是 http(s) 地址")
+        parts = urlsplit(url)
+        if PLACEHOLDER_RE.search(f"{parts.scheme}://{parts.netloc}"):
+            # 实证：http://{host}/… 通过校验，host=127.0.0.1 就把请求打到了内网地址
+            raise _err(path, "http.url 的协议与主机位置不能放占位符（研究员能借此把请求打到任意地址）；"
+                             "占位符只能出现在路径与查询串里")
+        if not parts.netloc:
+            raise _err(path, "http.url 缺主机名")
+        rule = finhack_readonly_rule(method, url)
+        if rule:
+            raise _err(path, rule)
         spec["http"] = {"method": method, "url": url, "headers": {str(k): str(v) for k, v in (http.get("headers") or {}).items()}}
     used = _placeholders({k: v for k, v in spec.items() if k in ("argv", "http")})
     unknown = used - set(norm)
@@ -204,6 +275,26 @@ def _render(template: str, params: dict[str, Any], *, quote_url: bool = False) -
     return PLACEHOLDER_RE.sub(sub, template)
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    """自定义 HTTP 工具不跟随重定向：说明里写的是哪个地址就只打哪个地址（跟随重定向 = 把地址的决定权交给远端）。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201 — 与基类签名一致
+        return None
+
+
+def _runtime_exe_problem(spec: dict[str, Any], argv0: str) -> str:
+    """调用时核对可执行文件：解析结果必须还是说明里登记的那一个。合规返回空串。"""
+    registered = str(spec.get("exe_real") or "")
+    if not registered:
+        return ""      # 说明不是经 parse_spec 登记的旧结构：没有可比对的基准，不误拦
+    now = _exe(argv0)
+    if not now:
+        return f"运行期找不到可执行文件：{argv0!r}（说明里登记的是 {spec.get('exe')}）"
+    if os.path.realpath(now) != registered:
+        return f"运行期解析到的可执行文件与说明里登记的不一致：{now}（登记的是 {spec.get('exe')}）——改好说明再跑"
+    return ""
+
+
 def _run(spec: dict[str, Any], params: dict[str, Any], cwd: Path) -> tuple[int, str, float]:
     import time
 
@@ -212,6 +303,9 @@ def _run(spec: dict[str, Any], params: dict[str, Any], cwd: Path) -> tuple[int, 
     env["QUANTMAN_HOME"] = str(cwd)
     if spec["kind"] == "command":
         cmd = [_render(a, params) for a in spec["argv"]]
+        problem = _runtime_exe_problem(spec, cmd[0])
+        if problem:
+            raise ToolSpecError(problem)
         p = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=spec["timeout_s"], check=False)
         return p.returncode, (p.stdout or "") + (p.stderr or ""), time.monotonic() - t0
     if spec["kind"] == "script":
@@ -221,6 +315,11 @@ def _run(spec: dict[str, Any], params: dict[str, Any], cwd: Path) -> tuple[int, 
         return p.returncode, (p.stdout or "") + (p.stderr or ""), time.monotonic() - t0
     http = spec["http"]
     url = _render(http["url"], params, quote_url=True)
+    if urlsplit(url).netloc != urlsplit(http["url"]).netloc:
+        raise ToolSpecError("渲染后的地址与说明里的主机不一致，拒绝请求")
+    rule = finhack_readonly_rule(http["method"], url)
+    if rule:
+        raise ToolSpecError(rule)
     headers = dict(http["headers"])
     data = None
     if http["method"] == "POST":
@@ -232,8 +331,14 @@ def _run(spec: dict[str, Any], params: dict[str, Any], cwd: Path) -> tuple[int, 
             url += ("&" if "?" in url else "?") + urlencode(extra)
     req = Request(url, data=data, headers=headers, method=http["method"])
     try:
-        with build_opener(ProxyHandler({})).open(req, timeout=spec["timeout_s"]) as r:
+        with build_opener(ProxyHandler({}), _NoRedirect()).open(req, timeout=spec["timeout_s"]) as r:
             return 0, r.read(1 << 20).decode("utf-8", "replace"), time.monotonic() - t0
+    except HTTPError as e:
+        if 300 <= e.code < 400:
+            return 1, (f"HTTP {e.code} 重定向到 {(e.headers or {}).get('Location') or '?'}："
+                       "自定义工具不跟随重定向（说明里写最终地址）"), time.monotonic() - t0
+        body = getattr(e, "read", lambda: b"")()
+        return 1, f"{e}{('：' + body[:500].decode('utf-8', 'replace')) if body else ''}", time.monotonic() - t0
     except OSError as e:
         body = getattr(e, "read", lambda: b"")()
         return 1, f"{e}{('：' + body[:500].decode('utf-8', 'replace')) if body else ''}", time.monotonic() - t0

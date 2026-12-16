@@ -83,6 +83,7 @@ engines:
     base_url: ""
     api_key: ""
     model: ""
+    # pass_env: [SSH_AUTH_SOCK, MYAPP_]   # 研究子进程额外透传的环境变量（名字，或以 _ 结尾的前缀）；缺省只给白名单，见 docs/deploy.md
 security:
   sandbox: off             # finhack 在宿主环境；要隔离改 bwrap 并为 finhack 目录配 resource_bridges
 quantman:
@@ -391,6 +392,29 @@ def llm_overrides(root: Path, base_env: dict[str, str] | None = None) -> dict[st
         if val and not (base.get(env_name) or "").strip():
             out[env_name] = val
     return out
+
+
+_PASS_ENV_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*_?")
+
+
+def pass_env_of(root: Path) -> tuple[set[str], tuple[str, ...]]:
+    """config.yaml ``engines.loadn.pass_env`` → 研究子进程额外透传的环境变量：``{名字}`` 与 ``(前缀_, …)``。
+
+    研究引擎的环境是白名单（见 :func:`quantman.agent.research_env`）：与本项研究无关的第三方令牌不透传给研究员。
+    确实需要的（SSH 代理、内部工具的令牌）在这里点名——名字要合法定义（字母 / 数字 / 下划线，前缀以 ``_`` 结尾），
+    写错的直接报错：静默忽略会让人以为透传生效了。
+    """
+    eng = read_config(root, whole=True).get("engines")
+    sub = eng.get("loadn") if isinstance(eng, dict) else None
+    raw = (sub.get("pass_env") if isinstance(sub, dict) else None) or []
+    names: set[str] = set()
+    prefixes: list[str] = []
+    for x in (raw if isinstance(raw, list) else [raw]):
+        s = str(x).strip()
+        if not _PASS_ENV_RE.fullmatch(s):
+            raise ValueError(f"config.yaml 的 engines.loadn.pass_env 里有不合法的项：{x!r}（环境变量名，或以 _ 结尾的前缀）")
+        prefixes.append(s) if s.endswith("_") else names.add(s)
+    return names, tuple(prefixes)
 
 
 def resolve_frontend_dist(root: Path) -> Path:

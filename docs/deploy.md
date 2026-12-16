@@ -49,7 +49,7 @@ docker compose run --rm quantman quantman init --finhack-market /mnt/market
 ```
 
 挂接点是符号链接，挂载是只读的：QuantMan 一律拒绝会往共享行情目录写的命令（`collector`、`kline cache`）。
-没有任何 finhack 格式数据也能用：30 个内置任务里 27 个不需要 finhack（`quantman task list --no-finhack`），
+没有任何 finhack 格式数据也能用：33 个内置任务里 30 个不需要 finhack（`quantman task list --no-finhack`），
 开源数据走 `quantman data fetch-open`。
 
 ## 三个构建目标
@@ -102,7 +102,7 @@ docker compose -f deploy/finhack/compose.yaml exec finhack finhack check --targe
 
 | 上游 | 缺省 | 本地源码包 |
 |---|---|---|
-| loadn（Apache-2.0） | PyPI `loadn[webui]>=0.7.96`（含白标缝、完工自检两类误判修复与可配的 Task 子代理超时；到不了 PyPI 时用源码包，见 install.md 排错） | `deploy/make-loadn-tarball.sh <commit>` → `.env` 里 `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz` |
+| loadn（Apache-2.0） | PyPI `loadn[webui]>=0.7.96,<0.8`（含白标缝、完工自检两类误判修复与可配的 Task 子代理超时；到不了 PyPI 时用源码包，见 install.md 排错） | `deploy/make-loadn-tarball.sh <commit>` → `.env` 里 `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz` |
 | finhack（GPL-3.0 / 商业双授权） | GitHub 上游 `new` 分支的公开提交 `71e16e1`（Dockerfile 的 `FINHACK_REF`；可用 `.env` 改） | `deploy/make-finhack-tarball.sh <commit>` → 生成 `deploy/finhack/finhack-src.tar.gz`，构建自动优先用它 |
 
 finhack 的 PyPI 版本是 2024 年的旧包，只能从源码装；镜像里是 **finhack 0.0.3.dev2、Python 3.12.16、非 editable 安装**，
@@ -189,6 +189,32 @@ docker compose exec quantman cat /data/var/server_token
 
 浏览器首次打开时在左侧栏填入令牌（只存浏览器本地）。用域名或 IP 访问还要把它加进
 `/data/config.yaml` 的 `server.extra_hosts`（防 DNS 重绑定），改完重启容器。
+
+## 研究子进程能拿到哪些环境变量
+
+`quantman research` / `quantman task run` 拉起的研究引擎（连同它跑的每一个工具子进程、研究员执行的每一条命令）
+拿到的是**白名单**，不是启动 QuantMan 的那个终端的全部环境：
+
+| 透传 | 例子 |
+|---|---|
+| `LOADN_*` / `QUANTMAN_*` / `WORKDADDY_*` 前缀 | 模型端点、数据根、finhack 服务地址、面板挂接点 |
+| 进程与语言环境 | `PATH` `HOME` `LANG` `LC_ALL` `TZ` `TERM` `USER` `TMPDIR` … |
+| 代理与证书 | `HTTPS_PROXY` `NO_PROXY` `SSL_CERT_FILE` `REQUESTS_CA_BUNDLE` …（出网访问模型端点与开源数据要用） |
+| 外部工具指针 | `QLIB_PYTHON` `ALPHALENS_PYTHON` `QUANTSTATS_PYTHON` `TUSHARE_TOKEN` |
+
+为什么是白名单：从带第三方令牌的终端启动 `quantman serve` 或 `task run` 时，`--yolo` 下的研究员读得到控制面进程里的
+每一个密钥——与这项研究无关的也在内。完整清单见 `quantman/agent.py` 的 `PASS_ENV_NAMES`。
+
+确需透传的（SSH 代理、内部工具的令牌），在 `config.yaml` 里点名——名字，或以 `_` 结尾的前缀：
+
+```yaml
+engines:
+  loadn:
+    pass_env: [SSH_AUTH_SOCK, MYAPP_]
+```
+
+写错的项（空格、分号、不以 `_` 结尾的前缀写法）会在起研究时直接报错，不会被静默忽略。
+这项只管**研究子进程**；dashboard 会话由控制面起引擎，走的是 loadn 自己的环境白名单。
 
 ## 备份与升级
 

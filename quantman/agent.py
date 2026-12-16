@@ -25,7 +25,13 @@ from typing import Any
 
 from . import finhack as fh
 from ._proc import spawn_kwargs
-from .bootstrap import config_overrides, llm_overrides, private_dirs_from_env, write_engine_rules
+from .bootstrap import (
+    config_overrides,
+    llm_overrides,
+    pass_env_of,
+    private_dirs_from_env,
+    write_engine_rules,
+)
 from .doctor import (
     DEFAULT_FINHACK_SERVER,
     NO_BYTECODE_ENV,
@@ -37,6 +43,25 @@ from .paths import data_root, packs_dir
 # 宿主平台（loadn-web）注入的会话变量：从 loadn 会话里跑 quantman 时必须摘掉，避免与宿主会话串台
 _STRIP_ENV = ("LOADN_SESSION_ID", "LOADN_TURN_ID", "LOADN_STEER_FILE", "LOADN_WEBUI_HOME",
               "LOADN_STEALTH")
+# 研究子进程的环境白名单：引擎与它的工具子进程只拿到这些（外加 engine_env 的显式注入与 config.yaml 点名的透传）。
+# 为什么是白名单而不是「全拷贝、再摘掉几个」：从带第三方令牌的终端启动时，--yolo 下的研究员读得到控制面进程里的
+# 每一个密钥，与本研究无关的也在内（实证，R12）。前缀项以「_」结尾；Windows 上环境变量名不分大小写（os.environ 已归一为大写）。
+PASS_ENV_PREFIXES = ("LOADN_", "QUANTMAN_", "WORKDADDY_")
+PASS_ENV_NAMES = frozenset({
+    "PATH", "HOME", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "USER", "LOGNAME", "SHELL",
+    "TMPDIR", "TMP", "TEMP", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
+    # 外部工具的解释器指针与数据令牌（tools doctor / 期权行情采集读它们）
+    "QLIB_PYTHON", "ALPHALENS_PYTHON", "QUANTSTATS_PYTHON", "TUSHARE_TOKEN",
+    # 代理与证书：出网（模型端点、开源数据）要用
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+    # 文本编码：非 UTF-8 区域设置与 Windows 控制台下，中文输出不乱码
+    "PYTHONIOENCODING", "PYTHONUTF8",
+})
+if os.name == "nt":      # Windows：创建子进程与套接字要这些（缺 SYSTEMROOT 时 Python 起子进程会直接报错）
+    PASS_ENV_NAMES = PASS_ENV_NAMES | frozenset({
+        "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "PROGRAMDATA",
+        "HOMEDRIVE", "HOMEPATH", "USERNAME"})
 STREAM_FILE = "work/stream.jsonl"
 SESSION_FILE = "work/session.json"
 HISTORY_FILE = "work/session.history.jsonl"   # 每一轮研究追加一行（续跑不丢上一轮）
@@ -76,7 +101,16 @@ def engine_env(root: Path) -> dict[str, str]:
 
 
 def research_env(root: Path, provider: str | None = None) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k not in _STRIP_ENV}
+    """研究子进程的环境：白名单 + :func:`engine_env` 的显式注入 + config.yaml ``engines.loadn.pass_env`` 点名的透传。
+
+    实证过的问题（R12）：这里原来是「拷贝全部环境变量、再摘掉 5 个宿主会话变量」——从带密钥的终端启动时，
+    研究引擎与它拉起的一切工具子进程都拿得到控制面进程里的每一个密钥，与本研究无关的第三方令牌也在内。
+    """
+    names, prefixes = pass_env_of(root)
+    allowed = (*PASS_ENV_PREFIXES, *prefixes)
+    env = {k: v for k, v in os.environ.items()
+           if k not in _STRIP_ENV
+           and (k in PASS_ENV_NAMES or k in names or any(k.startswith(p) for p in allowed))}
     env["LOADN_HOME"] = str(root / "engine_home")
     env.update(engine_env(root))
     if provider:
@@ -135,7 +169,7 @@ def _pack_file(rel: str, root: Path) -> Path | None:
     return next((p for p in candidates if p.is_file()), None)
 
 
-def write_brief(ws: Path, idea: str, root: Path, env: dict[str, str]) -> Path | None:
+def write_brief(ws: Path, idea: str, root: Path, env: dict[str, str], model: str = "") -> Path | None:
     """新工作区写任务书 ``CLAUDE.md``（已存在则不动，续跑与人工修改都不覆盖）。"""
     dst = ws / BRIEF_FILE
     if dst.exists():
@@ -153,6 +187,9 @@ def write_brief(ws: Path, idea: str, root: Path, env: dict[str, str]) -> Path | 
         "{{PANEL}}": env.get("QUANTMAN_PANEL") or fh.DEFAULT_PANEL,
         "{{FINHACK_SERVER}}": env.get("QUANTMAN_FINHACK_SERVER") or DEFAULT_FINHACK_SERVER,
         "{{ROLE}}": prof_p.read_text(encoding="utf-8") if prof_p else "",
+        # 研究声明里要写「所用模型」：能从配置里知道就先填上，研究员不必猜
+        "{{MODEL}}": (env.get("LOADN_MODEL") or model or "").strip()
+        or "（配置里未指定模型名：以会话记录里的实际模型为准）",
     }
     text = tmpl_p.read_text(encoding="utf-8")
     for k, v in repl.items():
@@ -257,7 +294,7 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
 
         env["LOADN_STEER_FILE"] = str(steer_mod.ensure(ws))      # research_env 已剔掉宿主会话的；这里给这一份工作区自己的
     if not resume:
-        write_brief(ws, idea, root, env)
+        write_brief(ws, idea, root, env, model=model or "")
     # 别人的研究目录 → 引擎数据根的全局拒绝规则（引擎加载 $LOADN_HOME/settings.json；bypass 也不豁免）。
     # 每次启动前重写一遍：没跑过 init 的数据根、或配置改过，规则都与 config.yaml 保持一致。
     private = private_dirs_from_env(env)
@@ -275,6 +312,7 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     result: dict[str, Any] = {}
     rc = -1
     last_text = ""
+    model_seen = ""        # 引擎在 init 事件里报告的实际模型：研究声明里的 model 以它为准（门禁拿它核对）
     mode = "a" if resume or (ws / STREAM_FILE).exists() else "w"   # 同一工作区的审计流只追加，绝不截断
     with open(ws / STREAM_FILE, mode, encoding="utf-8") as raw, \
             open(ws / "work" / "stderr.log", mode, encoding="utf-8") as err:
@@ -302,6 +340,8 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
                 except json.JSONDecodeError:
                     continue
                 last_text = render_event(d, out, last_text)
+                if d.get("type") == "system" and d.get("subtype") == "init" and d.get("model"):
+                    model_seen = str(d["model"])
                 if d.get("type") == "result":
                     result = d
             rc = p.wait()
@@ -324,6 +364,7 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
             out(f"[退化输出] {deg['why']}——不当作做完：按异常中断处理（续跑 / 换端点）")
             rc = 6
     meta["exit_code"] = rc
+    meta["model"] = (model_seen or (endpoint or {}).get("LOADN_MODEL") or env.get("LOADN_MODEL") or model or "")
     meta["timed_out"] = timed_out.is_set()
     meta["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     if result:

@@ -46,7 +46,57 @@ def test_research_env_strips_host_session_vars_and_sets_engine_home(tmp_path, mo
     assert "LOADN_SESSION_ID" not in env and "LOADN_STEER_FILE" not in env
     assert "LOADN_WEBUI_HOME" not in env and "LOADN_STEALTH" not in env
     assert env["LOADN_HOME"] == str(tmp_path / "engine_home") and env["LOADN_PROVIDER"] == "fake"
-    assert env["KEEP_ME"] == "1"
+    assert "KEEP_ME" not in env, "不在白名单里的宿主变量不透传给研究子进程（R12）"
+
+
+def test_research_env_is_an_allowlist(tmp_path, monkeypatch):
+    """实证过的问题（R12）：研究子进程继承控制面的全部环境变量——从带第三方令牌的终端启动时，--yolo 下的研究员
+    读得到每一个密钥。现在是白名单：无关变量不透传；PATH / HOME / 代理 / 证书 / 外部工具指针照常；
+    config.yaml 的 engines.loadn.pass_env 可以点名额外透传（名字，或以 _ 结尾的前缀）。"""
+    for k in ("QM_CANARY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "MYAPP_KEY", "SSH_AUTH_SOCK"):
+        monkeypatch.setenv(k, "secret-" + k)
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:7897")
+    monkeypatch.setenv("QLIB_PYTHON", "/opt/qlib/bin/python")
+    monkeypatch.setenv("QUANTMAN_HOME", "/somewhere/else")
+    env = research_env(tmp_path, provider="fake")
+    for k in ("QM_CANARY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "MYAPP_KEY", "SSH_AUTH_SOCK"):
+        assert k not in env, k
+    assert env["HTTPS_PROXY"] == "http://127.0.0.1:7897" and env["QLIB_PYTHON"] == "/opt/qlab/bin/python".replace("qlab", "qlib")
+    assert env["PATH"] and env["HOME"] and env["LOADN_PROVIDER"] == "fake"
+    assert env["QUANTMAN_HOME"] == str(tmp_path), "显式注入盖过宿主里同名变量"
+    (tmp_path / "config.yaml").write_text("engines:\n  loadn:\n    pass_env: [SSH_AUTH_SOCK, MYAPP_]\n", encoding="utf-8")
+    env = research_env(tmp_path, provider="fake")
+    assert env["SSH_AUTH_SOCK"] == "secret-SSH_AUTH_SOCK" and env["MYAPP_KEY"] == "secret-MYAPP_KEY"
+    assert "GITHUB_TOKEN" not in env and "QM_CANARY" not in env, "没点名的不透传"
+    (tmp_path / "config.yaml").write_text("engines:\n  loadn:\n    pass_env: [\"A B;\"]\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="pass_env"):
+        research_env(tmp_path, provider="fake"), "写错的透传项直接报错：静默忽略会让人以为生效了"
+
+
+def test_engine_process_never_sees_unlisted_host_variables(tmp_path, monkeypatch):
+    """端到端：以 QM_CANARY=x 起一次研究，引擎进程自己的环境里看不到它。用一个会把环境原样落盘的假引擎。"""
+    out = tmp_path / "engine-environ.json"
+    fake = tmp_path / "fake-engine"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "json.dump(dict(os.environ), open(os.environ['QM_FAKE_ENV_OUT'], 'w'))\n"
+        "print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'duration_ms': 1, 'num_turns': 1,\n"
+        "                  'session_id': 'fake-env', 'usage': {'input_tokens': 1, 'output_tokens': 1}}))\n",
+        encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("LOADN_ENGINE_BIN", str(fake))
+    monkeypatch.setenv("QM_CANARY", "x")
+    monkeypatch.setenv("THIRD_PARTY_TOKEN", "y")
+    monkeypatch.setattr(agent, "analysis_python", lambda: None)
+    lines: list[str] = []
+    # 输出路径走 env_extra 显式注入：它自己就是个「不在白名单里的宿主变量」，靠继承是到不了引擎的
+    rc, _ = research("quantman env smoke", root=tmp_path, provider="fake", out=lines.append,
+                      env_extra={"QM_FAKE_ENV_OUT": str(out)})
+    assert rc == 0, lines
+    seen = json.loads(out.read_text(encoding="utf-8"))
+    assert "QM_CANARY" not in seen and "THIRD_PARTY_TOKEN" not in seen
+    assert seen["LOADN_PROVIDER"] == "fake" and seen["QUANTMAN_HOME"] == str(tmp_path) and seen["HOME"]
 
 
 def test_workspace_slug_and_dirs(tmp_path):
