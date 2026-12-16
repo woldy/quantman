@@ -1,8 +1,11 @@
 version: 2
 # 依赖更新机器人：每周开合并请求升级依赖（Python / 动作 / 前端 / 镜像基镜像 / 官网）。
-# 合并请求要过持续集成才算数——这是「两次安装解析出同一套依赖」（constraints.txt）与「上游有新版本」之间的桥：
-# 机器人改 pyproject / 锁文件 / 动作哈希，持续集成用 constraints.txt 重跑，红了的更新不会进来。
-# constraints.txt 本身不由机器人改（它不支持约束文件）：升级约束走 nightly.yml 的答案 + 人工提交。
+# 合并请求要过持续集成才算数——这是「两次安装解析出同一套依赖」与「上游有新版本」之间的桥：
+# 机器人改 pyproject、constraints.txt（它把约束文件当依赖清单更新，实测：peewee 的升级请求改的就是它）
+# 与动作哈希；持续集成按新的约束重跑，红了的更新不会进来。
+# 动作的大版本升级（setup-python 5 → 7 这类）也照提：合不合由所有者看持续集成结果定。
+# 基镜像只接受补丁级更新：QuantMan 支持的 Python 是 3.11–3.12、构建用的是 Node 22（docs/compatibility.md）——
+# 换大版本等于换运行环境，不走机器人。
 
 updates:
   - package-ecosystem: pip
@@ -50,3 +53,8 @@ updates:
       day: monday
     commit-message:
       prefix: "chore(docker)"
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: node
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
