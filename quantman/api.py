@@ -242,6 +242,9 @@ def list_tasks() -> dict[str, Any]:
 
     ts = tk.load_tasks()
     running = sorted({x.task_id for x in launches() if x.running})
+    # 这里带回的是「任务库里哪份任务书写错了、为什么」：任务书解析错误的文本，不含堆栈；
+    # 只有登进控制面的用户看得到，而且就是要给他看——不点名文件与原因，写错的任务书没法改。
+    # codeql[py/stack-trace-exposure]
     return {"tasks": [
         {"id": t.id, "title": t.title, "needs": t.needs, "gate": t.gate, "writes": t.writes, "body": t.body,
          "domain": t.domain, "running": t.id in running, "open_data_ready": t.open_data_ready} for t in ts],
@@ -307,6 +310,9 @@ def research_runs(limit: int = 8, gate: int = 0) -> dict[str, Any]:
 
     limit = max(1, min(int(limit), 50))
     runs = load_runs(limit=limit)
+    # 现算门禁时读不到文件的原因（文件路径，不含堆栈）会随裁决文本带回；
+    # 面向登进控制面的本机用户——不告诉他缺哪个文件，这道门就没法修。
+    # codeql[py/stack-trace-exposure]
     return {
         "total": len(load_runs()),
         "runs": [{
