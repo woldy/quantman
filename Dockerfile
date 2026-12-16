@@ -26,7 +26,7 @@ RUN npm run build
 # 源码来源（deploy/finhack/fetch-source.py）：
 #   1. 构建机上的本地源码包 deploy/finhack/finhack-src.tar.gz（deploy/make-finhack-tarball.sh <commit> 生成，不入库）；
 #   2. 否则从 GitHub 上钉住的公开提交下载源码包（FINHACK_REF / FINHACK_URL 可改）。
-FROM python:3.12-slim-bookworm AS finhack
+FROM python:3.15-slim-bookworm AS finhack
 ARG FINHACK_REF=71e16e1cd56717284c8b32ff9e9debed68f3ac48
 ARG FINHACK_URL=https://codeload.github.com/FinHackCN/finhack/tar.gz/${FINHACK_REF}
 # lightgbm 的原生扩展要系统库 libgomp.so.1，精简基础镜像里没有：pip 装得干干净净，import 才崩
@@ -63,7 +63,7 @@ ENTRYPOINT ["finhack-entrypoint"]
 CMD ["finhack", "server", "run", "port=5000"]
 
 # ---------------------------------------------------------------- QuantMan（不带 finhack）
-FROM python:3.12-slim-bookworm AS app-slim
+FROM python:3.15-slim-bookworm AS app-slim
 # loadn 的白标缝（server.frontend_dist / loadn.webui.routers）自 v0.7.94 起随 PyPI 发布；
 # >=0.7.96 另含完工自检两类误判修复与可配的 Task 子代理超时（--task-timeout——研究员派出的审稿人 / 风控官
 # 不再被 300 秒掐掉）。
