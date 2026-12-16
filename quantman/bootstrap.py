@@ -25,8 +25,6 @@ from pathlib import Path
 
 from .doctor import DEFAULT_FINHACK_SERVER, _run, resolve_finhack_bin
 from .paths import (
-    DEFAULT_FINHACK_MARKET_SRC,
-    DEFAULT_PANEL,
     DEFAULT_PORT,
     data_root,
     packs_dir,
@@ -492,7 +490,7 @@ def _write_atomic(path: Path, text: str) -> None:
 
 def ensure_config(root: Path, *, port: int = DEFAULT_PORT, finhack_bin: str | None = None,
                   finhack_server: str = DEFAULT_FINHACK_SERVER,
-                  market_readonly: str = DEFAULT_FINHACK_MARKET_SRC, panel: str = "",
+                  market_readonly: str = "", panel: str = "",
                   private_dirs: list[str] | None = None,
                   force: bool = False) -> tuple[bool, str]:
     """写 config.yaml。首次（或 ``--force``）整份生成；已存在的配置**不整份重写**，只按需定点改两项：
@@ -548,11 +546,14 @@ def mount_panel(root: Path, src: str | Path) -> str:
     return str(link)
 
 
-def mount_market(proj: Path, src: str | Path) -> tuple[str, bool]:
+def mount_market(proj: Path, src: str | Path | None) -> tuple[str, bool]:
     """把行情目录以符号链接只读挂到 finhack 项目的 data/market。返回 (说明, 是否告警)。
 
     只在目标位置为空时创建链接；已有真实目录/别的链接一律不动并告警（绝不删除别人的数据）。
+    没给行情源就不挂（不是告警）：新部署没有数据中枢是常态，行情可以走开源数据。
     """
+    if src is None:
+        return "未指定行情源，未挂接（要挂：quantman init --finhack-market <目录>）", False
     src = Path(src)
     link = proj / "data" / "market"
     if link.is_symlink():
@@ -572,7 +573,7 @@ def mount_market(proj: Path, src: str | Path) -> tuple[str, bool]:
     return f"{link} -> {src}（只读挂接）", False
 
 
-def ensure_finhack_project(root: Path, finhack_bin: str | None, market_src: str | Path,
+def ensure_finhack_project(root: Path, finhack_bin: str | None, market_src: str | Path | None,
                            *, skip: bool = False,
                            runner: Callable[..., tuple[int, str]] = _run
                            ) -> tuple[str, str, bool]:
@@ -597,21 +598,21 @@ def ensure_finhack_project(root: Path, finhack_bin: str | None, market_src: str 
 
 
 def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str | None = None,
-         finhack_server: str = DEFAULT_FINHACK_SERVER, market_src: str | Path = DEFAULT_FINHACK_MARKET_SRC,
+         finhack_server: str = DEFAULT_FINHACK_SERVER, market_src: str | Path | None = None,
          force: bool = False, skip_finhack: bool = False, panel: str | Path | None = None,
          private_dirs: list[str] | None = None,
          runner: Callable[..., tuple[int, str]] = _run) -> InitReport:
     """建数据根、写配置、装 packs、建 finhack 项目、挂接面板。幂等；问题进 warnings，不静默。
 
-    ``panel`` 缺省用本机示例位置（存在才挂）；``private_dirs`` 给了才改配置里的清单。
+    ``market_src`` / ``panel`` 不传就不挂——不从任何一台机器上的示例路径猜；``private_dirs`` 给了才改配置里的清单。
     """
     root = Path(root) if root is not None else data_root()
     rep = InitReport(root=root)
     for sub in ("var", "profiles", "skills", "engine_home", "research"):
         (root / sub).mkdir(parents=True, exist_ok=True)
-    panel_src = Path(panel) if panel is not None else Path(DEFAULT_PANEL)
-    panel_cfg = str(panel_src) if panel_src.is_file() else ""
-    if panel_src.is_file():
+    panel_src = Path(panel) if panel else None
+    panel_cfg = str(panel_src) if (panel_src is not None and panel_src.is_file()) else ""
+    if panel_src is not None and panel_src.is_file():
         mounted = mount_panel(root, panel_src)
         if mounted:
             rep.panel_mount, panel_cfg = mounted, mounted

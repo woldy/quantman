@@ -27,7 +27,7 @@ from .doctor import (
     run_all,
 )
 from .llm import DEFAULT_PRESET
-from .paths import DEFAULT_FINHACK_MARKET_SRC, DEFAULT_PORT, data_root
+from .paths import DEFAULT_PORT, data_root
 
 # 尚未落地的子命令 → 计划步骤（提示用，保持诚实：没实现就说没实现）。目前计划内的命令都已实现。
 PLANNED: dict[str, int] = {}
@@ -54,11 +54,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int, default=DEFAULT_PORT, help="dashboard 端口（缺省 %(default)s）")
     p.add_argument("--finhack-bin", help="finhack 可执行文件路径（缺省自动探测）")
     p.add_argument("--finhack-server", default=DEFAULT_FINHACK_SERVER)
-    p.add_argument("--finhack-market", default=DEFAULT_FINHACK_MARKET_SRC,
-                   help="只读挂接的行情目录（缺省 %(default)s）")
+    p.add_argument("--finhack-market",
+                   help="只读挂接的行情目录（不传就不挂；没有数据中枢时行情走开源数据 fetch-open）")
     p.add_argument("--force", action="store_true", help="重写 config.yaml")
     p.add_argument("--skip-finhack", action="store_true", help="不创建 finhack 项目")
-    p.add_argument("--panel", help="A 股面板 parquet（只读挂进数据根 data/panel.parquet；缺省用本机示例位置，存在才挂）")
+    p.add_argument("--panel", help="A 股面板 parquet（只读挂进数据根 data/panel.parquet；不传就不挂）")
     p.add_argument("--private-dir", action="append",
                    help="别人的研究目录：agent 不读其脚本与笔记（引擎拒绝规则，--yolo 也不豁免；可重复传）")
 

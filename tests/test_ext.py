@@ -158,3 +158,21 @@ def test_trade_module_has_no_order_function():
     names = [n for n in dir(tr) if not n.startswith("_") and not n.isupper() and callable(getattr(tr, n))]
     assert not [n for n in names if any(k in n.lower() for k in ("order", "cancel", "place", "transfer"))], names
     assert "不提供下单" in tr.ORDERS_NOT_IMPLEMENTED
+
+
+def test_panel_tool_says_so_when_no_panel_is_configured(monkeypatch, tmp_path):
+    """没配面板：工具返回人话，而不是去读某个机器上的示例文件。"""
+    from quantman.packs.extensions import quant_tools
+
+    monkeypatch.delenv("QUANTMAN_PANEL", raising=False)
+    monkeypatch.setenv("QUANTMAN_HOME", str(tmp_path))       # 数据根里没有挂接点
+    assert quant_tools._panel_path() is None
+    monkeypatch.setenv("QUANTMAN_PANEL", str(tmp_path / "p.parquet"))
+    assert quant_tools._panel_path() == str(tmp_path / "p.parquet")
+
+
+def test_panel_info_requires_an_explicit_path():
+    from quantman import finhack as fh
+
+    with pytest.raises(TypeError):
+        fh.panel_info()

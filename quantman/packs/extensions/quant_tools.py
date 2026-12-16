@@ -34,6 +34,7 @@ from loadn.tools.base import Tool, ToolContext
 
 from quantman import finhack as fh
 from quantman import trade as tr
+from quantman.lab.paths import panel_path as _lab_panel_path
 from quantman.paths import data_root, engine_data_root
 
 TAIL = 1500
@@ -55,8 +56,9 @@ def _finhack_server() -> str:
     return os.environ.get("QUANTMAN_FINHACK_SERVER", "http://127.0.0.1:5000")
 
 
-def _panel_path() -> str:
-    return os.environ.get("QUANTMAN_PANEL", fh.DEFAULT_PANEL)
+def _panel_path() -> str | None:
+    """面板文件的位置；本机没配置返回 None（不猜任何机器上的示例路径）。"""
+    return os.environ.get("QUANTMAN_PANEL") or (str(p) if (p := _lab_panel_path()) is not None else None)
 
 
 def _runs_dir(ctx: ToolContext) -> Path:
@@ -164,6 +166,10 @@ class QuantPanelTool(Tool):
 
     async def execute(self, args: dict, ctx: ToolContext) -> str:
         try:
+            if _panel_path() is None:
+                return _fail("本机未配置面板：面板是私有数据，不属于开源发布——"
+                             "需要时 quantman init --panel <parquet> 或设 QUANTMAN_PANEL；"
+                             "开源行情用 QuantMarketData（先 quantman data fetch-open）")
             if args.get("action") == "info":
                 return _preview(fh.panel_info(_panel_path()))
             out = args.get("out")

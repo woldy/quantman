@@ -471,3 +471,26 @@ def test_init_leaves_no_foreign_market_path_when_source_is_missing(tmp_path):
     root2 = tmp_path / "home2"
     init(root2, skip_finhack=True, market_src=src)
     assert str(src) in (root2 / CONFIG_NAME).read_text(encoding="utf-8")
+
+
+def test_init_mounts_nothing_unless_told_to(tmp_path, monkeypatch):
+    """行情与面板都不再从任何机器上的示例路径猜：不传就不挂，输出与配置里也不出现别人的路径。"""
+    for key in ("QUANTMAN_MARKET", "QUANTMAN_PANEL", "QUANTMAN_HOME"):
+        monkeypatch.delenv(key, raising=False)
+    root = tmp_path / "home"
+    rep = init(root, skip_finhack=True)
+    cfg = bootstrap.read_config(root, whole=True)["quantman"]
+    assert cfg["panel"] == "", cfg
+    assert not cfg.get("finhack_market_readonly"), cfg
+    assert not (root / "data" / "panel.parquet").exists()
+    assert not (root / "finhack_project" / "data" / "market").exists()
+    text = rep.summary() + "\n" + "\n".join(rep.warnings)
+    assert "/data/" not in text and "anaconda" not in text, text
+
+
+def test_market_source_is_mounted_only_when_given(tmp_path):
+    root = tmp_path / "home"
+    (root / "finhack_project").mkdir(parents=True)
+    note, warn = bootstrap.mount_market(root / "finhack_project", None)
+    assert not warn and "未指定行情源" in note
+    assert not (root / "finhack_project" / "data" / "market").exists()
