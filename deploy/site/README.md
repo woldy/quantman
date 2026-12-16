@@ -83,3 +83,8 @@ cd site && npm ci && npm run dev        # http://localhost:5173
 文档区的唯一真源是仓库的 `docs/`：`site/scripts/sync-docs.py` 在每次构建前把它们同步进站点（并改写指向仓库
 其他文件的相对链接）。首页（中英）在 `site/docs/index.md` 与 `site/docs/en/index.md`。徽标在
 `site/docs/public/logo.svg`，品牌色沿用 dashboard 的 `--accent`（`site/docs/.vitepress/theme/custom.css`）。
+
+**构建用的 Vite 是钉过的**：`site/package.json` 的 `overrides` 把 `vite` 钉在 6.4.x（当前 6.4.6）。原因是 VitePress 1.6.4
+（当前最新的稳定版）把 `vite` 写死在 `^5.4.14`，而 Vite 5.4 带着一批不再修的开发服务器漏洞，依赖更新机器人报「修不了」。
+Vite 只在构建时用到，不进发布产物。**解除条件**：VitePress 2.0 出稳定版并且不再要求 Vite 5 时，删掉这个 `overrides`
+并重新生成锁文件。动过站点依赖都要重新跑 `python3 deploy/site/test_site.py dist`。
