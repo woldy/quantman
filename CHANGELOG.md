@@ -15,7 +15,7 @@
   另有几个只出现在变更记录里。现在每个变量一行：作用、不设时的行为、说明。
 - **过时内容**：安装页还在教「`pip install "loadn[webui] @ git+https://…"` 失败怎么办」——loadn 早已从 PyPI 装，这条排错删掉；
   「一键脚本的预构建镜像随第一个正式标签发布」改成实际情况（镜像公开，`latest` 跟随主分支，每次推送另带提交号标签，拉不到时回退源码构建）。
-- **示例里的作者机器路径**：部署、finhack 环境、工具接入三篇文档与 `.env.example` 里的 `/root/anaconda3/envs/finhack-dev`
+- **示例里的作者机器路径**：部署、finhack 环境、工具接入三篇文档与 `.env.example` 里的维护者机器路径（root 用户目录下的 anaconda 环境）
   改成中性的 `/opt/conda/envs/finhack-dev`；`deploy/finhack-smoke.sh` 的 finhack 环境目录从「缺省读某一台机器上的路径」改为必填参数。
 - **密钥扫描**：gitleaks 扫近 200 个提交报的 6 条全是测试里的假密钥（`sk-test-…` 一类，逐条核过）；加 `.gitleaksignore`（按提交指纹）
   并在那 6 行标注 `gitleaks:allow`——复核后 123 个提交 0 条。
