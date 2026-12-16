@@ -166,16 +166,17 @@ class QuantPanelTool(Tool):
 
     async def execute(self, args: dict, ctx: ToolContext) -> str:
         try:
-            if _panel_path() is None:
+            panel = _panel_path()
+            if panel is None:
                 return _fail("本机未配置面板：面板是私有数据，不属于开源发布——"
                              "需要时 quantman init --panel <parquet> 或设 QUANTMAN_PANEL；"
                              "开源行情用 QuantMarketData（先 quantman data fetch-open）")
             if args.get("action") == "info":
-                return _preview(fh.panel_info(_panel_path()))
+                return _preview(fh.panel_info(panel))
             out = args.get("out")
             out_p = str(Path(ctx.cwd) / out) if out else None
             return _preview(fh.panel_slice(
-                _panel_path(), str(args.get("start") or ""), str(args.get("end") or ""),
+                panel, str(args.get("start") or ""), str(args.get("end") or ""),
                 columns=[str(c) for c in (args.get("columns") or [])], out=out_p))
         except fh.FinhackError as e:
             return _fail(str(e))
