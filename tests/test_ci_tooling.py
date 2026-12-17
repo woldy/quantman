@@ -108,6 +108,30 @@ def test_dependabot_is_configured_for_every_ecosystem_in_use():
     assert {("pip", "/"), ("github-actions", "/"), ("npm", "/web"), ("docker", "/")} <= got, got
 
 
+def test_sub_actions_of_one_action_share_one_version_and_are_grouped():
+    """同一个动作的子动作必须同版本（代码扫描动作的 init / autobuild / analyze 版本不一致时直接报错）。
+
+    机器人曾把三步拆成两个请求、各自只升一步，两个都红；所以除版本一致外，还要它们在依赖更新配置里
+    归成一组，通配符要真能盖住用到的名字。上传 / 取产物是一对，同理。
+    """
+    from fnmatch import fnmatch
+
+    used: dict[str, set[str]] = {}
+    for path in WORKFLOWS.values():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            ref = _uses(line)
+            if ref is not None:
+                action, _, rev = ref.partition("@")
+                used.setdefault("/".join(action.split("/")[:2]), set()).add(rev)
+    mixed = {k: sorted(v) for k, v in used.items() if len(v) > 1}
+    assert not mixed, f"同一个动作的子动作版本不一致：{mixed}"
+    cfg = yaml.safe_load((REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    actions = next(u for u in cfg["updates"] if u["package-ecosystem"] == "github-actions")
+    patterns = [p for grp in (actions.get("groups") or {}).values() for p in grp.get("patterns", [])]
+    for family in ("github/codeql-action/init", "actions/upload-artifact", "actions/download-artifact"):
+        assert any(fnmatch(family, p) for p in patterns), f"{family} 没有被归组：{patterns}"
+
+
 def test_audit_ignore_list_is_reasoned():
     """接受的漏洞逐条带原因；空行与注释不算。"""
     lines = (REPO / "scripts" / "audit-ignore.txt").read_text(encoding="utf-8").splitlines()
