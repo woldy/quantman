@@ -264,7 +264,7 @@ def _fn_escape(s: str) -> str:
 
 
 def _path_aliases(d: str) -> list[str]:
-    """原样 + 解析符号链接后的别名（/data/ssd2 与 /mnt/ssd2 是同一处时两个都要拦）。"""
+    """原样 + 解析符号链接后的别名（同一处数据经两条路径可达时，两个都要拦）。"""
     out = [d]
     try:
         resolved = str(Path(d).resolve())
@@ -275,8 +275,8 @@ def _path_aliases(d: str) -> list[str]:
     return out
 
 
-# 递归扫描类命令：以「私有目录的上一级」为根的扫描会把私有目录一起扫进去（2026-12-12 实跑见过
-# `grep -rln "panel.parquet" /data/ssd2/finhack-dev` 与 `find /data/ssd2/finhack-dev …`）
+# 递归扫描类命令：以「私有目录的上一级」为根的扫描会把私有目录一起扫进去（2026-12-12 实跑见过研究员对私有目录的
+# 上一级执行 `grep -rln "panel.parquet" <上一级>` 与 `find <上一级> …`）
 _SCAN_WORDS = ("grep", "egrep", "fgrep", "rg", "ag", "find", "tree", "fd", "ls -R", "ls -r", "du ")
 
 

@@ -168,13 +168,16 @@ def test_trade_module_has_no_order_function():
     assert "不提供下单" in tr.ORDERS_NOT_IMPLEMENTED
 
 
-def test_panel_tool_says_so_when_no_panel_is_configured(monkeypatch, tmp_path):
+def test_panel_tool_says_so_when_no_panel_is_configured(tools, monkeypatch, tmp_path):
     """没配面板：工具返回人话，而不是去读某个机器上的示例文件。"""
     from quantman.packs.extensions import quant_tools
 
     monkeypatch.delenv("QUANTMAN_PANEL", raising=False)
     monkeypatch.setenv("QUANTMAN_HOME", str(tmp_path))       # 数据根里没有挂接点
     assert quant_tools._panel_path() is None
+    out = _run(tools["QuantPanel"], {"action": "info"}, tmp_path)   # 真的调工具，不只是看解析函数
+    assert "未配置面板" in out and "QUANTMAN_PANEL" in out
+    assert "/data/" not in out and "/home/" not in out
     monkeypatch.setenv("QUANTMAN_PANEL", str(tmp_path / "p.parquet"))
     assert quant_tools._panel_path() == str(tmp_path / "p.parquet")
 
