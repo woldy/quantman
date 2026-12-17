@@ -85,10 +85,13 @@ def read(path: str, *, base_url: str = DEFAULT_BASE, timeout: float = HTTP_TIMEO
         raise TradeUnavailable(f"unitrader 接口返回的不是 JSON：{e}") from e
 
 
-def mcp_snippet(*, command: str = "python", args: list[str] | None = None) -> dict:
-    """给 loadn 会话用的 unitrader MCP 声明（.mcp.json 的 mcpServers 条目）；不开启交易工具。"""
+def mcp_snippet(*, args: list[str], command: str = "python") -> dict:
+    """给 loadn 会话用的 unitrader MCP 声明（.mcp.json 的 mcpServers 条目）；不开启交易工具。
+
+    ``args`` 必须由调用方给出（指向使用者自己部署里的服务脚本）——本仓库不随带 unitrader，也不写死任何人的检出目录。
+    """
     return {"command": command,
-            "args": args or ["/data/code/unitrader/mcp/server.py"],
+            "args": list(args),
             "env": {TRADE_ENV_FLAG: "0"}}
 
 

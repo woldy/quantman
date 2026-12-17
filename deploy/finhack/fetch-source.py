@@ -59,7 +59,7 @@ def _download(url: str, dest: str) -> None:
     except OSError as e:
         _fail(
             f"下载 finhack 源码包失败：{url}（{e}）。\n"
-            "  三条路：① 在能访问 GitHub 的机器上构建；② 用 deploy/make-finhack-tarball.sh 生成\n"
+            "  三条路：① 在能访问 GitHub 的机器上构建；② 用 deploy/make-finhack-tarball.sh <commit> <仓库路径> 生成\n"
             "  本地源码包放到 deploy/finhack/；③ 在 .env 里写 QUANTMAN_BUILD_TARGET=app-slim，\n"
             "  构建不带 finhack 的镜像（33 个任务里 30 个照常能跑）。"
         )

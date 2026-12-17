@@ -2,7 +2,7 @@
 
 前置（缺任一项自动跳过）：
 - ``QLIB_PYTHON`` 指向装了 pyqlib 的解释器（本机此前没有任何解释器装了 qlib，见 examples/qlib/README.md）；
-- 本机有 finhack 的 A 股日线（``quantman/paths.py`` 的缺省行情目录）；
+- 本机数据中枢里有 finhack 的 A 股日线（``QUANTMAN_MARKET`` 或 ``quantman init`` 建的挂接点）；
 - 有一个带 pandas 与 pyarrow 的解释器（QuantMan 自己的或 finhack 的）——转换脚本要读 parquet。
 真实数据的小子集，不造数据；不调模型（LightGBM 是本地训练，零 token）。
 """
@@ -16,7 +16,6 @@ from pathlib import Path
 
 import pytest
 
-from quantman import paths
 from quantman.adapters import qlib
 from quantman.doctor import safe_path_flags
 
@@ -48,7 +47,11 @@ def _parquet_python() -> str | None:
 
 
 def _market_src() -> Path | None:
-    src = Path(paths.DEFAULT_FINHACK_MARKET_SRC) / "kline" / "codebased" / "cn_stock" / "1d"
+    from quantman.lab.paths import market_root
+    root = market_root()
+    if root is None:
+        return None
+    src = Path(root) / "kline" / "codebased" / "cn_stock" / "1d"
     return src if (src / "2023.parquet").is_file() and (src / "2024.parquet").is_file() else None
 
 

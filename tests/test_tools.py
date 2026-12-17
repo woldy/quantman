@@ -1,6 +1,8 @@
 """外部工具注册表的用例：形状校验 fail-closed、各类探测的正反路径。"""
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 
 import pytest
@@ -29,6 +31,9 @@ def test_real_registry_loads_and_names_are_unique():
     ("tools:\n  - {name: a, type: plugin}\n  - {name: b, type: cli}\n", "type 非法"),
     ("tools:\n  - {name: a, type: cli}\n  - {name: a, type: http}\n", "重名"),
     ("other: 1\n", "非空列表"),
+    ("tools:\n  - {name: a, type: file}\n", "path 或 resolver"),
+    ("tools:\n  - {name: a, type: file, path: /x, resolver: panel}\n", "path 或 resolver"),
+    ("tools:\n  - {name: a, type: file, resolver: nope}\n", "不认识的 resolver"),
 ])
 def test_malformed_registry_is_rejected(tmp_path, text, needle):
     with pytest.raises(t.RegistryError, match=needle):
@@ -47,6 +52,32 @@ def test_file_probe(tmp_path):
     real.write_bytes(b"0" * 2048)
     ok = t.probe({"name": "panel", "type": "file", "path": str(real)})
     assert ok.status == "ok" and "0.00" in ok.detail
+
+
+def test_bundled_panel_entry_resolves_from_local_config_and_never_guesses(tmp_path, monkeypatch):
+    """随包的 panel 登记不写死路径：按本机配置解析；没配置就明说，不猜任何机器上的位置。"""
+    panel = next(e for e in t.load_registry() if e["name"] == "panel")
+    assert "path" not in panel and panel["resolver"] == "panel"
+    monkeypatch.setenv("QUANTMAN_HOME", str(tmp_path))          # 数据根里没有挂接点
+    monkeypatch.delenv("QUANTMAN_PANEL", raising=False)
+    off = t.probe(panel)
+    assert off.status == "warn" and "未配置" in off.detail and "QUANTMAN_PANEL" in off.detail
+    assert "/data/" not in off.detail and "/home/" not in off.detail
+    real = tmp_path / "p.parquet"
+    real.write_bytes(b"0" * 1024)
+    monkeypatch.setenv("QUANTMAN_PANEL", str(real))
+    on = t.probe(panel)
+    assert on.status == "ok" and str(real) in on.detail
+
+
+def test_bundled_registry_carries_no_machine_path():
+    """随包分发的注册表里不许出现任何人的机器路径（开源项目自检 F-06 的漏网点）。"""
+    unitrader = next(e for e in t.load_registry() if e["name"] == "unitrader")
+    assert unitrader["args"] == [], "unitrader 的服务脚本路径由使用者自己给"
+    for e in t.load_registry():
+        assert not re.search(r"/data/|/home/|/root/|/mnt/", json.dumps(e, ensure_ascii=False)), e["name"]
+    gone = t.probe(unitrader)
+    assert gone.status == "warn" and "MCP 服务脚本" in gone.detail
 
 
 def test_http_probe_down_is_a_warning_with_fix_hint():

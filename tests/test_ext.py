@@ -97,11 +97,19 @@ def test_finhack_api_uses_the_read_only_layer(tools, tmp_path, monkeypatch):
 
 
 def test_panel_and_backtest_errors_are_returned_not_raised(tools, tmp_path, monkeypatch):
+    seen: list[tuple] = []
+
     def boom(*a, **k):
+        seen.append(a)
         raise fh.FinhackError("panel 文件不存在")
+
+    # 面板位置显式给：这条用例不靠「这台机器上恰好配了面板」——没配面板时工具会先返回「未配置」，
+    # 走不到这里要验的错误路径（干净机器上的持续集成就是这么红的）。
+    monkeypatch.setenv("QUANTMAN_PANEL", str(tmp_path / "panel.parquet"))
     monkeypatch.setattr(fh, "panel_info", boom)
     monkeypatch.setattr(fh, "read_backtest_result", boom)
     assert "不存在" in _run(tools["QuantPanel"], {"action": "info"}, tmp_path)
+    assert seen and seen[0][0] == str(tmp_path / "panel.parquet"), seen
     assert "不存在" in _run(tools["QuantBacktest"], {"pkl_path": "/x.pkl"}, tmp_path)
 
 
@@ -158,3 +166,24 @@ def test_trade_module_has_no_order_function():
     names = [n for n in dir(tr) if not n.startswith("_") and not n.isupper() and callable(getattr(tr, n))]
     assert not [n for n in names if any(k in n.lower() for k in ("order", "cancel", "place", "transfer"))], names
     assert "不提供下单" in tr.ORDERS_NOT_IMPLEMENTED
+
+
+def test_panel_tool_says_so_when_no_panel_is_configured(tools, monkeypatch, tmp_path):
+    """没配面板：工具返回人话，而不是去读某个机器上的示例文件。"""
+    from quantman.packs.extensions import quant_tools
+
+    monkeypatch.delenv("QUANTMAN_PANEL", raising=False)
+    monkeypatch.setenv("QUANTMAN_HOME", str(tmp_path))       # 数据根里没有挂接点
+    assert quant_tools._panel_path() is None
+    out = _run(tools["QuantPanel"], {"action": "info"}, tmp_path)   # 真的调工具，不只是看解析函数
+    assert "未配置面板" in out and "QUANTMAN_PANEL" in out
+    assert "/data/" not in out and "/home/" not in out
+    monkeypatch.setenv("QUANTMAN_PANEL", str(tmp_path / "p.parquet"))
+    assert quant_tools._panel_path() == str(tmp_path / "p.parquet")
+
+
+def test_panel_info_requires_an_explicit_path():
+    from quantman import finhack as fh
+
+    with pytest.raises(TypeError):
+        fh.panel_info()

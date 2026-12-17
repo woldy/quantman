@@ -84,17 +84,17 @@ def test_read_refuses_before_dialing():
 
 
 def test_mcp_snippet_keeps_trading_off():
-    snip = tr.mcp_snippet()
+    snip = tr.mcp_snippet(args=[])
     assert snip["env"][tr.TRADE_ENV_FLAG] == "0"
     assert tr.guard_mcp_config({"mcpServers": {"unitrader": snip}}) == []
 
 
 def test_mcp_guard_catches_trading_switch_and_tool_names():
-    on = tr.mcp_snippet()
+    on = tr.mcp_snippet(args=[])
     on["env"][tr.TRADE_ENV_FLAG] = "1"
     problems = tr.guard_mcp_config({"mcpServers": {"unitrader": on}})
     assert any(tr.TRADE_ENV_FLAG in p for p in problems)
-    sneaky = tr.mcp_snippet()
+    sneaky = tr.mcp_snippet(args=[])
     sneaky["args"] = ["/x/server.py", "--enable=place_order"]
     problems2 = tr.guard_mcp_config({"servers": {"unitrader": sneaky}})
     assert any("place_order" in p for p in problems2)

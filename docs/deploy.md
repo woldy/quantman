@@ -103,7 +103,7 @@ docker compose -f deploy/finhack/compose.yaml exec finhack finhack check --targe
 | 上游 | 缺省 | 本地源码包 |
 |---|---|---|
 | loadn（Apache-2.0） | PyPI `loadn[webui]>=0.7.96,<0.8`（含白标缝、完工自检两类误判修复与可配的 Task 子代理超时；到不了 PyPI 时用源码包，见 install.md 排错） | `deploy/make-loadn-tarball.sh <commit>` → `.env` 里 `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz` |
-| finhack（GPL-3.0 / 商业双授权） | GitHub 上游 `new` 分支的公开提交 `71e16e1`（Dockerfile 的 `FINHACK_REF`；可用 `.env` 改） | `deploy/make-finhack-tarball.sh <commit>` → 生成 `deploy/finhack/finhack-src.tar.gz`，构建自动优先用它 |
+| finhack（GPL-3.0 / 商业双授权） | GitHub 上游 `new` 分支的公开提交 `71e16e1`（Dockerfile 的 `FINHACK_REF`；可用 `.env` 改） | `deploy/make-finhack-tarball.sh <commit> <仓库路径>` → 生成 `deploy/finhack/finhack-src.tar.gz`，构建自动优先用它 |
 
 finhack 的 PyPI 版本是 2024 年的旧包，只能从源码装；镜像里是 **finhack 0.0.3.dev2、Python 3.12.16、非 editable 安装**，
 依赖按 finhack 仓库的锁文件（`requirements.txt`）精确安装。源码包旁带 `.sha256` 时构建会核对，对不上直接失败。
@@ -133,29 +133,29 @@ finhack 的 PyPI 版本是 2024 年的旧包，只能从源码装；镜像里是
 
 镜像自带 finhack 之后，这条路只在你想用宿主上那份（例如带未提交改动的开发版）时才需要。三个挂载都必须落在**同一路径**上：
 
-- finhack 的 conda 环境（如 `/root/anaconda3/envs/finhack-dev`）——`finhack` 入口脚本的 shebang 是绝对路径，挪了就跑不起来；
+- finhack 的 conda 环境（如 `/opt/conda/envs/finhack-dev`，换成你的路径）——`finhack` 入口脚本的 shebang 是绝对路径，挪了就跑不起来；
 - finhack 源码树（环境里 `finhack.egg-link` 指向目录的上一级，如 `/path/to/finhack-dev`）——包元数据在源码树里，路径不同会报「No package metadata」；
 - 行情目录挂到容器内的 `/mnt/market`。
 
 ```yaml
 # compose.yaml 的 quantman 服务里加：
 volumes:
-  - /root/anaconda3/envs/finhack-dev:/root/anaconda3/envs/finhack-dev:ro
+  - /opt/conda/envs/finhack-dev:/opt/conda/envs/finhack-dev:ro
   - /path/to/finhack-dev:/path/to/finhack-dev:ro
   - /path/to/finhack-dev/demo_project/data/market:/mnt/market:ro
 environment:
-  QUANTMAN_INIT_FLAGS: --finhack-bin /root/anaconda3/envs/finhack-dev/bin/finhack --finhack-market /mnt/market
+  QUANTMAN_INIT_FLAGS: --finhack-bin /opt/conda/envs/finhack-dev/bin/finhack --finhack-market /mnt/market
 ```
 
 `QUANTMAN_INIT_FLAGS` 只在首次启动生效；之后所有子命令都从数据根的 `config.yaml` 读 finhack 路径（数据根配置优先于
 镜像自带的那份）。环境目录在 `/root` 下时容器要以 root 运行（`user: root`，或给那个目录遍历权限）。
 
-一条命令实测这条路：`deploy/finhack-smoke.sh`（缺省读 `/root/anaconda3/envs/finhack-dev`；可传环境目录与行情目录）。
+一条命令实测这条路：`deploy/finhack-smoke.sh <finhack 环境目录> [行情目录]`（环境目录必填——脚本不猜任何一台机器上的路径）。
 
 ## 实测记录
 
 ```bash
-deploy/finhack-image-smoke.sh          # 缺省测 quantman:local 与 quantman-finhack:local；可传镜像标签与行情目录
+deploy/finhack-image-smoke.sh          # 缺省测 quantman:local 与 quantman-finhack:local；前两个参数换镜像标签，第三个参数是行情目录（必给）
 ```
 
 零 token（模型用 fake provider），三段：
