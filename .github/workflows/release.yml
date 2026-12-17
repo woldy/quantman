@@ -2,6 +2,10 @@ name: release
 
 # 打 v* 标签 → 三样东西，缺一样这次发布就不算数：
 #   ① Python 包：wheel（**自带 dashboard 构建产物与工具包**）+ sdist + SHA256SUMS + CycloneDX 物料清单 + 无密钥签名
+#      签名是一个 Sigstore bundle（SHA256SUMS.sigstore.json：签名、证书链、透明日志凭证与时间戳都在里面）。
+#      任何人可核对：cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+#        --certificate-identity 'https://github.com/woldy/quantman/.github/workflows/release.yml@refs/tags/v<版本>' \
+#        --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
 #   ② 三个镜像（amd64，附构建证明与物料清单）：
 #        ghcr.io/<owner>/quantman:<版本> / :latest     完整镜像（自带 finhack）
 #        ghcr.io/<owner>/quantman:slim-<版本> / :slim  精简镜像（不带 finhack）
@@ -79,14 +83,16 @@ jobs:
           /tmp/sbom-env/bin/pip install -q dist/quantman-*.whl
           cyclonedx-py environment --pyproject pyproject.toml --mc-type library --of JSON -o dist/sbom.cdx.json /tmp/sbom-env/bin/python
           python -c "import json; d=json.load(open('dist/sbom.cdx.json')); print('物料清单：', len(d.get('components', [])), '个组件')"
-      - name: 无密钥签名（cosign：签名与证书随发布页一起给，任何人可离线核对校验和文件没被动过）
-        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac  # sigstore/cosign-installer v3
+      - name: 无密钥签名（cosign v3：签名、证书链与透明日志凭证写进一个 Sigstore bundle，随发布页一起给）
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # sigstore/cosign-installer v4.1.4
       - name: 签名校验和并自验
         working-directory: dist
         run: |
-          cosign sign-blob --yes --output-signature SHA256SUMS.sig --output-certificate SHA256SUMS.pem SHA256SUMS
+          # cosign v3（cosign-installer v4 缺省装的那个）起签名与验签都走 --bundle；
+          # v2 的 --output-signature / --output-certificate / --cert / --signature 已移除（带了会报未知参数）。
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
           # 自验：证书里的身份必须是本仓库的工作流（防「签了个别的证书」），签发方是 GitHub 的 OIDC
-          cosign verify-blob --cert SHA256SUMS.pem --signature SHA256SUMS.sig \
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json \
             --certificate-identity-regexp 'https://github.com/woldy/quantman/.*' \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # actions/upload-artifact v7.0.2
@@ -180,7 +186,6 @@ jobs:
             dist/*.whl
             dist/*.tar.gz
             dist/SHA256SUMS
-            dist/SHA256SUMS.sig
-            dist/SHA256SUMS.pem
+            dist/SHA256SUMS.sigstore.json
             dist/sbom.cdx.json
           generate_release_notes: true

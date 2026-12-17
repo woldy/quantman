@@ -132,6 +132,35 @@ def test_sub_actions_of_one_action_share_one_version_and_are_grouped():
         assert any(fnmatch(family, p) for p in patterns), f"{family} 没有被归组：{patterns}"
 
 
+def test_release_signing_matches_the_cosign_major_version_it_installs():
+    """签名命令必须与安装的 cosign 大版本配套。
+
+    cosign v3（cosign-installer v4 缺省装的那个）去掉了 v2 的 --output-signature / --output-certificate /
+    --cert / --signature，签名与验签都走 --bundle。只升安装器不改命令，发布流水线会在签名那步报未知参数
+    （依赖更新机器人开过这样一个请求）。装 v3 及以上：命令里只能有 v3 还有的参数，发布页附件里有签名写出的那个
+    bundle；装 v2：旧参数原样保留。
+    """
+    text = WORKFLOWS["release.yml"].read_text(encoding="utf-8")
+    m = re.search(r"sigstore/cosign-installer@([0-9a-f]{40})\s*#\s*sigstore/cosign-installer v(\d+)", text)
+    assert m, "cosign-installer 要钉到完整提交哈希并在注释里写版本"
+    release = _yaml(WORKFLOWS["release.yml"])
+    run = "\n".join(s.get("run", "") for s in release["jobs"]["package"]["steps"])
+    signing = [ln for ln in run.splitlines() if "cosign " in ln and not ln.strip().startswith("#")]
+    assert any("sign-blob" in ln for ln in signing) and any("verify-blob" in ln for ln in signing)
+    removed = ("--output-signature", "--output-certificate", " --cert ", "--signature ")
+    if int(m.group(2)) >= 4:
+        stray = [flag for ln in signing for flag in removed if flag in ln]
+        assert not stray, f"cosign v3 已移除这些参数：{stray}"
+        bundle = re.search(r"cosign sign-blob .*?--bundle (\S+)", text)
+        joined = text.replace("\\\n", " ")
+        assert bundle, "签名要用 --bundle 写出 Sigstore bundle"
+        assert f"cosign verify-blob --bundle {bundle.group(1)} " in joined, "自验要用签名写出的同一个 bundle"
+        files = release["jobs"]["release"]["steps"][-1]["with"]["files"].split()
+        assert f"dist/{bundle.group(1)}" in files, "签名写出的 bundle 要挂到发布页"
+    else:
+        assert "--output-signature" in run and "--output-certificate" in run, "cosign v2 的签名命令应保留 v2 的参数"
+
+
 def test_audit_ignore_list_is_reasoned():
     """接受的漏洞逐条带原因；空行与注释不算。"""
     lines = (REPO / "scripts" / "audit-ignore.txt").read_text(encoding="utf-8").splitlines()
