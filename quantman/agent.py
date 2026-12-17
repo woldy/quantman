@@ -184,7 +184,9 @@ def write_brief(ws: Path, idea: str, root: Path, env: dict[str, str], model: str
         "{{FINHACK_PROJECT}}": str(fh.project_path(root)),
         "{{PYTHON}}": env.get("QUANTMAN_PYTHON")
         or "（未找到：面板分析只能用 QuantPanel 切片，或请用户设 QUANTMAN_PYTHON）",
-        "{{PANEL}}": env.get("QUANTMAN_PANEL") or fh.DEFAULT_PANEL,
+        # 没配面板就明说——不把任何一台机器上的示例路径写进任务书（研究员会去读一个不存在的文件）
+        "{{PANEL}}": env.get("QUANTMAN_PANEL")
+        or "本机未配置面板——面板是私有数据，不属于开源发布；面板类切片做不了，研报里如实写明",
         "{{FINHACK_SERVER}}": env.get("QUANTMAN_FINHACK_SERVER") or DEFAULT_FINHACK_SERVER,
         "{{ROLE}}": prof_p.read_text(encoding="utf-8") if prof_p else "",
         # 研究声明里要写「所用模型」：能从配置里知道就先填上，研究员不必猜
