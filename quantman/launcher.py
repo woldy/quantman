@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -25,6 +26,13 @@ from .paths import data_root
 
 LAUNCH_DIR = "var/task-runs"
 KILL_GRACE_S = 8.0
+# 下发请求文件的路径经这个环境变量交给子进程（不走命令行参数：命令行同机 ``ps`` 看得到，环境变量只有同一用户读得到）
+LAUNCH_REQUEST_ENV = "QUANTMAN_LAUNCH_REQUEST"
+# 任务 id 与任务库的解析同一口径（tasks.py）：首位小写字母或数字，其后小写字母 / 数字 / 连字符，最长 41。
+# 下发时再核一次——id 会进命令行参数与日志文件名：带空格、斜杠或前导连字符的值到不了这里。
+_TASK_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
+_PROVIDER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,40}")
+NOTE_MAX = 4000
 
 
 class LaunchError(RuntimeError):
@@ -40,6 +48,7 @@ class Launch:
     finished_at: str = ""
     cancel_requested: bool = False
     log: str = ""
+    request: str = ""      # 下发请求文件（任务 id 与参数在里面；命令行只带这个路径）
     args: list[str] | None = None
     exit_code: int | None = None
     running: bool = field(default=False, compare=False, metadata={"transient": True})   # 读时判定，不落盘
@@ -127,32 +136,54 @@ def launch(task_id: str, *, yolo: bool, root: Path | None = None, max_turns: int
     ``note``：用户给研究员的补充要求——续跑时就是这一轮的任务，首次下发时追加在任务书后面（``--note``）。
     """
     root = Path(root) if root is not None else data_root()
+    if not _TASK_ID.fullmatch(task_id or ""):
+        raise LaunchError(f"任务 id 只能是小写字母、数字与连字符（首位是字母或数字，最长 41 个）：{task_id!r}")
+    if provider and not _PROVIDER.fullmatch(provider):
+        raise LaunchError(f"provider 只能是字母、数字、下划线、点与连字符：{provider!r}")
     if allowed_ids is not None and task_id not in allowed_ids:
         raise LaunchError(f"任务库里有：{'、'.join(allowed_ids)}——没有 {task_id!r}")
     running = [x for x in launches(root) if x.task_id == task_id and x.running]
     if running:
         raise LaunchError(f"任务 {task_id!r} 已有一份下发在跑（pid {running[0].pid}），等它结束或先取消")
     token = f"{time.strftime('%Y%m%d-%H%M%S')}-{task_id}-{uuid.uuid4().hex[:6]}"
-    log = launch_dir(root) / f"{token}.log"
-    log.parent.mkdir(parents=True, exist_ok=True)
-    extra: list[str] = []
+    ldir = launch_dir(root)
+    ldir.mkdir(parents=True, exist_ok=True)
+    # 日志与请求文件共用一个落点：解析后再核一次前缀（token 由任务 id 拼成），守的是「不会被写到别处」；
+    # 后面的路径都从这一个核过的值派生，命令行里带的也只是它
+    base = os.path.realpath(os.path.join(str(ldir), token))
+    if not base.startswith(str(os.path.realpath(ldir)) + os.sep):
+        raise LaunchError(f"下发文件落点不在下发目录里——任务 id 不合规：{task_id!r}")
+    log, request = Path(f"{base}.log"), Path(f"{base}.request.json")
+    extra: list[str] = []          # 记录里给人看的参数（与请求文件里的字段一一对应）
+    spec: dict[str, object] = {"task_id": task_id}
     if yolo:
         extra.append("--yolo")
+        spec["yolo"] = True
     if max_turns:
         extra += ["--max-turns", str(int(max_turns))]
+        spec["max_turns"] = int(max_turns)
     if attempts:
         extra += ["--attempts", str(int(attempts))]
+        spec["attempts"] = int(attempts)
     if provider:
         extra += ["--provider", provider]
+        spec["provider"] = provider
     if timeout_s:
         extra += ["--timeout", str(float(timeout_s))]
+        spec["timeout"] = float(timeout_s)
     if resume:
         extra.append("--resume")
+        spec["resume"] = True
     note = (note or "").strip()
     if note:
-        extra += ["--note", note[:4000]]
-    cmd = [sys.executable, "-m", "quantman.cli", "task", "run", task_id, "--home", str(root), *extra]
-    env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+        extra.append(f"--note={note[:NOTE_MAX]}")
+        spec["note"] = note[:NOTE_MAX]
+    # 用户给的参数（尤其补充要求）不进命令行：写进一份只对所有者可读的请求文件；子进程靠 ``--request``
+    # 知道要读它，路径经环境变量给——命令行里只有我们自己认得的开关与数据根。同机其他人 ``ps`` 看不到研究文本，
+    # 以连字符开头的值也到不了参数解析那一步。
+    _write_request(request, spec)
+    cmd = [sys.executable, "-m", "quantman.cli", "task", "run", "--request", "--home", str(root)]
+    env = {**os.environ, "PYTHONUNBUFFERED": "1", LAUNCH_REQUEST_ENV: str(request)}
     with open(log, "ab") as fh:
         try:
             p = runner(cmd, cwd=str(root), stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
@@ -160,10 +191,18 @@ def launch(task_id: str, *, yolo: bool, root: Path | None = None, max_turns: int
         except OSError as e:
             raise LaunchError(f"无法启动 quantman task run：{e}") from e
     rec = Launch(token=token, task_id=task_id, pid=p.pid, started_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-                 log=str(log), args=extra, running=True)
+                 log=str(log), request=str(request), args=extra, running=True)
     _procs[token] = p
     _record(rec, root)
     return rec
+
+
+def _write_request(path: Path, spec: dict) -> None:
+    """下发请求文件：0600，只给所有者读（里面有用户写的补充要求）。"""
+    data = json.dumps(spec, ensure_ascii=False, indent=2).encode("utf-8")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
 
 
 def cancel(token: str, *, root: Path | None = None) -> Launch:

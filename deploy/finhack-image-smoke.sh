@@ -10,15 +10,16 @@
 #   C compose 一条命令路径：临时项目名 + 临时卷 + 临时端口 → docker compose up -d --build →
 #     入口脚本自动用镜像里的 finhack 初始化 → /api/qm/health 与 /api/qm/finhack/vendors 200 → down -v
 #
-# 用法（仓库根目录）：deploy/finhack-image-smoke.sh [完整镜像] [独立镜像] [行情目录]
-#   镜像缺省 quantman:local 与 quantman-finhack:local（与两份 compose 文件同名）；行情目录缺省用本机示例位置。
+# 用法（仓库根目录）：deploy/finhack-image-smoke.sh [完整镜像] [独立镜像] <行情目录>
+#   镜像缺省 quantman:local 与 quantman-finhack:local（与两份 compose 文件同名）；行情目录必须给——行情在哪只有你自己知道，
+#   脚本不猜任何机器上的位置。
 #   C 段会按 compose.yaml 重新构建并覆盖 quantman:local 这个标签；loadn 的源码沿用 .env 里的 LOADN_SPEC。
 # 退出码：0 = 全部通过。
 set -u
 cd "$(dirname "$0")/.." || exit 2
 FULL=${1:-quantman:local}
 STANDALONE=${2:-quantman-finhack:local}
-MARKET=${3:-/data/ssd2/finhack-dev/demo_project/data/market}
+MARKET=${3:?用法: deploy/finhack-image-smoke.sh [完整镜像] [独立镜像] <行情目录>（第三个参数给一个 finhack 行情目录）}
 fail=0
 section() { echo; echo "########## $*"; }
 

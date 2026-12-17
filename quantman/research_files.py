@@ -52,12 +52,18 @@ def workspace(research_root: Path, slug: str) -> Path | None:
     if (not slug or len(slug) > 200 or slug in (".", "..")
             or any(c in slug for c in ("/", "\\", "\x00"))):
         return None
-    try:
-        root = research_root.resolve(strict=True)
-        ws = (research_root / slug).resolve(strict=True)
-    except (OSError, RuntimeError):
+    # 解析后再核前缀（符号链接、``..`` 都在 realpath 之后现形）；对照的是「根目录 + 分隔符」，
+    # 所以根目录自己与名字相近的兄弟目录都不算在其内。最后仍要求是根目录的直接子目录。
+    root = os.path.realpath(research_root)
+    ws = os.path.realpath(os.path.join(root, slug))
+    if not ws.startswith(_under(root)):
         return None
-    return ws if ws.parent == root and ws.is_dir() else None
+    return Path(ws) if os.path.dirname(ws) == root and os.path.isdir(ws) else None
+
+
+def _under(root: str) -> str:
+    """``root`` 之下的路径共有的前缀：根目录本身加路径分隔符（根目录自己不算在其内）。"""
+    return root if root.endswith(os.sep) else root + os.sep
 
 
 def _parts(rel: str) -> list[str]:
@@ -74,25 +80,21 @@ def resolve(ws: Path, rel: str, roots: tuple[str, ...] = ALLOWED_ROOTS) -> Path 
             or any(p.startswith(".") for p in parts)):
         return None
     top, rest = parts[0], parts[1:]
-    if top in ALLOWED_FILES and not rest:
-        base = ws
-    elif top in roots and rest:
-        base = ws / top
-    else:
+    if not ((top in ALLOWED_FILES and not rest) or (top in roots and rest)):
         return None
-    try:
-        home = ws.resolve(strict=True)
-        root = base.resolve(strict=True)
-        target = base.joinpath(*(rest if base != ws else parts)).resolve(strict=True)
-    except (OSError, RuntimeError):
+    # 解析后再核前缀：``..``、绝对路径、符号链接把路径指到别处，都在 realpath 之后现形
+    home = os.path.realpath(ws)
+    root = os.path.join(home, top)
+    target = os.path.realpath(os.path.join(root, *rest))
+    if not target.startswith(_under(home)):
         return None
     # 顶层白名单文件必须就是它本身（attestations.json -> secrets.yaml 这类符号链接拒）；
     # 子树根本身必须是工作区里的真实目录（notes -> /etc 这类符号链接整棵拒），目标仍在其下
-    inside = (target == home / top if base == ws
-              else root == home / top and root in target.parents)
-    if not inside or not target.is_file():
+    inside = (target == root if not rest
+              else os.path.realpath(root) == root and target.startswith(_under(root)))
+    if not inside or not os.path.isfile(target):
         return None
-    return target
+    return Path(target)
 
 
 def content_type(name: str) -> str:

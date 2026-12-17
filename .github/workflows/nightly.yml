@@ -55,7 +55,12 @@ jobs:
       - name: 实际装到了什么版本
         run: python -m pip list | grep -iE "^(loadn|fastapi|uvicorn|pydantic) "
       - name: 全量测试（零 token）：过了就说明兼容上界可以抬
-        run: python -m pytest tests/ -p no:cacheprovider
+        # 排除两个「断言 pyproject 里写着上界」的打包用例：这个作业上一步刚把上界删了，它们在这里必然红——
+        # 它们验的是声明而不是兼容性。第一次真实排期运行（2026-12-17）就是这么红的：2 失败 / 691 过。
+        run: |
+          python -m pytest tests/ -p no:cacheprovider \
+            --deselect tests/test_packaging.py::test_pyproject_declares_the_dependency_with_a_bound_and_the_links \
+            --deselect tests/test_packaging.py::test_wheel_ships_packs_and_the_dashboard
 
   audit:
     name: audit · 依赖漏洞每日一查

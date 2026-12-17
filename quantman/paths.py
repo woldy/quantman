@@ -6,10 +6,9 @@ from pathlib import Path
 
 APP_NAME = "QuantMan"
 DEFAULT_PORT = 8793
-# 只读挂接的行情目录（finhack-dc 生产、demo_project 消费的同一份数据）
-DEFAULT_FINHACK_MARKET_SRC = "/data/ssd2/finhack-dev/demo_project/data/market"
-# A 股面板（含退市股）的本机示例位置：`quantman init --panel` 可换；agent 只经数据根的只读挂接点读它
-DEFAULT_PANEL = "/data/ssd2/finhack-dev/paper_exp/data/panel.parquet"
+# 行情目录与面板都**没有**缺省路径：`quantman init --finhack-market / --panel` 显式挂接，或设环境变量
+# QUANTMAN_MARKET / QUANTMAN_PANEL。这里以前写着维护者机器上的两个示例位置并被当作缺省值到处用——
+# 没配面板的新用户，研究员会被派去读一个不存在的文件（开源项目自检 F-06）。
 
 _PKG_DIR = Path(__file__).resolve().parent
 

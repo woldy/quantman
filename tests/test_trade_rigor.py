@@ -113,9 +113,12 @@ def test_read_success_returns_status_and_json_data(monkeypatch):
 
 
 def test_mcp_snippet_literal_shape():
-    assert tr.mcp_snippet() == {"command": "python",
-                                "args": ["/data/code/unitrader/mcp/server.py"],
-                                "env": {"UNITRADER_MCP_TRADE": "0"}}
+    # 服务脚本必须由调用方给：本仓库不随带 unitrader，缺省值不写任何人的检出目录
+    assert tr.mcp_snippet(args=[]) == {"command": "python",
+                                      "args": [],
+                                      "env": {"UNITRADER_MCP_TRADE": "0"}}
+    with pytest.raises(TypeError):
+        tr.mcp_snippet()
     custom = tr.mcp_snippet(command="python3.13", args=["/opt/srv.py"])
     assert custom["command"] == "python3.13" and custom["args"] == ["/opt/srv.py"]
     assert custom["env"]["UNITRADER_MCP_TRADE"] == "0"
@@ -138,12 +141,12 @@ def test_guard_mcp_config_missing_env_or_unrelated_servers_pass():
 
 
 def test_guard_mcp_config_reports_server_name_and_tool():
-    on = tr.mcp_snippet()
+    on = tr.mcp_snippet(args=[])
     on["env"]["UNITRADER_MCP_TRADE"] = "1"
     problems = tr.guard_mcp_config({"servers": {"unitrader": on}})
     assert len(problems) == 1 and "UNITRADER_MCP_TRADE" in problems[0] and "unitrader" in problems[0]
 
-    sneaky = tr.mcp_snippet()
+    sneaky = tr.mcp_snippet(args=[])
     sneaky["args"] = ["/x/server.py", "--enable=cancel_order"]
     problems2 = tr.guard_mcp_config({"mcpServers": {"unitrader": sneaky}})
     assert len(problems2) == 1 and "cancel_order" in problems2[0] and "unitrader" in problems2[0]

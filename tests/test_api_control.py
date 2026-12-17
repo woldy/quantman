@@ -94,7 +94,7 @@ def test_lessons_endpoints(tmp_path, client):
 
 # ------------------------------------------------------------------ 端点池
 EP = {"name": "main", "provider": "openai_compat", "base_url": "https://a.example/v1", "model": "m",
-      "api_key": "sk-live-1234567890", "priority": 10}
+      "api_key": "sk-live-1234567890", "priority": 10}  # gitleaks:allow 测试用假密钥
 
 
 def test_pool_endpoints_crud_without_leaking_keys(client, tmp_path):
