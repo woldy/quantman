@@ -135,8 +135,8 @@ python3.12 -m venv .venv
 # Create the data root, set a model endpoint, check, and serve
 .venv/bin/quantman init
 .venv/bin/quantman demo seed                 # optional: sample data to see what it looks like
-.venv/bin/quantman model set --preset deepseek --api-key-stdin
-.venv/bin/quantman doctor                    # a pip install without finhack: this probe is ✗ by design
+.venv/bin/quantman model set --preset deepseek --api-key-stdin   # waits for you to paste the key, then Enter (no echo)
+.venv/bin/quantman doctor                    # a pip install without finhack: this probe is ✗ by design; without a key llm is ✗ too
 .venv/bin/quantman serve                     # http://127.0.0.1:8793
 ```
 

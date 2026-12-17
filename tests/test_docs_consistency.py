@@ -132,15 +132,22 @@ def test_cli_reference_command_tree_is_generated_not_hand_copied():
 
 
 def test_cli_reference_index_only_lists_real_commands():
-    """手写的「按用途找命令」索引表里，每条 `quantman <子命令>` 的第一个词都必须是真实存在的一级命令（防写错、防改名后漏改）。"""
+    """手写的「按用途找命令」索引表里，每条 `quantman <子命令>` 都必须真实存在：一级命令逐条核，
+    写了完整二级命令的（`quantman demo seed`、`quantman gate check`…）二级也核——独立评审用变异证明过只核一级时改错二级拦不住。"""
     import json
 
     tree = json.loads(_cli_reference("--json"))
-    top = {n["path"] for n in tree if " " not in n["path"]}
+    by_path = {n["path"]: n for n in tree}
+    top = {p for p in by_path if " " not in p}
+    subs = {p: set(by_path[p]["subcommands"]) for p in top}
     hand_written = (REPO / "docs" / "cli.md").read_text(encoding="utf-8").split(_CLI_AUTO_START)[0]
     listed = set(re.findall(r"`quantman ([a-z][a-z0-9-]*)", hand_written))
     assert listed, "索引表里没有找到任何 `quantman <子命令>`：写法变了就同步这个用例"
     assert listed <= top, f"索引表里有不存在的命令：{sorted(listed - top)}"
+    wrong_sub = sorted(f"{cmd} {sub}" for cmd, sub in
+                       re.findall(r"`quantman ([a-z][a-z0-9-]*) ([a-z][a-z0-9-]*)", hand_written)
+                       if cmd in subs and sub not in subs[cmd])
+    assert not wrong_sub, f"索引表里有不存在的二级命令：{wrong_sub}"
 
 
 def test_release_badge_shows_the_package_version():

@@ -50,8 +50,8 @@ python3.12 -m venv .venv                                       # Python 3.11–3
 .venv/bin/pip install "./quantman-0.1.0-py3-none-any.whl[lab,lab-quantlib,open-data]"   # numerical stack / QuantLib / open data; drop what you do not need from the brackets
 .venv/bin/quantman --version                                   # quantman 0.1.0
 .venv/bin/quantman init && .venv/bin/quantman demo seed
-.venv/bin/quantman model set --preset deepseek --api-key-stdin
-.venv/bin/quantman doctor                                      # a pip install without finhack: this probe is ✗ (exit 1) by design — go on
+.venv/bin/quantman model set --preset deepseek --api-key-stdin   # this line waits for you to paste the key, then Enter (no echo); or feed it with echo 'sk-…' | …
+.venv/bin/quantman doctor                                      # a pip install without finhack: the finhack probe is ✗ (exit 1) by design; without a key in the previous step llm is ✗ too
 .venv/bin/quantman serve                                       # port taken: serve --port 18793
 ```
 
@@ -82,7 +82,7 @@ git clone https://github.com/woldy/quantman.git && cd quantman
 python3.12 -m venv .venv                                 # Python 3.11–3.12; see step 0 of the README quick start if the system has none
 .venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"     # numerical stack / QuantLib / open-data interface; drop what you do not need. loadn (>=0.7.96) is installed from PyPI as a dependency
 (cd web && npm ci && npm run lint && npm run build)      # the dashboard is a built front end — a source checkout has to build it (needs Node; about 10 seconds)
-.venv/bin/quantman init && .venv/bin/quantman demo seed && .venv/bin/quantman model set --preset deepseek --api-key-stdin
+.venv/bin/quantman init && .venv/bin/quantman demo seed && .venv/bin/quantman model set --preset deepseek --api-key-stdin   # the last part stops and waits for you to paste the key (no echo)
 .venv/bin/quantman doctor                                   # a pip install without finhack: this probe is ✗ (exit 1) by design — go on
 .venv/bin/quantman serve                                    # port taken: serve --port 18793
 ```

@@ -135,8 +135,8 @@ python3.12 -m venv .venv
 # 建数据根、配模型端点、体检、启动
 .venv/bin/quantman init
 .venv/bin/quantman demo seed                 # 可选：示例数据，先看看产品长什么样
-.venv/bin/quantman model set --preset deepseek --api-key-stdin
-.venv/bin/quantman doctor                    # pip 安装没带 finhack：这一项 ✗ 属预期
+.venv/bin/quantman model set --preset deepseek --api-key-stdin   # 等你粘贴密钥后回车（不回显）
+.venv/bin/quantman doctor                    # pip 安装没带 finhack：这一项 ✗ 属预期；上一步没配上密钥时 llm 也是 ✗
 .venv/bin/quantman serve                     # http://127.0.0.1:8793
 ```
 

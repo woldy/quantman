@@ -43,8 +43,8 @@ python3.12 -m venv .venv                                       # 要 Python 3.11
 .venv/bin/pip install "./quantman-0.1.0-py3-none-any.whl[lab,lab-quantlib,open-data]"   # 数值栈 / QuantLib / 开源数据接口；不要的从方括号里去掉
 .venv/bin/quantman --version                                   # quantman 0.1.0
 .venv/bin/quantman init && .venv/bin/quantman demo seed
-.venv/bin/quantman model set --preset deepseek --api-key-stdin
-.venv/bin/quantman doctor                                      # pip 安装没带 finhack：这一项是 ✗、退出码 1，属预期，不影响下一步
+.venv/bin/quantman model set --preset deepseek --api-key-stdin   # 这一行在等你粘贴密钥，回车结束（不回显）；也可以 echo 'sk-…' | 喂进去
+.venv/bin/quantman doctor                                      # pip 安装没带 finhack：finhack 这一项是 ✗、退出码 1，属预期；上一步没配上密钥时 llm 也是 ✗
 .venv/bin/quantman serve                                       # 端口被占：serve --port 18793
 ```
 
@@ -72,7 +72,7 @@ git clone https://github.com/woldy/quantman.git && cd quantman
 python3.12 -m venv .venv                                 # 要 Python 3.11–3.12；系统没有时怎么装见 README 快速开始第 0 步
 .venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"     # 数值栈 / QuantLib / 开源数据接口；不需要的可以去掉。loadn（>=0.7.96）作为依赖从 PyPI 一起装
 (cd web && npm ci && npm run lint && npm run build)      # dashboard 是前端产物，源码检出要自己构建（需要 Node；约 10 秒）
-.venv/bin/quantman init && .venv/bin/quantman demo seed && .venv/bin/quantman model set --preset deepseek --api-key-stdin
+.venv/bin/quantman init && .venv/bin/quantman demo seed && .venv/bin/quantman model set --preset deepseek --api-key-stdin   # 最后一段会停下来等你粘贴密钥（不回显）
 .venv/bin/quantman doctor                                   # pip 安装没带 finhack：这一项是 ✗、退出码 1，属预期，不影响下一步
 .venv/bin/quantman serve                                    # 端口被占：serve --port 18793
 ```

@@ -75,7 +75,7 @@ tests/              单元 + 端到端（含真浏览器冒烟）
                       artifacts/    研报、图（交付物）
                       notes/        过程笔记、复核意见
                       work/         脚本、结果文件、stream.jsonl（审计流）
-                      attestations.json  研究声明：五个键（可选）
+                      attestations.json  三项必需的声明 + 研究声明五键 + 证据登记
                                                   │
                                                   ▼
                               quantman gate check <工作区>
@@ -125,8 +125,9 @@ tests/              单元 + 端到端（含真浏览器冒烟）
   引擎在同一个容器里，裸 `finhack` 会绕开 `quantman finhack` 的守卫。
 - **镜像里的 finhack 版本钉死**：finhack 源码提交写死在 Dockerfile（`FINHACK_REF`），升级靠重建；缺系统库这类
   「装得上、跑不起来」的问题靠构建期全量 import 自检（`deploy/finhack/check-imports.py`）拦在构建时。
-- **loadn 起引擎走环境白名单**：`QUANTMAN_*` 到不了引擎，用 `quantman-engine` 包装在 exec 前补齐；
-  命令行研究这条路另有点名透传清单（`config.yaml` 的 `engines.loadn.pass_env`，见 `docs/deploy.md`）。没改 loadn 源码。
+- **loadn 起引擎走环境白名单**：dashboard 会话由控制面起引擎，`QUANTMAN_*` 到不了它——用 `quantman-engine` 包装在 exec 前补齐；
+  命令行研究这条路（`quantman research` / `task run` 自己拉起子进程）把 `QUANTMAN_*` 直接带过去，另有点名透传清单
+  （`config.yaml` 的 `engines.loadn.pass_env`，见 `docs/deploy.md`）。没改 loadn 源码。
 - **pip 安装形态的 dashboard 是预构建产物**：`scripts/build_wheel.sh` 先 `npm run build` 再把 `web/dist`
   塞进 `quantman/static`；不从源码构建就只能用占位页。
 - **Windows/macOS 只有静态审计**：进程控制与符号链接都做了降级，但没有真机验证。
