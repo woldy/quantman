@@ -69,6 +69,7 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 | `QUANTMAN_IMAGE_FINHACK` | 容器入口脚本用哪个 finhack 可执行文件（容器） | `/opt/fh/bin/finhack`（镜像自带） | 调试镜像里的 finhack 环境时才设 |
 | `QUANTMAN_MARKET_READONLY` | 行情只读挂接点 | 由配置里的行情挂接带出 | **内部变量**：`quantman init --finhack-market` 写配置，启动引擎时注入，不用手设 |
 | `QUANTMAN_PRIVATE_DIRS` | 研究员不许读的私有目录清单 | 由配置里的 `private_dirs` 带出 | **内部变量**：`quantman init --private-dir` 写配置，启动引擎时注入，不用手设 |
+| `QUANTMAN_LAUNCH_REQUEST` | 下发端写的请求文件（JSON）的路径 | 无 | **内部变量**：控制面（网页 / MCP）下发任务时设；命令行用户用 `quantman task run --request <文件>` |
 | `TUSHARE_TOKEN` | tushare 令牌 | 无 | 不落盘、不打印 |
 | `QUANTMAN_TUSHARE_CONF` | 含 `[ts] token=…` 的 ini | 无 | 与 `TUSHARE_TOKEN` 二选一 |
 | `ALPHALENS_PYTHON` / `QUANTSTATS_PYTHON` / `QLIB_PYTHON` | 对拍库、qlib 所在的解释器 | 自动探测 | 见 [工具接入](tool-integration.md) |
@@ -76,7 +77,7 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 | `LOADN_TASK_TIMEOUT_S` | 子代理的超时秒数 | 引擎缺省（3600） | 另有两个更高优先级的入口，见 [给它任务](tasks.md) |
 | `LOADN_PROVIDER` / `LOADN_BASE_URL` / `LOADN_API_KEY` / `LOADN_MODEL` | 模型端点 | 无 | 容器写在 `.env`；源码安装用 `quantman model set`，见 [模型端点配置](llm.md) |
 
-标「内部变量」的两行是 `quantman init` 写进配置、启动引擎时再注入的——列在这里只为源码读到的每个变量都有出处，不用手设。
+标「内部变量」的三行不面向用户：两行由 `quantman init` 写进配置、启动引擎时再注入，一行由控制面下发任务时设——列在这里只为源码读到的每个变量都有出处，不用手设。
 这张表由用例守着（`tests/test_docs_consistency.py`）：源码或部署脚本里新读一个变量而没写进表，测试直接判红。
 
 `quantman doctor --online` 会把必需项的真实状态列出来；改了环境变量不生效时先看它的「←」标注——每一项都写着值是从哪来的。
