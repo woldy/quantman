@@ -97,11 +97,19 @@ def test_finhack_api_uses_the_read_only_layer(tools, tmp_path, monkeypatch):
 
 
 def test_panel_and_backtest_errors_are_returned_not_raised(tools, tmp_path, monkeypatch):
+    seen: list[tuple] = []
+
     def boom(*a, **k):
+        seen.append(a)
         raise fh.FinhackError("panel 文件不存在")
+
+    # 面板位置显式给：这条用例不靠「这台机器上恰好配了面板」——没配面板时工具会先返回「未配置」，
+    # 走不到这里要验的错误路径（干净机器上的持续集成就是这么红的）。
+    monkeypatch.setenv("QUANTMAN_PANEL", str(tmp_path / "panel.parquet"))
     monkeypatch.setattr(fh, "panel_info", boom)
     monkeypatch.setattr(fh, "read_backtest_result", boom)
     assert "不存在" in _run(tools["QuantPanel"], {"action": "info"}, tmp_path)
+    assert seen and seen[0][0] == str(tmp_path / "panel.parquet"), seen
     assert "不存在" in _run(tools["QuantBacktest"], {"pkl_path": "/x.pkl"}, tmp_path)
 
 
