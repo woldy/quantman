@@ -27,7 +27,7 @@ from .doctor import (
     run_all,
 )
 from .llm import DEFAULT_PRESET
-from .paths import DEFAULT_FINHACK_MARKET_SRC, DEFAULT_PORT, data_root
+from .paths import DEFAULT_PORT, data_root
 
 # 尚未落地的子命令 → 计划步骤（提示用，保持诚实：没实现就说没实现）。目前计划内的命令都已实现。
 PLANNED: dict[str, int] = {}
@@ -54,11 +54,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int, default=DEFAULT_PORT, help="dashboard 端口（缺省 %(default)s）")
     p.add_argument("--finhack-bin", help="finhack 可执行文件路径（缺省自动探测）")
     p.add_argument("--finhack-server", default=DEFAULT_FINHACK_SERVER)
-    p.add_argument("--finhack-market", default=DEFAULT_FINHACK_MARKET_SRC,
-                   help="只读挂接的行情目录（缺省 %(default)s）")
+    p.add_argument("--finhack-market",
+                   help="只读挂接的行情目录（不传就不挂；没有数据中枢时行情走开源数据 fetch-open）")
     p.add_argument("--force", action="store_true", help="重写 config.yaml")
     p.add_argument("--skip-finhack", action="store_true", help="不创建 finhack 项目")
-    p.add_argument("--panel", help="A 股面板 parquet（只读挂进数据根 data/panel.parquet；缺省用本机示例位置，存在才挂）")
+    p.add_argument("--panel", help="A 股面板 parquet（只读挂进数据根 data/panel.parquet；不传就不挂）")
     p.add_argument("--private-dir", action="append",
                    help="别人的研究目录：agent 不读其脚本与笔记（引擎拒绝规则，--yolo 也不豁免；可重复传）")
 
@@ -96,7 +96,10 @@ def build_parser() -> argparse.ArgumentParser:
     k.add_argument("id", help="任务 id")
     k.add_argument("--home", help="数据根")
     k = ksub.add_parser("run", help="下发任务：以任务正文跑一次研究（旗标同 research）")
-    k.add_argument("id", help="任务 id")
+    k.add_argument("id", nargs="?", help="任务 id（给了 --request 时可省：id 在请求文件里）")
+    k.add_argument("--request", nargs="?", const="", default=None,
+                   help="下发端写的请求文件（JSON）：任务 id 与参数都在里面——网页 / MCP 下发时用。"
+                        "不带值时路径取自环境变量 QUANTMAN_LAUNCH_REQUEST；用户写的补充要求不进命令行参数")
     k.add_argument("--home", help="数据根")
     k.add_argument("--provider", help="LOADN_PROVIDER（测试用 fake；缺省沿用环境）")
     k.add_argument("--model", help="模型（可填档位别名 sonnet/opus/haiku）")
@@ -425,6 +428,9 @@ def _model_cmd(args: argparse.Namespace) -> int:
         return 0
     if args.model_cmd == "show":
         cfg = resolve(home)
+        # 打印的是密钥指纹（首尾各 4 位，见 mask_key），不是明文——让人认得出配的是哪把钥匙，
+        # 又不至于把钥匙抄进终端记录。（注记必须独占一行、紧贴落点的上一行才生效。）
+        # codeql[py/clear-text-logging-sensitive-data]
         print(json.dumps(cfg.to_dict(), ensure_ascii=False, indent=2) if args.json else render(cfg))
         return 0 if cfg.configured else 1
     if args.model_cmd == "set":
@@ -457,6 +463,8 @@ def _model_cmd(args: argparse.Namespace) -> int:
         cfg = resolve(home)
         res = test_endpoint(cfg, timeout=args.timeout, chat=not args.no_chat)
         if args.json:
+            # to_dict 里只有 api_key_masked（指纹），没有明文。
+            # codeql[py/clear-text-logging-sensitive-data]
             print(json.dumps({"endpoint": cfg.to_dict(), **res.to_dict()}, ensure_ascii=False, indent=2))
         else:
             print(render(cfg))
@@ -497,6 +505,8 @@ def _model_pool_cmd(args: argparse.Namespace) -> int:
             mark = "▶ " if active and x["name"] == active.name else "  "
             state = f"冷却 {max(1, x['cooldown_left_s'] // 60)} 分钟" if x["cooling"] else "可用"
             print(f"{mark}{x['name']:<12}{x['source']:<9}{x['priority']:>6}  {state:<12}{x['provider']:<13}{x['model']}")
+            # 端点池给的是 masked()（首尾各 3 位），不是明文。
+            # codeql[py/clear-text-logging-sensitive-data]
             print(f"  {'':<12}{x['base_url']}  密钥 {x['api_key'] or '（无）'}")
         if len(st) == 1:
             print("\n只有一个端点：被网关限流时只能等它冷却。加一个备用——quantman model endpoint-add --name spare --preset <预设> --model <模型> --api-key-stdin")
@@ -968,6 +978,46 @@ GATE_FEEDBACK = (
     "直到退出码 0；确实做不到的，如实写明卡在哪道门、为什么，再给出最终结论。")
 
 
+_LAUNCH_FIELDS = {"yolo": bool, "resume": bool, "max_turns": int, "attempts": int, "timeout": float,
+                  "provider": str, "note": str}
+
+
+def _apply_launch_request(args: argparse.Namespace) -> str | None:
+    """``--request``：下发端（网页 / MCP）把任务 id 与参数写成一份请求文件，命令行只带这一个路径。
+
+    用户写的补充要求因此不进命令行参数（同机其他人 ``ps`` 看不到），以连字符开头的值也到不了参数解析那一步。
+    文件虽是本机写的，读出来的东西照样按外来数据对待：键与类型逐项核对，不对就拒。
+    """
+    from pathlib import Path
+
+    try:
+        spec = json.loads(Path(args.request).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return f"quantman task：读不出下发请求文件 {args.request}（{type(e).__name__}）"
+    if not isinstance(spec, dict) or not isinstance(spec.get("task_id"), str) or not spec["task_id"]:
+        return "quantman task：下发请求文件里没有 task_id"
+    unknown = sorted(set(spec) - {"task_id", *_LAUNCH_FIELDS})
+    if unknown:
+        return f"quantman task：下发请求文件里有不认识的键：{'、'.join(unknown)}"
+    for key, kind in _LAUNCH_FIELDS.items():
+        if key not in spec:
+            continue
+        v = spec[key]
+        ok = (isinstance(v, bool) if kind is bool else
+              isinstance(v, int) and not isinstance(v, bool) if kind is int else
+              isinstance(v, (int, float)) and not isinstance(v, bool) if kind is float else
+              isinstance(v, str))
+        if not ok:
+            return f"quantman task：下发请求文件里 {key} 的类型不对（应为 {kind.__name__}）"
+    if args.id and args.id != spec["task_id"]:
+        return f"quantman task：命令行给的任务 id（{args.id!r}）与请求文件里的（{spec['task_id']!r}）不一致"
+    args.id = spec["task_id"]
+    for key in _LAUNCH_FIELDS:
+        if key in spec:
+            setattr(args, key, spec[key])
+    return None
+
+
 def _task_cmd(args: argparse.Namespace) -> int:
     """task list / show / run。
 
@@ -982,6 +1032,21 @@ def _task_cmd(args: argparse.Namespace) -> int:
     # 写错的任务书不加载、也不拖垮整个任务库：原因在这里点名（研究列表、下发接口同理）
     tasks = tk.load_tasks(_home(args))
     problems = tk.task_problems(_home(args))
+    if args.kcmd == "run" and getattr(args, "request", None) is not None:
+        if not args.request:               # 光一个 --request：路径在下发端给的环境变量里
+            from .launcher import LAUNCH_REQUEST_ENV
+
+            args.request = (os.environ.get(LAUNCH_REQUEST_ENV) or "").strip()
+            if not args.request:
+                print(f"quantman task：--request 没带值，环境变量 {LAUNCH_REQUEST_ENV} 也是空的", file=sys.stderr)
+                return 2
+        wrong = _apply_launch_request(args)
+        if wrong is not None:
+            print(wrong, file=sys.stderr)
+            return 2
+        if not args.id:
+            print("quantman task：run 要么给任务 id，要么给 --request 文件", file=sys.stderr)
+            return 2
     if args.kcmd == "list":
         track = str(getattr(args, "track", "") or "").strip()
         want = str(getattr(args, "data", "") or "").strip()

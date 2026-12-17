@@ -1,14 +1,14 @@
 #!/bin/sh
 # 从本机 finhack 仓库导出指定提交的源码包，供镜像构建安装（构建里不 clone，也不往 finhack 工作树写任何文件）。
 #
-# 用法：deploy/make-finhack-tarball.sh [commit|HEAD] [finhack 仓库路径]
+# 用法：deploy/make-finhack-tarball.sh [commit|HEAD] <finhack 仓库路径>
 # 产物：deploy/finhack/finhack-src.tar.gz 与 finhack-src.tar.gz.sha256（不入库）。
 #       放好后 docker compose build 自动优先用它（缺省是从 GitHub 上钉住的公开提交下载源码包）。
 # 说明：git archive 只读仓库对象——工作树里未提交的改动不会进包；要打包谁就先提交谁。
-#       仓库路径缺省是开发机上的 finhack 源码目录；别的机器给自己的检出路径。
+#       仓库路径必须给——脚本不猜任何一台机器上的检出位置。
 set -eu
 commit="${1:-HEAD}"
-repo="${2:-/data/ssd2/finhack-dev/finhack}"
+repo="${2:?用法: deploy/make-finhack-tarball.sh [commit|HEAD] <finhack 仓库路径>}"
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$here/finhack"
 if [ ! -d "$repo/.git" ]; then

@@ -19,7 +19,7 @@ docker compose exec quantman quantman demo seed     # optional: sample data, to 
 - Confirm: `docker compose exec quantman quantman doctor` — the four required probes `llm`, `loadn_engine`,
   `loadn_seams`, `finhack` all show ✓.
 
-## Route 2: one-line script (prebuilt image; the image is published with the first tagged release)
+## Route 2: one-line script (prebuilt image)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo
@@ -27,7 +27,7 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 
 The script does four things: checks for docker and compose; puts a `compose.yaml` (pulling the prebuilt image from
 `ghcr.io/woldy/quantman`) and an `.env` template under `~/quantman`; asks for your model endpoint and writes it into
-`.env`; runs `docker compose up -d`. It prints the URL and the `doctor` result when done.
+`.env`; runs `docker compose up -d`. It prints the URL and the `doctor` result when done. The prebuilt image is public (`ghcr.io/woldy/quantman`: `latest` follows the default branch, and every push also gets a short-SHA tag); when it cannot be pulled, the script falls back to building from source and says so.
 Read it before running: [install.sh](https://github.com/woldy/quantman/blob/main/install.sh).
 
 ## Route 3: pip (from a source checkout)
@@ -37,7 +37,8 @@ python3.12 -m venv .venv                                 # Python 3.11–3.12; s
 .venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"     # numerical stack / QuantLib / open-data interface; drop what you do not need. loadn (>=0.7.96) is installed from PyPI as a dependency
 (cd web && npm ci && npm run lint && npm run build)      # the dashboard is a built front end — a source checkout has to build it (needs Node; about 10 seconds)
 .venv/bin/quantman init && .venv/bin/quantman demo seed && .venv/bin/quantman model set --preset deepseek --api-key-stdin
-.venv/bin/quantman doctor && .venv/bin/quantman serve    # port taken: serve --port 18793
+.venv/bin/quantman doctor                                   # a pip install without finhack: this probe is ✗ (exit 1) by design — go on
+.venv/bin/quantman serve                                    # port taken: serve --port 18793
 ```
 
 Windows: `python3.12` → `py -3.12`, `.venv/bin/` → `.venv\Scripts\`.
@@ -48,6 +49,46 @@ Without finhack, 30 of the 33 built-in tasks do not depend on it (`quantman task
 alone: `quantman task list --data open`). Which of those run on your machine still depends on the market / panel / options data
 you have — the "needs:" part of each line in the task list says what it wants. With open data only, run `quantman data fetch-open`
 first to pull daily bars into the data root.
+
+## Environment variables at a glance
+
+Almost everything lives in `config.yaml` (written by `quantman init`). These **environment variables** override it when set;
+each row says what happens when the variable is unset. Container deployments put a few of them into `.env` (the template is `.env.example` in the repository root).
+
+| Variable | Purpose | When unset | Notes |
+|---|---|---|---|
+| `QUANTMAN_HOME` | data root | `~/.quantman` | config, task packs and research workspaces live here |
+| `QUANTMAN_PORT` | host port (container) | `8793` | Compose port mapping only; for a source install use `quantman serve --port` |
+| `QUANTMAN_INIT_FLAGS` | flags for first-start init (container) | none | read once, at the container's first start |
+| `QUANTMAN_BUILD_TARGET` | which image target to build (container) | `app` (finhack included) | `app-slim` for no finhack |
+| `QUANTMAN_FINHACK_AUTOSTART` | whether the entrypoint also starts the finhack server (container) | yes | `0` turns it off |
+| `QUANTMAN_FINHACK_MARKET` | where the market data is mounted in the container | `/mnt/market` | only a warning when nothing is mounted |
+| `QUANTMAN_FINHACK_BIN` | finhack executable | auto-detected in common conda locations | set it with `quantman init --finhack-bin` / `doctor --finhack-bin` |
+| `QUANTMAN_FINHACK_SERVER` | base URL of finhack's built-in HTTP server | `http://127.0.0.1:5000` | same meaning as `finhack.server` in the config; the variable wins |
+| `QUANTMAN_MARKET` | market data directory (read-only) | the mount point created by `quantman init` | a path that does not exist means "no data hub here" |
+| `QUANTMAN_DB` | the data hub's sqlite file (read-only) | `<data hub>/db/tushare.sqlite` | for pointing at a single database file |
+| `QUANTMAN_PANEL` | panel directory (read-only, private data) | the mount point in the data root | the panel is not part of the open-source release |
+| `QUANTMAN_OPTIONS_DIR` | where option quotes are stored | `<data root>/data/options` | written by `quantman data` |
+| `QUANTMAN_PACKS` | task pack directory | the bundled `quantman/packs` | for non-editable installs or a different pack set |
+| `QUANTMAN_WEB_DIST` | built front-end directory | `<checkout>/web/dist`, then the in-package `static` | `init` writes a placeholder when neither exists |
+| `QUANTMAN_PYTHON` | interpreter with pandas / pyarrow | QuantMan's own interpreter | used for panel analysis |
+| `QUANTMAN_LAB_PYTHON` | numerical-stack interpreter | QuantMan's own interpreter | not needed with `[lab]` installed |
+| `QUANTMAN_UNITRADER` | trading gateway base URL (read-only) | `http://127.0.0.1:8000` | quotes / positions preview; QuantMan never places orders |
+| `QUANTMAN_IMAGE_FINHACK` | which finhack executable the container entrypoint uses (container) | `/opt/fh/bin/finhack` (bundled in the image) | only for debugging the bundled finhack environment |
+| `QUANTMAN_MARKET_READONLY` | read-only market data mount | derived from the market mount in the config | **internal**: written by `quantman init --finhack-market`, injected when the engine starts; never set by hand |
+| `QUANTMAN_PRIVATE_DIRS` | private directories the researcher must not read | derived from `private_dirs` in the config | **internal**: written by `quantman init --private-dir`, injected when the engine starts; never set by hand |
+| `QUANTMAN_LAUNCH_REQUEST` | path to the dispatch request file (JSON) | none | **internal**: set by the control plane (web / MCP) when it dispatches a task; on the command line use `quantman task run --request <file>` |
+| `TUSHARE_TOKEN` | tushare token | none | never written to disk or printed |
+| `QUANTMAN_TUSHARE_CONF` | ini file with `[ts] token=…` | none | alternative to `TUSHARE_TOKEN` |
+| `ALPHALENS_PYTHON` / `QUANTSTATS_PYTHON` / `QLIB_PYTHON` | interpreters holding the judge libraries / qlib | auto-detected | see tool integration (Chinese) |
+| `LOADN_ENGINE_BIN` | engine executable | `loadn` on `PATH` | only when swapping the engine |
+| `LOADN_TASK_TIMEOUT_S` | sub-agent timeout in seconds | engine default (3600) | two higher-priority entry points exist; see docs/tasks.md (Chinese) |
+| `LOADN_PROVIDER` / `LOADN_BASE_URL` / `LOADN_API_KEY` / `LOADN_MODEL` | model endpoint | none | containers: `.env`; source install: `quantman model set` |
+
+The rows marked **internal** are not for users: two are written to the config by `quantman init` and injected when the engine starts, one is set by the control plane when it dispatches a task — they are listed only so that every variable the code reads has a documented home; never set them by hand.
+A test guards this table (`tests/test_docs_consistency.py`): when the code or a deploy script starts reading a new variable that is missing here, the test fails.
+
+`quantman doctor --online` lists the live status of every required probe, and each line's `←` mark says where the value came from.
 
 ## Support boundary
 
@@ -80,9 +121,9 @@ rate-limited the run switches endpoint and resumes automatically.
 
 **`docker compose build` cannot fetch things**
 The build installs loadn from PyPI and takes finhack's source from GitHub. If GitHub is unreachable, use a local finhack source
-package (`deploy/make-finhack-tarball.sh <commit>`, run on a machine that has a finhack checkout) and put it under
+package (`deploy/make-finhack-tarball.sh <commit> <path to the finhack checkout>`, run on a machine that has a finhack checkout) and put it under
 `deploy/finhack/` — the build picks it up automatically. If PyPI is unreachable, use a local loadn source package:
-`deploy/make-loadn-tarball.sh <commit>`, then set `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz`
+`deploy/make-loadn-tarball.sh <commit> <path to the loadn checkout>`, then set `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz`
 in `.env`. If PyPI is slow, give the build a mirror:
 `docker compose build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`.
 
@@ -100,14 +141,6 @@ defaults to `/mnt/market`). If the data root already existed before you mounted 
 QuantMan needs 3.11+; finhack needs 3.11.5–3.13 (3.10 and below, and 3.14, do not work). The three interpreters can be
 different ones. Ubuntu 22.04 ships 3.10; when `python3.12` is missing, install it first:
 `sudo add-apt-repository ppa:deadsnakes/ppa && sudo apt update && sudo apt install python3.12 python3.12-venv`.
-
-**`pip install "loadn[webui] @ git+https://github.com/…"` fails (`git clone … exit code 128`, TLS connection was non-properly terminated)**
-This step pulls GitHub over HTTPS with git and fails when the network cannot reach it or drops midway. Configure a proxy
-for git and retry (`git config --global http.proxy http://127.0.0.1:7890`, with your port), or switch to a network that
-reaches GitHub. **Do not switch to GitHub's "Download ZIP / tarball" and pip install that**: the archive contains a symlink
-pointing at a path on the maintainer's machine (`vendor-refs`) and pip refuses it outright —
-`ERROR: Invalid member in the tar file … 'vendor-refs' is a link to an absolute path`. This is a known issue in the upstream
-loadn repository; the pin here changes once it is fixed.
 
 **After `quantman init` you still get the "dashboard not built" placeholder page**
 A source checkout has to build the front end first (`cd web && npm ci && npm run build`), then run `quantman init` again —

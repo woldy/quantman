@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from ..paths import DEFAULT_PANEL, data_root
+from ..paths import data_root
 from . import LabError
 
 
@@ -52,10 +52,14 @@ def db_path() -> Path | None:
 
 
 def panel_path() -> Path | None:
+    """面板文件：``QUANTMAN_PANEL`` > 数据根里的只读挂接点（``quantman init --panel`` 建的）；都没有返回 None。
+
+    不回落到任何写死的示例位置——面板是私有数据，哪台机器上有没有它只有那台机器知道。
+    """
     env = os.environ.get("QUANTMAN_PANEL")
     if env:
         return Path(env).expanduser()
-    for c in (home() / "data" / "panel.parquet", Path(DEFAULT_PANEL)):
+    for c in (home() / "data" / "panel.parquet",):
         if c.exists():
             return c
     return None
