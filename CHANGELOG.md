@@ -76,7 +76,7 @@
 - **环境变量一览**（安装页新增一节，中英都有）：此前有 4 个变量全仓文档都没提（`QUANTMAN_DB`、`QUANTMAN_OPTIONS_DIR`、`QUANTMAN_UNITRADER`、
   `QUANTMAN_WEB_DIST`），另有几个只出现在变更记录里；独立评审又点出 3 个读源码才知道的（容器入口脚本的 `QUANTMAN_IMAGE_FINHACK`，与两个由
   `quantman init` 写配置、启动引擎时注入的内部变量 `QUANTMAN_MARKET_READONLY` / `QUANTMAN_PRIVATE_DIRS`）。现在每个变量一行：作用、不设时的行为、
-  说明——共 21 个，并由一道用例守着（代码新读一个变量而文档没跟上，测试判红）。只在开发用的浏览器门禁脚本 `web/e2e/ui_gate.py` 里出现的
+  说明——这个请求落地时共 21 个，并由一道用例守着（代码新读一个变量而文档没跟上，测试判红；后续请求再引入变量就得跟着补表——#18 就补了 1 个）。只在开发用的浏览器门禁脚本 `web/e2e/ui_gate.py` 里出现的
   `QM_GATE_TOKEN` 不面向用户，不进这张表（写在该脚本自己的用法说明里）。
 - **过时内容**：安装页还在教「`pip install "loadn[webui] @ git+https://…"` 失败怎么办」——loadn 早已从 PyPI 装，这条排错删掉；
   「一键脚本的预构建镜像随第一个正式标签发布」改成实际情况（镜像公开，`latest` 跟随主分支，每次推送另带提交号标签，拉不到时回退源码构建）。
