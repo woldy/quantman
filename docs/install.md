@@ -43,7 +43,7 @@ python3.12 -m venv .venv                                       # 要 Python 3.11
 .venv/bin/pip install "./quantman-0.1.0-py3-none-any.whl[lab,lab-quantlib,open-data]"   # 数值栈 / QuantLib / 开源数据接口；不要的从方括号里去掉
 .venv/bin/quantman --version                                   # quantman 0.1.0
 .venv/bin/quantman init && .venv/bin/quantman demo seed
-.venv/bin/quantman model set --preset deepseek --api-key-stdin   # 这一行在等你粘贴密钥，回车结束（不回显）；也可以 echo 'sk-…' | 喂进去
+.venv/bin/quantman model set --preset deepseek --api-key-stdin   # 这一行会提示你粘贴密钥，回车结束（不回显）；直接回车会报错退出，重新执行即可；也可以 echo 'sk-…' | 喂进去
 .venv/bin/quantman doctor                                      # pip 安装没带 finhack：finhack 这一项是 ✗、退出码 1，属预期；上一步没配上密钥时 llm 也是 ✗
 .venv/bin/quantman serve                                       # 端口被占：serve --port 18793
 ```

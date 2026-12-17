@@ -22,11 +22,11 @@ Three ways to pass the key, safest first:
 
 | Form | Notes |
 |---|---|
-| `--api-key-stdin` | reads one line from standard input. `echo "$KEY" \| quantman model set …` or paste interactively (no echo). **Recommended** |
+| `--api-key-stdin` | reads one line from standard input. `echo "$KEY" \| quantman model set …` or paste interactively (prompted, no echo). An empty line or no input at all (for example `KEY` unset) is an error (exit code 2) and leaves the config untouched. **Recommended** |
 | `--api-key-env DEEPSEEK_API_KEY` | reads an environment variable. Best for CI / containers: the key never appears in a process command line |
 | `--api-key sk-…` | passed directly. Stays in the shell history; use only in a throwaway container |
 
-When no `--api-key*` flag is given and the terminal is interactive, it asks once (no echo).
+When no `--api-key*` flag is given the existing key is kept (that is how you change only the model); if the terminal is interactive it asks once (no echo; an empty answer skips).
 
 ## Presets
 

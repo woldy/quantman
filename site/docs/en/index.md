@@ -164,4 +164,4 @@ QuantMan never imports finhack. It calls it as a standalone program, keeps backt
 
 ## Contributing and licence
 
-Code is released under GPL-3.0-or-later. Please open an [issue](https://github.com/woldy/quantman/issues) for problems and read the [contributing guide](https://github.com/woldy/quantman/blob/main/CONTRIBUTING.md) before sending changes; security issues go through the private channel in the [security policy](https://github.com/woldy/quantman/security/policy). See [TRADEMARK.md](https://github.com/woldy/quantman/blob/main/TRADEMARK.md) for the use of the project name and marks, and [GOVERNANCE.md](https://github.com/woldy/quantman/blob/main/GOVERNANCE.md) for how decisions are made.
+Code is released under GPL-3.0-or-later. Please open an [issue](https://github.com/woldy/quantman/issues) for problems and read the [contributing guide](https://github.com/woldy/quantman/blob/main/CONTRIBUTING.md) before sending changes; security issues go through the private channel in the [security policy](https://github.com/woldy/quantman/security/policy). See [GOVERNANCE.md](https://github.com/woldy/quantman/blob/main/GOVERNANCE.md) for how decisions are made.

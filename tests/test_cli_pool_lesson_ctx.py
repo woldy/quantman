@@ -34,9 +34,15 @@ def test_model_pool_cli_roundtrip(tmp_path, capsys, monkeypatch):
     assert [x["name"] for x in data["endpoints"]] == ["main", "spare"] and data["active"] == "main"
     # 更新：没给密钥保留原值；缺模型拒绝
     assert main(["model", "endpoint-add", "--home", str(home), "--name", "main", "--provider", "openai_compat",
-                 "--base-url", "https://a.example/v1", "--model", "ma2", "--priority", "10",
-                 "--api-key-stdin"]) == 0        # stdin 是 /dev/null：读到空 → 保留原密钥
+                 "--base-url", "https://a.example/v1", "--model", "ma2", "--priority", "10"]) == 0   # 不带 --api-key*：保留原密钥
     assert "sk-main-1234567890" in (home / "config.yaml").read_text(encoding="utf-8")
+    capsys.readouterr()
+    # 带了 --api-key-stdin 却什么都没喂（这里 stdin 是 /dev/null）：报错退出，池不动
+    before = (home / "config.yaml").read_text(encoding="utf-8")
+    assert main(["model", "endpoint-add", "--home", str(home), "--name", "main", "--provider", "openai_compat",
+                 "--base-url", "https://a.example/v1", "--model", "ma3", "--priority", "10",
+                 "--api-key-stdin"]) == 2
+    assert (home / "config.yaml").read_text(encoding="utf-8") == before and "ma3" not in before
     capsys.readouterr()
     assert main(["model", "endpoint-add", "--home", str(home), "--name", "bad", "--provider", "p"]) == 2
     assert main(["model", "endpoint-remove", "--home", str(home), "--name", "ghost"]) == 2
