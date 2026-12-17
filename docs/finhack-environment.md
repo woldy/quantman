@@ -25,7 +25,7 @@ docker compose exec quantman /opt/fh/bin/finhack --version   # finhack 0.0.3.dev
 
 镜像里的 finhack 是从上游源码提交装的（提交号见 `Dockerfile` 的 `FINHACK_REF`），依赖按 finhack 仓库的锁文件精确安装，
 **不是 editable 安装**——源码在 site-packages 里、对运行用户只读。要打包别的提交：
-`deploy/make-finhack-tarball.sh <commit>` 生成 `deploy/finhack/finhack-src.tar.gz`，构建自动优先用它。
+`deploy/make-finhack-tarball.sh <commit> <仓库路径>` 生成 `deploy/finhack/finhack-src.tar.gz`，构建自动优先用它。
 
 只想单独跑 finhack（不带 QuantMan）：`docker compose -f deploy/finhack/compose.yaml up -d --build`。
 
@@ -48,7 +48,7 @@ quantman init --finhack-bin "$PWD/.venv-finhack/bin/finhack"    # 写进数据�
 `quantman doctor` 会自动探测常见的 conda 环境路径；也可以在命令行显式指定：
 
 ```bash
-quantman doctor --finhack-bin /root/anaconda3/envs/finhack-dev/bin/finhack
+quantman doctor --finhack-bin /opt/conda/envs/finhack-dev/bin/finhack
 ```
 
 在容器里用宿主环境的做法（三个挂载必须同路径只读）见 [部署 · 接入宿主上的 finhack 环境](deploy.md#接入宿主上的-finhack-环境可选)。
