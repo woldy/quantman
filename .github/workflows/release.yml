@@ -116,7 +116,7 @@ jobs:
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
       - name: app（完整镜像，自带 finhack）
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # docker/build-push-action v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # docker/build-push-action v7.4.0
         with:
           context: .
           target: app
@@ -130,7 +130,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: app-slim（不带 finhack）
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # docker/build-push-action v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # docker/build-push-action v7.4.0
         with:
           context: .
           target: app-slim
@@ -143,7 +143,7 @@ jobs:
             ghcr.io/${{ steps.meta.outputs.owner }}/quantman:slim-${{ steps.meta.outputs.version }}
           cache-from: type=gha
       - name: finhack（独立镜像）
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # docker/build-push-action v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # docker/build-push-action v7.4.0
         with:
           context: .
           target: finhack
