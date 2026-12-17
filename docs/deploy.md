@@ -232,7 +232,7 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 ```
 
 `install.sh` 只写 `~/quantman` 一个目录（`compose.yaml` + `.env`，密钥 0600），问一次模型端点，起服务，跑一次 `doctor`。
-第一个正式标签发布之前，GHCR 上还没有镜像——那时请用 `docker compose up -d --build`。
+v0.1.0 起有预构建镜像（`ghcr.io/<owner>/quantman:latest`、`:<版本>`、`slim-<版本>` 与 `ghcr.io/<owner>/quantman-finhack:latest`）。想用源码的最新提交、或要改镜像里的东西，仍可 `docker compose up -d --build` 自己构建。
 
 ## 示例数据
 

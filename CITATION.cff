@@ -1,5 +1,5 @@
 # 引用信息（CITATION.cff 1.2.0）。研究里用到 QuantMan 时按下面的条目引用。
-# 还没有 DOI：第一个正式版本发布并登记到 Zenodo（或同类）之后，在这里补 identifier 与 date-released。
+# 还没有 DOI：登记到 Zenodo（或同类）之后，在这里补 identifier。
 cff-version: 1.2.0
 message: >-
   If you use QuantMan in your research, please cite it using the metadata in this file.
@@ -22,4 +22,5 @@ keywords:
   - "factor investing"
   - "research reproducibility"
 license: "GPL-3.0-or-later"
-version: "0.1.0-dev"
+version: "0.1.0"
+date-released: "2026-12-17"
