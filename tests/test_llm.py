@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+import getpass
+import io
 import json
 import stat
 import threading
@@ -13,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from quantman import llm
+from quantman.cli import main
 from quantman.llm import (
     ANTHROPIC,
     OPENAI_COMPAT,
@@ -405,3 +408,105 @@ def test_endpoint_strips_variant_suffix_before_calling(fake_gateway, monkeypatch
                     config_path="/dev/null")
     res = endpoint_test(cfg, timeout=5)
     assert res.ok and seen == ["glm-5.4"], "带 [1m] 直发会 400，必须先剥掉客户端标记"
+
+
+# ---------------------------------------------------------------- --api-key-stdin 读到空
+class _Tty:
+    """交互终端的样子：isatty() 为真。真实输入走 getpass，走到 readline 就说明用错了读法。"""
+
+    def isatty(self) -> bool:
+        return True
+
+    def readline(self) -> str:  # pragma: no cover
+        raise AssertionError("交互终端里应当用 getpass 读——readline 会把粘贴的密钥回显出来")
+
+
+def _configured(tmp_path: Path) -> Path:
+    root = _init_home(tmp_path)
+    set_config(root, provider=OPENAI_COMPAT, base_url="https://x/v1", api_key="sk-old-1234567890", model="m1")
+    return root
+
+
+def _loadn(root: Path) -> dict:
+    import yaml
+    return yaml.safe_load((root / "config.yaml").read_text(encoding="utf-8"))["engines"]["loadn"]
+
+
+@pytest.mark.parametrize("stdin_text", ["", "\n", "   \n"], ids=["已经结束", "空行", "只有空白"])
+def test_api_key_stdin_with_nothing_on_stdin_is_an_error(tmp_path, monkeypatch, capsys, stdin_text):
+    """--api-key-stdin 明说「密钥在标准输入」：读到空行或已经结束必须报错退出、配置一个字节不动。
+
+    此前空输入被当成「没给密钥」：打印「已写入」并返回 0，密钥却没写进去（v0.1.0 文档对账的独立评审用探针发现）。
+    """
+    root = _configured(tmp_path)
+    before = (root / "config.yaml").read_text(encoding="utf-8")
+    monkeypatch.setattr("sys.stdin", io.StringIO(stdin_text))
+    rc = main(["model", "set", "--home", str(root), "--model", "m2", "--api-key-stdin"])
+    assert rc == 2, "没读到密钥却返回成功，脚本会带着没配好的端点继续往下走"
+    err = capsys.readouterr().err
+    assert "没有读到密钥" in err and "--api-key-stdin" in err
+    assert (root / "config.yaml").read_text(encoding="utf-8") == before
+    assert _loadn(root)["api_key"] == "sk-old-1234567890" and _loadn(root)["model"] == "m1"
+
+
+def test_api_key_stdin_reads_one_line_and_strips(tmp_path, monkeypatch):
+    root = _configured(tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO("  sk-new-1234567890  \n多余的第二行\n"))
+    assert main(["model", "set", "--home", str(root), "--api-key-stdin"]) == 0
+    assert _loadn(root)["api_key"] == "sk-new-1234567890"
+
+
+def test_api_key_stdin_in_a_terminal_prompts_and_reads_without_echo(tmp_path, monkeypatch):
+    """交互终端里带 --api-key-stdin：要有提示并经 getpass 读（不回显）——文档一直这么承诺，
+    此前却是无提示地 readline：密钥回显在屏幕上，直接回车则「成功」。"""
+    root = _configured(tmp_path)
+    asked: list[str] = []
+    monkeypatch.setattr("sys.stdin", _Tty())
+
+    def answer(prompt: str = "") -> str:
+        asked.append(prompt)
+        return "sk-new-1234567890"
+
+    monkeypatch.setattr(getpass, "getpass", answer)
+    assert main(["model", "set", "--home", str(root), "--api-key-stdin"]) == 0
+    assert asked and "不回显" in asked[0], "交互终端里必须有提示"
+    assert _loadn(root)["api_key"] == "sk-new-1234567890"
+
+
+def test_api_key_stdin_in_a_terminal_empty_answer_is_an_error(tmp_path, monkeypatch, capsys):
+    root = _configured(tmp_path)
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "")
+    assert main(["model", "set", "--home", str(root), "--api-key-stdin"]) == 2
+    assert "没有读到密钥" in capsys.readouterr().err
+    assert _loadn(root)["api_key"] == "sk-old-1234567890" and _loadn(root)["model"] == "m1"
+
+
+def test_model_set_without_any_key_flag_keeps_the_key(tmp_path, monkeypatch):
+    """不带任何 --api-key*：仍是「没给就保留原值」——只改模型、不重输密钥这条路不能被上面那条修复误伤。"""
+    root = _configured(tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert main(["model", "set", "--home", str(root), "--model", "m2"]) == 0
+    assert _loadn(root)["api_key"] == "sk-old-1234567890" and _loadn(root)["model"] == "m2"
+
+
+@pytest.mark.parametrize("flag", ["--api-key-stdin", None], ids=["带参数", "不带参数"])
+def test_ctrl_d_at_the_hidden_prompt_is_not_a_traceback(tmp_path, monkeypatch, capsys, flag):
+    """终端里在提示处按 Ctrl-D（getpass 抛 EOFError）：不能给用户看一段回溯。
+    带 --api-key-stdin 按「没读到密钥」报错退出；不带参数按「留空跳过」保留原密钥。"""
+    root = _configured(tmp_path)
+    monkeypatch.setattr("sys.stdin", _Tty())
+
+    def eof(prompt: str = "") -> str:
+        raise EOFError
+
+    monkeypatch.setattr(getpass, "getpass", eof)
+    argv = ["model", "set", "--home", str(root), "--model", "m2"] + ([flag] if flag else [])
+    rc = main(argv)
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err and "EOFError" not in captured.err
+    assert rc == (2 if flag else 0)
+    if flag:
+        assert "没有读到密钥" in captured.err and _loadn(root)["model"] == "m1"
+    else:
+        assert _loadn(root)["api_key"] == "sk-old-1234567890" and _loadn(root)["model"] == "m2"

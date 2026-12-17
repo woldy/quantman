@@ -349,17 +349,37 @@ def _key_flags(p: argparse.ArgumentParser) -> None:
     g = p.add_mutually_exclusive_group()
     g.add_argument("--api-key", help="密钥（会留在 shell 历史里；更稳妥用 --api-key-stdin）")
     g.add_argument("--api-key-stdin", action="store_true",
-                   help="从标准输入读一行密钥（echo 'sk-…' | quantman model set …）")
+                   help="从标准输入读一行密钥（echo 'sk-…' | quantman model set …；交互终端里会提示粘贴，不回显）；"
+                        "读到空行报错退出")
     g.add_argument("--api-key-env", help="从该环境变量读密钥（如 DEEPSEEK_API_KEY），密钥不进命令行")
 
 
+def _hidden_input(prompt: str) -> str:
+    """终端里不回显地读一行。Ctrl-D（EOF）当作空行交给调用方按「没给」处理——不给用户看一段回溯。"""
+    import getpass
+    try:
+        return getpass.getpass(prompt)
+    except EOFError:
+        print(file=sys.stderr)      # 提示后面补一个换行，别让后面的输出接在提示后面
+        return ""
+
+
 def _read_key(args: argparse.Namespace, *, prompt: bool = True) -> str | None:
-    """按 --api-key / --api-key-stdin / --api-key-env 取密钥；交互终端没给就现场问（不回显）。"""
+    """按 --api-key / --api-key-stdin / --api-key-env 取密钥；交互终端没给就现场问（不回显）。
+
+    `--api-key-stdin` 是「密钥在标准输入」的明确约定：读到空行或已经结束一律报 ValueError（调用方按用法错误
+    退出 2），配置不动。此前空输入被当成「没给密钥」——命令打印「已写入」并返回 0，密钥却没写进去。
+    要保留原密钥就不带任何 `--api-key*`。交互终端里经 getpass 读（有提示、不回显），不用 readline（会回显）。
+    """
     if getattr(args, "api_key", None):
         return args.api_key.strip()
     if getattr(args, "api_key_stdin", False):
-        line = sys.stdin.readline()
-        return line.strip() or None
+        line = _hidden_input("模型 API key（输入不回显）: ") if sys.stdin.isatty() else sys.stdin.readline()
+        key = line.strip()
+        if not key:
+            raise ValueError("--api-key-stdin 没有读到密钥（标准输入是空行或已经结束）——配置没有改动；"
+                             "要保留原密钥就不要带 --api-key-stdin")
+        return key
     name = getattr(args, "api_key_env", None)
     if name:
         val = os.environ.get(name, "").strip()
@@ -367,8 +387,7 @@ def _read_key(args: argparse.Namespace, *, prompt: bool = True) -> str | None:
             raise ValueError(f"环境变量 {name} 不存在或为空")
         return val
     if prompt and sys.stdin.isatty():
-        import getpass
-        return getpass.getpass("模型 API key（输入不回显；留空跳过）: ").strip() or None
+        return _hidden_input("模型 API key（输入不回显；留空跳过）: ").strip() or None
     return None
 
 

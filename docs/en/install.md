@@ -50,7 +50,7 @@ python3.12 -m venv .venv                                       # Python 3.11–3
 .venv/bin/pip install "./quantman-0.1.0-py3-none-any.whl[lab,lab-quantlib,open-data]"   # numerical stack / QuantLib / open data; drop what you do not need from the brackets
 .venv/bin/quantman --version                                   # quantman 0.1.0
 .venv/bin/quantman init && .venv/bin/quantman demo seed
-.venv/bin/quantman model set --preset deepseek --api-key-stdin   # this line waits for you to paste the key, then Enter (no echo); or feed it with echo 'sk-…' | …
+.venv/bin/quantman model set --preset deepseek --api-key-stdin   # this line prompts for the key, then Enter (no echo); Enter on an empty line is an error, run it again; or feed it with echo 'sk-…' | …
 .venv/bin/quantman doctor                                      # a pip install without finhack: the finhack probe is ✗ (exit 1) by design; without a key in the previous step llm is ✗ too
 .venv/bin/quantman serve                                       # port taken: serve --port 18793
 ```
