@@ -145,7 +145,8 @@ def run(recipe: str, params: dict, *, cwd: Path | str, python: str | None = None
 
     py = lab_python(python)
     if not py:
-        raise LabUnavailable("没有带 numpy / pandas 的解释器：给 QuantMan 的环境 pip install -e '.[lab]'，"
+        raise LabUnavailable("没有带 numpy / pandas 的解释器：给 QuantMan 的环境装上数值栈可选依赖"
+                             "（源码检出：在仓库目录 pip install -e \".[lab]\"；发布页的 wheel：带上 [lab] 重新安装同一个 wheel），"
                              "或设 QUANTMAN_LAB_PYTHON 指向一个装了数值栈的解释器")
     cwd = Path(cwd)
     work = cwd / ".lab"

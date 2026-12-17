@@ -14,23 +14,27 @@ quantman/     Python 包：cli.py（入口）· doctor.py（只读体检）· pa
               · bootstrap.py（init / 配置）· server.py / api.py（控制面与只读路由）· finhack.py（finhack 调用层）
               · gates.py（研究门禁）· tasks.py（任务库）· trade.py（交易只读边界）· tools.py（工具注册表）
               · sessions.py / launcher.py（研究运行与下发）· research_files.py（研究工作区产物只读读取）
-packs/        profiles/（角色档案）· skills/ · agents/（数字员工）· extensions/（loadn.ext 工具）· tasks/（任务库）
+              · pool.py / steer.py（端点池 / 运行中干预）· lessons.py / archive.py（教训库 / 归档）· guard.py（进程内命令守卫）
+              · evidence.py / ctxstats.py / topics.py / bench/（证据封存 / 上下文遥测 / 按问题看研究 / 研究基准）
+              · mcp_server.py / customtools.py（MCP 服务 / 声明式自定义工具）· lab/（数值栈）· adapters/（qlib 等）
+  packs/      随包分发——profiles/（角色档案）· skills/ · agents/（数字员工）· extensions/（loadn.ext 工具）· tasks/（任务库）
               · engine/AGENT.md（引擎守则）· prompts/（宪法与任务书模板）· tools.yaml（工具注册表）
 web/          前端（React 19 + Vite + TS，原创代码，调 loadn 控制面接口与 /api/qm/*；QuantMan 品牌）
               App.tsx（外壳与列表页）· session.tsx（会话：历史回看 / 实时流 / 计划卡 / 审批卡）
               tasks.tsx（研究任务控制台）· preview.tsx（产物预览）· api.ts（HTTP 与 SSE）
 tests/        pytest（fake provider，LLM 侧零 token；finhack / playwright 缺环境时自动跳过）
-docs/         部署、工具接入、finhack 环境准备、版本兼容矩阵
+docs/         安装与排错 · 模型端点 · 任务书 · 部署 · 命令行参考 · 版本兼容矩阵 · 开源工具与许可证 · 多品种 · 自定义工具 · MCP · 研究基准 · 工具接入 · finhack 环境
 ```
 
 ## 常用命令
 
 ```bash
-python3.12 -m venv .venv && .venv/bin/pip install -e ".[dev]"   # loadn 白标缝未发版时先装本地 loadn
+python3.12 -m venv .venv && .venv/bin/pip install -e ".[dev,lab]"   # loadn（agent 框架，>=0.7.96）作为依赖从 PyPI 一起装
 .venv/bin/quantman --version
 .venv/bin/quantman doctor                                        # 环境体检（只读）
 .venv/bin/python -m pytest tests/ -q                             # 全量测试，零 token
 .venv/bin/ruff check .                                           # lint
+.venv/bin/python scripts/typecheck_gate.py                       # 类型基线不退化（要装 [ci]）
 ```
 
 ## 硬规则

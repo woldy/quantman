@@ -107,6 +107,51 @@ def test_site_docs_come_from_docs():
         "确认是没重新同步就在 site/ 下跑 python3 scripts/sync-docs.py")
 
 
+_CLI_AUTO_START = "<!-- cli:auto-start -->"
+
+
+def _cli_reference(*flags: str) -> str:
+    """跑 scripts/gen_cli_reference.py（子进程：它会把本仓库的源码重新加载到自己的进程里，不动本进程已导入的包）。"""
+    import subprocess
+    import sys
+
+    r = subprocess.run([sys.executable, str(REPO / "scripts" / "gen_cli_reference.py"), *flags],
+                       cwd=REPO, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, (r.stdout + r.stderr).strip()[-800:]
+    return r.stdout
+
+
+def test_cli_reference_command_tree_is_generated_not_hand_copied():
+    """docs/cli.md 的命令树由脚本从命令行入口反射生成。新增 / 改名子命令或改了帮助文案而没重新生成 → 这里判红：
+    运行 .venv/bin/python scripts/gen_cli_reference.py。"""
+    doc = REPO / "docs" / "cli.md"
+    assert doc.is_file(), "docs/cli.md 不见了：.venv/bin/python scripts/gen_cli_reference.py 生成"
+    text = doc.read_text(encoding="utf-8")
+    assert _CLI_AUTO_START in text and "<!-- cli:auto-end -->" in text, "docs/cli.md 缺自动生成段的标记"
+    _cli_reference("--check")
+
+
+def test_cli_reference_index_only_lists_real_commands():
+    """手写的「按用途找命令」索引表里，每条 `quantman <子命令>` 的第一个词都必须是真实存在的一级命令（防写错、防改名后漏改）。"""
+    import json
+
+    tree = json.loads(_cli_reference("--json"))
+    top = {n["path"] for n in tree if " " not in n["path"]}
+    hand_written = (REPO / "docs" / "cli.md").read_text(encoding="utf-8").split(_CLI_AUTO_START)[0]
+    listed = set(re.findall(r"`quantman ([a-z][a-z0-9-]*)", hand_written))
+    assert listed, "索引表里没有找到任何 `quantman <子命令>`：写法变了就同步这个用例"
+    assert listed <= top, f"索引表里有不存在的命令：{sorted(listed - top)}"
+
+
+def test_release_badge_shows_the_package_version():
+    """首页的版本徽章是入库的静态 SVG（site/scripts/make_badges.py 生成）：版本号改了而没重跑脚本，徽章就停在旧版本。"""
+    version = re.search(r'^version\s*=\s*"([^"]+)"', (REPO / "pyproject.toml").read_text(encoding="utf-8"), re.M)
+    assert version, "pyproject.toml 里找不到 version"
+    svg = (REPO / "site" / "docs" / "public" / "badges" / "release.svg").read_text(encoding="utf-8")
+    assert f"release: v{version.group(1)}" in svg, (
+        f"徽章上的版本与 pyproject 的 {version.group(1)} 不一致：重跑 python3 site/scripts/make_badges.py")
+
+
 # 英文文档里拆开写的任务数：docs/en/tasks.md 与 docs/en/install.md、站点英文首页
 _EN_SPLIT = (
     (re.compile(r"(\d+)\s+tasks;\s*(\d+)\s+of them do not need finhack,\s*(\d+)\s+run on open data"), "total, no_finhack, open"),

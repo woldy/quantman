@@ -105,7 +105,9 @@ def _empyrical_available() -> bool:
 def cross_check(r: pd.Series, ours: dict, rf: float, ppy: int) -> dict:
     """与 empyrical-reloaded 逐项比（口径先对齐：逐期无风险利率、年化因子、样本标准差）。"""
     if not _empyrical_available():
-        return {"status": "unavailable", "note": "未装 empyrical-reloaded（pip install -e '.[lab-perf]'）——没有独立裁判，只有自有口径"}
+        return {"status": "unavailable",
+                "note": "未装 empyrical-reloaded（可选依赖 lab-perf：源码检出在仓库目录 pip install -e \".[lab-perf]\"；"
+                        "发布页的 wheel 带上 [lab-perf] 重新安装）——没有独立裁判，只有自有口径"}
     import importlib.metadata as md
 
     import empyrical

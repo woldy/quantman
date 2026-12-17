@@ -6,6 +6,8 @@
 > [finhack](https://github.com/FinHackCN/finhack) is its quant research backend, and tools such as qlib plug in
 > through a small set of governed paths. License: GPL-3.0-or-later.
 > **Pre-Alpha.** `doctor` / `init` / `serve` / `research` / `task` work; see the status table below.
+>
+> Latest release **v0.1.0** (2026-12-17): [release](https://github.com/woldy/quantman/releases/tag/v0.1.0) · [changelog](CHANGELOG.md) · [install](docs/en/install.md)
 
 ## What it looks like
 
@@ -38,19 +40,21 @@ ARTEX was studied for design ideas only (general agent kernel + domain product);
 
 ## Quick start (four steps, ~5 minutes)
 
+Three ways to install; full steps, troubleshooting and upgrades are in [Install and troubleshoot](docs/en/install.md):
+
+- **With Docker** (easiest): `curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo`
+  — the prebuilt image ships finhack; open http://127.0.0.1:8793 afterwards and set the model endpoint when asked.
+- **Into your own Python environment**: download the wheel from the [release page](https://github.com/woldy/quantman/releases/tag/v0.1.0) and follow the four steps below.
+- **To change the code**: see [Install from source](#install-from-source-developers) below.
+
 ```bash
 # 0) Python 3.11–3.12 (Ubuntu 22.04 ships 3.10 — see docs/install.md); on Windows use `py -3.12` and .venv\Scripts\
-# 1) install into a venv
+# 1) install: from the release page, into a venv — the dashboard and tool packs are inside the wheel
 python3.12 -m venv .venv
-# loadn (the agent framework, >=0.7.96) is pulled from PyPI as a dependency;
-# lab / lab-quantlib / open-data = the numerical stack, QuantLib and the open-data interface (akshare) —
-# pricing and factor tasks do not run without them
-.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"
-# optional referees and US/HK data (alphalens / empyrical+quantstats / skfolio / TA-Lib / yfinance — MIT · BSD · Apache)
-.venv/bin/pip install -e ".[lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf]"
-
-# 1b) the dashboard is a built front end — a source checkout has to build it (Node 22; about 10 seconds)
-cd web && npm ci && npm run lint && npm run build && cd ..       # output: web/dist; `quantman init` picks it up
+# download quantman-0.1.0-py3-none-any.whl and SHA256SUMS from https://github.com/woldy/quantman/releases/tag/v0.1.0 into this directory
+sha256sum -c SHA256SUMS --ignore-missing            # check the download is intact; verifying the signature: docs/deploy.md
+.venv/bin/pip install "./quantman-0.1.0-py3-none-any.whl[lab,lab-quantlib,open-data]"   # numerical stack / QuantLib / open data (akshare); loadn (>=0.7.96) is pulled from PyPI as a dependency
+.venv/bin/quantman --version                        # quantman 0.1.0
 
 # 2) data root (~/.quantman): config, tool packs, own finhack project (idempotent)
 .venv/bin/quantman init
@@ -71,14 +75,20 @@ Without a key you can still look around: `quantman research "…" --provider fak
 `quantman task list` shows the built-in tasks. Containers configure the endpoint through
 `LOADN_PROVIDER / LOADN_BASE_URL / LOADN_API_KEY / LOADN_MODEL` (see `.env.example`).
 
-Dashboard (React 19 + Vite + TypeScript):
+The project is **not on PyPI yet** (the upload job waits for the owner to register a trusted publisher): `pip install quantman` does not work — install the wheel from the release page.
+
+### Install from source (developers)
 
 ```bash
-cd web && npm ci && npm run lint && npm run build   # output: web/dist; `quantman init` picks it up
+git clone https://github.com/woldy/quantman.git && cd quantman
+python3.12 -m venv .venv
+.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"       # loadn (the agent framework, >=0.7.96) is pulled from PyPI as a dependency
+.venv/bin/pip install -e ".[lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf]"   # optional referees and US/HK data (MIT · BSD · Apache)
+cd web && npm ci && npm run lint && npm run build && cd ..          # the dashboard is a built front end — a source checkout has to build it (Node 22; about 10 seconds)
 ```
 
-Deployment: `cp .env.example .env && docker compose up -d --build` (the default image ships finhack — nothing to
-install on the host) — see [docs/deploy.md](docs/deploy.md).
+Then continue with steps 2–4 above (`quantman init` picks up `web/dist`). To change what is inside the image, or for an arm64 image:
+`cp .env.example .env && docker compose up -d --build` (see [deployment](docs/deploy.md)). The full endpoint reference (preset table, protocol differences, common errors) is in [Model endpoint](docs/en/llm.md).
 
 ## What you get
 
@@ -161,7 +171,7 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 
 | Capability | State |
 |---|---|
-| `doctor`, `init`, `serve`, `research`, `task`, `finhack --`, `loadn --`, `gate check`, `tools`, `sessions` / `cost` / `status` | implemented |
+| CLI with 22 subcommands (each one in the [CLI reference](docs/cli.md), Chinese): environment `doctor` / `init` / `serve` / `status`; models `model` (incl. the endpoint pool); research `research` / `task` / `gate` (check / verify / seal) / `sessions` / `cost` / `ctx` / `archive` / `lesson` / `bench`; data & extensions `data` / `lab` / `tools` / `mcp` / `demo` / `finhack --` / `loadn --` | implemented |
 | dashboard: ten sidebar entries (Research: task library / direct chat / research records / lessons; Capability: what it can do / benchmark; System: schedules / cost / settings); three views of research records (all / cases / by question); one detail page for studies, chats, questions and comparisons (result / process / evidence / files / context); direct chat (create + live stream + messages + **history** + todo list + **plan card** + **approval card** + artefact preview + file upload); rename / delete sessions; schedules; cost panel; settings with the endpoint pool; the built-in engine's raw records (folded away at the bottom of "what it can do") | implemented |
 | built-in tasks run with a real model — 13 equity studies and 11 multi-asset studies (option IV surface, covered call & collar, futures CTA, term structure, cointegration pairs, FF3, risk parity, fund style, GARCH targeting, convertible double-low, cross-asset, yield curves), all through the gate | run for real — see [Give it a task](docs/en/tasks.md) |
 | **finhack inside the image** (the default image; no host finhack needed): first start creates the own project, data check, real backtests over both the CLI pass-through and the research-tool path, finhack service + dashboard data, one-command compose | verified — `deploy/finhack-image-smoke.sh`; a standalone finhack image is available too (`docker build --target finhack`) |
@@ -176,8 +186,10 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 **Getting started (English)**: [Install & troubleshooting](docs/en/install.md) · [Model endpoint](docs/en/llm.md) ·
 [Give it a task](docs/en/tasks.md) — same commands as the Chinese originals
 
-**Getting started (中文)**: [安装与排错](docs/install.md) · [模型端点](docs/llm.md) · [给它任务](docs/tasks.md) ·
-[多品种量化](docs/multi-asset.md) · [部署](docs/deploy.md) · [版本兼容矩阵](docs/compatibility.md) · [研究基准](docs/bench.md)
+**Getting started (中文)**: [安装与排错](docs/install.md) · [命令行参考](docs/cli.md) · [模型端点](docs/llm.md) · [给它任务](docs/tasks.md) ·
+[多品种量化](docs/multi-asset.md) · [部署](docs/deploy.md) · [研究基准](docs/bench.md)
+
+**Releases**: [release page](https://github.com/woldy/quantman/releases) · [changelog](CHANGELOG.md) · [compatibility matrix](docs/compatibility.md)
 
 **Going deeper (中文)**: [架构](ARCHITECTURE.md)（三层与两条硬边界 / 一次研究的数据流 / 两条执行路径为什么必须同源）·
 [工具接入](docs/tool-integration.md) · [finhack 环境准备](docs/finhack-environment.md) · [变更记录](CHANGELOG.md)

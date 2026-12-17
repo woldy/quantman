@@ -7,7 +7,7 @@
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│  产品层  quantman/ + web/ + packs/          GPL-3.0-or-later      │
+│  产品层  quantman/（含 packs/）+ web/       GPL-3.0-or-later      │
 │  命令行 · dashboard · 任务书 · 技能 · 数字员工 · 研究门禁          │
 ├──────────────────────────────────────────────────────────────────┤
 │  agent 层  loadn  (Apache-2.0)  ← 唯一的底层 agent 框架           │
@@ -32,7 +32,7 @@ loadn 是上游，改它等于给自己造一个分叉，升级一次崩一次�
 
 ```
 quantman/
-  cli.py            命令行入口：init / serve / doctor / model / research / task / gate / lab / data / tools
+  cli.py            命令行入口（22 个子命令，逐条见 docs/cli.md）
   bootstrap.py      init：建数据根、写 config.yaml、装 packs、自建 finhack 项目
   agent.py          命令行研究：拼引擎环境、写任务书、跑 loadn、落事件流
   llm.py            模型端点：解析 / 写入 / 验证 / 预设（CLI 与 dashboard 共用）
@@ -46,6 +46,11 @@ quantman/
   enginewrap.py     引擎包装：控制面起引擎时补齐 QuantMan 环境
   _proc.py          跨平台进程控制（进程组 / 存活探测 / 降级）
   guard.py          进程内命令守卫（补引擎 Bash 规则在管道上的盲区）
+  pool.py / steer.py 端点池（限流冷却、换端点续跑）与运行中干预（插话、停下来问人）
+  lessons.py / archive.py 教训库（影子模式）与研究工作区归档
+  evidence.py / ctxstats.py / topics.py 证据封存与复核、上下文构成遥测、按问题看研究
+  bench/            研究基准（七个带已知真值的合成用例）
+  mcp_server.py / customtools.py 作为 MCP 服务；声明式自定义工具
   lab/              数值栈：数据 / 定价 / 资产定价 / 组合 / 波动率 / 期权 / 归因
   adapters/qlib     qlib 适配器
   packs/            随包分发的内容：角色 / 技能 / 数字员工 / 工具 / 任务库 / 引擎守则
@@ -56,7 +61,7 @@ tests/              单元 + 端到端（含真浏览器冒烟）
 ## 3. 一次研究的数据流
 
 ```
-任务书(pack/tasks/*.md 或你的一句话)
+任务书(packs/tasks/*.md 或你的一句话)
    │
    ├─ CLI：quantman research / quantman task run ──┐
    │                                              ▼
@@ -70,7 +75,7 @@ tests/              单元 + 端到端（含真浏览器冒烟）
                       artifacts/    研报、图（交付物）
                       notes/        过程笔记、复核意见
                       work/         脚本、结果文件、stream.jsonl（审计流）
-                      attestations.json  三项声明（可选）
+                      attestations.json  研究声明：五个键（可选）
                                                   │
                                                   ▼
                               quantman gate check <工作区>
@@ -120,7 +125,8 @@ tests/              单元 + 端到端（含真浏览器冒烟）
   引擎在同一个容器里，裸 `finhack` 会绕开 `quantman finhack` 的守卫。
 - **镜像里的 finhack 版本钉死**：finhack 源码提交写死在 Dockerfile（`FINHACK_REF`），升级靠重建；缺系统库这类
   「装得上、跑不起来」的问题靠构建期全量 import 自检（`deploy/finhack/check-imports.py`）拦在构建时。
-- **loadn 的环境白名单没有可配置透传清单**：只能用 `quantman-engine` 包装在 exec 前补齐，没改 loadn 源码。
+- **loadn 起引擎走环境白名单**：`QUANTMAN_*` 到不了引擎，用 `quantman-engine` 包装在 exec 前补齐；
+  命令行研究这条路另有点名透传清单（`config.yaml` 的 `engines.loadn.pass_env`，见 `docs/deploy.md`）。没改 loadn 源码。
 - **pip 安装形态的 dashboard 是预构建产物**：`scripts/build_wheel.sh` 先 `npm run build` 再把 `web/dist`
   塞进 `quantman/static`；不从源码构建就只能用占位页。
 - **Windows/macOS 只有静态审计**：进程控制与符号链接都做了降级，但没有真机验证。

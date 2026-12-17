@@ -1,8 +1,57 @@
 # 安装与排错
 
-三条路，按省事程度排。每条都写清「装完怎么确认」；出问题直接跳到文末的[排错](#排错按报错查)。
+四条路，按省事程度排。每条都写清「装完怎么确认」；出问题直接跳到文末的[排错](#排错按报错查)。
 
-## 路一：Docker Compose（推荐）
+| 你的情况 | 走哪条 |
+|---|---|
+| 只想用，机器上有 Docker | 路一（一条命令，预构建镜像自带 finhack） |
+| 只想用，想装进自己的 Python 环境 | 路二（发布页的 wheel：不用源码，也不用 Node） |
+| 要改镜像里的东西，或需要 arm64 镜像 | 路三（从源码构建） |
+| 要改代码 | 路四（源码检出 + 可编辑安装） |
+
+**本项目还没有把包发到 PyPI**（发布流水线的上传作业要等所有权人登记可信发布者）：`pip install quantman` 目前装不到，
+请用下面的路；别的渠道出现的同名包不是本项目发布的。
+
+## 路一：一键脚本（预构建镜像，最省事）
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo
+# 装完打开 http://127.0.0.1:8793；访问令牌与体检结果脚本最后会打印
+```
+
+脚本做四件事：检查 docker 与 compose；在 `~/quantman` 放一份 `compose.yaml`（拉 `ghcr.io/woldy/quantman` 的预构建镜像）与 `.env` 模板；
+问你要模型端点写进 `.env`；`docker compose up -d`。装完打印访问地址与 `doctor` 的结果。预构建镜像是公开的，自带 finhack，宿主上不用另装；
+拉不到时脚本回退到源码构建并明说。看脚本原文再跑：[install.sh](../install.sh)。
+
+**装稳定版**：脚本缺省拉 `latest`，它每次往主分支推代码都会被重写（指向当时的开发版）。要最新正式版本就点名版本标签：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --image ghcr.io/woldy/quantman:0.1.0 --with-demo
+```
+
+- 确认：`docker compose -f ~/quantman/compose.yaml exec quantman quantman doctor`——`llm`、`loadn_engine`、`loadn_seams`、`finhack` 四个必需项都 ✓。
+  `llm` 那一项取决于你填的密钥：没填时它是 ✗，补好 `~/quantman/.env` 再 `docker compose -f ~/quantman/compose.yaml up -d`。
+
+## 路二：发布页的 wheel（pip；不用源码，也不用 Node）
+
+界面与工具包都打在 wheel 里：装完 `quantman init` 不会报「未找到 packs/」，首页不是占位页。在
+[发布页](https://github.com/woldy/quantman/releases/tag/v0.1.0) 下载 `quantman-0.1.0-py3-none-any.whl` 与 `SHA256SUMS`，在下载目录里：
+
+```bash
+sha256sum -c SHA256SUMS --ignore-missing                       # 只下了 wheel：没下的源码包不报错。签名怎么核对见 docs/deploy.md
+python3.12 -m venv .venv                                       # 要 Python 3.11–3.12；系统没有时怎么装见 README 快速开始第 0 步
+.venv/bin/pip install "./quantman-0.1.0-py3-none-any.whl[lab,lab-quantlib,open-data]"   # 数值栈 / QuantLib / 开源数据接口；不要的从方括号里去掉
+.venv/bin/quantman --version                                   # quantman 0.1.0
+.venv/bin/quantman init && .venv/bin/quantman demo seed
+.venv/bin/quantman model set --preset deepseek --api-key-stdin
+.venv/bin/quantman doctor                                      # pip 安装没带 finhack：这一项是 ✗、退出码 1，属预期，不影响下一步
+.venv/bin/quantman serve                                       # 端口被占：serve --port 18793
+```
+
+Windows：`python3.12` → `py -3.12`，`.venv/bin/` → `.venv\Scripts\`。要独立裁判或港美股数据，安装时把 extras 加进同一个方括号
+（`lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf`）。
+
+## 路三：Docker Compose（从源码构建）
 
 ```bash
 git clone https://github.com/woldy/quantman.git && cd quantman
@@ -13,20 +62,13 @@ docker compose exec quantman quantman demo seed     # 可选：示例数据，�
 ```
 
 - 缺省镜像自带 finhack（独立环境 `/opt/fh`），不需要宿主上另装；构建机要能访问 GitHub 与 PyPI。细节与离线包见 [部署](deploy.md)。
+- 构建要从 PyPI 与 GitHub 拉几百 MB 的依赖，慢的网络要等很久——只是想用的话走路一（预构建镜像）。
 - 确认：`docker compose exec quantman quantman doctor`——`llm`、`loadn_engine`、`loadn_seams`、`finhack` 四个必需项都 ✓。
 
-## 路二：一键脚本（预构建镜像）
+## 路四：pip（源码检出，开发者）
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo
-```
-
-脚本做四件事：检查 docker 与 compose；在 `~/quantman` 放一份 `compose.yaml`（拉 `ghcr.io/woldy/quantman` 的预构建镜像）与 `.env` 模板；
-问你要模型端点写进 `.env`；`docker compose up -d`。装完打印访问地址与 `doctor` 的结果。预构建镜像是公开的（`ghcr.io/woldy/quantman`：`latest` 跟随主分支，每次推送另带一个提交号标签）；拉不到时脚本回退到源码构建并明说。看脚本原文再跑：[install.sh](../install.sh)。
-
-## 路三：pip（源码检出）
-
-```bash
+git clone https://github.com/woldy/quantman.git && cd quantman
 python3.12 -m venv .venv                                 # 要 Python 3.11–3.12；系统没有时怎么装见 README 快速开始第 0 步
 .venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"     # 数值栈 / QuantLib / 开源数据接口；不需要的可以去掉。loadn（>=0.7.96）作为依赖从 PyPI 一起装
 (cd web && npm ci && npm run lint && npm run build)      # dashboard 是前端产物，源码检出要自己构建（需要 Node；约 10 秒）
@@ -41,6 +83,20 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 或直接用带 finhack 的 Docker 镜像。没有 finhack 时 33 个内置任务里 30 个不依赖 finhack（`quantman task list --no-finhack`；其中 24 个只要有开源行情就能跑：`quantman task list --data open`）；
 其中哪些在你这台机器上跑得动，还取决于有没有对应的行情 / 面板 / 期权数据——任务清单每行的「需要：」写着它要什么，
 只有开源数据时先 `quantman data fetch-open` 把日线拉到数据根。
+
+## 升级与回滚
+
+先备份数据根（路一 / 路三是数据卷，路二 / 路四是 `~/.quantman`）。`quantman init` 不会整份重写 `config.yaml`，但没有自动迁移——
+回滚到旧版本之前，先对照两个版本的[变更记录](../CHANGELOG.md)里有没有改过配置或数据格式。
+
+| 装法 | 升级 | 回滚 |
+|---|---|---|
+| 路一（一键脚本，预构建镜像） | 把 `~/quantman/compose.yaml` 里 `image:` 的标签改成新版本号，`docker compose -f ~/quantman/compose.yaml pull && docker compose -f ~/quantman/compose.yaml up -d` | 把标签改回旧版本号，再 `up -d` |
+| 路二（wheel） | 下载新版本的 wheel，`pip install --upgrade "./quantman-<新版本>-py3-none-any.whl[…]"` | 装回旧版本的 wheel |
+| 路三（源码构建） | `git pull && docker compose up -d --build` | `git checkout v<旧版本>` 后重新 `up -d --build` |
+| 路四（源码检出） | `git pull && pip install -e ".[dev,lab,lab-quantlib,open-data]"`，再构建一次前端 | `git checkout v<旧版本>` 后同样重装、重建前端 |
+
+回滚只认带版本号的标签或提交——`latest` 和 `main` 都会变。
 
 ## 环境变量一览
 
@@ -90,6 +146,7 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 | macOS / Windows | 命令行与进程层做了适配，**没有真机验证**；Docker Desktop 可用镜像 |
 | Python | 3.11–3.12（QuantMan）；finhack 的环境独立，3.11.5–3.13 |
 | CPU 架构 | 镜像只发了 amd64；arm64 自己 `docker compose build` |
+| 安装渠道 | 发布页的 wheel 与源码包、GHCR 镜像（`0.1.0` / `slim-0.1.0` 等版本标签）；**PyPI 暂未上架**（可信发布者待登记），`pip install quantman` 目前装不到 |
 
 ## 排错（按报错查）
 
@@ -112,6 +169,7 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 `deploy/make-loadn-tarball.sh <提交> <loadn 仓库路径>`，再在 `.env` 里写
 `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<提交>.tar.gz`；finhack 的源码包放进 `deploy/finhack/` 构建会自动优先用。
 PyPI 慢就给构建加镜像源：`docker compose build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`。
+网络带宽实在不够（几百 MB 的依赖要跑很久）就别从源码构建了：走路一，用预构建镜像。
 
 **`finhack server run` 起不来 / 页面显示 finhack 不可达（503）**
 镜像里 `finhack check --target=data` 能过但服务起不来，多半是系统库：`finhack` 的 HTTP 服务会加载 lightgbm，需要 `libgomp.so.1`——
@@ -120,6 +178,9 @@ PyPI 慢就给构建加镜像源：`docker compose build --build-arg PIP_INDEX_U
 **行情没挂上：`doctor` 或 init 提示「行情源不存在，未挂接：/mnt/market」**
 把行情目录只读挂进容器（`compose.yaml` 里取消注释那一行，容器内路径缺省 `/mnt/market`）。已有数据根之后才挂的，补一条：
 `docker compose run --rm quantman quantman init --finhack-market /mnt/market`。33 个内置任务里 30 个不依赖它。
+
+**`pip install quantman` 报 `No matching distribution found`**
+本项目还没有把包发到 PyPI（发布流水线的上传作业要等所有权人登记可信发布者）。走路二：从发布页下载 wheel 安装。
 
 **`pip install` 报 Python 版本不符**
 QuantMan 要 3.11+；finhack 要 3.11.5–3.13（3.10 及以下、3.14 都不行）。两个解释器可以各用各的。

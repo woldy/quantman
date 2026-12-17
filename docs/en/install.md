@@ -1,10 +1,64 @@
 # Install and troubleshoot
 
-Three routes, easiest first. Each one says how to confirm it worked; if something goes wrong, jump to
+Four routes, easiest first. Each one says how to confirm it worked; if something goes wrong, jump to
 [troubleshoot by error message](#troubleshoot-by-error-message). (Commands are identical to the
 [Chinese original](../install.md); only the prose is translated.)
 
-## Route 1: Docker Compose (recommended)
+| Your situation | Take |
+|---|---|
+| Just want to use it, and Docker is available | Route 1 (one command; the prebuilt image ships finhack) |
+| Just want to use it, in your own Python environment | Route 2 (the wheel from the release page: no source checkout, no Node) |
+| Want to change what is inside the image, or need an arm64 image | Route 3 (build from source) |
+| Want to change the code | Route 4 (source checkout + editable install) |
+
+**The project is not on PyPI yet** (the release pipeline's upload job waits for the owner to register a trusted publisher):
+`pip install quantman` does not work — use one of the routes below; a package of that name on another channel is not published by this project.
+
+## Route 1: one-line script (prebuilt image — the easiest)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo
+# open http://127.0.0.1:8793 when it finishes; the script prints the access token and the doctor result
+```
+
+The script does four things: checks for docker and compose; puts a `compose.yaml` (pulling the prebuilt image from
+`ghcr.io/woldy/quantman`) and an `.env` template under `~/quantman`; asks for your model endpoint and writes it into
+`.env`; runs `docker compose up -d`. It prints the URL and the `doctor` result when done. The prebuilt image is public and
+ships finhack, so nothing else is needed on the host; when it cannot be pulled, the script falls back to building from source and says so.
+Read it before running: [install.sh](https://github.com/woldy/quantman/blob/main/install.sh).
+
+**Pinning the stable release**: the script pulls `latest` by default, and `latest` is rewritten on every push to the default branch
+(it points at the development version of that moment). For the latest formal release, name the version tag:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --image ghcr.io/woldy/quantman:0.1.0 --with-demo
+```
+
+- Confirm: `docker compose -f ~/quantman/compose.yaml exec quantman quantman doctor` — the four required probes `llm`, `loadn_engine`,
+  `loadn_seams`, `finhack` all show ✓. The `llm` probe depends on the key you entered: without one it is ✗ — fill in `~/quantman/.env`
+  and run `docker compose -f ~/quantman/compose.yaml up -d` again.
+
+## Route 2: the wheel from the release page (pip; no source checkout, no Node)
+
+The dashboard and the tool packs are inside the wheel: after installing, `quantman init` does not report "packs/ not found"
+and the home page is not a placeholder. Download `quantman-0.1.0-py3-none-any.whl` and `SHA256SUMS` from the
+[release page](https://github.com/woldy/quantman/releases/tag/v0.1.0) and, in the download directory:
+
+```bash
+sha256sum -c SHA256SUMS --ignore-missing                       # only the wheel was downloaded: the missing sdist is not an error. Verifying the signature: docs/deploy.md
+python3.12 -m venv .venv                                       # Python 3.11–3.12; see step 0 of the README quick start if the system has none
+.venv/bin/pip install "./quantman-0.1.0-py3-none-any.whl[lab,lab-quantlib,open-data]"   # numerical stack / QuantLib / open data; drop what you do not need from the brackets
+.venv/bin/quantman --version                                   # quantman 0.1.0
+.venv/bin/quantman init && .venv/bin/quantman demo seed
+.venv/bin/quantman model set --preset deepseek --api-key-stdin
+.venv/bin/quantman doctor                                      # a pip install without finhack: this probe is ✗ (exit 1) by design — go on
+.venv/bin/quantman serve                                       # port taken: serve --port 18793
+```
+
+Windows: `python3.12` → `py -3.12`, `.venv/bin/` → `.venv\Scripts\`. For the independent referees or HK/US data, add the extras
+inside the same brackets (`lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf`).
+
+## Route 3: Docker Compose (build from source)
 
 ```bash
 git clone https://github.com/woldy/quantman.git && cd quantman
@@ -16,23 +70,15 @@ docker compose exec quantman quantman demo seed     # optional: sample data, to 
 
 - The default image ships finhack (isolated environment `/opt/fh`), so nothing else is needed on the host;
   the build machine must reach GitHub and PyPI. Details and offline packages: [Deployment](../deploy.md) (Chinese).
+- The build pulls several hundred MB of dependencies from PyPI and GitHub — on a slow network this takes a long time.
+  If you just want to use QuantMan, take Route 1 (prebuilt image).
 - Confirm: `docker compose exec quantman quantman doctor` — the four required probes `llm`, `loadn_engine`,
   `loadn_seams`, `finhack` all show ✓.
 
-## Route 2: one-line script (prebuilt image)
+## Route 4: pip (source checkout, for developers)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo
-```
-
-The script does four things: checks for docker and compose; puts a `compose.yaml` (pulling the prebuilt image from
-`ghcr.io/woldy/quantman`) and an `.env` template under `~/quantman`; asks for your model endpoint and writes it into
-`.env`; runs `docker compose up -d`. It prints the URL and the `doctor` result when done. The prebuilt image is public (`ghcr.io/woldy/quantman`: `latest` follows the default branch, and every push also gets a short-SHA tag); when it cannot be pulled, the script falls back to building from source and says so.
-Read it before running: [install.sh](https://github.com/woldy/quantman/blob/main/install.sh).
-
-## Route 3: pip (from a source checkout)
-
-```bash
+git clone https://github.com/woldy/quantman.git && cd quantman
 python3.12 -m venv .venv                                 # Python 3.11–3.12; see step 0 of the README quick start if the system has none
 .venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"     # numerical stack / QuantLib / open-data interface; drop what you do not need. loadn (>=0.7.96) is installed from PyPI as a dependency
 (cd web && npm ci && npm run lint && npm run build)      # the dashboard is a built front end — a source checkout has to build it (needs Node; about 10 seconds)
@@ -49,6 +95,21 @@ Without finhack, 30 of the 33 built-in tasks do not depend on it (`quantman task
 alone: `quantman task list --data open`). Which of those run on your machine still depends on the market / panel / options data
 you have — the "needs:" part of each line in the task list says what it wants. With open data only, run `quantman data fetch-open`
 first to pull daily bars into the data root.
+
+## Upgrading and rolling back
+
+Back up the data root first (Routes 1 and 3: the data volume; Routes 2 and 4: `~/.quantman`). `quantman init` never rewrites
+`config.yaml` wholesale, but there is no automatic migration — before rolling back, check the [changelog](https://github.com/woldy/quantman/blob/main/CHANGELOG.md) of both
+versions for changes to configuration or data formats.
+
+| Install | Upgrade | Roll back |
+|---|---|---|
+| Route 1 (one-line script, prebuilt image) | edit the `image:` tag in `~/quantman/compose.yaml` to the new version, then `docker compose -f ~/quantman/compose.yaml pull && docker compose -f ~/quantman/compose.yaml up -d` | set the tag back to the old version and `up -d` |
+| Route 2 (wheel) | download the new wheel and `pip install --upgrade "./quantman-<new version>-py3-none-any.whl[…]"` | install the old wheel again |
+| Route 3 (build from source) | `git pull && docker compose up -d --build` | `git checkout v<old version>`, then `up -d --build` again |
+| Route 4 (source checkout) | `git pull && pip install -e ".[dev,lab,lab-quantlib,open-data]"`, then rebuild the front end | `git checkout v<old version>`, then reinstall and rebuild the same way |
+
+Rollbacks only work with a version tag or a commit — `latest` and `main` both move.
 
 ## Environment variables at a glance
 
@@ -98,6 +159,7 @@ A test guards this table (`tests/test_docs_consistency.py`): when the code or a 
 | macOS / Windows | the CLI and the process layer are adapted, **not verified on real machines**; Docker Desktop can run the image |
 | Python | 3.11–3.12 (QuantMan); finhack's environment is separate, 3.11.5–3.13 |
 | CPU architecture | images are published for amd64 only; on arm64 run `docker compose build` yourself |
+| Install channels | the wheel and the source archive on the release page, and the GHCR images (`0.1.0` / `slim-0.1.0` and other version tags); **not on PyPI yet** (the trusted publisher is not registered), so `pip install quantman` does not work |
 
 ## Troubleshoot by error message
 
@@ -126,6 +188,7 @@ package (`deploy/make-finhack-tarball.sh <commit> <path to the finhack checkout>
 `deploy/make-loadn-tarball.sh <commit> <path to the loadn checkout>`, then set `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz`
 in `.env`. If PyPI is slow, give the build a mirror:
 `docker compose build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`.
+When the bandwidth is simply too low (several hundred MB of dependencies), do not build from source — take Route 1 and use the prebuilt image.
 
 **`finhack server run` does not start / the page says finhack is unreachable (503)**
 When `finhack check --target=data` passes inside the image but the service will not start, it is usually a system library:
@@ -136,6 +199,10 @@ The log is in the data volume at `/data/var/finhack-server.log`: `docker compose
 Mount the market directory read-only into the container (uncomment that line in `compose.yaml`; the in-container path
 defaults to `/mnt/market`). If the data root already existed before you mounted it, add it with:
 `docker compose run --rm quantman quantman init --finhack-market /mnt/market`. 30 of the 33 built-in tasks do not need it.
+
+**`pip install quantman` says `No matching distribution found`**
+The project is not on PyPI yet (the release pipeline's upload job waits for the owner to register a trusted publisher).
+Take Route 2: install the wheel from the release page.
 
 **`pip install` complains about the Python version**
 QuantMan needs 3.11+; finhack needs 3.11.5–3.13 (3.10 and below, and 3.14, do not work). The three interpreters can be

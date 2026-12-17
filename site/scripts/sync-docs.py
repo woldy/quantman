@@ -27,6 +27,7 @@ PUBLIC = SITE / "docs" / "public" / "assets"
 # 「文档」区的顺序与标题（侧栏）；没列进来的文档也会被同步，但不上侧栏
 NAV = [
     ("install.md", "安装"),
+    ("cli.md", "命令行参考"),
     ("llm.md", "模型端点"),
     ("tasks.md", "任务书与预算"),
     ("deploy.md", "部署（Docker / 云主机）"),

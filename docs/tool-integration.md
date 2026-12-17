@@ -81,7 +81,7 @@ finhack 的解释器），每个配方是一个 `run(params, cwd) -> dict` 函�
   `QUANTSTATS_PYTHON` > 数值解释器（装了 quantstats 就用它）；报表由 quantstats 写在工作区里，指标以 JSON 回传。
   alphalens 是 `ALPHALENS_PYTHON` > 数值解释器，对拍脚本是 `tests/xcheck_alphalens_factor.py`（pip 安装形态不带 `tests/`，
   所以那一份只能交叉核对到「脚本不在」为止）。
-- **写一个新的裁判**：加 extras（`pyproject.toml`）→ 十来行的适配器 → `packs/tools.yaml` 登记 → `doctor.LICENSES` 按原文登记 →
+- **写一个新的裁判**：加 extras（`pyproject.toml`）→ 十来行的适配器 → `quantman/packs/tools.yaml` 登记 → `doctor.LICENSES` 按原文登记 →
   在对应配方的测试里加一条「设了环境变量才跑」的对拍用例 → `docs/libraries.md` 写明版本、许可证、口径差。
   对拍用例必须**先对齐口径再比**：无风险利率是逐期还是年化、标准差是样本还是总体、年化按期数还是按日历天数——
   这一轮四处口径差（索提诺的分母、布林带的标准差、TA-Lib 的 MACD 开头、CDaR 的峰值）都是对拍逼出来的。

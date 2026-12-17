@@ -219,20 +219,27 @@ engines:
 ## 备份与升级
 
 - 数据都在命名卷里：`docker run --rm -v quantman_quantman-data:/data -v "$PWD":/backup alpine tar czf /backup/quantman-data.tgz -C /data .`
-- 升级：`git pull && docker compose up -d --build`；回滚：切回旧镜像标签后 `docker compose up -d`。
+- 升级（源码构建）：`git pull && docker compose up -d --build`。
+- 升级（预构建镜像，含 `install.sh` 装的）：把 `compose.yaml` 里 `image:` 的标签改成新版本号，`docker compose pull && docker compose up -d`；
+  回滚：把标签改回旧版本号再 `up -d`（只认带版本号的标签——`latest` 会变）。
+- 升级前先备份。数据根里的 `config.yaml` 由 `init` 生成，新版本不会整份重写它，但没有自动迁移——
+  回滚到旧版本前先对照两个版本的变更记录。
 - 离线搬运：`docker save quantman:local quantman-finhack:local | gzip > quantman-images.tgz`，对端 `docker load`。
 
 ## 预构建镜像与一键安装
 
 打 `v*` 标签会触发 `.github/workflows/release.yml`：构建三个镜像（`app` / `app-slim` / `finhack`，amd64）推到
-`ghcr.io/<owner>/quantman` 与 `ghcr.io/<owner>/quantman-finhack`。别人不用构建：
+`ghcr.io/woldy/quantman` 与 `ghcr.io/woldy/quantman-finhack`。别人不用构建：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo
 ```
 
 `install.sh` 只写 `~/quantman` 一个目录（`compose.yaml` + `.env`，密钥 0600），问一次模型端点，起服务，跑一次 `doctor`。
-v0.1.0 起有预构建镜像（`ghcr.io/<owner>/quantman:latest`、`:<版本>`、`slim-<版本>` 与 `ghcr.io/<owner>/quantman-finhack:latest`）。想用源码的最新提交、或要改镜像里的东西，仍可 `docker compose up -d --build` 自己构建。
+v0.1.0 起有预构建镜像：`ghcr.io/woldy/quantman:0.1.0`（版本标签，稳定版）、`:latest` 与 `:slim`、`:slim-0.1.0`，
+以及 `ghcr.io/woldy/quantman-finhack:latest`。**`latest` 不是「最新正式版本」**：每次往主分支推代码它都会被重写，指向当时的
+开发版；要稳定版就用带版本号的标签（`install.sh --image ghcr.io/woldy/quantman:0.1.0`）。想用源码的最新提交、或要改镜像里的东西，
+仍可 `docker compose up -d --build` 自己构建。
 
 ### 核对发布产物的签名
 

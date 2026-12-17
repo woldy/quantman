@@ -40,4 +40,4 @@ def probe_lab_lib(module: str, dist: str, python: str | None = None) -> tuple[bo
         data = {}
     if data.get("ok"):
         return True, f"{py} → {dist} {data.get('version')}"
-    return False, f"未装或 import 失败（{data.get('error', '解释器无输出')}）——pip install -e '.[lab]' 的对应 extras"
+    return False, f"未装或 import 失败（{data.get('error', '解释器无输出')}）——装上对应的可选依赖（源码检出：在仓库目录 pip install -e \".[…]\"；发布页的 wheel：带上 extras 重新安装同一个 wheel）"

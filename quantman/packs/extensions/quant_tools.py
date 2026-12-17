@@ -307,7 +307,8 @@ def _lab_call(recipe: str, args: dict, ctx: ToolContext, *, timeout_s: float = 9
         res = runtime.run(recipe, params, cwd=Path(ctx.cwd), timeout=float(args.get("timeout_s") or timeout_s),
                           home=_root())
     except LabUnavailable as e:
-        return _fail(str(e), "数值栈是可选依赖：pip install -e '.[lab]'；`quantman tools doctor` 可核对")
+        return _fail(str(e), "数值栈是可选依赖（源码检出：在仓库目录 pip install -e \".[lab]\"；发布页的 wheel：带上 [lab] 重新安装同一个 wheel）；"
+                             "`quantman tools doctor` 可核对")
     if not res.ok:
         err = res.data.get("error", "未知错误")
         tail = (res.data.get("output_tail") or res.output_tail or "")[-800:]

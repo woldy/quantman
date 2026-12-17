@@ -1,9 +1,13 @@
 """quantman 命令行入口。
 
-已实现：``--version``、``doctor``、``init``、``serve``（``web`` 为别名）、``research``、``task``（内置任务库）、
-``finhack -- …``（带守卫的 finhack 透传）、``loadn -- …``（引擎透传）、``gate check``、``tools``、
-``sessions`` / ``cost`` / ``status``（跑过什么、花了多少、门禁过没过）。
-其余子命令按计划逐步落地；未实现的子命令显式报「未实现」并以退出码 2 结束，不做任何半成品动作。
+子命令按用途分组（逐条的帮助与选项见 docs/cli.md——它由 scripts/gen_cli_reference.py 从本文件生成，不手抄）：
+
+- 环境：``doctor`` / ``init`` / ``serve``（``web`` 为别名）/ ``status``
+- 模型：``model``（端点 show / set / test / presets；端点池 endpoints / endpoint-*）
+- 研究：``research`` / ``task`` / ``gate`` / ``sessions`` / ``cost`` / ``ctx`` / ``archive`` / ``lesson`` / ``bench``
+- 数据与扩展：``data`` / ``lab`` / ``tools`` / ``mcp`` / ``demo`` / ``finhack -- …`` / ``loadn -- …``
+
+没有实现的子命令显式报「未实现」并以退出码 2 结束，不做任何半成品动作。
 """
 from __future__ import annotations
 
@@ -130,7 +134,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--home", help="数据根")
     p.add_argument("rest", nargs=argparse.REMAINDER, help="-- 之后是 loadn 的参数")
 
-    p = sub.add_parser("gate", help="确定性研究门禁")
+    p = sub.add_parser("gate", help="确定性研究门禁：check 裁决 / verify 复核证据有没有被动过 / seal 现在封存证据")
     gsub = p.add_subparsers(dest="gcmd")
     g = gsub.add_parser("check", help="检查一个研究工作区（退出码即裁决）")
     g.add_argument("--diagnostics", action="store_true",
@@ -145,7 +149,7 @@ def build_parser() -> argparse.ArgumentParser:
     gs.add_argument("research_dir")
     gs.add_argument("--json", action="store_true")
 
-    p = sub.add_parser("tools", help="外部工具注册表（packs/tools.yaml）")
+    p = sub.add_parser("tools", help="外部工具注册表：list / doctor 逐条体检 / custom（声明式自定义工具，数据根 tools.d/*.yaml）")
     tsub = p.add_subparsers(dest="tcmd")
     tsub.add_parser("list", help="列出登记的外部工具")
     d = tsub.add_parser("doctor", help="逐条只读探测")
@@ -180,7 +184,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--timeout", type=float, default=600.0, help="墙钟上限（秒），缺省 %(default)s")
     p.add_argument("--lab-python", help="数值解释器（缺省 QUANTMAN_LAB_PYTHON 或自动探测）")
 
-    p = sub.add_parser("data", help="数据管理：期权行情的采集 / 导入 / 现状（多资产 K 线与基础表用 quantman lab market-data）")
+    p = sub.add_parser("data", help="数据管理：期权行情的采集 / 导入 / 现状（fetch-options / import-options / options-status）、"
+                                   "开源日线（fetch-open / open-status）、数据体检（audit）；多资产 K 线与基础表用 quantman lab market-data")
     dsub = p.add_subparsers(dest="dcmd")
     f = dsub.add_parser("fetch-options", help="从 tushare 增量采集期权日线与合约表到 QuantMan 数据根（不进共享行情目录）")
     f.add_argument("--exchanges", default="SSE", help="逗号分隔：SSE,SZSE,CFFEX,SHFE,DCE,CZCE,INE,GFEX（缺省 %(default)s）")
@@ -213,7 +218,8 @@ def build_parser() -> argparse.ArgumentParser:
     au.add_argument("--home", help="数据根")
     au.add_argument("--start"), au.add_argument("--end")
 
-    p = sub.add_parser("archive", help="研究工作区的归档与清理：list 看现状 / prune 按规则归档（默认只预演）")
+    p = sub.add_parser("archive", help="研究工作区的归档与清理：list 看现状 / prune 按规则归档（默认只预演）/ "
+                                   "export 导出 / purge 删掉有导出且逐文件核对一致的归档")
     asub = p.add_subparsers(dest="acmd")
     al = asub.add_parser("list", help="列出研究工作区：时间、有没有研报、门禁结论、占多少地方")
     al.add_argument("--home", help="数据根")
@@ -235,7 +241,8 @@ def build_parser() -> argparse.ArgumentParser:
     apu.add_argument("--apply", action="store_true", help="真的删（不带只预演）")
     apu.add_argument("--yes", action="store_true", help="与 --apply 同时给才生效：我确认过导出包在")
 
-    p = sub.add_parser("model", help="模型端点：show / set / test / presets（LLM 配置的唯一入口）")
+    p = sub.add_parser("model", help="模型端点：show / set / test / presets；端点池：endpoints / endpoint-add / endpoint-remove / "
+                                   "endpoint-test（LLM 配置的唯一入口）")
     msub = p.add_subparsers(dest="model_cmd")
     ms = msub.add_parser("show", help="当前生效的模型端点与来源（不显示明文密钥）")
     ms.add_argument("--home", help="数据根")
@@ -412,7 +419,7 @@ def _archive_cmd(args: argparse.Namespace) -> int:
 
 
 def _model_cmd(args: argparse.Namespace) -> int:
-    """quantman model <show|set|test|presets>：模型端点的查看 / 写入 / 验证 / 预设。"""
+    """quantman model <show|set|test|presets|endpoints|endpoint-add|endpoint-remove|endpoint-test>：模型端点与端点池的查看 / 写入 / 验证。"""
     from .llm import PRESETS, render, resolve, set_config, test_endpoint
 
     home = _home(args) or data_root()

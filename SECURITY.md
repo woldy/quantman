@@ -2,7 +2,12 @@
 
 ## 支持的版本
 
-QuantMan 还在 Pre-Alpha，只有 `main` 分支接受安全修复。发版后这里会列出受支持的版本区间。
+QuantMan 还在 Pre-Alpha。最新正式版本是 [v0.1.0](https://github.com/woldy/quantman/releases/tag/v0.1.0)（2026-12-17）。
+
+| 版本 | 接受安全修复 |
+|---|---|
+| 最新的正式版本（当前 `v0.1.0`）与 `main` | 是 |
+| 更早的正式版本 | 否——请升级。支持窗口见 [GOVERNANCE.md](GOVERNANCE.md)「版本与发版」 |
 
 ## 报告漏洞
 
@@ -12,7 +17,7 @@ QuantMan 还在 Pre-Alpha，只有 `main` 分支接受安全修复。发版后�
 
 1. **私有漏洞报告**（首选）：仓库页 **Security → Report a vulnerability**
    （<https://github.com/woldy/quantman/security/advisories/new>）——只有维护者看得到，可以附件与讨论。
-2. 入口不可用时（该功能由仓库所有者在设置里开启），**开一个不含细节的 issue**：只写「有安全问题需要私密联系」，
+2. 入口不可用时的兜底：**开一个不含细节的 issue**：只写「有安全问题需要私密联系」，
    维护者会给你一个私密渠道；细节等有了私密渠道再说。
 
 请在报告里给出：影响面、复现步骤、你建议的修法。我们会在 72 小时内确认收到，并在修复后公开致谢。
@@ -32,13 +37,22 @@ QuantMan 是一个**会执行代码的 agent**，且明确不做交易。理解�
 
 | 面 | 措施 |
 |---|---|
-| 命令执行 | 引擎有拒绝规则（别人的研究目录、会写共享行情目录的命令）；管道/多段命令的盲区由进程内 `PreToolUse` 钩子（`packs/extensions/qm_guard.py`）逐段判 |
+| 命令执行 | 引擎有拒绝规则（别人的研究目录、会写共享行情目录的命令）；管道/多段命令的盲区由进程内 `PreToolUse` 钩子（`quantman/packs/extensions/qm_guard.py`）逐段判 |
 | 数据挂载 | 行情与面板以符号链接**只读**挂接；`collector` / `kline cache` 一律拒 |
 | 产物读取 | 白名单子树 + 逐级解析 + 符号链接逃逸拒 + 单文件大小上限；`work/` 只放行 csv/json |
 | 预览 | Markdown 渲染出的 HTML 进 `sandbox=""` iframe（无脚本、非同源）；令牌不进 URL |
 | 模型密钥 | 写 `config.yaml`（0600）；接口与页面只回指纹；支持 stdin / 环境变量两条不落盘的入径 |
 | 远程访问 | 控制面非回环地址强制要求令牌；令牌等同以服务用户身份执行命令 |
 | 容器 | 只绑 127.0.0.1；数据落在命名卷；镜像自带的 finhack 在独立环境 `/opt/fh`（对运行用户只读，不进 `PATH`——裸命令会绕开守卫）；宿主 finhack 环境只读挂载；finhack 自带 HTTP 服务只在容器网络内 |
+
+### 发布产物的完整性
+
+每个正式版本的发布页都带 `SHA256SUMS` 与它的 Sigstore bundle（`SHA256SUMS.sigstore.json`），由本仓库的发布工作流以
+GitHub 上的工作流身份签出；v0.1.0 起另有依赖物料清单 `sbom.cdx.json`。镜像推到 GHCR 时附构建证明与物料清单。
+拿到安装包后先核对再装——命令见 [docs/deploy.md](docs/deploy.md)「核对发布产物的签名」。
+
+**本项目目前没有把包发到 PyPI**：发布流水线的 PyPI 作业要等所有权人登记可信发布者。在那之前只从本仓库的发布页或
+GHCR 镜像安装；别的渠道出现的同名包不是本项目发布的。
 
 ### 已知限制（不粉饰）
 

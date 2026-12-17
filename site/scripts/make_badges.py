@@ -18,12 +18,28 @@ HEIGHT = 20
 PAD = 5
 LEFT_BG = "#555"
 
-BADGES = [
-    ("license", "license", "GPL-3.0-or-later", "#007ec6"),
-    ("python", "python", "3.11 | 3.12", "#007ec6"),
-    ("status", "status", "pre-alpha", "#fe7d37"),
-    ("ci", "CI", "GitHub Actions", "#2088ff"),
-]
+
+def release_version():
+    """徽章上的版本跟着包元数据走（pyproject.toml 的 version）。改了版本号要重跑本脚本——
+    tests/test_docs_consistency.py 会拿徽章里的文字和 pyproject 对。"""
+    import re
+
+    pyproject = os.path.join(HERE, "..", "..", "pyproject.toml")
+    with open(pyproject, encoding="utf-8") as fh:
+        m = re.search(r'^version\s*=\s*"([^"]+)"', fh.read(), re.M)
+    if not m:
+        raise SystemExit("pyproject.toml 里找不到 version")
+    return "v" + m.group(1)
+
+
+def badges():
+    return [
+        ("release", "release", release_version(), "#2ea44f"),
+        ("license", "license", "GPL-3.0-or-later", "#007ec6"),
+        ("python", "python", "3.11 | 3.12", "#007ec6"),
+        ("status", "status", "pre-alpha", "#fe7d37"),
+        ("ci", "CI", "GitHub Actions", "#2088ff"),
+    ]
 
 
 def font():
@@ -69,7 +85,7 @@ def svg(uid, left, right, right_bg, f):
 def main():
     os.makedirs(OUT, exist_ok=True)
     f = font()
-    for name, left, right, color in BADGES:
+    for name, left, right, color in badges():
         path = os.path.join(OUT, f"{name}.svg")
         open(path, "w", encoding="utf-8").write(svg(name, left, right, color, f))
         print(f"{os.path.relpath(path, os.path.join(HERE, '..', '..'))}  {left} | {right}")
