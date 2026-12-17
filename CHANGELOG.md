@@ -5,6 +5,19 @@
 
 ## [Unreleased]
 
+### Security — 2026-12-17：官网站点的构建依赖离开 Vite 5（对应「安全」页的 9 条依赖漏洞告警）
+
+- 仓库「安全」页出现 9 条依赖漏洞告警，全部在 `site/package-lock.json`：Vite 5.4.21（8 条，都是开发服务器与
+  `launch-editor` 的问题，其中 1 条高危）与 esbuild 0.21.5（1 条）。它们只在构建时用到，不进发布产物，但告警挂在那里
+  就是「已知漏洞未处理」。
+- 依赖更新机器人修不了（它的日志：`vitepress@1.6.4 requires vite@^5.4.14`）——VitePress 最新的稳定版把 Vite 写死在 5.4，
+  而 5.x 没有不含漏洞的版本。处理：`site/package.json` 用 `overrides` 把 `vite` 钉到 6.4.6（Vite 6 这条线还在出安全修复，
+  6.4.6 发布于 2026-11-09），锁文件里随之变化的是 esbuild（0.25.12，连同各平台的二进制包）与 Vite 6 多出来的三个小包
+  （`fdir` / `picomatch` / `tinyglobby`），其余 148 个包没动。
+- 验证：站点构建通过，产物断言全过（18 个页面、554 处站内引用、无外链图片、无某一台机器的路径）。
+  这一条写进主分支时，9 条告警还挂在「安全」页上——合并后依赖图重新计算，它们应自动关闭，以「安全」页读回为准。
+  解除条件写在 `deploy/site/README.md`：VitePress 2.0 出稳定版后删掉这个 `overrides`。
+
 ### Changed — 2026-12-17：行情目录与面板不再有写死的缺省路径（开源项目自检 F-06）
 
 源码里有两条维护者机器上的路径被当作缺省值到处用：行情目录 `/data/ssd2/…/demo_project/data/market` 与面板
@@ -254,7 +267,6 @@ QuantMan 这一侧把三个配置面接通，取值由高到低：`quantman task
 - **顺手修掉一个真缺陷**：装 empyrical-reloaded 会带进 bottleneck，pandas 见到就用它算标准差——常数序列的样本标准差从 0 变成
   1e-17 量级，一条不交易的净值能算出夏普 4e15。配方入口统一关掉 bottleneck，`portfolio.metrics` 对近零波动判零（有对赌用例）。
 - 缺省 Docker 镜像带上全部新 extras 并在构建时 import 自检；`docs/libraries.md` 新增。
-
 
 ### Fixed — 2026-12-15：净室测试——按文档从空环境走到 dashboard，修掉六个会伤到新用户的问题
 
