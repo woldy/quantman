@@ -74,12 +74,18 @@ each row says what happens when the variable is unset. Container deployments put
 | `QUANTMAN_PYTHON` | interpreter with pandas / pyarrow | QuantMan's own interpreter | used for panel analysis |
 | `QUANTMAN_LAB_PYTHON` | numerical-stack interpreter | QuantMan's own interpreter | not needed with `[lab]` installed |
 | `QUANTMAN_UNITRADER` | trading gateway base URL (read-only) | `http://127.0.0.1:8000` | quotes / positions preview; QuantMan never places orders |
+| `QUANTMAN_IMAGE_FINHACK` | which finhack executable the container entrypoint uses (container) | `/opt/fh/bin/finhack` (bundled in the image) | only for debugging the bundled finhack environment |
+| `QUANTMAN_MARKET_READONLY` | read-only market data mount | derived from the market mount in the config | **internal**: written by `quantman init --finhack-market`, injected when the engine starts; never set by hand |
+| `QUANTMAN_PRIVATE_DIRS` | private directories the researcher must not read | derived from `private_dirs` in the config | **internal**: written by `quantman init --private-dir`, injected when the engine starts; never set by hand |
 | `TUSHARE_TOKEN` | tushare token | none | never written to disk or printed |
 | `QUANTMAN_TUSHARE_CONF` | ini file with `[ts] token=…` | none | alternative to `TUSHARE_TOKEN` |
 | `ALPHALENS_PYTHON` / `QUANTSTATS_PYTHON` / `QLIB_PYTHON` | interpreters holding the judge libraries / qlib | auto-detected | see tool integration (Chinese) |
 | `LOADN_ENGINE_BIN` | engine executable | `loadn` on `PATH` | only when swapping the engine |
 | `LOADN_TASK_TIMEOUT_S` | sub-agent timeout in seconds | engine default (3600) | two higher-priority entry points exist; see docs/tasks.md (Chinese) |
 | `LOADN_PROVIDER` / `LOADN_BASE_URL` / `LOADN_API_KEY` / `LOADN_MODEL` | model endpoint | none | containers: `.env`; source install: `quantman model set` |
+
+The two rows marked **internal** are written to the config by `quantman init` and injected when the engine starts — they are listed only so that every variable the code reads has a documented home; never set them by hand.
+A test guards this table (`tests/test_docs_consistency.py`): when the code or a deploy script starts reading a new variable that is missing here, the test fails.
 
 `quantman doctor --online` lists the live status of every required probe, and each line's `←` mark says where the value came from.
 
@@ -114,9 +120,9 @@ rate-limited the run switches endpoint and resumes automatically.
 
 **`docker compose build` cannot fetch things**
 The build installs loadn from PyPI and takes finhack's source from GitHub. If GitHub is unreachable, use a local finhack source
-package (`deploy/make-finhack-tarball.sh <commit>`, run on a machine that has a finhack checkout) and put it under
+package (`deploy/make-finhack-tarball.sh <commit> <path to the finhack checkout>`, run on a machine that has a finhack checkout) and put it under
 `deploy/finhack/` — the build picks it up automatically. If PyPI is unreachable, use a local loadn source package:
-`deploy/make-loadn-tarball.sh <commit>`, then set `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz`
+`deploy/make-loadn-tarball.sh <commit> <path to the loadn checkout>`, then set `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz`
 in `.env`. If PyPI is slow, give the build a mirror:
 `docker compose build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`.
 

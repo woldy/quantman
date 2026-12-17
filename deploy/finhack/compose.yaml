@@ -23,8 +23,8 @@ services:
       FINHACK_PORT: "5000"
     volumes:
       - finhack-data:/data
-      # 行情目录只读挂载（按需取消注释）
-      # - /data/ssd2/finhack-dev/demo_project/data/market:/mnt/market:ro
+      # 行情目录只读挂载（按需取消注释，左边换成你的行情目录）
+      # - /path/to/market:/mnt/market:ro
 
 volumes:
   finhack-data:

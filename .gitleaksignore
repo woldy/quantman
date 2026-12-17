@@ -1,3 +1,6 @@
+# 每行一条指纹（提交号:文件:规则:行号）。下面 6 条全是 tests/ 里测试用的假密钥（sk-test- 一类），逐条核过；
+# 理由写在对应源码行的 `gitleaks:allow` 注记里（目录扫描认注记，历史提交只能靠这张表）。
+# 指纹带提交号：那几行一改，就要按新报告更新这里的指纹。
 3a7f69b71920d103882d64f423a42c97a5f8982d:tests/test_cli_pool_lesson_ctx.py:generic-api-key:22
 2d43a48700b2a5a8ad9fcc873514e742ce34195b:tests/test_api_control.py:generic-api-key:96
 b5f75dab108ebffbf1e9ce781c3d68a4e2e74f68:tests/test_pool_steer.py:generic-api-key:19

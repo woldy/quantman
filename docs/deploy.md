@@ -103,7 +103,7 @@ docker compose -f deploy/finhack/compose.yaml exec finhack finhack check --targe
 | 上游 | 缺省 | 本地源码包 |
 |---|---|---|
 | loadn（Apache-2.0） | PyPI `loadn[webui]>=0.7.96,<0.8`（含白标缝、完工自检两类误判修复与可配的 Task 子代理超时；到不了 PyPI 时用源码包，见 install.md 排错） | `deploy/make-loadn-tarball.sh <commit>` → `.env` 里 `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz` |
-| finhack（GPL-3.0 / 商业双授权） | GitHub 上游 `new` 分支的公开提交 `71e16e1`（Dockerfile 的 `FINHACK_REF`；可用 `.env` 改） | `deploy/make-finhack-tarball.sh <commit>` → 生成 `deploy/finhack/finhack-src.tar.gz`，构建自动优先用它 |
+| finhack（GPL-3.0 / 商业双授权） | GitHub 上游 `new` 分支的公开提交 `71e16e1`（Dockerfile 的 `FINHACK_REF`；可用 `.env` 改） | `deploy/make-finhack-tarball.sh <commit> <仓库路径>` → 生成 `deploy/finhack/finhack-src.tar.gz`，构建自动优先用它 |
 
 finhack 的 PyPI 版本是 2024 年的旧包，只能从源码装；镜像里是 **finhack 0.0.3.dev2、Python 3.12.16、非 editable 安装**，
 依赖按 finhack 仓库的锁文件（`requirements.txt`）精确安装。源码包旁带 `.sha256` 时构建会核对，对不上直接失败。
@@ -155,7 +155,7 @@ environment:
 ## 实测记录
 
 ```bash
-deploy/finhack-image-smoke.sh          # 缺省测 quantman:local 与 quantman-finhack:local；可传镜像标签与行情目录
+deploy/finhack-image-smoke.sh          # 缺省测 quantman:local 与 quantman-finhack:local；前两个参数换镜像标签，第三个参数是行情目录（必给）
 ```
 
 零 token（模型用 fake provider），三段：

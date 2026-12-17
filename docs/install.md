@@ -66,12 +66,18 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 | `QUANTMAN_PYTHON` | 带 pandas / pyarrow 的解释器 | QuantMan 自己的解释器 | 面板分析用；探测不到就不设 |
 | `QUANTMAN_LAB_PYTHON` | 数值栈解释器 | QuantMan 自己的解释器 | 装了 `[lab]` 就不必设 |
 | `QUANTMAN_UNITRADER` | 交易网关（只读）的地址 | `http://127.0.0.1:8000` | 行情 / 持仓预览走它；QuantMan 不下单 |
+| `QUANTMAN_IMAGE_FINHACK` | 容器入口脚本用哪个 finhack 可执行文件（容器） | `/opt/fh/bin/finhack`（镜像自带） | 调试镜像里的 finhack 环境时才设 |
+| `QUANTMAN_MARKET_READONLY` | 行情只读挂接点 | 由配置里的行情挂接带出 | **内部变量**：`quantman init --finhack-market` 写配置，启动引擎时注入，不用手设 |
+| `QUANTMAN_PRIVATE_DIRS` | 研究员不许读的私有目录清单 | 由配置里的 `private_dirs` 带出 | **内部变量**：`quantman init --private-dir` 写配置，启动引擎时注入，不用手设 |
 | `TUSHARE_TOKEN` | tushare 令牌 | 无 | 不落盘、不打印 |
 | `QUANTMAN_TUSHARE_CONF` | 含 `[ts] token=…` 的 ini | 无 | 与 `TUSHARE_TOKEN` 二选一 |
 | `ALPHALENS_PYTHON` / `QUANTSTATS_PYTHON` / `QLIB_PYTHON` | 对拍库、qlib 所在的解释器 | 自动探测 | 见 [工具接入](tool-integration.md) |
 | `LOADN_ENGINE_BIN` | 引擎可执行文件 | `PATH` 上的 `loadn` | 换一份引擎时才需要 |
 | `LOADN_TASK_TIMEOUT_S` | 子代理的超时秒数 | 引擎缺省（3600） | 另有两个更高优先级的入口，见 [给它任务](tasks.md) |
 | `LOADN_PROVIDER` / `LOADN_BASE_URL` / `LOADN_API_KEY` / `LOADN_MODEL` | 模型端点 | 无 | 容器写在 `.env`；源码安装用 `quantman model set`，见 [模型端点配置](llm.md) |
+
+标「内部变量」的两行是 `quantman init` 写进配置、启动引擎时再注入的——列在这里只为源码读到的每个变量都有出处，不用手设。
+这张表由用例守着（`tests/test_docs_consistency.py`）：源码或部署脚本里新读一个变量而没写进表，测试直接判红。
 
 `quantman doctor --online` 会把必需项的真实状态列出来；改了环境变量不生效时先看它的「←」标注——每一项都写着值是从哪来的。
 
@@ -100,9 +106,9 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 （已自动剥掉）；429：账户速率限制或用量上限——在「设置 → 端点池」加一个别的网关做备用，被限流时会自动换端点续跑。
 
 **`docker compose build` 拉不到东西**
-构建要从 PyPI 装 loadn、从 GitHub 取 finhack 的源码。到不了 GitHub 时用 finhack 的本地源码包（`deploy/make-finhack-tarball.sh <提交>`，
+构建要从 PyPI 装 loadn、从 GitHub 取 finhack 的源码。到不了 GitHub 时用 finhack 的本地源码包（`deploy/make-finhack-tarball.sh <提交> <finhack 仓库路径>`，
 要在有 finhack 检出的机器上跑），放进 `deploy/finhack/` 构建会自动优先用；到不了 PyPI 时用 loadn 的本地源码包：
-`deploy/make-loadn-tarball.sh <提交>`，再在 `.env` 里写
+`deploy/make-loadn-tarball.sh <提交> <loadn 仓库路径>`，再在 `.env` 里写
 `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<提交>.tar.gz`；finhack 的源码包放进 `deploy/finhack/` 构建会自动优先用。
 PyPI 慢就给构建加镜像源：`docker compose build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`。
 
