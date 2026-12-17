@@ -371,8 +371,19 @@ def test_endpoint(cfg: LLMConfig | None = None, *, timeout: float = TEST_TIMEOUT
     t0 = time.monotonic()
     try:
         req = Request(_endpoint_url(cfg.base_url, provider, "models"), headers=headers)
-        with opener.open(req, timeout=timeout) as resp:                     # noqa: S310 — 地址来自本地配置
-            payload = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+        try:
+            with opener.open(req, timeout=timeout) as resp:                 # noqa: S310 — 地址来自本地配置
+                payload = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+        except HTTPError as e:
+            if not (e.code in (401, 403) and provider == ANTHROPIC and cfg.api_key):
+                raise
+            # 有的网关（实测：火山方舟）对话接口认 x-api-key，列模型接口只认 Bearer——
+            # 不换一种带法再试，密钥其实有效也会被报成「密钥无效」。对话请求仍按 Anthropic 形态发。
+            alt = {k: v for k, v in headers.items() if k != "x-api-key"}
+            alt["Authorization"] = f"Bearer {cfg.api_key}"
+            req = Request(_endpoint_url(cfg.base_url, provider, "models"), headers=alt)
+            with opener.open(req, timeout=timeout) as resp:                 # noqa: S310
+                payload = json.loads(resp.read().decode("utf-8", "replace") or "{}")
         items = payload.get("data") if isinstance(payload, dict) else None
         if isinstance(items, list):
             models = [str(x.get("id")) for x in items if isinstance(x, dict) and x.get("id")]
@@ -396,7 +407,8 @@ def test_endpoint(cfg: LLMConfig | None = None, *, timeout: float = TEST_TIMEOUT
             payload = json.loads(resp.read().decode("utf-8", "replace") or "{}")
         got = _reply_text(payload)
         ms = int((time.monotonic() - t1) * 1000)
-        return TestResult(True, "ok", f"{detail}；对话 {ms} ms，回复 {got!r}", ms, models)
+        note = _empty_reply_note(payload) if not got else ""
+        return TestResult(True, "ok", f"{detail}；对话 {ms} ms，回复 {got!r}{note}", ms, models)
     except HTTPError as e:
         return TestResult(False, "fail", f"HTTP {e.code}（POST 对话）", 0, models, _hint_for(e))
     except Exception as e:                                                  # noqa: BLE001
@@ -408,11 +420,31 @@ def _reply_text(payload: dict) -> str:
         if isinstance(payload.get("choices"), list) and payload["choices"]:
             msg = payload["choices"][0].get("message") or {}
             return str(msg.get("content") or "")[:40]
-        if isinstance(payload.get("content"), list) and payload["content"]:
-            return str(payload["content"][0].get("text") or "")[:40]
+        if isinstance(payload.get("content"), list):
+            for block in payload["content"]:          # 推理模型的第一个块是 thinking，正文在后面的 text 块
+                if isinstance(block, dict) and block.get("type") == "text" and block.get("text"):
+                    return str(block["text"])[:40]
     except (AttributeError, IndexError, TypeError, KeyError):
         pass
     return ""
+
+
+def _empty_reply_note(payload: dict) -> str:
+    """回复为空时说清原因：推理模型先输出思考，探测用的 4 个 token 没轮到正文——不是端点故障。"""
+    try:
+        blocks = payload.get("content") or []
+        thinking = any(isinstance(b, dict) and b.get("type") == "thinking" for b in blocks)
+        cut = str(payload.get("stop_reason") or "") == "max_tokens"
+        choices = payload.get("choices") or []
+        if choices and isinstance(choices[0], dict):
+            msg = choices[0].get("message") or {}
+            thinking = thinking or bool(msg.get("reasoning_content"))
+            cut = cut or str(choices[0].get("finish_reason") or "") == "length"
+    except (AttributeError, TypeError):                                 # noqa: BLE001 — 说明文字不该把探活带崩
+        return "（回复为空）"
+    if thinking or cut:
+        return "（回复为空：模型先输出思考，探测用的 4 个 token 没轮到正文——不是端点故障）"
+    return "（回复为空）"
 
 
 def render(cfg: LLMConfig) -> str:
