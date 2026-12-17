@@ -483,7 +483,7 @@
 | `--provider <provider>` | openai_compat（多数网关）\| anthropic |
 | `--base-url <base_url>` | 端点地址，OpenAI 兼容一般以 /v1 结尾 |
 | `--model <model>` | 模型名，如 glm-4.6 / deepseek-chat |
-| `--api-key <api_key>` | 密钥（会留在 shell 历史里；更稳妥用 --api-key-stdin）（与同组其它选项互斥） |
+| `--api-key <api_key>` | 密钥（会留在 shell 历史里；更稳妥用 --api-key-stdin）；空白值报错退出（与同组其它选项互斥） |
 | `--api-key-stdin` | 从标准输入读一行密钥（echo 'sk-…' \| quantman model set …；交互终端里会提示粘贴，不回显）；读到空行报错退出（与同组其它选项互斥） |
 | `--api-key-env <api_key_env>` | 从该环境变量读密钥（如 DEEPSEEK_API_KEY），密钥不进命令行（与同组其它选项互斥） |
 
@@ -520,7 +520,7 @@
 | `--base-url <base_url>` | 端点地址 |
 | `--model <model>` | 模型名 |
 | `--priority <priority>` | 数字小的先用（缺省 100；缺省端点是 1000） |
-| `--api-key <api_key>` | 密钥（会留在 shell 历史里；更稳妥用 --api-key-stdin）（与同组其它选项互斥） |
+| `--api-key <api_key>` | 密钥（会留在 shell 历史里；更稳妥用 --api-key-stdin）；空白值报错退出（与同组其它选项互斥） |
 | `--api-key-stdin` | 从标准输入读一行密钥（echo 'sk-…' \| quantman model set …；交互终端里会提示粘贴，不回显）；读到空行报错退出（与同组其它选项互斥） |
 | `--api-key-env <api_key_env>` | 从该环境变量读密钥（如 DEEPSEEK_API_KEY），密钥不进命令行（与同组其它选项互斥） |
 

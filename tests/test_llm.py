@@ -510,3 +510,28 @@ def test_ctrl_d_at_the_hidden_prompt_is_not_a_traceback(tmp_path, monkeypatch, c
         assert "没有读到密钥" in captured.err and _loadn(root)["model"] == "m1"
     else:
         assert _loadn(root)["api_key"] == "sk-old-1234567890" and _loadn(root)["model"] == "m2"
+
+
+@pytest.mark.parametrize("blank", ["", "   ", "\t "], ids=["空串", "空格", "制表符"])
+def test_explicit_blank_api_key_is_an_error_not_a_silent_wipe(tmp_path, monkeypatch, capsys, blank):
+    """`--api-key "$VAR"` 而 VAR 是空的：显式给了密钥入参却只有空白，必须报错退出、原密钥不能被悄悄清掉。
+
+    第 7 轮独立评审查出的既有缺陷：此前 `--api-key '   '` 返回成功并把已有密钥清空，而 `--api-key ''`
+    却是「保留原密钥」（终端里还会掉进「现场问一次」）——同一个入参的两种空白是相反的语义。
+    不要密钥就不带任何 `--api-key*`。
+    """
+    root = _configured(tmp_path)
+    before = (root / "config.yaml").read_text(encoding="utf-8")
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "")      # 终端里也不能掉进「现场问一次」
+    assert main(["model", "set", "--home", str(root), "--model", "m2", "--api-key", blank]) == 2
+    err = capsys.readouterr().err
+    assert "--api-key" in err and "配置没有改动" in err
+    assert (root / "config.yaml").read_text(encoding="utf-8") == before
+    assert _loadn(root)["api_key"] == "sk-old-1234567890" and _loadn(root)["model"] == "m1"
+
+
+def test_explicit_api_key_is_stripped_and_accepted(tmp_path):
+    root = _configured(tmp_path)
+    assert main(["model", "set", "--home", str(root), "--api-key", "  sk-new-1234567890\t"]) == 0
+    assert _loadn(root)["api_key"] == "sk-new-1234567890"
