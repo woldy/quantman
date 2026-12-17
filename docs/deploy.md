@@ -234,6 +234,19 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 `install.sh` 只写 `~/quantman` 一个目录（`compose.yaml` + `.env`，密钥 0600），问一次模型端点，起服务，跑一次 `doctor`。
 v0.1.0 起有预构建镜像（`ghcr.io/<owner>/quantman:latest`、`:<版本>`、`slim-<版本>` 与 `ghcr.io/<owner>/quantman-finhack:latest`）。想用源码的最新提交、或要改镜像里的东西，仍可 `docker compose up -d --build` 自己构建。
 
+### 核对发布产物的签名
+
+发布页上的 `SHA256SUMS.sigstore.json` 是 `SHA256SUMS` 的 Sigstore bundle（签名、证书链、透明日志凭证都在里面），
+由本仓库的发布工作流以 GitHub 上的工作流身份签出。装了 [cosign](https://github.com/sigstore/cosign)（v3 及以上）的机器可以核对：
+
+```bash
+cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity 'https://github.com/woldy/quantman/.github/workflows/release.yml@refs/tags/v0.1.0' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+```
+
+身份里的标签换成你下载的那个版本。核对通过后，再 `sha256sum -c SHA256SUMS` 确认 wheel 与源码包没被动过。
+
 ## 示例数据
 
 ```bash
