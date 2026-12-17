@@ -55,6 +55,7 @@ features:
      那两处对中国大陆的访客经常很慢或超时，徽章位置长时间空白，还会拖住首页的 load 事件。
      CI 的实时状态会变，所以徽章上不写「通过」，只链到 Actions 页面。 -->
 <div class="qm-badges">
+  <a href="https://github.com/woldy/quantman/releases/latest"><img src="/badges/release.svg" width="96" height="20" alt="最新正式版本（点开是发布页）"></a>
   <a href="https://github.com/woldy/quantman/actions/workflows/ci.yml"><img src="/badges/ci.svg" width="114" height="20" alt="持续集成：到 GitHub Actions 查看每次提交的结果"></a>
   <img src="/badges/license.svg" width="148" height="20" alt="许可证 GPL-3.0-or-later">
   <img src="/badges/python.svg" width="121" height="20" alt="Python 3.11 / 3.12">
@@ -115,34 +116,32 @@ QuantMan 是一个会自己做量化研究的智能体。你给它一个任务�
 
 ## 快速开始 {#quickstart}
 
-需要 Python 3.11–3.12、Node 22（构建 dashboard）与一个大模型端点（智谱 / DeepSeek / 通义 / Moonshot / OpenAI / Ollama / vLLM 等，内置预设）。
+当前版本 v0.1.0。需要一个大模型端点（智谱 / DeepSeek / 通义 / Moonshot / OpenAI / Ollama / vLLM 等，内置预设）；其余按你选的装法来。
+
+**有 Docker**（最省事：预构建镜像自带 finhack，宿主上什么都不用装）：
 
 ```bash
-git clone https://github.com/woldy/quantman.git && cd quantman
+curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo
+# 装完打开 http://127.0.0.1:8793；脚本会问你要模型端点
+```
+
+**装进自己的 Python 环境**（3.11–3.12；不用源码，也不用 Node）——先从[发布页](https://github.com/woldy/quantman/releases/tag/v0.1.0)下载 wheel 与 `SHA256SUMS`，在下载目录里：
+
+```bash
+sha256sum -c SHA256SUMS --ignore-missing       # 核对下载的文件没被动过
 python3.12 -m venv .venv
-
-# 装进虚拟环境（loadn 会从 PyPI 一起装好；要能访问 GitHub 与 PyPI）
-.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"
-
-# dashboard 是前端产物，源码检出要自己构建（约 10 秒）
-(cd web && npm ci && npm run build)
+.venv/bin/pip install "./quantman-0.1.0-py3-none-any.whl[lab,lab-quantlib,open-data]"   # 界面与工具包都在 wheel 里
 
 # 建数据根、配模型端点、体检、启动
 .venv/bin/quantman init
 .venv/bin/quantman demo seed                 # 可选：示例数据，先看看产品长什么样
-.venv/bin/quantman model set --preset deepseek --api-key-stdin
-.venv/bin/quantman doctor
+.venv/bin/quantman model set --preset deepseek --api-key-stdin   # 等你粘贴密钥后回车（不回显）
+.venv/bin/quantman doctor                    # pip 安装没带 finhack：这一项 ✗ 属预期；上一步没配上密钥时 llm 也是 ✗
 .venv/bin/quantman serve                     # http://127.0.0.1:8793
 ```
 
-用 Docker（缺省镜像自带 finhack，宿主上不用另装）：
-
-```bash
-cp .env.example .env                         # 在这里配模型端点
-docker compose up -d --build                 # 打开 http://127.0.0.1:8793
-```
-
-完整步骤、排错与云主机部署见 [安装](/docs/install) 与 [部署](/docs/deploy)。
+项目还没有把包发到 PyPI：`pip install quantman` 装不到。要改代码、要改镜像里的东西，见[安装](/docs/install)里的源码两条路；
+22 个命令的逐条说明见[命令行参考](/docs/cli)。完整步骤、排错、升级与云主机部署见 [安装](/docs/install) 与 [部署](/docs/deploy)。
 
 ## 三层结构
 
@@ -157,11 +156,11 @@ QuantMan 不 import finhack：把它当独立程序调用，回测写在自己�
 ## 现状与边界
 
 - **Pre-Alpha。** 命令行、研究门禁与 dashboard 已可用，接口与配置仍可能变。
-- Linux（Ubuntu 22.04 / 24.04）实测最充分；macOS 与 Windows 能装，但没有系统测试过。
+- Linux（Ubuntu 22.04）实测最充分；macOS 与 Windows 做了适配，但没有真机验证过。
 - 需要一个大模型端点。研究质量取决于模型：会查数据、会写脚本、会说「做不到」的模型才跑得出像样的研报。
 - 交易一期只读：只查行情、账户、持仓、委托、成交；下单未实现，也没有打开它的开关。
 - 它是研究工具，输出的研报不构成投资建议。
 
 ## 参与与许可
 
-代码以 GPL-3.0-or-later 发布。发现问题请提 [issue](https://github.com/woldy/quantman/issues)，改动请先读 [贡献指南](https://github.com/woldy/quantman/blob/main/CONTRIBUTING.md)；安全问题走 [SECURITY.md](https://github.com/woldy/quantman/blob/main/SECURITY.md)。项目名称与标识的使用见 [TRADEMARK.md](https://github.com/woldy/quantman/blob/main/TRADEMARK.md)，治理方式见 [GOVERNANCE.md](https://github.com/woldy/quantman/blob/main/GOVERNANCE.md)。
+代码以 GPL-3.0-or-later 发布。发现问题请提 [issue](https://github.com/woldy/quantman/issues)，改动请先读 [贡献指南](https://github.com/woldy/quantman/blob/main/CONTRIBUTING.md)；安全问题走[安全策略](https://github.com/woldy/quantman/security/policy)的私密渠道。项目名称与标识的使用见 [TRADEMARK.md](https://github.com/woldy/quantman/blob/main/TRADEMARK.md)，治理方式见 [GOVERNANCE.md](https://github.com/woldy/quantman/blob/main/GOVERNANCE.md)。

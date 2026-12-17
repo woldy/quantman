@@ -11,8 +11,8 @@ QuantMan is built on the following open-source projects:
   loadn    https://github.com/loadn-ai/loadn     Apache-2.0
            Agent engine and web control plane. QuantMan uses loadn as its sole
            agent framework and talks to its HTTP API. The dashboard in `web/` is
-           original QuantMan code. A few data files under `packs/profiles/` and
-           `packs/prompts/` are adapted from loadn (role profiles and the
+           original QuantMan code. A few data files under `quantman/packs/profiles/` and
+           `quantman/packs/prompts/` are adapted from loadn (role profiles and the
            workspace constitution template); each carries an Apache-2.0
            attribution header and remains available under the Apache License,
            Version 2.0.
@@ -60,5 +60,5 @@ QuantMan is built on the following open-source projects:
   Licence details and the commercial-use verdicts for every optional tool are
   listed in `docs/compatibility.md`.
 
-  Norma / ARTEX were studied for design ideas only (see the research report in
-  the project artifacts); no ARTEX source code (AGPL-3.0) is included here.
+  Norma / ARTEX were studied for design ideas only; no ARTEX source code (AGPL-3.0)
+  is included here.

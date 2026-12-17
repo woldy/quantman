@@ -21,6 +21,7 @@ cd web && npm ci                 # dashboard
 .venv/bin/ruff check .                                   # lint
 .venv/bin/python -m pytest tests/ -q                     # 单元 + 集成（零 token）
 .venv/bin/python -m pytest tests/e2e -q                  # 真浏览器冒烟（需要 playwright）
+.venv/bin/python scripts/typecheck_gate.py               # 类型基线不退化（mypy 在 [ci] 里，按 constraints.txt 钉版本）
 ```
 
 三条纪律：
@@ -34,6 +35,8 @@ cd web && npm ci                 # dashboard
 
 还有一条不针对代码：**文档里的数字不靠记忆。** 任务数、工具数这类会变的数字，改了源头就同步改文档——
 `tests/test_docs_consistency.py` 会拿任务库的实际数量去对 README、部署文档与镜像文件里的写法，不一致直接判红。
+改了命令行（新增或改名子命令）就重新生成 `docs/cli.md` 的命令树（`python scripts/gen_cli_reference.py`）——
+用例会拿它和实际的命令树逐条对。
 
 ## 提交
 
@@ -41,7 +44,7 @@ cd web && npm ci                 # dashboard
   正文写**为什么**，不是复述 diff。
 - 一次提交只做一件事。分而治之，别把五个修复塞进一个 commit。
 - 每个提交带一行 `Signed-off-by`（`git commit -s`，[DCO 1.1](https://developercertificate.org/)）：你声明有权提交这段代码。
-  能签名就签名（`git commit -S`，GPG / SSH 均可）——主分支保护开启后合并进主分支的提交要求带签名。
+  能签名就签名（`git commit -S`，GPG / SSH 均可）——不是必需，但欢迎。
 - 改了行为就更新 `CHANGELOG.md` 的 `[Unreleased]`。
 - 新增依赖要说明理由，并尽量放进 optional extras（`[lab]` `[open-data]` …）——
   最小安装不应该被迫拖进 pandas/scipy。
@@ -50,8 +53,10 @@ cd web && npm ci                 # dashboard
 
 1. 先开 issue 说清楚问题与方案；**会改架构的先开设计提案**（模板见下一节）。
 2. PR 描述按模板写：解决什么问题、怎么验证的（跑了什么、看到什么）、有什么没做。
-3. CI 必须绿（ruff + pytest；分支保护开启后以必需检查为准）。涉及数值的改动请附上对赌用例。
-4. 不要求 squash，但请保持提交历史可读。
+3. 五道必需检查必须全绿才能合并：`python`（ruff + 零 token 全量测试 + 覆盖率 ≥ 80% + 依赖审计）、`types`、`web`、`e2e`、`docker`。
+   涉及数值的改动请附上对赌用例。
+4. 主分支要求线性历史：合并时用 **Squash and merge**（或先变基）——一个 PR 在主分支上是一条提交，
+   所以 PR 标题要写清改了什么，正文写清为什么。
 5. **评审时限**：维护者的目标是 7 天内给出首次回应；超时你可以在 PR 里 @ 维护者催一下。
    「请求修改」后两周没有回应的 PR 会被标成 `stale`，再两周关闭——随时可以重开。
 

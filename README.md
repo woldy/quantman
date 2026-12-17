@@ -6,6 +6,8 @@
 >
 > 开源量化研究智能体：以 **loadn** 为唯一底层 agent 框架，以 **finhack** 为底层量化投研框架，可插接 qlib 等开源量化工具。
 > 许可：GPL-3.0-or-later。**Pre-Alpha**：命令行、研究门禁与 dashboard 已可用，详见状态表。
+>
+> 最新版本 **v0.1.0**（2026-12-17）：[发布页](https://github.com/woldy/quantman/releases/tag/v0.1.0) · [变更记录](CHANGELOG.md) · [安装](docs/install.md)
 
 ## 它长什么样
 
@@ -37,6 +39,13 @@ QuantMan 不 import finhack：把它当独立程序调用（命令行 + HTTP）�
 
 ## 快速开始（约 5 分钟）
 
+三种装法，完整步骤、排错与升级见[安装与排错](docs/install.md)：
+
+- **有 Docker**（最省事）：`curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo`
+  ——预构建镜像自带 finhack，装完打开 http://127.0.0.1:8793，按提示配模型端点。
+- **装进自己的 Python 环境**：从[发布页](https://github.com/woldy/quantman/releases/tag/v0.1.0)下载 wheel，按下面四步走。
+- **要改代码**：见下面[从源码安装](#从源码安装开发者)。
+
 ```bash
 # 0) 先备好 Python 3.11–3.12（Ubuntu 22.04 自带的是 3.10）
 #    Ubuntu：sudo add-apt-repository ppa:deadsnakes/ppa && sudo apt update && sudo apt install python3.12 python3.12-venv
@@ -44,14 +53,10 @@ QuantMan 不 import finhack：把它当独立程序调用（命令行 + HTTP）�
 #    Windows 下把下面的 python3.12 换成 py -3.12，.venv/bin/ 换成 .venv\Scripts\
 python3.12 -m venv .venv
 
-# 1) 装进虚拟环境（要能访问 GitHub 与 PyPI；装不上看 [安装排错](docs/install.md)）
-# 装进虚拟环境：loadn（agent 框架，>=0.7.96）会作为依赖从 PyPI 一起装好
-.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"     # 数值栈、QuantLib、开源数据接口（akshare）
-# 可选：独立裁判与港美股数据（alphalens / empyrical+quantstats / skfolio / TA-Lib / yfinance，都是 MIT·BSD·Apache）
-.venv/bin/pip install -e ".[lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf]"
-
-# 1b) dashboard 是前端产物，源码检出要自己构建（需要 Node，开发与 CI 用的是 22；约 10 秒）
-cd web && npm ci && npm run lint && npm run build && cd ..       # 产物在 web/dist，下一步的 init 会自动指向它
+# 1) 装：在发布页下载 quantman-0.1.0-py3-none-any.whl 与 SHA256SUMS，在下载目录里
+sha256sum -c SHA256SUMS --ignore-missing            # 核对下载的文件没被动过；签名怎么核对见 docs/deploy.md
+.venv/bin/pip install "./quantman-0.1.0-py3-none-any.whl[lab,lab-quantlib,open-data]"   # 数值栈、QuantLib、开源数据接口（akshare）；界面与工具包都在 wheel 里
+.venv/bin/quantman --version                        # quantman 0.1.0
 
 # 2) 建数据根（~/.quantman）：配置、工具包、自建 finhack 项目（幂等）
 .venv/bin/quantman init
@@ -72,14 +77,20 @@ cd web && npm ci && npm run lint && npm run build && cd ..       # 产物在 web
 `quantman task list` 看内置的量化投研任务。容器部署用环境变量配端点：
 `LOADN_PROVIDER / LOADN_BASE_URL / LOADN_API_KEY / LOADN_MODEL`（见 `.env.example`）。
 
-dashboard（React 19 + Vite + TypeScript）：
+本项目还没有把包发到 PyPI：`pip install quantman` 装不到，请从发布页下载 wheel。
+
+### 从源码安装（开发者）
 
 ```bash
-cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantman init 会自动指向它
+git clone https://github.com/woldy/quantman.git && cd quantman
+python3.12 -m venv .venv
+.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"       # loadn（agent 框架，>=0.7.96）会作为依赖从 PyPI 一起装好
+.venv/bin/pip install -e ".[lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf]"   # 可选：独立裁判与港美股数据（都是 MIT·BSD·Apache）
+cd web && npm ci && npm run lint && npm run build && cd ..          # dashboard 是前端产物，源码检出要自己构建（Node 22；约 10 秒）
 ```
 
-部署：`cp .env.example .env && docker compose up -d --build`（缺省镜像自带 finhack，不需要宿主上另装），见 [docs/deploy.md](docs/deploy.md)。
-模型端点的完整说明（预设表、协议差异、常见报错）见 [docs/llm.md](docs/llm.md)。
+之后同上面第 2–4 步（`quantman init` 会自动指向 `web/dist`）。要改镜像里的东西、或需要 arm64 镜像：
+`cp .env.example .env && docker compose up -d --build`（见 [部署](docs/deploy.md)）。模型端点的完整说明（预设表、协议差异、常见报错）见 [模型端点配置](docs/llm.md)。
 
 ## 你得到什么
 
@@ -105,7 +116,7 @@ cd web && npm ci && npm run lint && npm run build     # 产物 web/dist，quantm
   能力（它能做什么 / 基准）、系统（定时任务 / 成本 / 设置）。「研究记录」是同一批研究的三种看法：全部记录、案例（把每份研报的
   结论先行直接摆在卡片上）、按问题（同一问题的多次尝试）；研究 / 对话 / 问题 / 对比共用同一种详情页——返回、类型、标题、
   元信息总在同一个位置。一次研究的详情是 结果（研报全文）/ 过程（每一次工具调用的时间线）/ 证据（五道门的逐关结果、
-  三项声明、登记的证据文件）/ 文件 / 上下文；「它能做什么」摆出工作流、门禁、17 个工具、技能、数字员工、数据地图与运行环境
+  研究声明、登记的证据文件）/ 文件 / 上下文；「它能做什么」摆出工作流、门禁、17 个工具、技能、数字员工、数据地图与运行环境
   （内置回测引擎自己的原始记录折叠在页尾，只给排错用，不占导航）。明暗两套主题。
 - **带守卫的执行**：会写共享行情目录的命令（`collector`、`kline cache`）一律拒绝；回测默认
   `FINHACK_RULE_MODE=versioned`；每次执行都留运行记录。
@@ -150,7 +161,7 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 
 | 能力 | 状态 |
 |---|---|
-| `doctor`、`init`、`serve`（`web` 为别名）、`research`、`task`、`finhack --`、`loadn --`、`gate check`、`tools`、`sessions` / `cost` / `status` | 已实现 |
+| 命令行 22 个子命令（逐条见[命令行参考](docs/cli.md)）：环境 `doctor` / `init` / `serve`（`web` 为别名）/ `status`；模型 `model`（含端点池）；研究 `research` / `task` / `gate`（check / verify / seal）/ `sessions` / `cost` / `ctx` / `archive` / `lesson` / `bench`；数据与扩展 `data` / `lab` / `tools` / `mcp` / `demo` / `finhack --` / `loadn --` | 已实现 |
 | `lab`（定价 / 资产定价 / 组合 / 波动率 / 期权 / 多资产数据）与 `data`（期权行情采集 / 导入 / 现状）：数值栈各配方两套引擎互验（纯 Python 对 QuantLib 到 1e-9） | 已实现，合成数据与真实数据两套用例 |
 | dashboard：十个入口（研究：任务库 / 直接对话 / 研究记录 / 教训；能力：它能做什么 / 基准；系统：定时任务 / 成本 / 设置）；研究记录三种看法（全部记录 / 案例 / 按问题）；研究、对话、问题、对比共用一种详情页（结果 / 过程 / 证据 / 文件 / 上下文）；直接对话（新建 + 实时流 + 发消息 + **历史回看** + 任务清单 + **计划卡** + **审批卡** + 产物预览 + 文件上传）；会话改名 / 删除；定时任务；成本面板；设置页（含端点池）；内置引擎的原始记录（折叠在「它能做什么」页尾）；明暗主题 | 已实现 |
 | 内置任务用真实模型实跑：股票研究 13 个 + 多品种 11 个，全部过门禁（期权隐含波动率曲面、备兑与领口、期货 CTA、期货期限结构、协整配对、三因子、风险平价、基金风格、GARCH 目标波动、可转债双低、跨资产、收益率曲线） | 已实跑，见 [给它任务](docs/tasks.md#实跑记录2026-12-12) |
@@ -163,8 +174,10 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 
 ## 文档
 
-**上手**：[安装与排错](docs/install.md) · [模型端点配置](docs/llm.md) · [给它任务](docs/tasks.md) · [多品种量化](docs/multi-asset.md) ·
-[部署](docs/deploy.md) · [版本兼容矩阵](docs/compatibility.md)
+**上手**：[安装与排错](docs/install.md) · [命令行参考](docs/cli.md) · [模型端点配置](docs/llm.md) · [给它任务](docs/tasks.md) · [多品种量化](docs/multi-asset.md) ·
+[部署](docs/deploy.md)
+
+**版本**：[发布页](https://github.com/woldy/quantman/releases) · [变更记录](CHANGELOG.md) · [版本兼容矩阵](docs/compatibility.md)
 
 **深一层**：[研究基准](docs/bench.md) · [自定义工具](docs/custom-tools.md) · [MCP 服务](docs/mcp.md)
 

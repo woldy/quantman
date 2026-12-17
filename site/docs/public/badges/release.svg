@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="20" role="img" aria-label="release: v0.1.0">
+  <title>release: v0.1.0</title>
+  <clipPath id="r-release"><rect width="96" height="20" rx="3" fill="#fff"/></clipPath>
+  <g clip-path="url(#r-release)">
+    <rect width="50" height="20" fill="#555"/>
+    <rect x="50" width="46" height="20" fill="#2ea44f"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="110">
+    <text x="250" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="400">release</text>
+    <text x="250" y="140" transform="scale(.1)" textLength="400">release</text>
+    <text x="730" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="360">v0.1.0</text>
+    <text x="730" y="140" transform="scale(.1)" textLength="360">v0.1.0</text>
+  </g>
+</svg>

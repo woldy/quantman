@@ -26,6 +26,10 @@ third_party/
 .env
 *.key
 
+# 开发过程文件（会话的进度与状态属工作区，不进公开仓库）
+/PROGRESS.md
+/state.json
+
 # loadn 源码包（deploy/make-loadn-tarball.sh 生成，不入库）
 deploy/loadn/*.tar.gz
 

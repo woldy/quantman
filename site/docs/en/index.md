@@ -55,6 +55,7 @@ features:
      github.com are slow or time out for visitors in mainland China and hold up the page's load event. The CI badge links to
      GitHub Actions instead of claiming a result that changes. -->
 <div class="qm-badges">
+  <a href="https://github.com/woldy/quantman/releases/latest"><img src="/badges/release.svg" width="96" height="20" alt="Latest formal release (opens the release page)"></a>
   <a href="https://github.com/woldy/quantman/actions/workflows/ci.yml"><img src="/badges/ci.svg" width="114" height="20" alt="Continuous integration: results of every commit on GitHub Actions"></a>
   <img src="/badges/license.svg" width="148" height="20" alt="License GPL-3.0-or-later">
   <img src="/badges/python.svg" width="121" height="20" alt="Python 3.11 / 3.12">
@@ -115,34 +116,33 @@ A model saying "done" does not count as done: a completion check makes sure the 
 
 ## Quick start {#quickstart}
 
-You need Python 3.11–3.12, Node 22 (to build the dashboard) and an LLM endpoint (Zhipu, DeepSeek, Qwen, Moonshot, OpenAI, Ollama, vLLM and others are built in).
+Current release: v0.1.0. You need an LLM endpoint (Zhipu, DeepSeek, Qwen, Moonshot, OpenAI, Ollama, vLLM and others are built in); everything else depends on how you install.
+
+**With Docker** (easiest — the prebuilt image ships finhack, nothing to install on the host):
 
 ```bash
-git clone https://github.com/woldy/quantman.git && cd quantman
+curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo
+# open http://127.0.0.1:8793 when it finishes; the script asks for your model endpoint
+```
+
+**Into your own Python environment** (3.11–3.12; no source checkout, no Node) — download the wheel and `SHA256SUMS` from the [release page](https://github.com/woldy/quantman/releases/tag/v0.1.0) first, then in the download directory:
+
+```bash
+sha256sum -c SHA256SUMS --ignore-missing       # check the download is intact
 python3.12 -m venv .venv
-
-# Install into the venv (loadn comes from PyPI; you need GitHub and PyPI access)
-.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"
-
-# The dashboard is a built front end — build it from a source checkout (about 10 s)
-(cd web && npm ci && npm run build)
+.venv/bin/pip install "./quantman-0.1.0-py3-none-any.whl[lab,lab-quantlib,open-data]"   # the dashboard and the tool packs are inside the wheel
 
 # Create the data root, set a model endpoint, check, and serve
 .venv/bin/quantman init
 .venv/bin/quantman demo seed                 # optional: sample data to see what it looks like
-.venv/bin/quantman model set --preset deepseek --api-key-stdin
-.venv/bin/quantman doctor
+.venv/bin/quantman model set --preset deepseek --api-key-stdin   # waits for you to paste the key, then Enter (no echo)
+.venv/bin/quantman doctor                    # a pip install without finhack: this probe is ✗ by design; without a key llm is ✗ too
 .venv/bin/quantman serve                     # http://127.0.0.1:8793
 ```
 
-With Docker (the default image bundles finhack):
-
-```bash
-cp .env.example .env                         # set the model endpoint here
-docker compose up -d --build                 # open http://127.0.0.1:8793
-```
-
-Full steps, troubleshooting and cloud deployment are in the docs — currently in Chinese: [安装](/docs/install) · [部署](/docs/deploy). English translations of the docs are welcome.
+The project is not on PyPI yet: `pip install quantman` does not work. To change the code or what is inside the image, see the two
+source routes in the install guide; every one of the 22 commands is described in the [CLI reference](/docs/cli) (Chinese).
+Full steps, troubleshooting and upgrades: [Install and troubleshoot](/en/install). Deployment docs are currently in Chinese: [部署](/docs/deploy).
 
 ## Three layers
 
@@ -157,11 +157,11 @@ QuantMan never imports finhack. It calls it as a standalone program, keeps backt
 ## Status and limits
 
 - **Pre-Alpha.** The CLI, the research gate and the dashboard work; interfaces and configuration may still change.
-- Best tested on Linux (Ubuntu 22.04 / 24.04). It installs on macOS and Windows but neither has been tested systematically.
+- Best tested on Linux (Ubuntu 22.04). The CLI and the process layer are adapted for macOS and Windows, but neither has been verified on a real machine.
 - It needs an LLM endpoint. Research quality follows the model: it takes one that can fetch data, write code and say "this cannot be done".
 - Trading is read-only in this release: quotes, accounts, positions, orders and fills. Order placement is not implemented and cannot be switched on.
 - It is a research tool. Its output is not investment advice.
 
 ## Contributing and licence
 
-Code is released under GPL-3.0-or-later. Please open an [issue](https://github.com/woldy/quantman/issues) for problems and read the [contributing guide](https://github.com/woldy/quantman/blob/main/CONTRIBUTING.md) before sending changes; security issues go through [SECURITY.md](https://github.com/woldy/quantman/blob/main/SECURITY.md). See [TRADEMARK.md](https://github.com/woldy/quantman/blob/main/TRADEMARK.md) for the use of the project name and marks, and [GOVERNANCE.md](https://github.com/woldy/quantman/blob/main/GOVERNANCE.md) for how decisions are made.
+Code is released under GPL-3.0-or-later. Please open an [issue](https://github.com/woldy/quantman/issues) for problems and read the [contributing guide](https://github.com/woldy/quantman/blob/main/CONTRIBUTING.md) before sending changes; security issues go through the private channel in the [security policy](https://github.com/woldy/quantman/security/policy). See [TRADEMARK.md](https://github.com/woldy/quantman/blob/main/TRADEMARK.md) for the use of the project name and marks, and [GOVERNANCE.md](https://github.com/woldy/quantman/blob/main/GOVERNANCE.md) for how decisions are made.

@@ -251,7 +251,7 @@ def probe_analysis_python() -> Probe:
 
 
 def probe_finhack(finhack_bin: str | None = None, root: Path | None = None) -> Probe:
-    hint = ("安装 finhack（Python 3.10–3.13，从源码）：见 docs/finhack-environment.md；"
+    hint = ("安装 finhack（Python 3.11.5–3.13，从源码）：见 docs/finhack-environment.md；"
             "或在 quantman 配置里指定 finhack.bin")
     path = resolve_finhack_bin(finhack_bin, root)
     if not path:

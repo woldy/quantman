@@ -27,7 +27,7 @@ DIST = REPO / "site" / "docs" / ".vitepress" / "dist"
 CONF = REPO / "deploy" / "site" / "nginx-quantman.cn.conf"
 ORIGIN = "https://quantman.cn"
 ICP_NUMBER = "京ICP备2023035860号-7"
-BADGES = ("ci", "license", "python", "status")
+BADGES = ("release", "ci", "license", "python", "status")
 # 不该出现在公开产物里的东西：某一台机器上的绝对路径。只认两种有明确含义的形态，清单里不写具体路径：
 # - 用户目录里的用户名不是通用占位名（user / your-user / ubuntu）——多半是某台机器上的真实用户；
 # - 数据盘或挂载点下跟着盘符别名（ssd / sata / nvme / nas / disk 加编号）——真实机器的硬件挂载点才会这么命名。

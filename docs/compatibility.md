@@ -4,12 +4,12 @@
 |---|---|---|---|---|
 | QuantMan | 0.1.0 | — | GPL-3.0-or-later | 本表对应提交见 CHANGELOG |
 | loadn | `>= 0.7.96, < 0.8`（PyPI；含白标缝、完工自检两类误判修复，以及可配的 Task 子代理超时 `--task-timeout`——研究员派出的审稿人 / 风控官不再被写死的 300 秒掐掉） | `< 0.8`（控制面与引擎的契约按 minor 版本走；上游有破坏性变更时在这里写明并抬上界） | Apache-2.0 | QuantMan 依赖 `server.frontend_dist` 与 entry point 组 `loadn.webui.routers`；直接从 PyPI 装。控制面与引擎契约见 loadn `docs/PROTOCOL.md` v1 |
-| Python | 3.12.14 | 3.11 | PSF-2.0 | loadn 要求 ≥ 3.11；finhack 的解释器另算 |
-| finhack | 0.0.3.dev2（宿主：独立检出的 finhack，Python 3.13.5；镜像：源码提交 `f06219a`，Python 3.12.16，装在 `/opt/fh`） | 以 finhack 上游为准（Python 3.11.5–3.13） | GPL-3.0 / 商业双授权 | 外部程序，不 import；经命令行与 HTTP 接口调用。命令与结果结构按该提交核对 |
+| Python | 3.12.14 | 3.11 | PSF-2.0 | loadn 要求 ≥ 3.11；finhack 的解释器另算。3.11–3.12 已实测；3.13 及以上没有验证（包元数据未设上界） |
+| finhack | 0.0.3.dev2（宿主：独立检出的 finhack，Python 3.13.5；镜像：公开提交 `71e16e1`——v0.1.0 发布镜像所用的那个，Python 3.12.16，装在 `/opt/fh`） | 以 finhack 上游为准（Python 3.11.5–3.13） | GPL-3.0 / 商业双授权 | 外部程序，不 import；经命令行与 HTTP 接口调用。命令与结果结构按公开提交核对；更早的实测记录基于未公开提交 `f06219a`，两者的依赖锁略有差异（见 [部署](deploy.md)「源码从哪来」） |
 | finhack 自带 HTTP 服务 | 89 条路由（`/api`） | — | 同 finhack | 只读白名单端点：markets / factors / backtests / strategies / data_coverage 等 |
 | Node（仅构建 dashboard） | 22.21 | 20.19 | MIT（Node 本身） | Vite 8 的要求 |
-| qlib | 未验证 | — | **MIT（干净）** | 可选；适配器 `quantman.adapters.qlib`，未安装时 `quantman tools doctor` 告警 |
-| unitrader | MCP 服务脚本（unitrader 检出里的 `mcp/server.py`） | — | 内部 | 只读工具面；`UNITRADER_MCP_TRADE=1` 会被判违规 |
+| qlib | pyqlib 0.9.7（源码检出环境里端到端实测；容器内与发布 wheel 未验证） | — | **MIT（干净）** | 可选；适配器 `quantman.adapters.qlib`，未安装时 `quantman tools doctor` 告警；样例见 `examples/qlib/` |
+| unitrader | MCP 服务脚本（unitrader 检出里的 `mcp/server.py`） | — | 内部（不随发布提供） | 只读工具面，没配置时工具如实报不可用；`UNITRADER_MCP_TRADE=1` 会被判违规 |
 | **akshare** | 1.20.78 | ≥1.14 | MIT（干净） | 可选依赖 `[open-data]`；A 股 / 指数 / ETF / 期货的开源数据来源 |
 | **yfinance** | 1.8.0 | ≥0.2.40 | Apache-2.0（干净；非官方接口） | 可选依赖 `[open-data-yf]`；港美股的第三条路，开发机上实测不通 |
 | **numpy / pandas / scipy / statsmodels / arch / cvxpy / pyarrow / QuantLib** | 2.5.5 / 3.1.2 / 1.18.1 / 0.15.0 / 9.0.0 / 1.9.4 / 26.0.1 / 1.44 | 见 `[lab]` extras | **BSD / Apache / NCSA（均干净）** | 数值栈，可选依赖 |
