@@ -204,7 +204,17 @@ def _file_for(lesson_id: str, root: Path | None) -> Path:
     """id → 文件路径。id 会拼进路径，先当文件名守一道（接线到 HTTP 面时 ``../`` 不能变成读别处）。"""
     if not lesson_id or lesson_id in (".", "..") or any(c in lesson_id for c in _UNSAFE_NAME):
         raise LessonError(f"教训 id 不合法：{lesson_id!r}")
-    return lessons_dir(root) / f"{lesson_id}.md"
+    # 解析后再核前缀：``..``、绝对路径、符号链接都现形；文件必须就在教训目录这一层
+    base = os.path.realpath(lessons_dir(root))
+    path = os.path.realpath(os.path.join(base, f"{lesson_id}.md"))
+    if not path.startswith(_under(base)) or os.path.dirname(path) != base:
+        raise LessonError(f"教训 id 不合法：{lesson_id!r}")
+    return Path(path)
+
+
+def _under(root: str) -> str:
+    """``root`` 之下的路径共有的前缀：根目录本身加路径分隔符（根目录自己不算在其内）。"""
+    return root if root.endswith(os.sep) else root + os.sep
 
 
 def _read(path: Path) -> str:
@@ -253,13 +263,13 @@ def _check(research: Path, *, lesson: str, domain: str, status: str, trigger: st
         if not source_run:
             problems.append(f"source_run 为空时不得给 evidence（{len(ev)} 项没有工作区可核对）")
         else:
-            ws = (research / source_run).resolve()
+            # 解析后再比较：``../``、绝对路径、符号链接把工作区内的路径指到别处，都算越出
+            ws = os.path.realpath(os.path.join(str(research), source_run))
             for rel in ev:
-                # resolve 后再比较：``../``、绝对路径、符号链接把工作区内的路径指到别处，都算越出
-                target = (ws / rel).resolve()
-                if not target.is_relative_to(ws):
+                target = os.path.realpath(os.path.join(ws, rel))
+                if not ws.startswith(_under(os.path.realpath(str(research)))) or not target.startswith(_under(ws)):
                     problems.append(f"evidence 越出来源工作区 {source_run}：{rel}")
-                elif must_exist and not target.is_file():
+                elif must_exist and not os.path.isfile(target):
                     problems.append(f"evidence 不在来源工作区 {source_run} 里：{rel}")
     if problems:
         raise LessonError(f"{source}：" + "；".join(problems))

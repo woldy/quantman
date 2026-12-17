@@ -12,12 +12,14 @@ import pytest
 
 from quantman import cli, gates
 from quantman import finhack as fh
-from quantman.bootstrap import DEFAULT_FINHACK_MARKET_SRC, init
+from quantman.bootstrap import init
 from quantman.doctor import resolve_finhack_bin
+from quantman.lab.paths import market_root
 
 # 跳过条件与执行上下文用同一个解析结果：用例在临时数据根里跑，按「全局能不能解析」判跳过的话，
 # finhack 只登记在真实数据根配置里的机器上就是 FAILED 而不是 SKIPPED（实测）。这里显式把解析到的可执行文件交给调用层。
 FH_BIN = resolve_finhack_bin()
+MARKET = market_root()          # 行情目录显式传给 init：init 不再猜任何机器上的示例路径
 pytestmark = pytest.mark.skipif(FH_BIN is None, reason="本机没有 finhack")
 
 
@@ -31,7 +33,7 @@ def _newer_than(root: Path, marker: Path, maxdepth: int = 4) -> list[str]:
 
 def test_real_small_sample_research_passes_the_gates(tmp_path, capsys):
     home = tmp_path / "home"
-    init(home)
+    init(home, market_src=market_root())
     marker = tmp_path / "marker"
     marker.touch()
     ws = home / "research" / "acceptance"
@@ -77,8 +79,8 @@ def test_real_small_sample_research_passes_the_gates(tmp_path, capsys):
     assert "99.99%" in out and "门禁结论：不通过" in out
 
     # 只读挂接：回测没有往共享行情目录写任何文件
-    src = Path(DEFAULT_FINHACK_MARKET_SRC)
-    if src.is_dir():
+    src = market_root()          # 本机数据中枢的行情目录（没有就跳过这一小项检查）
+    if src is not None and src.is_dir():
         time.sleep(1.1)   # 文件系统 mtime 粒度
         written = _newer_than(src, marker)
         assert not written, written[:5]

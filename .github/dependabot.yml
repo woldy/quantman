@@ -31,8 +31,20 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    # 缺省同一时间最多开 5 个请求：动作有十几个，排队会让有的更新晚一周才露面（Node 20 弃用这类事要早看到）。
+    open-pull-requests-limit: 10
     commit-message:
       prefix: "chore(ci)"
+    groups:
+      # 同一个动作的子动作必须同版本：代码扫描动作的 init / autobuild / analyze 版本不一致时直接报错
+      # （实测：机器人把三步拆成两个请求，各自只升一步，两个都红）。归成一组，一个请求里一起升。
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
+      # 上传与取产物是一对：取的一侧按上传的一侧写的格式解包，分开升级会让发布流程里两边版本差好几个大版本。
+      artifact-actions:
+        patterns:
+          - "actions/*-artifact*"
 
   - package-ecosystem: npm
     directory: "/web"
