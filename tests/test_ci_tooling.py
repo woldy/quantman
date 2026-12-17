@@ -161,6 +161,27 @@ def test_release_signing_matches_the_cosign_major_version_it_installs():
         assert "--output-signature" in run and "--output-certificate" in run, "cosign v2 的签名命令应保留 v2 的参数"
 
 
+def test_pypi_upload_uses_trusted_publishing_only_on_tags():
+    """PyPI 上传只用可信发布（不用令牌）、只在标签推送时跑、排在发布页之后、上传前核对过校验和。
+
+    PyPI 删掉一个版本后同一个版本号不能再上传，所以这一步必须是整条流水线的最后一步：前面任何一步失败都不占用版本号。
+    """
+    release = _yaml(WORKFLOWS["release.yml"])
+    job = release["jobs"]["pypi"]
+    assert job["needs"] == ["release"] and job["if"] == "github.event_name == 'push'", "上传排在发布页之后，预演不上传"
+    perms = job["permissions"]
+    assert perms.get("id-token") == "write" and perms.get("contents") == "read", perms
+    assert "packages" not in perms and perms.get("contents") != "write", "上传作业不需要写仓库与镜像仓库的权限"
+    steps = job["steps"]
+    blob = "\n".join(str(s) for s in steps)
+    assert "secrets." not in blob and "password" not in blob, "PyPI 上传不得使用令牌（只走可信发布）"
+    pins = [s.get("uses", "") for s in steps if str(s.get("uses", "")).startswith("pypa/gh-action-pypi-publish@")]
+    assert len(pins) == 1 and SHA.fullmatch(pins[0].split("@")[1].split()[0]), "发布动作要钉到完整提交哈希"
+    assert any("sha256sum -c SHA256SUMS" in str(s.get("run", "")) for s in steps), "上传前要核对校验和"
+    order = list(release["jobs"])
+    assert order.index("pypi") == len(order) - 1, "上传是最后一步"
+
+
 def test_audit_ignore_list_is_reasoned():
     """接受的漏洞逐条带原因；空行与注释不算。"""
     lines = (REPO / "scripts" / "audit-ignore.txt").read_text(encoding="utf-8").splitlines()

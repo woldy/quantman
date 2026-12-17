@@ -56,7 +56,8 @@
 ## 需要用户裁决（不自行推进）
 
 - [ ] Windows / macOS 真机验证（当前只有静态审计）
-- [ ] 走 PyPI / GitHub 真实下载路径的发布前验证；仓库公开；打第一个正式标签让 GHCR 上有预构建镜像
+- [x] 仓库公开；打第一个正式标签（v0.1.0）让 GHCR 上有预构建镜像
+- [ ] 走 PyPI / GitHub 真实下载路径的发布后验证（第一个正式版本发出之后做，结果记在自检报告）
 - [ ] finhack 的待推提交：镜像实测用的 finhack 源码提交 `f06219a` 还没推到上游 GitHub（领先 `origin/new` 19 个提交）——
       别人按 Dockerfile 复现的是公开提交 `71e16e1`（能构建、能跑，但锁文件没钉 duckdb / QuantStats / yfinance）；
       要复现实测过的那个，得先推上去再改 `FINHACK_REF`，或分发 `docker save` 的镜像包
