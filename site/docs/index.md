@@ -163,4 +163,4 @@ QuantMan 不 import finhack：把它当独立程序调用，回测写在自己�
 
 ## 参与与许可
 
-代码以 GPL-3.0-or-later 发布。发现问题请提 [issue](https://github.com/woldy/quantman/issues)，改动请先读 [贡献指南](https://github.com/woldy/quantman/blob/main/CONTRIBUTING.md)；安全问题走[安全策略](https://github.com/woldy/quantman/security/policy)的私密渠道。项目名称与标识的使用见 [TRADEMARK.md](https://github.com/woldy/quantman/blob/main/TRADEMARK.md)，治理方式见 [GOVERNANCE.md](https://github.com/woldy/quantman/blob/main/GOVERNANCE.md)。
+代码以 GPL-3.0-or-later 发布。发现问题请提 [issue](https://github.com/woldy/quantman/issues)，改动请先读 [贡献指南](https://github.com/woldy/quantman/blob/main/CONTRIBUTING.md)；安全问题走[安全策略](https://github.com/woldy/quantman/security/policy)的私密渠道。治理方式见 [GOVERNANCE.md](https://github.com/woldy/quantman/blob/main/GOVERNANCE.md)。

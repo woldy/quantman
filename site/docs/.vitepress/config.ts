@@ -107,7 +107,7 @@ export default defineConfig({
     ],
     footer: {
       message: `GPL-3.0-or-later · 研究工具，不构成投资建议 · <a href="/docs/compatibility">依赖与许可证</a> · ${ICP}`,
-      copyright: '© 2026 QuantMan 贡献者 · <a href="https://github.com/woldy/quantman/blob/main/TRADEMARK.md">商标</a> · <a href="https://github.com/woldy/quantman/blob/main/SECURITY.md">安全</a>',
+      copyright: '© 2026 QuantMan 贡献者 · <a href="https://github.com/woldy/quantman/blob/main/SECURITY.md">安全</a>',
     },
   },
   locales: {

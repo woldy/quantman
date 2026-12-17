@@ -205,7 +205,6 @@ look-ahead bias, survivorship bias, overfitting, or by a model that "remembers" 
 from its training data ([the research gate](docs/en/tasks.md) checks what can be checked and requires reports to declare the rest).
 Trading is read-only in this release: QuantMan never places or cancels orders. Decisions you make are your own.
 
-## License and trademark
+## License
 
-GPL-3.0-or-later (see LICENSE). "QuantMan" is a trademark of its owner; the license does not grant trademark rights
-(see TRADEMARK.md). Upstream attributions are in NOTICE.
+GPL-3.0-or-later (see LICENSE). Upstream attributions are in NOTICE.

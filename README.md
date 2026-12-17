@@ -198,7 +198,6 @@ QuantMan 是**研究工具**：它产出的研报、回测与指标不构成投�
 （[研究门禁与研究声明](docs/tasks.md)会把能查的查出来，查不出的要求研报写明）。
 交易能力一期只读：QuantMan 不下单、不撤单。据此做出的任何决策由你自己负责。
 
-## 许可与商标
+## 许可
 
-GPL-3.0-or-later，见 [LICENSE](LICENSE)。「QuantMan」是商标权人的商标，许可证不授予商标使用权，
-见 [TRADEMARK.md](TRADEMARK.md)。上游归属见 [NOTICE](NOTICE)。
+GPL-3.0-or-later，见 [LICENSE](LICENSE)。上游归属见 [NOTICE](NOTICE)。

@@ -12,7 +12,7 @@ from quantman.paths import packs_dir
 FENCE_KEYWORDS = ("规则时代", "触板", "anachronism")
 FENCE_WORDS = ("RAB",)
 PUBLIC_DIRS = ("quantman", "docs")   # packs/ 已并入 quantman/packs
-PUBLIC_FILES = ("README.md", "CLAUDE.md", "AGENTS.md", "NOTICE", "TRADEMARK.md", "pyproject.toml")
+PUBLIC_FILES = ("README.md", "CLAUDE.md", "AGENTS.md", "NOTICE", "pyproject.toml")
 
 
 def _repo() -> Path:
