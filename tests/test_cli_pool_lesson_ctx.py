@@ -19,7 +19,7 @@ def test_model_pool_cli_roundtrip(tmp_path, capsys, monkeypatch):
     assert main(["model", "endpoints", "--home", str(home)]) == 1, "空池：没有可用端点"
     monkeypatch.setattr("sys.stdin", open("/dev/null"))
     rc = main(["model", "endpoint-add", "--home", str(home), "--name", "main", "--provider", "openai_compat",
-               "--base-url", "https://a.example/v1", "--model", "ma", "--api-key", "sk-main-1234567890", "--priority", "10"])
+               "--base-url", "https://a.example/v1", "--model", "ma", "--api-key", "sk-main-1234567890", "--priority", "10"])  # gitleaks:allow 测试用假密钥
     assert rc == 0
     rc = main(["model", "endpoint-add", "--home", str(home), "--name", "spare", "--provider", "openai_compat",
                "--base-url", "https://b.example/v1", "--model", "mb", "--priority", "20"])       # 新端点没给密钥：允许（本地推理）

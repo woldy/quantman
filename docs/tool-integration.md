@@ -31,9 +31,9 @@ finhack 的解释器），每个配方是一个 `run(params, cwd) -> dict` 函�
 是否必需，以及 QuantMan 的哪个工具在用它。`quantman tools doctor` 逐条只读探测：
 
 ```
-[✓] finhack         cli     rw 必需  /root/anaconda3/envs/finhack-dev/bin/finhack → finhack 0.0.3.dev2
+[✓] finhack         cli     rw 必需  /opt/conda/envs/finhack-dev/bin/finhack → finhack 0.0.3.dev2
 [!] finhack-server  http    r  可选  http://127.0.0.1:5000/api/vendors 不可达 …
-[✓] quantlab        adapter rw 可选  /opt/py312/bin/python3 → numpy 2.5.5 / pandas 3.1.2 / scipy / statsmodels / cvxpy / arch
+[✓] quantlab        adapter rw 可选  /path/to/venv/bin/python3 → numpy 2.5.5 / pandas 3.1.2 / scipy / statsmodels / cvxpy / arch
 [✓] quantlib        adapter r  可选  适配器可用：quantman.adapters.quantlib → QuantLib 1.44
 [!] tushare          adapter r  可选  适配器在，但本机未配置它对接的工具（tushare）——跳过并如实标注
 ```

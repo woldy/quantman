@@ -5,6 +5,7 @@ import json
 import os
 import signal
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -42,14 +43,19 @@ def test_launch_only_library_tasks_one_at_a_time(tmp_path, monkeypatch):
     rec = launch("a", yolo=True, root=tmp_path, allowed_ids=["a"], runner=_runner(calls),
                  max_turns=120, attempts=3)
     cmd, kw = calls[0]
-    assert cmd[:6] == [sys.executable, "-m", "quantman.cli", "task", "run", "a"] and cmd[6:8] == ["--home", str(tmp_path)]
-    assert rec.args == ["--yolo", "--max-turns", "120", "--attempts", "3"] and cmd[8:] == rec.args
+    # 命令行只带「--request」开关与数据根：用户给的参数都在请求文件里，它的路径经环境变量给
+    # （命令行同机 ps 看得到，环境变量只有同一用户读得到）
+    assert cmd == [sys.executable, "-m", "quantman.cli", "task", "run", "--request", "--home", str(tmp_path)]
+    assert kw["env"][launcher.LAUNCH_REQUEST_ENV] == rec.request
+    assert all("--yolo" != a and not a.startswith("--note") for a in cmd), "用户给的开关与补充要求都不在命令行里"
+    assert json.loads(Path(rec.request).read_text(encoding="utf-8")) == {"task_id": "a", "yolo": True, "max_turns": 120, "attempts": 3}
+    assert rec.args == ["--yolo", "--max-turns", "120", "--attempts", "3"], "记录里给人看的参数与请求文件一一对应"
     assert kw["start_new_session"] is True and kw["env"]["PYTHONUNBUFFERED"] == "1" and kw["cwd"] == str(tmp_path)
     assert rec.running and rec.log.endswith(".log") and (tmp_path / "var" / "task-runs" / f"{rec.token}.json").is_file()
     with pytest.raises(LaunchError, match="已有一份下发在跑"):
         launch("a", yolo=False, root=tmp_path, allowed_ids=["a"], runner=_runner(calls))
     rec2 = launch("b", yolo=False, root=tmp_path, allowed_ids=["a", "b"], runner=_runner(calls))
-    assert rec2.args == [] and "--yolo" not in calls[1][0], "不勾 yolo 就不带 --yolo"
+    assert rec2.args == [] and json.loads(Path(rec2.request).read_text(encoding="utf-8")) == {"task_id": "b"}, "不勾 yolo 就不带 --yolo"
     # 取消：整组 SIGTERM，宽限期后仍在则 SIGKILL；记录写回
     killed: list = []
     monkeypatch.setattr(launcher.os, "killpg", lambda pg, sig: killed.append((pg, sig)))
@@ -160,3 +166,75 @@ def test_tail_of_a_105mb_log_is_instant_and_does_not_load_the_file(tmp_path):
     assert len(out) == 4000 and out.endswith("end\n") and out.strip("\x00") == "end\n"
     assert elapsed < 0.05, f"尾部定位应当与文件大小无关，实测 {elapsed * 1000:.1f} 毫秒"
     assert peak < 1 << 20, f"峰值内存应当不到 1 MB，实测 {peak / 1024:.0f} KB"
+
+
+@pytest.mark.parametrize("bad_id", ["../x", "a/b", "a\\b", "-yolo", "--home=/x", "A b", "", "x" * 42, "a\nb", "Task"])
+def test_launch_rejects_task_ids_that_are_not_plain_identifiers(tmp_path, bad_id):
+    """id 会进命令行参数与日志文件名：带路径分隔符、空格、换行、前导连字符或大写的一律在下发前拒掉。
+
+    网页端本来就只许下发库内任务（``allowed_ids``），这里守的是命令行这条入口和「库里的 id 本身写坏了」的情形：
+    一个 ``--yolo`` 这样的 id 会被子进程的参数解析当成开关，一个 ``../x`` 会把日志写到别的目录。
+    """
+    calls: list = []
+    with pytest.raises(LaunchError, match="任务 id"):
+        launch(bad_id, yolo=False, root=tmp_path, runner=_runner(calls))
+    assert calls == [], "id 不合规时不得起进程"
+    assert not (tmp_path / "var" / "task-runs").exists(), "id 不合规时也不得落日志文件"
+
+
+def test_launch_note_goes_into_the_request_file_never_onto_the_command_line(tmp_path):
+    """补充要求是用户的话：只进请求文件（0600），不进命令行——同机其他人 ``ps`` 看不到，
+    以连字符开头的值也到不了子进程的参数解析那一步。"""
+    calls: list = []
+    rec = launch("a", yolo=False, root=tmp_path, runner=_runner(calls), note="--yolo\n--max-turns 999")
+    cmd, _kw = calls[0]
+    assert "--yolo" not in cmd and "--max-turns" not in cmd and not any("--yolo" in a for a in cmd)
+    f = Path(rec.request)
+    assert json.loads(f.read_text(encoding="utf-8"))["note"] == "--yolo\n--max-turns 999"
+    assert f.stat().st_mode & 0o777 == 0o600, "请求文件只给所有者读"
+    with pytest.raises(LaunchError, match="provider"):
+        launch("a", yolo=False, root=tmp_path, runner=_runner(calls), provider="fake --yolo")
+
+
+def test_task_run_reads_the_launch_request_file_and_takes_its_id(tmp_path, monkeypatch):
+    """命令行那一侧：``--request`` 文件里的任务 id 与参数被原样采用；路径可来自环境变量；
+    读不出、缺字段、多字段、类型不对都拒。"""
+    from quantman import cli
+
+    req = tmp_path / "x.request.json"
+    req.write_text(json.dumps({"task_id": "zzz-not-in-library", "max_turns": 40, "note": "--yolo", "resume": True}),
+                   encoding="utf-8")
+    args = cli.build_parser().parse_args(["task", "run", "--home", str(tmp_path), "--request"])
+    assert args.request == "", "光一个 --request：路径留给环境变量"
+    monkeypatch.setenv(launcher.LAUNCH_REQUEST_ENV, str(req))
+    assert cli._task_cmd(args) == 2, "id 来自请求文件：库里没有这个任务，如实报没有（而不是把它当开关）"
+    assert args.id == "zzz-not-in-library" and args.max_turns == 40 and args.note == "--yolo" and args.resume is True
+
+    monkeypatch.delenv(launcher.LAUNCH_REQUEST_ENV)
+    args = cli.build_parser().parse_args(["task", "run", "--home", str(tmp_path), "--request"])
+    assert cli._task_cmd(args) == 2 and args.id is None, "路径没给也没从环境变量拿到：说明用法，不起研究"
+
+    def broken(content, match):
+        req.write_text(content, encoding="utf-8")
+        a = cli.build_parser().parse_args(["task", "run", "--home", str(tmp_path), "--request", str(req)])
+        err = cli._apply_launch_request(a)
+        assert err is not None and match in err, (content, err)
+
+    broken("not json", "读不出")
+    broken(json.dumps([1, 2]), "没有 task_id")
+    broken(json.dumps({"task_id": "a", "shell": "rm -rf /"}), "不认识的键")
+    broken(json.dumps({"task_id": "a", "yolo": "yes"}), "yolo 的类型不对")
+    broken(json.dumps({"task_id": "a", "max_turns": True}), "max_turns 的类型不对")
+    a = cli.build_parser().parse_args(["task", "run", "other", "--home", str(tmp_path), "--request", str(req)])
+    req.write_text(json.dumps({"task_id": "a"}), encoding="utf-8")
+    assert "不一致" in cli._apply_launch_request(a)
+    a = cli.build_parser().parse_args(["task", "run", "--home", str(tmp_path)])
+    assert cli._task_cmd(a) == 2, "既没有 id 也没有请求文件：说明用法"
+
+
+def test_task_run_parser_takes_the_equals_form_of_note_verbatim(tmp_path):
+    """子进程那一侧：``--note=--yolo`` 解析出来的就是补充要求本身，不是开关。"""
+    from quantman.cli import build_parser
+
+    args = build_parser().parse_args(["task", "run", "a", "--home", str(tmp_path), "--note=--yolo"])
+    assert args.note == "--yolo" and args.yolo is False

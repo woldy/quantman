@@ -168,3 +168,40 @@ def test_no_inline_code_span_runs_across_lines():
             if not fenced and ln.count("`") % 2:
                 bad.append(f"{p.relative_to(REPO)}:{i}: {ln.strip()[:80]}")
     assert not bad, "\n".join(bad)
+
+
+_ENV_TOKEN = re.compile(r"\bQUANTMAN_[A-Z0-9_]+\b")
+# 同形但不是环境变量的记号：quantstats 适配器的子进程用这个前缀标记它的输出行
+_NOT_AN_ENV_VAR = {"QUANTMAN_QS": "quantman/adapters/quantstats.py：适配器子进程输出的行首标记"}
+# 会读环境变量的地方：源码、随包的注册表、部署脚本、编排文件、前端与它的端到端脚本
+_CODE_GLOBS = ("quantman/**/*.py", "quantman/**/*.yaml", "deploy/**/*", "scripts/*", "web/src/**/*.ts",
+               "web/src/**/*.tsx", "web/e2e/*.py", "install.sh", "compose.yaml", "Dockerfile")
+
+
+def _env_names_in_code() -> dict[str, str]:
+    """上述位置出现过的 QUANTMAN_ 名字 → 第一次出现的位置（文件:行）。"""
+    out: dict[str, str] = {}
+    for pat in _CODE_GLOBS:
+        for p in REPO.glob(pat):
+            if not p.is_file() or p.stat().st_size > 2_000_000:      # 构建机上的本地源码包、截图都不在扫描范围
+                continue
+            for i, ln in _lines(p):
+                for m in _ENV_TOKEN.finditer(ln):
+                    out.setdefault(m.group(0), f"{p.relative_to(REPO)}:{i}")
+    return out
+
+
+def test_every_env_var_the_code_reads_is_in_the_install_table():
+    """安装页的环境变量表要覆盖源码与部署脚本读取的每一个变量。
+
+    开源项目自检 F-02：有 5 个变量全仓文档都没提，要读源码才知道它们存在。表靠人记必然再漏——
+    这里让「代码新读了一个变量而文档没跟上」直接判红。
+    """
+    names = _env_names_in_code()
+    stale = sorted(set(_NOT_AN_ENV_VAR) - set(names))
+    assert not stale, f"_NOT_AN_ENV_VAR 里有代码里已经不存在的名字，删掉它：{stale}"
+    for doc in ("docs/install.md", "docs/en/install.md"):
+        text = (REPO / doc).read_text(encoding="utf-8")
+        missing = [f"{n}（第一次出现在 {loc}）" for n, loc in sorted(names.items())
+                   if n not in _NOT_AN_ENV_VAR and not re.search(rf"\b{n}\b", text)]
+        assert not missing, f"{doc} 的环境变量表漏了：" + "；".join(missing)

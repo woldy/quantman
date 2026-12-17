@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
 
 from .doctor import NO_BYTECODE_ENV, resolve_finhack_bin, safe_path_flags
-from .paths import DEFAULT_PANEL, data_root
+from .paths import data_root
 
 DEFAULT_RULE_MODE = "versioned"
 DEFAULT_TIMEOUT_S = 1800.0
@@ -206,7 +206,7 @@ def read_backtest_result(pkl_path: str | Path, *, finhack: str | None = None) ->
     return run_in_finhack(_READ_RESULT, [str(pkl_path)], finhack=finhack)
 
 
-def panel_info(path: str | Path = DEFAULT_PANEL, *, finhack: str | None = None) -> dict:
+def panel_info(path: str | Path, *, finhack: str | None = None) -> dict:
     """panel.parquet 概况（行数、列数、索引）——只读元数据，不加载整表。"""
     path = Path(path)
     if not path.is_file():
