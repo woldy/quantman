@@ -16,7 +16,7 @@ engines:
   loadn:
     provider: openai_compat
     base_url: https://default.example/v1
-    api_key: sk-default-1234567890
+    api_key: sk-default-1234567890  # gitleaks:allow 测试用假密钥
     model: m-default
   endpoints:
     - {name: spare, provider: openai_compat, base_url: https://spare.example/v1, api_key: sk-spare-1234567890, model: m2, priority: 20}
@@ -35,7 +35,7 @@ def test_endpoints_order_default_and_dedupe(tmp_path):
     assert [(e.name, e.source) for e in eps] == [("main", "pool"), ("spare", "pool"), ("same", "pool")]
     assert "default" not in [e.name for e in eps], "池里已有同地址同模型的端点时，缺省端点不再重复出现"
     assert eps[0].env() == {"LOADN_PROVIDER": "anthropic", "LOADN_BASE_URL": "https://main.example",
-                            "LOADN_API_KEY": "sk-main-1234567890", "LOADN_MODEL": "m1"}
+                            "LOADN_API_KEY": "sk-main-1234567890", "LOADN_MODEL": "m1"}  # gitleaks:allow 测试用假密钥
     m = eps[0].masked()["api_key"]
     assert "sk-main-1234567890" not in m and m.startswith("sk-") and "…" in m
 

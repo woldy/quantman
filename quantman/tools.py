@@ -19,6 +19,8 @@ from .doctor import resolve_finhack_bin
 from .paths import packs_dir
 
 _TYPES = {"cli", "http", "file", "mcp", "adapter"}
+# file 类登记可以不写 path、改成「按本机配置解析」：名字 → 解析办法。随包的登记只用这一种——不写死任何机器上的位置
+_FILE_RESOLVERS = {"panel": "quantman.lab.paths.panel_path（QUANTMAN_PANEL > 数据根里的挂接点）"}
 
 
 class RegistryError(ValueError):
@@ -59,6 +61,10 @@ def load_registry(path: str | Path | None = None) -> list[dict[str, Any]]:
         if e["name"] in seen:
             raise RegistryError(f"{p}：工具重名 {e['name']!r}")
         seen.add(e["name"])
+        if e["type"] == "file" and bool(e.get("path")) == bool(e.get("resolver")):
+            raise RegistryError(f"{p}：file 类登记 {e['name']!r} 要给 path 或 resolver 之一（都给或都不给都不行）")
+        if e.get("resolver") and str(e["resolver"]) not in _FILE_RESOLVERS:
+            raise RegistryError(f"{p}：不认识的 resolver {e['resolver']!r}（可用：{sorted(_FILE_RESOLVERS)}）")
     return entries
 
 
@@ -75,6 +81,18 @@ def _http_get(url: str, timeout: float = 3.0) -> tuple[int, str]:
             return r.status, f"HTTP {r.status}"
     except OSError as e:  # URLError 是 OSError 的子类；连接拒绝、超时、DNS 都落这里
         return 0, f"不可达：{e}"
+
+
+def _file_target(entry: dict[str, Any]) -> Path | None:
+    """file 类登记指向哪个文件：``path`` 是写死的（自定义登记与用例用），``resolver`` 按本机配置解析。
+
+    本机没配置时返回 None——调用方据此明说，不猜任何机器上的位置。
+    """
+    if entry.get("resolver"):
+        from .lab.paths import panel_path
+
+        return panel_path() if str(entry["resolver"]) == "panel" else None
+    return Path(str(entry.get("path", "")))
 
 
 def probe(entry: dict[str, Any], *, finhack_bin: str | None = None) -> ToolStatus:
@@ -109,8 +127,11 @@ def probe(entry: dict[str, Any], *, finhack_bin: str | None = None) -> ToolStatu
             st.detail = f"{url}{entry.get('probe_path', '')} {note}" + (
                 "" if code == 200 else "；在 finhack 项目目录执行 `finhack server run`")
         elif t == "file":
-            p = Path(str(entry.get("path", "")))
-            if p.is_file():
+            p = _file_target(entry)
+            if p is None:
+                st.status = "warn"
+                st.detail = "本机未配置（quantman init --panel <parquet>，或设 QUANTMAN_PANEL）——不猜任何机器上的位置"
+            elif p.is_file():
                 st.status = "ok"
                 st.detail = f"{p}（{p.stat().st_size / 1e9:.2f} GB）"
             else:
@@ -124,7 +145,8 @@ def probe(entry: dict[str, Any], *, finhack_bin: str | None = None) -> ToolStatu
                 st.detail = "；".join(problems)
             elif script is None:
                 st.status = "warn"
-                st.detail = "未指定 MCP 服务脚本（args 里应有以 .py 结尾的路径）"
+                st.detail = ("MCP 服务脚本未配置：把你的 unitrader 检出目录里的 mcp/server.py 写进 args"
+                             "（或用 quantman tools custom 另行声明）；交易工具默认不注册")
             elif script and not Path(script).is_file():
                 st.status = "warn"
                 st.detail = f"MCP 服务脚本不存在：{script}"

@@ -8,6 +8,7 @@ import pytest
 
 from quantman import finhack as fh
 from quantman.doctor import resolve_finhack_bin
+from quantman.lab.paths import market_root, panel_path
 
 
 class _CP:
@@ -104,14 +105,16 @@ def test_panel_slice_rejects_bad_output_format(tmp_path):
 # 跳过条件与执行上下文用同一个解析结果（同 tests/e2e/test_acceptance.py）：用例在临时数据根里跑，
 # finhack 只登记在真实数据根配置里的机器上，只按全局解析判跳过会是 FAILED 而不是 SKIPPED（实测）。
 FH_BIN = resolve_finhack_bin()
+MARKET = market_root()          # 本机数据中枢的行情目录（QUANTMAN_MARKET 或数据根里的挂接点）；没有就不跑真实回测
 
 
 @pytest.mark.skipif(FH_BIN is None, reason="本机没有 finhack")
+@pytest.mark.skipif(MARKET is None, reason="本机没有数据中枢的行情目录")
 def test_real_backtest_round_trip(tmp_path):
-    """真实小样本：自建项目 → buyhold 回测（一个月）→ 读回指标。行情目录只读挂接。"""
+    """真实小样本：自建项目 → buyhold 回测（一个月）→ 读回指标。行情目录只读挂接（显式传入）。"""
     from quantman.bootstrap import init
 
-    init(tmp_path)
+    init(tmp_path, market_src=MARKET)
     runs = tmp_path / "ws" / "work" / "finhack_runs"
     res = fh.run_cli(
         ["trader", "run", "--vendor=backtest", "market=cn_stock", "start_time=2024-01-02",
@@ -125,9 +128,9 @@ def test_real_backtest_round_trip(tmp_path):
         assert isinstance(data["indicators"][key], float), key
 
 
-@pytest.mark.skipif(not Path(fh.DEFAULT_PANEL).is_file(), reason="本机没有 panel.parquet")
+@pytest.mark.skipif(panel_path() is None, reason="本机没有 panel.parquet（设 QUANTMAN_PANEL 或 quantman init --panel）")
 @pytest.mark.skipif(resolve_finhack_bin() is None, reason="本机没有 finhack")
 def test_real_panel_info_reads_metadata_only():
-    info = fh.panel_info()
+    info = fh.panel_info(panel_path())
     assert info["rows"] > 10_000_000, "面板应为千万行量级"
     assert info["columns"] >= 100 and "alpha101" not in info["names_head"][:5]

@@ -27,16 +27,16 @@ tools:
   - name: panel
     type: file
     description: A 股面板 parquet（含退市股；横截面与因子研究的首选数据集）
-    path: /data/ssd2/finhack-dev/paper_exp/data/panel.parquet
+    resolver: panel                             # 按本机配置解析（quantman init --panel / QUANTMAN_PANEL / 数据根挂接点）；没配置就不猜
     access: r
     provides: [QuantPanel]
     required: false
 
   - name: unitrader
     type: mcp
-    description: 多市场统一交易网关的 MCP 服务（只读工具面；交易工具默认不注册）
+    description: 多市场统一交易网关的 MCP 服务（只读工具面；交易工具默认不注册）。本仓库不随带它：用的话把你的 mcp/server.py 写进 args
     command: python
-    args: [/data/code/unitrader/mcp/server.py]
+    args: []                                    # 不写任何人的检出目录
     env: {UNITRADER_MCP_TRADE: "0"}
     access: r
     provides: [QuantTrade]
