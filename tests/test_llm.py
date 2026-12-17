@@ -183,6 +183,11 @@ class _Handler(BaseHTTPRequestHandler):
     status_models = 200
     status_chat = 200
     calls: list[tuple[str, str]] = []
+    # True = 模仿火山方舟：列模型接口只认 Bearer，带 x-api-key 的请求一律 401
+    models_need_bearer = False
+    get_auth: list[str] = []
+    # "text" = 只有正文；"thinking_first" = 思考块在前、正文在后；"thinking_only" = 只有思考块（额度用完）
+    chat_shape = "text"
 
     def log_message(self, *a):  # noqa: D102 — 测试里不要噪声
         pass
@@ -197,7 +202,15 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         type(self).calls.append(("GET", self.path))
-        if type(self).status_models == 200:
+        if self.headers.get("Authorization", "").startswith("Bearer "):
+            type(self).get_auth.append("bearer")
+        elif self.headers.get("x-api-key"):
+            type(self).get_auth.append("x-api-key")
+        else:
+            type(self).get_auth.append("none")
+        if type(self).models_need_bearer and type(self).get_auth[-1] != "bearer":
+            self._send(401, {"error": {"code": "AuthenticationError"}})
+        elif type(self).status_models == 200:
             self._send(200, {"data": [{"id": "m1"}, {"id": "m2"}]})
         else:
             self._send(type(self).status_models, {"error": "nope"})
@@ -210,7 +223,14 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(type(self).status_chat, {"error": "bad key"})
             return
         if self.path.endswith("/messages"):
-            self._send(200, {"content": [{"type": "text", "text": "pong"}]})
+            shape = type(self).chat_shape
+            if shape == "thinking_only":
+                self._send(200, {"content": [{"type": "thinking", "thinking": "hmm"}], "stop_reason": "max_tokens"})
+            elif shape == "thinking_first":
+                self._send(200, {"content": [{"type": "thinking", "thinking": "hmm"},
+                                             {"type": "text", "text": "pong"}], "stop_reason": "end_turn"})
+            else:
+                self._send(200, {"content": [{"type": "text", "text": "pong"}]})
         else:
             self._send(200, {"choices": [{"message": {"content": "pong"}}]})
 
@@ -223,6 +243,8 @@ def fake_gateway(monkeypatch):
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
     _Handler.status_models, _Handler.status_chat, _Handler.calls = 200, 200, []
+    _Handler.models_need_bearer, _Handler.get_auth = False, []
+    _Handler.chat_shape = "text"
     yield f"http://127.0.0.1:{srv.server_port}/v1", _Handler
     srv.shutdown()
     srv.server_close()
@@ -263,6 +285,62 @@ def test_404_on_models_still_chats(fake_gateway):
                     config_path="/dev/null")
     res = endpoint_test(cfg, timeout=5)
     assert res.ok and "不提供模型清单" in res.detail
+
+
+def test_anthropic_models_retried_with_bearer(fake_gateway):
+    """火山方舟的形态：对话接口认 x-api-key，列模型接口只认 Bearer——密钥有效时不能报「密钥无效」。"""
+    base, handler = fake_gateway
+    handler.models_need_bearer = True
+    cfg = LLMConfig(provider=ANTHROPIC, base_url=base, api_key="sk-x", model="claude-x",
+                    config_path="/dev/null")
+    res = endpoint_test(cfg, timeout=5)
+    assert res.ok, res.detail
+    assert res.models == ["m1", "m2"]
+    assert handler.get_auth == ["x-api-key", "bearer"]      # 先按 Anthropic 形态，被拒才换带法
+    assert ("POST", "/v1/messages") in handler.calls         # 对话请求仍是 Anthropic 形态
+
+
+def test_anthropic_bad_key_still_fails(fake_gateway):
+    """密钥真的不对：换一种带法也只是再被拒一次，结论仍是失败并提示检查密钥。"""
+    base, handler = fake_gateway
+    handler.status_models = 401
+    cfg = LLMConfig(provider=ANTHROPIC, base_url=base, api_key="bad", model="claude-x",
+                    config_path="/dev/null")
+    res = endpoint_test(cfg, timeout=5)
+    assert not res.ok and "401" in res.detail and "密钥" in res.hint
+    assert handler.get_auth == ["x-api-key", "bearer"]
+
+
+def test_openai_compat_never_retries_models(fake_gateway):
+    """OpenAI 兼容形态本来就用 Bearer：列模型被拒不重试，也不多打一次。"""
+    base, handler = fake_gateway
+    handler.models_need_bearer = True
+    handler.status_models = 403
+    cfg = LLMConfig(provider=OPENAI_COMPAT, base_url=base, api_key="sk-x", model="m1",
+                    config_path="/dev/null")
+    res = endpoint_test(cfg, timeout=5)
+    assert not res.ok and "403" in res.detail
+    assert handler.get_auth == ["bearer"]
+
+
+def test_anthropic_reply_skips_thinking_block(fake_gateway):
+    """推理模型把思考块放在正文前面：回复要取正文，不能被第一个块挡成空。"""
+    base, handler = fake_gateway
+    handler.chat_shape = "thinking_first"
+    cfg = LLMConfig(provider=ANTHROPIC, base_url=base, api_key="sk-x", model="reasoner",
+                    config_path="/dev/null")
+    res = endpoint_test(cfg, timeout=5)
+    assert res.ok and "'pong'" in res.detail and "回复为空" not in res.detail
+
+
+def test_anthropic_thinking_only_reply_is_explained(fake_gateway):
+    """只有思考块、额度用完：仍判可达，并说清回复为空不是端点故障。"""
+    base, handler = fake_gateway
+    handler.chat_shape = "thinking_only"
+    cfg = LLMConfig(provider=ANTHROPIC, base_url=base, api_key="sk-x", model="reasoner",
+                    config_path="/dev/null")
+    res = endpoint_test(cfg, timeout=5)
+    assert res.ok and "回复为空：模型先输出思考" in res.detail and "不是端点故障" in res.detail
 
 
 def test_unconfigured_fails_with_command_hint(tmp_path, monkeypatch):
