@@ -210,7 +210,7 @@ function AuthGate({ tok, setTok }: { tok: string; setTok: (s: string) => void })
         </p>
         <ol>
           <li>
-            在跑着 QuantMan 的那台机器上取令牌：<code>cat ~/.quantman/var/server_token</code>（或 <code>loadn-web token show</code>
+            在跑着 QuantMan 的那台机器上取令牌：<code>cat ~/.quantman/var/server_token</code>（或 <code>helmopc-web token show</code>
             ）。不是你部署的，就找部署它的人要。
           </li>
           <li>粘贴到下面，保存后页面自动刷新。令牌只保存在这台浏览器的本地存储里，不经过任何第三方。</li>
@@ -296,7 +296,7 @@ export default function App(): ReactNode {
               {denied
                 ? '需要访问令牌'
                 : `v${health.data?.version ?? '…'} · powered by`}{!denied && ' '}
-              {!denied && <span className="powered">loadn</span>}
+              {!denied && <span className="powered">HelmOPC</span>}
             </span>
             <button type="button" className="ghost small" onClick={toggleTheme} title="切换明暗主题">
               <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={14} />

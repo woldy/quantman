@@ -210,7 +210,7 @@ export function CapabilitiesPage({ raw }: { raw?: RawId }): ReactNode {
       <ErrorNote error={error} />
       <PageHead
         title="它能做什么"
-        sub="QuantMan 是一个量化研究智能体：研究员（loadn 引擎驱动）调 17 个工具做从股票到期权、期货、可转债、组合、波动率与因子的研究，每个结论都要过门禁。"
+        sub="QuantMan 是一个量化研究智能体：研究员（HelmOPC 引擎驱动）调 17 个工具做从股票到期权、期货、可转债、组合、波动率与因子的研究，每个结论都要过门禁。"
         right={c && <><span className="badge neutral">{c.tools.length} 个工具</span><span className="badge neutral">{c.skills.length} 个技能</span><span className="badge neutral">{c.agents.length} 个数字员工</span></>}
       />
       {!c && !error && <p className="skel">加载中…</p>}
@@ -301,7 +301,7 @@ export function CapabilitiesPage({ raw }: { raw?: RawId }): ReactNode {
               <div className="card">
                 <div className="chips" style={{ marginBottom: 10 }}>
                   <span className="badge neutral">QuantMan {c.env.version}</span>
-                  <span className="badge neutral">loadn {c.env.loadn}</span>
+                  <span className="badge neutral">HelmOPC {c.env.engine_version ?? c.env.loadn}</span>
                   <span className="badge neutral">交易一期只读</span>
                 </div>
                 {(c.env.probes ?? []).map((p) => (

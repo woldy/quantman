@@ -4,7 +4,7 @@ QuantMan is an agent: it uses an LLM to read the task, call tools and write the 
 installing is to configure the model endpoint** — without one no research task can run (`quantman doctor` reports it as a
 failed required item).
 
-There is exactly one place for it: the `engines.loadn` section of `$QUANTMAN_HOME/config.yaml` (default
+There is exactly one place for it: the `engines.helmopc` section of `$QUANTMAN_HOME/config.yaml` (default
 `~/.quantman/config.yaml`). The command line (`quantman research`) and dashboard sessions read the same file — this gap
 was closed on 2026-12-14: before that, only the control plane read the config file, so a CLI run kept hitting some other
 endpoint after you changed the config.
@@ -63,8 +63,8 @@ quantman model set --provider openai_compat --base-url https://my-gw.internal/v1
 
 ## Resolution order
 
-1. Environment variables `LOADN_PROVIDER / LOADN_BASE_URL / LOADN_API_KEY / LOADN_MODEL` (containers and CI use this);
-2. the `engines.loadn` section of `config.yaml` (what `quantman model set` writes);
+1. Environment variables `HELMOPC_PROVIDER / HELMOPC_BASE_URL / HELMOPC_API_KEY / HELMOPC_MODEL` (containers and CI use this);
+2. the `engines.helmopc` section of `config.yaml` (what `quantman model set` writes);
 3. when neither exists, the engine falls back to the `env` section of `~/.claude/settings.json` — **`quantman model show`
    says explicitly that this is a fallback**, because it is another tool's settings and stops working on another machine or
    user. An open-source deployment should not depend on it.
@@ -91,12 +91,14 @@ The key is **write-only**: the API only ever returns a fingerprint (`sk-a…mnop
 | `HTTP 429` | rate limit or out of credit | check the account quota and rate limits; keep long-running jobs at a concurrency of 2 or fewer |
 | `TLS failed` | certificate / corporate gateway | set `SSL_CERT_FILE` or `HTTPS_PROXY` |
 
-## Relationship with loadn
+## Relationship with the engine (HelmOPC)
 
-The `engines.loadn` section is native configuration of the loadn-web control plane: when it starts the engine it translates
-this section into `LOADN_*` environment variables for the subprocess. QuantMan does two things: it **generates** this
+> HelmOPC is the new name of loadn (renamed 2026-12). The official names are the `engines.helmopc` config section, the `HELMOPC_*` environment variables and the `helmopc` command. A data root written by v0.1.0 has `engines.loadn` / `LOADN_*` — upstream keeps accepting both until v1.0, and the first `quantman model set` moves the section to the new name (other keys in it such as `task_timeout_s` / `pass_env` are kept). During the transition QuantMan injects both spellings.
+
+The `engines.helmopc` section is native configuration of the helmopc-web control plane: when it starts the engine it translates
+this section into `HELMOPC_*` environment variables for the subprocess. QuantMan does two things: it **generates** this
 section in the `init` template and provides CLI entry points such as `model set/test`; and on the CLI research path it
-**performs the same injection** (loadn itself does not handle that path). Both sides read the same source, so "works in the
+**performs the same injection** (the control plane itself does not handle that path). Both sides read the same source, so "works in the
 dashboard, fails on the command line" cannot happen.
 
 ## Endpoint pool: several endpoints by priority, automatic switch when rate-limited
@@ -112,7 +114,7 @@ quantman model endpoint-remove --name spare
 ```
 
 - Configured in `engines.endpoints` of `config.yaml` (ascending `priority`; smaller numbers are used first). The original
-  `engines.loadn` is the "default endpoint" (priority 1000) and keeps working — anyone not using the pool changes nothing.
+  `engines.helmopc` is the "default endpoint" (priority 1000) and keeps working — anyone not using the pool changes nothing.
   When a container is configured through environment variables, that is the only endpoint.
 - A run takes the first endpoint that is not cooling down. When a round is cut off by a rate limit (decided by reading the
   research workspace's stderr: `[1308]` usage cap → cool down until the reset time in the message; `[1302]` / `HTTP 429`

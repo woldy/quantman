@@ -34,8 +34,8 @@ Read it before running: [install.sh](https://github.com/woldy/quantman/blob/main
 curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --image ghcr.io/woldy/quantman:0.1.0 --with-demo
 ```
 
-- Confirm: `docker compose -f ~/quantman/compose.yaml exec quantman quantman doctor` — the four required probes `llm`, `loadn_engine`,
-  `loadn_seams`, `finhack` all show ✓. The `llm` probe depends on the key you entered: without one it is ✗ — fill in `~/quantman/.env`
+- Confirm: `docker compose -f ~/quantman/compose.yaml exec quantman quantman doctor` — the four required probes `llm`, `engine`,
+  `engine_seams`, `finhack` all show ✓. The `llm` probe depends on the key you entered: without one it is ✗ — fill in `~/quantman/.env`
   and run `docker compose -f ~/quantman/compose.yaml up -d` again.
 
 ## Route 2: the wheel from the release page (pip; no source checkout, no Node)
@@ -72,15 +72,15 @@ docker compose exec quantman quantman demo seed     # optional: sample data, to 
   the build machine must reach GitHub and PyPI. Details and offline packages: [Deployment](../deploy.md) (Chinese).
 - The build pulls several hundred MB of dependencies from PyPI and GitHub — on a slow network this takes a long time.
   If you just want to use QuantMan, take Route 1 (prebuilt image).
-- Confirm: `docker compose exec quantman quantman doctor` — the four required probes `llm`, `loadn_engine`,
-  `loadn_seams`, `finhack` all show ✓.
+- Confirm: `docker compose exec quantman quantman doctor` — the four required probes `llm`, `engine`,
+  `engine_seams`, `finhack` all show ✓.
 
 ## Route 4: pip (source checkout, for developers)
 
 ```bash
 git clone https://github.com/woldy/quantman.git && cd quantman
 python3.12 -m venv .venv                                 # Python 3.11–3.12; see step 0 of the README quick start if the system has none
-.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"     # numerical stack / QuantLib / open-data interface; drop what you do not need. loadn (>=0.7.96) is installed from PyPI as a dependency
+.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"     # numerical stack / QuantLib / open-data interface; drop what you do not need. HelmOPC (>=0.9.4) is installed from PyPI as a dependency
 (cd web && npm ci && npm run lint && npm run build)      # the dashboard is a built front end — a source checkout has to build it (needs Node; about 10 seconds)
 .venv/bin/quantman init && .venv/bin/quantman demo seed && .venv/bin/quantman model set --preset deepseek --api-key-stdin   # the last part stops and waits for you to paste the key (no echo)
 .venv/bin/quantman doctor                                   # a pip install without finhack: this probe is ✗ (exit 1) by design — go on
@@ -142,9 +142,9 @@ each row says what happens when the variable is unset. Container deployments put
 | `TUSHARE_TOKEN` | tushare token | none | never written to disk or printed |
 | `QUANTMAN_TUSHARE_CONF` | ini file with `[ts] token=…` | none | alternative to `TUSHARE_TOKEN` |
 | `ALPHALENS_PYTHON` / `QUANTSTATS_PYTHON` / `QLIB_PYTHON` | interpreters holding the judge libraries / qlib | auto-detected | see tool integration (Chinese) |
-| `LOADN_ENGINE_BIN` | engine executable | `loadn` on `PATH` | only when swapping the engine |
-| `LOADN_TASK_TIMEOUT_S` | sub-agent timeout in seconds | engine default (3600) | two higher-priority entry points exist; see docs/tasks.md (Chinese) |
-| `LOADN_PROVIDER` / `LOADN_BASE_URL` / `LOADN_API_KEY` / `LOADN_MODEL` | model endpoint | none | containers: `.env`; source install: `quantman model set` |
+| `HELMOPC_ENGINE_BIN` | engine executable | `helmopc` on `PATH` (the old command name `loadn` also works) | only when swapping the engine |
+| `HELMOPC_TASK_TIMEOUT_S` | sub-agent timeout in seconds | engine default (3600) | two higher-priority entry points exist; see docs/tasks.md (Chinese) |
+| `HELMOPC_PROVIDER` / `HELMOPC_BASE_URL` / `HELMOPC_API_KEY` / `HELMOPC_MODEL` | model endpoint | none | containers: `.env`; source install: `quantman model set`. The v0.1.0 names `LOADN_*` keep working until upstream v1.0 |
 
 The rows marked **internal** are not for users: two are written to the config by `quantman init` and injected when the engine starts, one is set by the control plane when it dispatches a task — they are listed only so that every variable the code reads has a documented home; never set them by hand.
 A test guards this table (`tests/test_docs_consistency.py`): when the code or a deploy script starts reading a new variable that is missing here, the test fails.
@@ -170,7 +170,7 @@ Read the log first: `docker compose logs --tail=80 quantman`. Most often the fir
 
 **`doctor` says the model endpoint is not configured**
 This is a required item: QuantMan does research with an LLM, nothing runs without one. In the container, set
-`LOADN_PROVIDER / LOADN_BASE_URL / LOADN_API_KEY / LOADN_MODEL` in `.env` (the two protocol shapes are in `.env.example`),
+`HELMOPC_PROVIDER / HELMOPC_BASE_URL / HELMOPC_API_KEY / HELMOPC_MODEL` in `.env` (the two protocol shapes are in `.env.example`),
 then `docker compose up -d`; with a pip install use `quantman model set --preset <preset> --api-key-stdin`.
 A note about falling back to `~/.claude/settings.json` means "you are borrowing another tool's configuration — it stops
 working on any other machine".
@@ -182,10 +182,10 @@ automatically). 429: account rate limit or usage cap — add a second gateway un
 rate-limited the run switches endpoint and resumes automatically.
 
 **`docker compose build` cannot fetch things**
-The build installs loadn from PyPI and takes finhack's source from GitHub. If GitHub is unreachable, use a local finhack source
+The build installs HelmOPC from PyPI and takes finhack's source from GitHub. If GitHub is unreachable, use a local finhack source
 package (`deploy/make-finhack-tarball.sh <commit> <path to the finhack checkout>`, run on a machine that has a finhack checkout) and put it under
-`deploy/finhack/` — the build picks it up automatically. If PyPI is unreachable, use a local loadn source package:
-`deploy/make-loadn-tarball.sh <commit> <path to the loadn checkout>`, then set `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz`
+`deploy/finhack/` — the build picks it up automatically. If PyPI is unreachable, use a local HelmOPC source package:
+`deploy/make-helmopc-tarball.sh <commit> <path to the HelmOPC checkout>`, then set `HELMOPC_SPEC=helmopc[webui] @ file:///tmp/helmopc-src/helmopc-<commit>.tar.gz`
 in `.env`. If PyPI is slow, give the build a mirror:
 `docker compose build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`.
 When the bandwidth is simply too low (several hundred MB of dependencies), do not build from source — take Route 1 and use the prebuilt image.

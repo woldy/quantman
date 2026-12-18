@@ -96,13 +96,13 @@ export async function fetchBlob(path: string): Promise<{ blob: Blob; type: strin
   return { blob: await r.blob(), type: (r.headers.get('content-type') ?? '').split(';')[0].trim() }
 }
 
-/** 控制面推送的事件类型：平台事件（turn_* / text / tool_use / approval / plan / todos…）+ loadn stream-json 方言。
+/** 控制面推送的事件类型：平台事件（turn_* / text / tool_use / approval / plan / todos…）+ 引擎 stream-json 方言（HelmOPC，曾用名 loadn）。
  *  未列出的类型不会回调。事件名以控制面的发布代码为准——工具调用是 tool_use，不是 stream-json 的 tool。 */
 export const EVENT_TYPES = [
   'turn_queued', 'turn_started', 'turn_done', 'turn_error', 'turn_stopped', 'turn_deleted',
   'text', 'thinking', 'tool_use', 'tool_result', 'todos', 'files', 'steer', 'steer_retracted',
   'approval', 'plan', 'plan_decided', 'session_rotated', 'resync',
-  // loadn stream-json 方言（命令行研究的事件流等场景仍可能出现）
+  // 引擎 stream-json 方言（HelmOPC，曾用名 loadn）（命令行研究的事件流等场景仍可能出现）
   'system', 'assistant', 'user', 'result', 'stream_event',
   'subagent_thinking', 'subagent_text', 'status', 'error',
 ] as const
@@ -193,6 +193,11 @@ export interface Session {
 export interface Health {
   name: string
   version: string
+  /** 引擎包名（helmopc；loadn 那一代是 loadn） */
+  engine?: string
+  /** 已安装引擎的版本 */
+  engine_version?: string | null
+  /** v0.1.0 的字段名，给旧界面留的（值同 engine_version） */
   loadn: string | null
 }
 

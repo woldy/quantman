@@ -3,8 +3,8 @@
 | 组件 | 已验证版本 | 最低要求 | 许可证 | 说明 |
 |---|---|---|---|---|
 | QuantMan | 0.1.0 | — | GPL-3.0-or-later | 本表对应提交见 CHANGELOG |
-| loadn | `>= 0.7.96, < 0.8`（PyPI；含白标缝、完工自检两类误判修复，以及可配的 Task 子代理超时 `--task-timeout`——研究员派出的审稿人 / 风控官不再被写死的 300 秒掐掉） | `< 0.8`（控制面与引擎的契约按 minor 版本走；上游有破坏性变更时在这里写明并抬上界） | Apache-2.0 | QuantMan 依赖 `server.frontend_dist` 与 entry point 组 `loadn.webui.routers`；直接从 PyPI 装。控制面与引擎契约见 loadn `docs/PROTOCOL.md` v1 |
-| Python | 3.12.14 | 3.11 | PSF-2.0 | loadn 要求 ≥ 3.11；finhack 的解释器另算。3.11–3.12 已实测；3.13 及以上没有验证（包元数据未设上界） |
+| HelmOPC（曾用名 loadn） | `>= 0.9.4, < 0.10`（PyPI；2026-12 由 loadn 更名，v0.9 起包名 helmopc。白标缝、完工自检修复、可配的 Task 子代理超时 `--task-timeout` 全系都带；0.9.2–0.9.4 是老装迁移的过渡期修复） | `< 0.10`（v1.0 上游要移除旧名兼容层——`import loadn` / `loadn` 命令 / `LOADN_*`；控制面与引擎的契约按 minor 版本走，上游有破坏性变更时在这里写明并抬上界） | Apache-2.0 | QuantMan 依赖 `server.frontend_dist` 与 entry point 组 `helmopc.webui.routers`（旧组名也读）；直接从 PyPI 装。只装了旧 loadn（0.7.x）的环境不经 pip 依赖也还能跑（代码按「helmopc 优先、loadn 兜底」解析）。控制面与引擎契约见 HelmOPC `docs/PROTOCOL.md` v1 |
+| Python | 3.12.14 | 3.11 | PSF-2.0 | HelmOPC 要求 ≥ 3.11；finhack 的解释器另算。3.11–3.12 已实测；3.13 及以上没有验证（包元数据未设上界） |
 | finhack | 0.0.3.dev2（宿主：独立检出的 finhack，Python 3.13.5；镜像：公开提交 `71e16e1`——v0.1.0 发布镜像所用的那个，Python 3.12.16，装在 `/opt/fh`） | 以 finhack 上游为准（Python 3.11.5–3.13） | GPL-3.0 / 商业双授权 | 外部程序，不 import；经命令行与 HTTP 接口调用。命令与结果结构按公开提交核对；更早的实测记录基于未公开提交 `f06219a`，两者的依赖锁略有差异（见 [部署](deploy.md)「源码从哪来」） |
 | finhack 自带 HTTP 服务 | 89 条路由（`/api`） | — | 同 finhack | 只读白名单端点：markets / factors / backtests / strategies / data_coverage 等 |
 | Node（仅构建 dashboard） | 22.21 | 20.19 | MIT（Node 本身） | Vite 8 的要求 |
@@ -45,7 +45,7 @@ QuantMan 是 GPL-3.0-or-later：GPL 类库在许可证上兼容，但产品口�
 | 能力 | Linux | macOS | Windows |
 |---|---|---|---|
 | `quantman` 命令行、`init`、`doctor`、`model`、`lab`、`gate` | 已实测 | 未实测（预期可用） | 未实测（预期可用） |
-| 研究引擎（loadn 子进程） | 已实测 | 预期可用 | 预期可用 |
+| 研究引擎（HelmOPC 子进程） | 已实测 | 预期可用 | 预期可用 |
 | **取消 / 超时终止整个进程组**（引擎拉起的回测与分析子进程一起走） | 已实测（`setsid` + `killpg`） | 同 Linux | **降级**：无进程组，退回 `terminate` → `kill`，子进程可能残留 |
 | **进程存活探测** | `/proc` + `os.kill(pid, 0)` | `os.kill(pid, 0)` | `OpenProcess` + `GetExitCodeProcess`（**不能用 `os.kill(pid, 0)`**——CPython 在 Windows 上对非 CTRL 信号一律 `TerminateProcess`，传 0 会把进程真的杀掉） |
 | **行情 / 面板的符号链接只读挂接** | 已实测 | 预期可用 | **降级**：需要开发者模式或管理员权限；`init` 会如实告警，配置里仍写源路径 |
@@ -57,12 +57,12 @@ QuantMan 是 GPL-3.0-or-later：GPL 类库在许可证上兼容，但产品口�
 
 ## 已知的上游缺口
 
-- **pip 安装的 loadn 不带行为类资产**：源码树里 `prompts/` 与 `profiles/` 在仓库根，发布构建时才拷进包；
-  直接 `pip install` 得到的 `loadn_webui` 没有这两个目录，建会话会 `IndexError`。QuantMan 的绕行是在数据根
+- **pip 安装的引擎不带行为类资产**：源码树里 `prompts/` 与 `profiles/` 在仓库根，发布构建时才拷进包；
+  直接 `pip install` 得到的 `helmopc_webui` 没有这两个目录，建会话会 `IndexError`。QuantMan 的绕行是在数据根
   自带这些文件（`quantman/packs/prompts/`、`quantman/packs/profiles/`）。上游修复后可删。
-- **loadn 的测试在本平台的会话环境里会出假红**：会话注入的 `LOADN_*` 变量会改变引擎行为，跑 loadn 测试请用
+- **引擎自己的测试在本平台的会话环境里会出假红**：会话注入的 `HELMOPC_*` 变量会改变引擎行为，跑它的测试请用
   `env -i` 的最小环境。
 
 ## dashboard 接实时流要注意
 
-控制面的 SSE（`/api/sessions/{sid}/events`）在线 turn 用的是平台自己合成的平台事件：`turn_queued`、`turn_started`、`text`（增量文本）、`tool`、`thinking`、`turn_done`；只有历史回放才可能是 loadn stream-json 的 `assistant` / `user` / `result`。订阅端的事件名清单在 `web/src/api.ts`，端到端用例是 `web/e2e/ui_smoke.py`。
+控制面的 SSE（`/api/sessions/{sid}/events`）在线 turn 用的是平台自己合成的平台事件：`turn_queued`、`turn_started`、`text`（增量文本）、`tool`、`thinking`、`turn_done`；只有历史回放才可能是引擎 stream-json 的 `assistant` / `user` / `result`。订阅端的事件名清单在 `web/src/api.ts`，端到端用例是 `web/e2e/ui_smoke.py`。

@@ -2,7 +2,7 @@
 
 > **Give it a research task; it returns a report you can audit.**
 >
-> An open-source **quant research agent**: [loadn](https://github.com/loadn-ai/loadn) is its sole agent framework,
+> An open-source **quant research agent**: [HelmOPC](https://github.com/helmopc/helmopc) (formerly loadn) is its sole agent framework,
 > [finhack](https://github.com/FinHackCN/finhack) is its quant research backend, and tools such as qlib plug in
 > through a small set of governed paths. License: GPL-3.0-or-later.
 > **Pre-Alpha.** `doctor` / `init` / `serve` / `research` / `task` work; see the status table below.
@@ -29,7 +29,7 @@ Screenshots come from a demo data root made by `quantman demo seed` (synthetic d
 
 | Layer | What | License |
 |---|---|---|
-| Agent | loadn: agent engine + web control plane + security stack | Apache-2.0 |
+| Agent | HelmOPC (formerly loadn): agent engine + web control plane + security stack | Apache-2.0 |
 | Quant research | finhack: data, factors, mining, training, backtesting (external program, called over CLI / HTTP) | GPL-3.0 / commercial dual license |
 | Product | this repo: `quantman` CLI, `web/` dashboard, `quantman/packs/` tool packs | GPL-3.0-or-later |
 
@@ -53,7 +53,7 @@ Three ways to install; full steps, troubleshooting and upgrades are in [Install 
 python3.12 -m venv .venv
 # download quantman-0.1.0-py3-none-any.whl and SHA256SUMS from https://github.com/woldy/quantman/releases/tag/v0.1.0 into this directory
 sha256sum -c SHA256SUMS --ignore-missing            # check the download is intact; verifying the signature: docs/deploy.md
-.venv/bin/pip install "./quantman-0.1.0-py3-none-any.whl[lab,lab-quantlib,open-data]"   # numerical stack / QuantLib / open data (akshare); loadn (>=0.7.96) is pulled from PyPI as a dependency
+.venv/bin/pip install "./quantman-0.1.0-py3-none-any.whl[lab,lab-quantlib,open-data]"   # numerical stack / QuantLib / open data (akshare); HelmOPC (>=0.9.4) is pulled from PyPI as a dependency
 .venv/bin/quantman --version                        # quantman 0.1.0
 
 # 2) data root (~/.quantman): config, tool packs, own finhack project (idempotent)
@@ -67,13 +67,13 @@ sha256sum -c SHA256SUMS --ignore-missing            # check the download is inta
 .venv/bin/quantman model test                        # real call: list models + one tiny chat; plain-language errors
 
 # 4) health check and serve
-.venv/bin/quantman doctor                            # required: model endpoint / loadn engine / seams / finhack (✗ without finhack on a pip install — expected; serving still works)
+.venv/bin/quantman doctor                            # required: model endpoint / HelmOPC engine / seams / finhack (✗ without finhack on a pip install — expected; serving still works)
 .venv/bin/quantman serve                             # http://127.0.0.1:8793 (the Settings page edits the endpoint too)
 ```
 
 Without a key you can still look around: `quantman research "…" --provider fake` is a zero-token smoke test and
 `quantman task list` shows the built-in tasks. Containers configure the endpoint through
-`LOADN_PROVIDER / LOADN_BASE_URL / LOADN_API_KEY / LOADN_MODEL` (see `.env.example`).
+`HELMOPC_PROVIDER / HELMOPC_BASE_URL / HELMOPC_API_KEY / HELMOPC_MODEL` (see `.env.example`).
 
 The project is **not on PyPI yet** (the upload job waits for the owner to register a trusted publisher): `pip install quantman` does not work — install the wheel from the release page.
 
@@ -82,7 +82,7 @@ The project is **not on PyPI yet** (the upload job waits for the owner to regist
 ```bash
 git clone https://github.com/woldy/quantman.git && cd quantman
 python3.12 -m venv .venv
-.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"       # loadn (the agent framework, >=0.7.96) is pulled from PyPI as a dependency
+.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"       # HelmOPC (the agent framework, >=0.9.4) is pulled from PyPI as a dependency
 .venv/bin/pip install -e ".[lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf]"   # optional referees and US/HK data (MIT · BSD · Apache)
 cd web && npm ci && npm run lint && npm run build && cd ..          # the dashboard is a built front end — a source checkout has to build it (Node 22; about 10 seconds)
 ```
@@ -92,7 +92,7 @@ Then continue with steps 2–4 above (`quantman init` picks up `web/dist`). To c
 
 ## What you get
 
-- **Research sessions.** loadn drives the research; the agent has seventeen domain tools — the finhack set
+- **Research sessions.** The HelmOPC engine drives the research; the agent has seventeen domain tools — the finhack set
   (`FinhackCLI`, `FinhackAPI`, `QuantPanel`, `QuantBacktest`, `QuantReport`, `QuantTrade`, optional `QuantQlib`) and
   the numerical set (`QuantMarketData`, `QuantPricing`, `QuantAssetPricing`, `QuantPortfolio`, `QuantVol`,
   `QuantOptions`, `QuantAttribution`, plus `QuantFactor` factor diagnostics, `QuantPerformance` performance stats with
@@ -171,7 +171,7 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 
 | Capability | State |
 |---|---|
-| CLI with 22 subcommands (each one in the [CLI reference](docs/cli.md), Chinese): environment `doctor` / `init` / `serve` / `status`; models `model` (incl. the endpoint pool); research `research` / `task` / `gate` (check / verify / seal) / `sessions` / `cost` / `ctx` / `archive` / `lesson` / `bench`; data & extensions `data` / `lab` / `tools` / `mcp` / `demo` / `finhack --` / `loadn --` | implemented |
+| CLI with 23 subcommands (each one in the [CLI reference](docs/cli.md), Chinese): environment `doctor` / `init` / `serve` / `status`; models `model` (incl. the endpoint pool); research `research` / `task` / `gate` (check / verify / seal) / `sessions` / `cost` / `ctx` / `archive` / `lesson` / `bench`; data & extensions `data` / `lab` / `tools` / `mcp` / `demo` / `finhack --` / `helmopc --` (alias `loadn --`) | implemented |
 | dashboard: ten sidebar entries (Research: task library / direct chat / research records / lessons; Capability: what it can do / benchmark; System: schedules / cost / settings); three views of research records (all / cases / by question); one detail page for studies, chats, questions and comparisons (result / process / evidence / files / context); direct chat (create + live stream + messages + **history** + todo list + **plan card** + **approval card** + artefact preview + file upload); rename / delete sessions; schedules; cost panel; settings with the endpoint pool; the built-in engine's raw records (folded away at the bottom of "what it can do") | implemented |
 | built-in tasks run with a real model — 13 equity studies and 11 multi-asset studies (option IV surface, covered call & collar, futures CTA, term structure, cointegration pairs, FF3, risk parity, fund style, GARCH targeting, convertible double-low, cross-asset, yield curves), all through the gate | run for real — see [Give it a task](docs/en/tasks.md) |
 | **finhack inside the image** (the default image; no host finhack needed): first start creates the own project, data check, real backtests over both the CLI pass-through and the research-tool path, finhack service + dashboard data, one-command compose | verified — `deploy/finhack-image-smoke.sh`; a standalone finhack image is available too (`docker build --target finhack`) |

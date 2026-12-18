@@ -44,7 +44,7 @@ features:
     details: Declarative custom tools (a dozen lines of YAML), an MCP server for Claude Code or Cursor, scheduled jobs and a cost panel. Trading is read-only in this release — quotes, accounts, positions, orders and fills.
   - icon: 🧩
     title: Open source, all three layers
-    details: The agent layer loadn (Apache-2.0), the quant research layer finhack, and this repository (GPL-3.0-or-later). No proprietary service required — you choose the model endpoint.
+    details: The agent layer HelmOPC (formerly loadn; Apache-2.0), the quant research layer finhack, and this repository (GPL-3.0-or-later). No proprietary service required — you choose the model endpoint.
 ---
 
 <p class="qm-hero-shot">
@@ -148,7 +148,7 @@ Full steps, troubleshooting and upgrades: [Install and troubleshoot](/en/install
 
 | Layer | What it is | License |
 |---|---|---|
-| Agent | [loadn](https://github.com/loadn-ai/loadn): agent engine, web control plane, security stack | Apache-2.0 |
+| Agent | [HelmOPC](https://github.com/helmopc/helmopc) (formerly loadn): agent engine, web control plane, security stack | Apache-2.0 |
 | Quant research | [finhack](https://github.com/FinHackCN/finhack): data collection, factors, mining, training, backtesting (external program, called over CLI / HTTP) | GPL-3.0 / commercial dual licence |
 | Product | This repository: the `quantman` CLI, the `web/` dashboard, `quantman/packs/` | GPL-3.0-or-later |
 

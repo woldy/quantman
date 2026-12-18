@@ -48,7 +48,7 @@ TEMPLATE = """# 命令行参考
 | 换模型、改技能之后看结论有没有变差 | `quantman bench …` | [研究基准](bench.md) |
 | 外部工具与许可证体检 | `quantman tools doctor` | [开源金融工具](libraries.md) |
 | 示例数据 | `quantman demo seed` | [部署](deploy.md) |
-| 带守卫地执行一条 finhack 命令、透传引擎 | `quantman finhack -- …`、`quantman loadn -- …` | [finhack 环境](finhack-environment.md) |
+| 带守卫地执行一条 finhack 命令、透传引擎 | `quantman finhack -- …`、`quantman helmopc -- …`（别名 `loadn`） | [finhack 环境](finhack-environment.md) |
 
 ## 通用约定
 

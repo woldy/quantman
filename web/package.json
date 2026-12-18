@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "QuantMan dashboard (original code; talks to the loadn-web control plane and QuantMan's /api/qm/* routes)",
+  "description": "QuantMan dashboard (original code; talks to the HelmOPC control plane and QuantMan's /api/qm/* routes)",
   "license": "GPL-3.0-or-later",
   "scripts": {
     "dev": "vite",

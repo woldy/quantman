@@ -5,6 +5,41 @@
 
 ## [Unreleased]
 
+### Changed — 2026-12-18：底层引擎从 loadn 换成 HelmOPC（曾用名 loadn）
+
+HelmOPC 是 loadn 的新名字（2026-12 更名；v0.9 起包名 `helmopc`，v1.0 将移除旧名兼容层）。QuantMan 全面跟上：
+依赖改为 `helmopc[webui]>=0.9.4,<0.10`，代码不再经上游的旧名兼容层，同时保留对只装了旧 loadn（0.7.x）环境的兜底。
+
+- **引擎名字集中解析**（新增 `quantman/engine.py`）：装了哪一代就按哪一代的正式名字走——包 `helmopc` / `helmopc_webui`、
+  命令 `helmopc`、环境变量 `HELMOPC_*`、配置节 `engines.helmopc`、路由入口点组 `helmopc.webui.routers`。
+  读环境变量与配置一律「新名 > 旧名」；过渡期注入引擎的环境变量两套名字都给（哪一代的引擎都读得到）。
+- **配置**：`quantman init` 的模板写 `engines.helmopc`；v0.1.0 的数据根（`engines.loadn`）不改也能用，`quantman model set`
+  写一次就把节搬成新名。**顺手修掉一个既有缺陷**：此前整段替换引擎节，一次 `model set --model x` 会把段里的
+  `task_timeout_s` / `pass_env` 一并删掉——现在只换端点四个字段，别的键原样保留（回归用例先红后绿）。
+- **命令行**：新增 `quantman helmopc -- …`（透传给引擎）；`quantman loadn -- …` 保留为别名。
+- **体检项改名**（不再带引擎品牌；**按名字读体检结果的脚本要跟着改**）：`loadn_engine` → `engine`、
+  `loadn_seams` → `engine_seams`、`loadn_task_timeout` → `task_timeout`。白标缝探测两代的入口点组名都认。
+- **接口**：`/api/qm/health` 与能力接口新增 `engine` / `engine_version` 字段（`loadn` 字段给旧界面留一版，值同 `engine_version`）。
+- **研究子进程的环境**：两代前缀（`HELMOPC_` / `LOADN_`）的宿主会话变量都摘掉——helmopc 平台的会话里两套同时存在，
+  只摘一套会把宿主的会话 id / 插话文件带进研究。
+- **部署**：镜像与编排的构建参数改名 `LOADN_SPEC` → `HELMOPC_SPEC`；`.env` 与 `compose.yaml` 的端点变量用 `HELMOPC_*`
+  （没写新名时沿用 v0.1.0 的 `LOADN_*`）；源码包脚本是 `deploy/make-helmopc-tarball.sh`，目录 `deploy/helmopc/`。
+- **依赖约束**：`helmopc==0.9.4`（其余依赖在 helmopc 0.9.4 下 `pip check` 无缺）；夜间回归的「上界之外」作业改盯 HelmOPC。
+- **文档与界面**：README 中英、安装 / 端点配置 / 部署 / 兼容矩阵 / 工具接入 / 任务页、架构说明、仓库约定、官网首页、
+  前端页脚与徽标统一口径（HelmOPC，曾用名 loadn）。
+
+验证：装 helmopc 0.9.4 的全新环境全量测试（不含端到端）760 过 / 6 跳过 / 0 失败；只装旧 loadn 0.7.96 的全新环境同一套测试 756 过 / 10 跳过 / 0 失败
+（兜底路径真跑，不靠模拟）；端到端（真浏览器冒烟 + 真实 finhack 小样本研究过门禁 + 控制面拉起引擎的环境 + MCP 握手）
+helmopc 环境 6 过 / 1 跳过 / 0 失败、旧 loadn 环境 6 过 / 1 跳过 / 0 失败；helmopc 下的一次真实模型研究：两轮各撞 40 轮上限——第一轮研报已写但 14 个数字找不到来源，按设计把逐门结果回灌后续跑一轮，五道门全过、研报 26 KB、数字全部可溯源（任务 seasonality，模型 deepseek-v4-1-flash-261214，方舟 OpenAI 兼容形态；`task run` 退出码 0）；
+五处关键守卫做了反向验证（去掉即红，恢复后与备份逐字节相同）；类型基线 143 → 142。
+
+### Fixed — 2026-12-18：`model test` 在对话 404 而模型清单是通的时候点名模型
+
+2026-12-18 实测：火山方舟把 `deepseek-v4.1-flash-1214` 换成了 `deepseek-v4-1-flash-261214`，旧名字对话 404，
+提示却说「地址不对」——模型清单接口明明是通的。现在清单里没有这个模型名时，提示写成
+「模型名 '…' 不在端点的可用模型里（这次列到 N 个，如 …）——改成清单里的名字；地址没问题」；
+模型就在清单里、对话仍被拒时保留原来的提示。
+
 ### Fixed — 2026-12-17：`--api-key-stdin` 读不到密钥时不再「成功」
 
 `quantman model set` 与 `quantman model endpoint-add` 带 `--api-key-stdin` 时，标准输入是空行或已经结束

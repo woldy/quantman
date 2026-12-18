@@ -44,7 +44,7 @@ features:
     details: 声明式自定义工具（十几行 YAML）、作为 MCP 服务被 Claude Code / Cursor 调用、定时任务与成本面板。交易一期只读：只查行情、账户、持仓、委托、成交。
   - icon: 🧩
     title: 三层都是开源的
-    details: agent 层 loadn（Apache-2.0）、量化投研层 finhack、产品层本仓库（GPL-3.0-or-later）。不依赖任何闭源服务——模型端点你自己配。
+    details: agent 层 HelmOPC（曾用名 loadn；Apache-2.0）、量化投研层 finhack、产品层本仓库（GPL-3.0-or-later）。不依赖任何闭源服务——模型端点你自己配。
 ---
 
 <p class="qm-hero-shot">
@@ -147,7 +147,7 @@ python3.12 -m venv .venv
 
 | 层 | 是什么 | 许可 |
 |---|---|---|
-| agent 层 | [loadn](https://github.com/loadn-ai/loadn)：agent 引擎 + Web 控制面 + 安全栈 | Apache-2.0 |
+| agent 层 | [HelmOPC](https://github.com/helmopc/helmopc)（曾用名 loadn）：agent 引擎 + Web 控制面 + 安全栈 | Apache-2.0 |
 | 量化投研层 | [finhack](https://github.com/FinHackCN/finhack)：数据采集、因子、挖掘、训练、回测（外部程序，命令行 / HTTP 调用） | GPL-3.0 / 商业双授权 |
 | 产品层 | 本仓库：`quantman` 命令行、`web/` dashboard、`quantman/packs/` 工具包 | GPL-3.0-or-later |
 

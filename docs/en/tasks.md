@@ -75,11 +75,11 @@ quantman init --private-dir /path/to/their/research --private-dir /path/to/their
 1. **Rules** (engine rules): data files are read only through QuantMan's mount points (`finhack_project/data/market`,
    `$QUANTMAN_PANEL` — `quantman init --panel` mounts the panel read-only at `data/panel.parquet` in the data root);
    other people's scripts, notes and experiment logs are neither read nor cited.
-2. **Engine deny rules** (`$LOADN_HOME/settings.json`, not waived by `--yolo`): Read / Grep / Glob / Edit / Write on the
+2. **Engine deny rules** (`$HELMOPC_HOME/settings.json`, not waived by `--yolo`): Read / Grep / Glob / Edit / Write on the
    registered directories are denied by path, Bash commands mentioning the path are denied, and so are recursive scans
    rooted at the parent of a private directory (`grep -r` / `find` / `rg` / `tree` / `du`). The engine's Bash rule only
    denies when every sub-command matches — pipes and multi-part commands are its blind spot.
-3. **In-process command guard** (`quantman/packs/extensions/qm_guard.py`, a loadn `PreToolUse` hook) closes that gap: it
+3. **In-process command guard** (`quantman/packs/extensions/qm_guard.py`, an engine `PreToolUse` hook) closes that gap: it
    checks a command segment by segment — `find … | head`, `cd … && cat …`, private paths inside a heredoc, writing private
    paths into `.py` / `.sh` files are all blocked with the reason stated. The data files themselves (the panel) are
    allowed; the finhack source tree is unaffected. All three forms occurred in real runs.
@@ -120,11 +120,11 @@ budget: {max_turns: 60, max_backtests: 6, max_tokens: 3000000, max_resumes: 2, t
 - `task_timeout_s`: how many seconds a single sub-agent the researcher dispatches (reviewer, risk officer, investigator)
   may run, 30–86400. A sub-agent cut off at the deadline returns nothing — a hard-coded 300 seconds once cut off the
   independent reviews of two research tasks six times in a row. Resolution, highest first:
-  `quantman task run --task-timeout` > the task's `budget.task_timeout_s` > `engines.loadn.task_timeout_s` in the data
-  root's `config.yaml` (the environment variable `LOADN_TASK_TIMEOUT_S` is equivalent) > the engine default of 3600.
+  `quantman task run --task-timeout` > the task's `budget.task_timeout_s` > `engines.helmopc.task_timeout_s` in the data
+  root's `config.yaml` (the environment variable `HELMOPC_TASK_TIMEOUT_S` is equivalent) > the engine default of 3600.
   What a round used is recorded as `task_timeout_s` in `work/session.json`. The researcher can also pass a smaller
-  `timeout_s` to `Task` when it delegates. Requires a loadn that understands `--task-timeout` (since 2026-12-15): the
-  `loadn_task_timeout` probe in `quantman doctor` warns honestly.
+  `timeout_s` to `Task` when it delegates. Requires an engine that understands `--task-timeout` (loadn since 2026-12-15; every HelmOPC release does): the
+  `task_timeout` probe in `quantman doctor` warns honestly.
 
 **Stopping to ask**: in unattended research, when the researcher hits a question only you can settle (which of two tables'
 convention to use, scope trade-offs, whether to pay for more data) it writes `work/ASK.md` and finishes the round; the

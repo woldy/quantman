@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --image ghcr.io/woldy/quantman:0.1.0 --with-demo
 ```
 
-- 确认：`docker compose -f ~/quantman/compose.yaml exec quantman quantman doctor`——`llm`、`loadn_engine`、`loadn_seams`、`finhack` 四个必需项都 ✓。
+- 确认：`docker compose -f ~/quantman/compose.yaml exec quantman quantman doctor`——`llm`、`engine`、`engine_seams`、`finhack` 四个必需项都 ✓。
   `llm` 那一项取决于你填的密钥：没填时它是 ✗，补好 `~/quantman/.env` 再 `docker compose -f ~/quantman/compose.yaml up -d`。
 
 ## 路二：发布页的 wheel（pip；不用源码，也不用 Node）
@@ -63,14 +63,14 @@ docker compose exec quantman quantman demo seed     # 可选：示例数据，�
 
 - 缺省镜像自带 finhack（独立环境 `/opt/fh`），不需要宿主上另装；构建机要能访问 GitHub 与 PyPI。细节与离线包见 [部署](deploy.md)。
 - 构建要从 PyPI 与 GitHub 拉几百 MB 的依赖，慢的网络要等很久——只是想用的话走路一（预构建镜像）。
-- 确认：`docker compose exec quantman quantman doctor`——`llm`、`loadn_engine`、`loadn_seams`、`finhack` 四个必需项都 ✓。
+- 确认：`docker compose exec quantman quantman doctor`——`llm`、`engine`、`engine_seams`、`finhack` 四个必需项都 ✓。
 
 ## 路四：pip（源码检出，开发者）
 
 ```bash
 git clone https://github.com/woldy/quantman.git && cd quantman
 python3.12 -m venv .venv                                 # 要 Python 3.11–3.12；系统没有时怎么装见 README 快速开始第 0 步
-.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"     # 数值栈 / QuantLib / 开源数据接口；不需要的可以去掉。loadn（>=0.7.96）作为依赖从 PyPI 一起装
+.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"     # 数值栈 / QuantLib / 开源数据接口；不需要的可以去掉。HelmOPC（>=0.9.4）作为依赖从 PyPI 一起装
 (cd web && npm ci && npm run lint && npm run build)      # dashboard 是前端产物，源码检出要自己构建（需要 Node；约 10 秒）
 .venv/bin/quantman init && .venv/bin/quantman demo seed && .venv/bin/quantman model set --preset deepseek --api-key-stdin   # 最后一段会停下来等你粘贴密钥（不回显）
 .venv/bin/quantman doctor                                   # pip 安装没带 finhack：这一项是 ✗、退出码 1，属预期，不影响下一步
@@ -129,9 +129,9 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 | `TUSHARE_TOKEN` | tushare 令牌 | 无 | 不落盘、不打印 |
 | `QUANTMAN_TUSHARE_CONF` | 含 `[ts] token=…` 的 ini | 无 | 与 `TUSHARE_TOKEN` 二选一 |
 | `ALPHALENS_PYTHON` / `QUANTSTATS_PYTHON` / `QLIB_PYTHON` | 对拍库、qlib 所在的解释器 | 自动探测 | 见 [工具接入](tool-integration.md) |
-| `LOADN_ENGINE_BIN` | 引擎可执行文件 | `PATH` 上的 `loadn` | 换一份引擎时才需要 |
-| `LOADN_TASK_TIMEOUT_S` | 子代理的超时秒数 | 引擎缺省（3600） | 另有两个更高优先级的入口，见 [给它任务](tasks.md) |
-| `LOADN_PROVIDER` / `LOADN_BASE_URL` / `LOADN_API_KEY` / `LOADN_MODEL` | 模型端点 | 无 | 容器写在 `.env`；源码安装用 `quantman model set`，见 [模型端点配置](llm.md) |
+| `HELMOPC_ENGINE_BIN` | 引擎可执行文件 | `PATH` 上的 `helmopc`（旧命令名 `loadn` 也认） | 换一份引擎时才需要 |
+| `HELMOPC_TASK_TIMEOUT_S` | 子代理的超时秒数 | 引擎缺省（3600） | 另有两个更高优先级的入口，见 [给它任务](tasks.md) |
+| `HELMOPC_PROVIDER` / `HELMOPC_BASE_URL` / `HELMOPC_API_KEY` / `HELMOPC_MODEL` | 模型端点 | 无 | 容器写在 `.env`；源码安装用 `quantman model set`，见 [模型端点配置](llm.md)。v0.1.0 的旧名 `LOADN_*` 在上游 v1.0 之前也认 |
 
 标「内部变量」的三行不面向用户：两行由 `quantman init` 写进配置、启动引擎时再注入，一行由控制面下发任务时设——列在这里只为源码读到的每个变量都有出处，不用手设。
 这张表由用例守着（`tests/test_docs_consistency.py`）：源码或部署脚本里新读一个变量而没写进表，测试直接判红。
@@ -155,7 +155,7 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 `docker compose ps` 显示 `Restarting` 时，日志里通常写着 `config.yaml` 解析失败或 `.env` 里的变量没填。
 
 **`doctor` 说「未配置模型端点」**
-这是必需项：QuantMan 靠大模型做研究，没配任何研究都跑不起来。容器里在 `.env` 写 `LOADN_PROVIDER / LOADN_BASE_URL / LOADN_API_KEY / LOADN_MODEL`
+这是必需项：QuantMan 靠大模型做研究，没配任何研究都跑不起来。容器里在 `.env` 写 `HELMOPC_PROVIDER / HELMOPC_BASE_URL / HELMOPC_API_KEY / HELMOPC_MODEL`
 （二选一的协议形态见 `.env.example`），改完 `docker compose up -d`；pip 安装用 `quantman model set --preset <预设> --api-key-stdin`。
 回落到 `~/.claude/settings.json` 的提示意思是「现在借用的是别的工具的配置，换机器就失效」。
 
@@ -164,10 +164,10 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 （已自动剥掉）；429：账户速率限制或用量上限——在「设置 → 端点池」加一个别的网关做备用，被限流时会自动换端点续跑。
 
 **`docker compose build` 拉不到东西**
-构建要从 PyPI 装 loadn、从 GitHub 取 finhack 的源码。到不了 GitHub 时用 finhack 的本地源码包（`deploy/make-finhack-tarball.sh <提交> <finhack 仓库路径>`，
-要在有 finhack 检出的机器上跑），放进 `deploy/finhack/` 构建会自动优先用；到不了 PyPI 时用 loadn 的本地源码包：
-`deploy/make-loadn-tarball.sh <提交> <loadn 仓库路径>`，再在 `.env` 里写
-`LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<提交>.tar.gz`；finhack 的源码包放进 `deploy/finhack/` 构建会自动优先用。
+构建要从 PyPI 装 HelmOPC、从 GitHub 取 finhack 的源码。到不了 GitHub 时用 finhack 的本地源码包（`deploy/make-finhack-tarball.sh <提交> <finhack 仓库路径>`，
+要在有 finhack 检出的机器上跑），放进 `deploy/finhack/` 构建会自动优先用；到不了 PyPI 时用 HelmOPC 的本地源码包：
+`deploy/make-helmopc-tarball.sh <提交> <HelmOPC 仓库路径>`，再在 `.env` 里写
+`HELMOPC_SPEC=helmopc[webui] @ file:///tmp/helmopc-src/helmopc-<提交>.tar.gz`；finhack 的源码包放进 `deploy/finhack/` 构建会自动优先用。
 PyPI 慢就给构建加镜像源：`docker compose build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`。
 网络带宽实在不够（几百 MB 的依赖要跑很久）就别从源码构建了：走路一，用预构建镜像。
 

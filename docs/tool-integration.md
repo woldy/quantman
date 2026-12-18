@@ -5,12 +5,12 @@ QuantMan 的「集成很多工具」不靠给每个工具写一层包装，而�
 
 | 路径 | 适合什么 | 怎么做 | 例子 |
 |---|---|---|---|
-| **命令行透传** | 有自己的命令行与运行环境的重型框架 | `quantman/finhack.py` 式调用层：守卫 + 默认环境 + 运行记录；再包一个 `loadn.ext` 工具 | finhack |
+| **命令行透传** | 有自己的命令行与运行环境的重型框架 | `quantman/finhack.py` 式调用层：守卫 + 默认环境 + 运行记录；再包一个 `helmopc.ext` 工具 | finhack |
 | **HTTP 只读接口** | 自带 Web 服务的工具 | 只读白名单的 GET 封装 + dashboard 反代 | finhack 自带服务（`/api/qm/finhack/*`） |
 | **finhack vendor 插件** | 回测引擎、数据源、因子集 | 按 finhack 的 Vendor 路由约定写插件类；QuantMan 不改 finhack 源码树，走用户覆盖目录或 fork 副本 | qlib 作为回测引擎（路径 A） |
 | **QuantMan 适配器** | 有自己 Python 包的工作流型工具 | `quantman/adapters/<name>.py`：定位解释器、转发命令、不换算口径 | qlib 工作流（路径 B，默认） |
 | **MCP 服务** | 以 MCP 形式提供能力的工具 | 在会话或全局 `.mcp.json` 声明；配置要过 `quantman.trade.guard_mcp_config` 这类守卫 | unitrader（只读工具面） |
-| **数值栈配方** | 有自己的 Python 包、但不需要独立运行环境的计算库 | `quantman/lab/<recipe>.py`：在「数值解释器」（装了 `[lab]` extras）里以子进程执行，JSON 进 JSON 出；包一个 `loadn.ext` 工具 | 定价 / 资产定价 / 组合 / 波动率 / 期权（QuantLib、cvxpy、arch 都是可选依赖） |
+| **数值栈配方** | 有自己的 Python 包、但不需要独立运行环境的计算库 | `quantman/lab/<recipe>.py`：在「数值解释器」（装了 `[lab]` extras）里以子进程执行，JSON 进 JSON 出；包一个 `helmopc.ext` 工具 | 定价 / 资产定价 / 组合 / 波动率 / 期权（QuantLib、cvxpy、arch 都是可选依赖） |
 | **独立裁判** | 用来核对 QuantMan 自己算得对不对的成熟库 | 产品工具用自己的配方；库只在测试 / `cross_check` 里对同一份数据再算一遍，逐项比。与数值栈同装的走 `quantman/adapters/_lablib.py` 的体检，要独立解释器的走 `quantman/adapters/<name>.py` | alphalens（因子）、empyrical / quantstats（绩效）、skfolio（组合）、TA-Lib（指标） |
 
 数值栈是「适配器」路径的变体：解释器由 `quantman.lab.runtime` 定位（`QUANTMAN_LAB_PYTHON` > QuantMan 自己的解释器 >
@@ -23,7 +23,7 @@ finhack 的解释器），每个配方是一个 `run(params, cwd) -> dict` 函�
 2. **只读的只读。** 行情目录只读挂接 → `collector`、`kline cache` 一律拒绝；交易一期只读 → 非 GET 与写语义路径一律拒绝。
 3. **默认口径固定。** 回测默认 `FINHACK_RULE_MODE=versioned`；要换口径得显式传参，运行记录如实写下，门禁据此裁决。
 4. **每次执行留记录。** 命令、环境、退出码、耗时、产物路径写到研究工作区的 `work/finhack_runs/`，门禁与复盘都靠它。
-5. **高风险能力默认不绑。** 下单类工具不实现；将来开放也必须走 loadn 的审批确认码且默认关闭。
+5. **高风险能力默认不绑。** 下单类工具不实现；将来开放也必须走引擎的审批确认码且默认关闭。
 
 ## 登记到注册表
 
@@ -44,13 +44,13 @@ finhack 的解释器），每个配方是一个 `run(params, cwd) -> dict` 函�
 必需项失败退出码为 1；可选项只告警。2026-12-15 起注册表还登记了五个独立裁判（`empyrical` / `quantstats` / `alphalens` /
 `skfolio` / `ta-lib`），未装时如实告警；许可证表 `quantman.doctor.LICENSES` 按仓库 LICENSE 原文更新（见 `docs/libraries.md`）。
 
-## 写一个 `loadn.ext` 工具
+## 写一个 `helmopc.ext` 工具
 
-参照 `quantman/packs/extensions/quant_tools.py`：继承 `loadn.tools.base.Tool`，声明 `name` / `description` /
+参照 `quantman/packs/extensions/quant_tools.py`：继承 `helmopc.tools.base.Tool`，声明 `name` / `description` /
 `input_schema` 与只读标记，实现 `async execute(args, ctx)`，最后在 `load(ext)` 里注册。
 `quantman init` 会把它装到数据根的 `engine_home/extensions/`，引擎自动加载。
 
-注意：loadn 的子代理（数字员工）工具面只含内建工具，拿不到 `loadn.ext` 工具；让子代理用 Bash 调
+注意：引擎的子代理（数字员工）工具面只含内建工具，拿不到 `helmopc.ext` 工具；让子代理用 Bash 调
 `quantman finhack -- …` 这类命令行入口即可（同样有守卫与运行记录）。
 
 ## qlib 适配器（已实测，pyqlib 0.9.7）

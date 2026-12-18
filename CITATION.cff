@@ -13,7 +13,7 @@ website: "https://quantman.cn"
 abstract: >-
   QuantMan is an open-source quantitative research agent. You give it a research task;
   it uses tools to do the work, leaves checkable artefacts behind (scripts, result files,
-  a report), and a deterministic gate delivers the verdict. Built on loadn, with finhack
+  a report), and a deterministic gate delivers the verdict. Built on HelmOPC (formerly loadn), with finhack
   and qlib as pluggable research backends. Trading is read-only.
 keywords:
   - "quantitative research"

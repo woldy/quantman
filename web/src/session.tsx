@@ -462,7 +462,7 @@ export function SessionView({ sid, back }: { sid: string; back: { label: string;
       } else if (type === 'session_rotated') {
         setLive((prev) => [...prev, { key: next(), kind: 'info', text: '上下文已轮换，新一段会话接着跑。' }])
       }
-      // loadn stream-json 方言（命令行研究的事件流等场景仍可能出现）
+      // 引擎 stream-json 方言（命令行研究的事件流等场景仍可能出现）
       else if (type === 'assistant' || type === 'user') {
         const content = (d.message as { content?: unknown } | undefined)?.content
         if (Array.isArray(content)) {
