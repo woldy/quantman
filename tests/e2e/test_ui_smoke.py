@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from quantman.engine import pair
+
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "web" / "e2e" / "ui_smoke.py"
 
@@ -70,7 +72,7 @@ def served(tmp_path_factory):
     fake_dir = home / "fake-control"
     fake_dir.mkdir()
     env = {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "HOME": str(home),
-           "LOADN_PROVIDER": "fake", "LOADN_FAKE_DIR": str(fake_dir)}
+           **pair("PROVIDER", "fake"), **pair("FAKE_DIR", str(fake_dir))}   # 两代名字都给
     log = open(home / "serve.log", "w", encoding="utf-8")  # noqa: SIM115
     proc = subprocess.Popen(
         [sys.executable, "-m", "quantman.cli", "serve", "--home", str(home), "--port", str(port)],
@@ -174,7 +176,7 @@ def test_dashboard_token_gate(tmp_path):
     os.utime(home / "var" / "server_token", (expired, expired))
     port = _free_port()
     env = {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "HOME": str(home),
-           "LOADN_PROVIDER": "fake"}
+           **pair("PROVIDER", "fake")}
     log = open(home / "serve.log", "w", encoding="utf-8")  # noqa: SIM115
     proc = subprocess.Popen(
         [sys.executable, "-m", "quantman.cli", "serve", "--home", str(home), "--port", str(port)],

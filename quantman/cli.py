@@ -5,7 +5,7 @@
 - 环境：``doctor`` / ``init`` / ``serve``（``web`` 为别名）/ ``status``
 - 模型：``model``（端点 show / set / test / presets；端点池 endpoints / endpoint-*）
 - 研究：``research`` / ``task`` / ``gate`` / ``sessions`` / ``cost`` / ``ctx`` / ``archive`` / ``lesson`` / ``bench``
-- 数据与扩展：``data`` / ``lab`` / ``tools`` / ``mcp`` / ``demo`` / ``finhack -- …`` / ``loadn -- …``
+- 数据与扩展：``data`` / ``lab`` / ``tools`` / ``mcp`` / ``demo`` / ``finhack -- …`` / ``helmopc -- …``
 
 没有实现的子命令显式报「未实现」并以退出码 2 结束，不做任何半成品动作。
 """
@@ -27,7 +27,7 @@ from .doctor import (
     exit_code,
     render_json,
     render_text,
-    resolve_loadn_bin,
+    resolve_engine_bin,
     run_all,
 )
 from .llm import DEFAULT_PRESET
@@ -40,11 +40,11 @@ PLANNED: dict[str, int] = {}
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="quantman",
-        description="QuantMan：以 loadn 为底层 agent 框架、以 finhack 为量化投研框架的量化研究智能体")
+        description="QuantMan：以 HelmOPC（曾用名 loadn）为底层 agent 框架、以 finhack 为量化投研框架的量化研究智能体")
     ap.add_argument("--version", action="version", version=f"quantman {__version__}")
     sub = ap.add_subparsers(dest="cmd")
 
-    p = sub.add_parser("doctor", help="环境体检（只读：模型端点 / loadn 引擎 / 白标缝 / finhack / finhack server）")
+    p = sub.add_parser("doctor", help="环境体检（只读：模型端点 / 引擎 / 白标缝 / finhack / finhack server）")
     p.add_argument("--home", help="数据根（缺省 QUANTMAN_HOME 或 ~/.quantman）：finhack 路径与服务地址读它的 config.yaml")
     p.add_argument("--json", action="store_true", help="输出 JSON")
     p.add_argument("--online", action="store_true",
@@ -71,10 +71,10 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument(flag)
     p.add_argument("--port", type=int, help="端口（缺省取 config.yaml）")
 
-    p = sub.add_parser("research", help="以 loadn 引擎跑一次研究（终端流式输出）")
+    p = sub.add_parser("research", help="以 HelmOPC 引擎跑一次研究（终端流式输出）")
     p.add_argument("idea", help='研究想法，例如 "检验低波动因子在 A 股 2023 年的表现"')
     p.add_argument("--home", help="数据根（缺省 QUANTMAN_HOME 或 ~/.quantman）")
-    p.add_argument("--provider", help="LOADN_PROVIDER（测试用 fake；缺省沿用环境）")
+    p.add_argument("--provider", help="HELMOPC_PROVIDER（测试用 fake；缺省沿用环境）")
     p.add_argument("--model", help="模型（可填档位别名 sonnet/opus/haiku）")
     p.add_argument("--max-turns", type=int, help="最大轮次")
     p.add_argument("--session-id", help="指定会话 id（缺省新建）")
@@ -85,7 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-grind", action="store_true",
                    help="关闭引擎完工自检（缺省开：模型以纯文本收工前核对任务里提到的产物是否真的存在）")
     p.add_argument("--timeout", type=float, help="墙钟上限（秒）：超时终止引擎进程组，退出码 124，可 --resume 续跑")
-    p.add_argument("--task-timeout", type=float, help="研究员派出的单个子代理（审稿人 / 风控官 / 调研员）的上限（秒）：到点被掐、成果不回传；不给走引擎缺省（3600 或环境变量 LOADN_TASK_TIMEOUT_S）")
+    p.add_argument("--task-timeout", type=float, help="研究员派出的单个子代理（审稿人 / 风控官 / 调研员）的上限（秒）：到点被掐、成果不回传；不给走引擎缺省（3600 或环境变量 HELMOPC_TASK_TIMEOUT_S）")
 
     p = sub.add_parser("task", help="内置的量化投研任务库：list / show / run")
     ksub = p.add_subparsers(dest="kcmd")
@@ -105,7 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="下发端写的请求文件（JSON）：任务 id 与参数都在里面——网页 / MCP 下发时用。"
                         "不带值时路径取自环境变量 QUANTMAN_LAUNCH_REQUEST；用户写的补充要求不进命令行参数")
     k.add_argument("--home", help="数据根")
-    k.add_argument("--provider", help="LOADN_PROVIDER（测试用 fake；缺省沿用环境）")
+    k.add_argument("--provider", help="HELMOPC_PROVIDER（测试用 fake；缺省沿用环境）")
     k.add_argument("--model", help="模型（可填档位别名 sonnet/opus/haiku）")
     k.add_argument("--max-turns", type=int, help="最大轮次")
     k.add_argument("--workspace", help="指定工作区目录（缺省 <数据根>/research/<时间戳-slug>）")
@@ -121,7 +121,7 @@ def build_parser() -> argparse.ArgumentParser:
     k.add_argument("--timeout", type=float, help="每轮的墙钟上限（秒）：超时终止引擎进程组并按未完成处理")
     k.add_argument("--task-timeout", type=float,
                    help="单个子代理的上限（秒）：到点被掐、成果不回传；不给走引擎缺省（3600 或环境变量 "
-                        "LOADN_TASK_TIMEOUT_S）。缺省取任务书 budget.task_timeout_s")
+                        "HELMOPC_TASK_TIMEOUT_S）。缺省取任务书 budget.task_timeout_s")
     k.add_argument("--no-wait-endpoints", action="store_true",
                    help="端点池里的端点都在限流冷却时不等待，直接以退出码 4 停下（缺省等到最早恢复再续跑）")
 
@@ -130,9 +130,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--finhack-bin", help="finhack 可执行文件路径")
     p.add_argument("rest", nargs=argparse.REMAINDER, help="-- 之后是 finhack 子命令与参数")
 
-    p = sub.add_parser("loadn", help="透传给 loadn 引擎（引擎数据根用 QuantMan 自己的）")
+    p = sub.add_parser("helmopc", help="透传给 HelmOPC 引擎（引擎数据根用 QuantMan 自己的）")
     p.add_argument("--home", help="数据根")
-    p.add_argument("rest", nargs=argparse.REMAINDER, help="-- 之后是 loadn 的参数")
+    p.add_argument("rest", nargs=argparse.REMAINDER, help="-- 之后是引擎的参数")
+    p = sub.add_parser("loadn", help="helmopc 的别名（引擎的曾用名；v0.1.0 的写法）")
+    p.add_argument("--home", help="数据根")
+    p.add_argument("rest", nargs=argparse.REMAINDER, help="-- 之后是引擎的参数")
 
     p = sub.add_parser("gate", help="确定性研究门禁：check 裁决 / verify 复核证据有没有被动过 / seal 现在封存证据")
     gsub = p.add_subparsers(dest="gcmd")
@@ -249,7 +252,7 @@ def build_parser() -> argparse.ArgumentParser:
     ms.add_argument("--json", action="store_true", help="输出 JSON")
     mp = msub.add_parser("presets", help="列出内置的模型网关预设")
     mp.add_argument("--json", action="store_true", help="输出 JSON")
-    mset = msub.add_parser("set", help="写入模型端点（落 config.yaml 的 engines.loadn，0600）")
+    mset = msub.add_parser("set", help="写入模型端点（落 config.yaml 的 engines.helmopc，0600）")
     mset.add_argument("--home", help="数据根")
     mset.add_argument("--preset", help=f"预设名（见 quantman model presets），缺省 {DEFAULT_PRESET}")
     mset.add_argument("--provider", help="openai_compat（多数网关）| anthropic")
@@ -324,7 +327,7 @@ def build_parser() -> argparse.ArgumentParser:
     br = bsub.add_parser("run", help="跑一轮（逐题：沙盒数据根 → 真实研究流程 → 逐键判分）；用的是你配的模型端点")
     br.add_argument("--home", help="数据根（结果落 <数据根>/bench/last.json，研究工作区落 research/）")
     br.add_argument("--case", action="append", help="只跑点名的用例（可重复）；缺省全部")
-    br.add_argument("--provider", help="LOADN_PROVIDER（测试用 fake）")
+    br.add_argument("--provider", help="HELMOPC_PROVIDER（测试用 fake）")
     br.add_argument("--max-turns", type=int, default=40, help="每题最多多少轮（缺省 %(default)s）")
     br.add_argument("--timeout", type=float, default=1800, help="每题的墙钟上限秒（缺省 %(default)s）")
     br.add_argument("--force", action="store_true", help="重建沙盒数据（缺省复用已生成的——数据是确定性的）")
@@ -929,18 +932,20 @@ def _finhack_passthrough(root: Path | None, finhack_bin: str | None, rest: list[
     return rc
 
 
-def _loadn_passthrough(root: Path | None, rest: list[str]) -> int:
-    """loadn 透传：引擎数据根指向 QuantMan 的 engine_home，其余原样。exec 后不返回。"""
+def _engine_passthrough(root: Path | None, rest: list[str]) -> int:
+    """引擎透传：引擎数据根指向 QuantMan 的 engine_home，其余原样。exec 后不返回。"""
+    from .engine import pair
+
     env = dict(os.environ)
     home = Path(root) if root is not None else data_root()
     engine_home = home / "engine_home"
     if engine_home.is_dir():
-        env["LOADN_HOME"] = str(engine_home)
-    cmd = [*resolve_loadn_bin(), *_strip_dd(rest)]
+        env.update(pair("HOME", str(engine_home)))
+    cmd = [*resolve_engine_bin(), *_strip_dd(rest)]
     try:
         os.execvpe(cmd[0], cmd, env)
     except OSError as e:  # pragma: no cover — exec 失败才会到这里
-        print(f"quantman loadn：无法执行 {cmd[0]}：{e}", file=sys.stderr)
+        print(f"quantman helmopc：无法执行 {cmd[0]}：{e}", file=sys.stderr)
         return 1
     return 0  # pragma: no cover
 
@@ -1519,8 +1524,8 @@ def main(argv: list[str] | None = None) -> int:
         return rc
     if args.cmd == "finhack":
         return _finhack_passthrough(_home(args), args.finhack_bin, _strip_dd(args.rest))
-    if args.cmd == "loadn":
-        return _loadn_passthrough(_home(args), args.rest)
+    if args.cmd in ("helmopc", "loadn"):
+        return _engine_passthrough(_home(args), args.rest)
     if args.cmd == "gate":
         return _gate_check(args)
     if args.cmd == "tools":

@@ -3,17 +3,18 @@
 为什么要有这个模块
 ------------------
 QuantMan 是开源项目，别人拿到手的第一件事是「填上我的模型 API key」。在这之前，
-配置只存在于两处都不好找的地方：``config.yaml`` 的 ``engines.loadn`` 段（``quantman init``
-生成的模板里根本没有这一段），或四个 ``LOADN_*`` 环境变量（没写进快速开始）。更要命的是
+配置只存在于两处都不好找的地方：``config.yaml`` 的引擎段（``engines.helmopc``，``quantman init``
+生成的模板里根本没有这一段），或四个 ``HELMOPC_*`` 环境变量（没写进快速开始）。更要命的是
 **命令行 ``quantman research`` 根本不读 config.yaml 的端点**——只有 dashboard 那条路读。
 结果就是：改了配置文件，命令行研究还是打不到自己的端点。
 
 本模块把三件事收拢：
 
-1. **解析**（:func:`resolve`）：环境变量 ``LOADN_*`` > ``config.yaml`` 的 ``engines.loadn`` >
-   ``~/.claude/settings.json`` 的兜底（只报告、不合并——那不是 QuantMan 的配置）。
-2. **写入**（:func:`set_config`）：定点改写 ``config.yaml`` 的 ``engines.loadn`` 段，**保留文件里
-   其余内容与注释**，写完 ``chmod 600``。
+1. **解析**（:func:`resolve`）：环境变量 ``HELMOPC_*``（旧名 ``LOADN_*`` 也认）> ``config.yaml`` 的
+   ``engines.helmopc``（旧配置的 ``engines.loadn`` 也读）> ``~/.claude/settings.json`` 的兜底
+   （只报告、不合并——那不是 QuantMan 的配置）。
+2. **写入**（:func:`set_config`）：定点改写 ``config.yaml`` 的 ``engines.helmopc`` 段（旧配置里的
+   ``engines.loadn`` 在这一步搬成新名），**保留文件里其余内容与注释**，写完 ``chmod 600``。
 3. **验证**（:func:`test_endpoint`）：真打一次端点——先 ``GET /models``（零 token），再发一条
    ``max_tokens=4`` 的对话；把 401 / 404 / 连接拒绝 / 超时翻译成人话。
 
@@ -47,8 +48,8 @@ PROVIDER_ALIASES = {
     "claude": ANTHROPIC,
 }
 PROVIDERS = (OPENAI_COMPAT, ANTHROPIC)
-ENV_KEYS = {"provider": "LOADN_PROVIDER", "base_url": "LOADN_BASE_URL",
-            "api_key": "LOADN_API_KEY", "model": "LOADN_MODEL"}
+# 端点四个字段对应的环境变量名后缀；前缀随装的是哪一代引擎（HELMOPC_ / LOADN_），解析见 quantman/engine.py
+ENV_SUFFIX = {"provider": "PROVIDER", "base_url": "BASE_URL", "api_key": "API_KEY", "model": "MODEL"}
 # 引擎 provider_config 还认这三个环境变量（与 claude CLI 共用）；QuantMan 只在「显式配置」之外
 # 把它们当环境层的一部分，命令行与 dashboard 行为一致
 ENV_EXTRA = {"base_url": ("ANTHROPIC_BASE_URL",), "api_key": ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"),
@@ -134,7 +135,7 @@ def api_model_name(model: str) -> str:
     """API 侧模型名：剥掉 ``[...]`` 变体后缀。
 
     ``glm-5.4[1m]`` 是 claude CLI 的客户端标记（1M 上下文），网关只认裸名 ``glm-5.4``——
-    带 ``[1m]`` 直发会 400「模型不存在」。loadn 的 provider_config 也是这么处理的。
+    带 ``[1m]`` 直发会 400「模型不存在」。引擎的 provider_config 也是这么处理的。
     """
     n = (model or "").split("[", 1)[0].strip()
     return n or model
@@ -172,18 +173,21 @@ def _claude_layer() -> dict[str, str]:
 
 
 def resolve(root: Path | None = None, environ: dict[str, str] | None = None) -> LLMConfig:
-    """解析当前生效的模型端点。环境变量 > config.yaml engines.loadn > （报告用）claude settings。"""
+    """解析当前生效的模型端点。环境变量 > config.yaml 的引擎段 > （报告用）claude settings。
+
+    环境变量与配置都认两代名字（正式名优先、旧名兜底）：只装了旧 loadn 的环境照常工作，升级后也不用改配置。
+    """
+    from .engine import legacy_prefix, section, var
+
     root = Path(root) if root is not None else data_root()
     env = dict(os.environ if environ is None else environ)
     cfg = read_config(root, whole=True)
-    eng = cfg.get("engines") if isinstance(cfg, dict) else None
-    sub = eng.get("loadn") if isinstance(eng, dict) else None
-    sub = sub if isinstance(sub, dict) else {}
+    sub = section(cfg.get("engines") if isinstance(cfg, dict) else None)
     out = LLMConfig(config_path=str(root / CONFIG_NAME))
     for key in ("provider", "base_url", "api_key", "model"):
         val, src = "", ""
-        # 1) 环境：LOADN_* 优先；其次 claude CLI 的同名变量（引擎也认，必须一致）
-        for name in (ENV_KEYS[key], *ENV_EXTRA.get(key, ())):
+        # 1) 环境：HELMOPC_* 优先，其次旧名 LOADN_*（都设了正式名赢）；再是 claude CLI 的同名变量（引擎也认，必须一致）
+        for name in (var(ENV_SUFFIX[key]), legacy_prefix() + ENV_SUFFIX[key], *ENV_EXTRA.get(key, ())):
             if (env.get(name) or "").strip():
                 val, src = env[name].strip(), name
                 break
@@ -208,11 +212,11 @@ def resolve(root: Path | None = None, environ: dict[str, str] | None = None) -> 
 
 
 # ---------------------------------------------------------------- 写入
-def _render_block(provider: str, base_url: str, api_key: str, model: str) -> list[str]:
+def _render_block(provider: str, base_url: str, api_key: str, model: str, p: str = "HELMOPC_") -> list[str]:
     def q(v: str) -> str:
         return json.dumps(v, ensure_ascii=False)      # JSON 字符串是合法 YAML，且能吃掉 # : 等特殊字符
     return [
-        "    # 模型端点：`quantman model set` 会改写这四行；也可留空改用环境变量 LOADN_*",
+        f"    # 模型端点：`quantman model set` 会改写这四行；也可留空改用环境变量 {p}*",
         "    # provider: openai_compat（GLM / DeepSeek / Qwen / OpenAI / Ollama / vLLM）| anthropic（Anthropic 形态）",
         f"    provider: {q(provider)}",
         f"    base_url: {q(base_url)}",
@@ -225,38 +229,90 @@ def _indent(line: str) -> int:
     return len(line) - len(line.lstrip(" "))
 
 
-def upsert_engines_loadn(text: str, *, provider: str, base_url: str, api_key: str, model: str) -> str:
-    """定点改写 YAML 里 ``engines.loadn`` 段，**保留其余内容与注释**。
+_ENDPOINT_KEYS = ("provider", "base_url", "api_key", "model")
+_KEY_RE = re.compile(r"^(\s*)([A-Za-z_][A-Za-z0-9_]*):")
 
-    三种情形都要正确：①没有 ``engines:`` 段（追加）；②有段没有 ``loadn:``（插入）；
-    ③有 ``loadn:``（整段替换）。只认两个空格缩进——``quantman init`` 的模板就是这个形态，
-    用户手工改成别的缩进时宁可报错也不静默写坏配置。
+
+def _engine_sub(lines: list[str], start: int, end: int, key: str) -> int | None:
+    """``engines:`` 节内缩进为 2 的 ``key:`` 行号；没有返回 None。"""
+    return next((j for j in range(start + 1, end) if re.match(rf"^ {{2}}{re.escape(key)}:\s*(#.*)?$", lines[j])), None)
+
+
+def _sub_end(lines: list[str], sub: int, end: int) -> int:
+    for j in range(sub + 1, end):
+        if lines[j].strip() and _indent(lines[j]) <= 2:
+            return j
+    return end
+
+
+def _keep_other_keys(lines: list[str], sub: int, sub_end: int) -> list[str]:
+    """引擎段里端点四个字段与注释以外的行原样留下（task_timeout_s、pass_env、bin……）。
+
+    此前整段替换会把它们一并删掉——一次 ``quantman model set --model x`` 就把部署级配置清空（v0.1.0 的缺陷）。
     """
+    kept: list[str] = []
+    for ln in lines[sub + 1:sub_end]:
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        m = _KEY_RE.match(ln)
+        if m and _indent(ln) == 4 and m.group(2) in _ENDPOINT_KEYS:
+            continue
+        kept.append(ln)
+    return kept
+
+
+def upsert_engine_section(text: str, *, provider: str, base_url: str, api_key: str, model: str,
+                          engine: str | None = None) -> str:
+    """定点改写 YAML 里的引擎段（``engines.helmopc``），**保留其余内容与注释**。
+
+    三种情形都要正确：①没有 ``engines:`` 段（追加）；②有段没有 ``helmopc:``（插入）；
+    ③有 ``helmopc:``（只换端点四个字段，段里别的键原样保留）。只认两个空格缩进——``quantman init`` 的模板就是这个形态，
+    用户手工改成别的缩进时宁可报错也不静默写坏配置。
+
+    旧配置（v0.1.0 写的是 ``engines.loadn``）：没有新节而有旧节时，这一步把旧节的键名换成新名（行尾注释留着）、
+    ``default: loadn`` 同步改成新名——搬一次之后文件里就只有新名字；新旧两节都有时只动新节。
+    """
+    from .engine import config_key, legacy_config_key, prefix
+
+    key, old_key, p = config_key(engine), legacy_config_key(engine), prefix(engine)
     lines = text.splitlines()
-    body = _render_block(provider, base_url, api_key, model)
+    body = _render_block(provider, base_url, api_key, model, p)
     idx = next((i for i, ln in enumerate(lines) if re.match(r"^engines:\s*(#.*)?$", ln)), None)
     if idx is None:
         out = list(lines)
         if out and out[-1].strip():
             out.append("")
-        out += ["engines:", "  default: loadn", "  loadn:", *body]
+        out += ["engines:", f"  default: {key}", f"  {key}:", *body]
         return "\n".join(out) + "\n"
     end = len(lines)
     for j in range(idx + 1, len(lines)):
         if lines[j].strip() and _indent(lines[j]) == 0:
             end = j
             break
-    sub = next((j for j in range(idx + 1, end) if re.match(r"^ {2}loadn:\s*(#.*)?$", lines[j])), None)
+    sub = _engine_sub(lines, idx, end, key)
+    legacy = None if old_key == key else _engine_sub(lines, idx, end, old_key)
+    if sub is None and legacy is not None:
+        # 旧节搬成新节：键名那一行换成新名（行尾注释留着）
+        stripped = lines[legacy].lstrip()
+        after = stripped[stripped.index(":") + 1:] if ":" in stripped else ""
+        lines[legacy] = f"  {key}:{after}"
+        sub = legacy
+    if old_key != key:
+        # 引擎缺省那一行还写着旧名时同步改（两代引擎的配置键不同；控制面自己也认旧名，这里只是不让文件里留两套）
+        for j in range(idx + 1, end):
+            if re.match(rf"^ {{2}}default:\s*{re.escape(old_key)}\s*(#.*)?$", lines[j]):
+                lines[j] = lines[j].replace(f"default: {old_key}", f"default: {key}", 1)
+                break
     if sub is None:
-        out = lines[:end] + ["  loadn:", *body] + lines[end:]
+        out = lines[:end] + [f"  {key}:", *body] + lines[end:]
         return "\n".join(out) + "\n"
-    sub_end = end
-    for j in range(sub + 1, end):
-        if lines[j].strip() and _indent(lines[j]) <= 2:
-            sub_end = j
-            break
-    out = lines[:sub + 1] + body + lines[sub_end:]
+    sub_end = _sub_end(lines, sub, end)
+    out = lines[:sub + 1] + body + _keep_other_keys(lines, sub, sub_end) + lines[sub_end:]
     return "\n".join(out) + "\n"
+
+
+upsert_engines_loadn = upsert_engine_section   # 旧名（v0.1.0 的调用方）
 
 
 def set_config(root: Path | None = None, *, provider: str | None = None, base_url: str | None = None,
@@ -286,7 +342,7 @@ def set_config(root: Path | None = None, *, provider: str | None = None, base_ur
               "base_url": pick(base_url, "base_url"),
               "api_key": pick(api_key, "api_key"),
               "model": pick(model, "model")}
-    text = upsert_engines_loadn(cfg_path.read_text(encoding="utf-8"), **merged)
+    text = upsert_engine_section(cfg_path.read_text(encoding="utf-8"), **merged)
     tmp = cfg_path.with_name(cfg_path.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)          # 0600：里面有密钥

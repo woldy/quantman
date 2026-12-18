@@ -2,12 +2,13 @@
 
 四项探测，各有「必需 / 可选」属性：
 
-1. ``loadn_engine``（必需）——定位 loadn 可执行文件并取版本；
-2. ``loadn_seams``（必需）——已安装的 loadn_webui 是否带两条白标缝
-   （``server.frontend_dist`` 与 entry point 组 ``loadn.webui.routers``）。
-   读包内源码文本判断，**不 import** ``loadn_webui.api.app``（它会读取当前
+1. ``engine``（必需）——定位引擎可执行文件并取版本（HelmOPC，曾用名 loadn；哪一代见 ``quantman/engine.py``）；
+2. ``engine_seams``（必需）——已安装的控制面包是否带两条白标缝
+   （``server.frontend_dist`` 与路由入口点组 ``helmopc.webui.routers``，旧组名 ``loadn.webui.routers`` 也认）。
+   读包内源码文本判断，**不 import** ``…webui.api.app``（它会读取当前
    进程环境指向的数据根配置）；只 import 无副作用的包 ``__init__``；
-2b. ``loadn_task_timeout``（可选）——已安装的 loadn 是否支持可配的子代理超时（``--task-timeout``）；
+2b. ``task_timeout``（可选）——已安装的引擎是否支持可配的子代理超时（``--task-timeout``）；
+   （v0.1.0 里这三项叫 ``loadn_engine`` / ``loadn_seams`` / ``loadn_task_timeout``——名字不再带引擎品牌）
    不支持只告警（Task 子代理单次 300 秒即被挨、成果不回传）；
 3. ``finhack``（必需）——finhack 可执行文件与其解释器版本（显式指定 > 环境变量 > 数据根配置 > conda
    环境候选 > 镜像自带的 ``/opt/fh`` > ``PATH``）；
@@ -43,7 +44,9 @@ FINHACK_BIN_CANDIDATES = (
 )
 DEFAULT_FINHACK_SERVER = "http://127.0.0.1:5000"
 FINHACK_BIN_ENV = "QUANTMAN_FINHACK_BIN"
-SEAM_ROUTERS_MARK = 'ROUTERS_ENTRYPOINT_GROUP = "loadn.webui.routers"'
+# 路由入口点组的名字两代都认（helmopc.webui.routers 是正式名，loadn.webui.routers 是 v1.0 前仍读的旧组）
+SEAM_ROUTERS_MARKS = ('ROUTERS_ENTRYPOINT_GROUP = "helmopc.webui.routers"',
+                       'ROUTERS_ENTRYPOINT_GROUP = "loadn.webui.routers"')
 SEAM_ROUTER_LOADER_MARK = "def load_entrypoint_routers"
 SEAM_DIST_MARK = "frontend_dist: str | None"
 RUN_TIMEOUT_S = 30.0
@@ -88,54 +91,52 @@ def _run(cmd: list[str], timeout: float = RUN_TIMEOUT_S,
     return p.returncode, lines[0] if p.returncode == 0 else lines[-1]
 
 
-def resolve_loadn_bin() -> list[str]:
-    """loadn 可执行文件：env 覆盖 > PATH > 同 venv 兄弟 > ``python -m loadn``。"""
-    override = os.environ.get("LOADN_ENGINE_BIN")
-    if override:
-        return [override]
-    which = shutil.which("loadn")
-    if which:
-        return [which]
-    sibling = Path(sys.executable).parent / "loadn"
-    if sibling.exists():
-        return [str(sibling)]
-    return [sys.executable, "-m", "loadn"]
+def resolve_engine_bin() -> list[str]:
+    """引擎可执行文件（HelmOPC，曾用名 loadn）：解析规则在 :func:`quantman.engine.resolve_bin`。"""
+    from .engine import resolve_bin
+    return resolve_bin()
 
 
-def probe_loadn_engine() -> Probe:
-    cmd = resolve_loadn_bin()
+resolve_loadn_bin = resolve_engine_bin   # 旧名（v0.1.0 的调用方）
+
+
+def probe_engine() -> Probe:
+    """引擎可执行文件与版本（HelmOPC；只装了旧 loadn 的环境也认）。"""
+    from .engine import ENGINE
+    cmd = resolve_engine_bin()
     rc, out = _run([*cmd, "--version"])
     if rc == 0 and out:
-        return Probe("loadn_engine", "ok", True, f"{cmd[0]} → {out}")
+        return Probe("engine", "ok", True, f"{cmd[0]} → {out}")
     return Probe(
-        "loadn_engine", "fail", True, f"{' '.join(cmd)} --version 退出码 {rc}：{out or '无输出'}",
-        "pip install 'loadn[webui]'，或设 LOADN_ENGINE_BIN 指向 loadn 可执行文件")
+        "engine", "fail", True, f"{' '.join(cmd)} --version 退出码 {rc}：{out or '无输出'}",
+        f"pip install '{ENGINE}[webui]'，或设 {ENGINE.upper()}_ENGINE_BIN 指向引擎可执行文件")
 
 
 # 探测认的旗标：与 agent.build_cmd 写入 argv 的同名（两处漂移由测试对赌）
 TASK_TIMEOUT_FLAG = "--task-timeout"
 
 
-def probe_loadn_task_timeout() -> Probe:
-    """已安装的 loadn 是否支持可配的子代理超时（``--task-timeout``）。可选项：不支持只告警。
+def probe_task_timeout() -> Probe:
+    """已安装的引擎是否支持可配的子代理超时（``--task-timeout``）。可选项：不支持只告警。
 
     不支持的版本把 Task 子代理单次上限写死在 300 秒：研究员派出的审稿人 / 风控官做到一半被掐、
     成果不回传（2026-12-15 两个研究任务的独立复核连掐 6 次的实证）。其余功能照常，所以不列为必需。
     认旗标不认版本号：发布版与源码提交的对应关系会漂，``--help`` 里有没有这个旗标是唯一靠得住的事实。
     """
-    hint = ("升级 loadn 到含该能力的提交（2026-12-15 起），或用 LOADN_ENGINE_BIN 指向新版 loadn；"
+    from .engine import ENGINE, var
+    hint = (f"升级 {ENGINE}（loadn 要 2026-12-15 起的提交；helmopc 全系支持），或用 {var('ENGINE_BIN')} 指向新版引擎；"
             "在那之前让研究员把子任务拆小（任务书写明）")
-    cmd = resolve_loadn_bin()
+    cmd = resolve_engine_bin()
     try:
         p = subprocess.run([*cmd, "--help"], capture_output=True, text=True, timeout=RUN_TIMEOUT_S,
                            check=False, env={**os.environ, **NO_BYTECODE_ENV})
     except (OSError, subprocess.TimeoutExpired) as e:
-        return Probe("loadn_task_timeout", "warn", False, f"无法向 loadn --help 探测：{e!r}", hint)
+        return Probe("task_timeout", "warn", False, f"无法向引擎 --help 探测：{e!r}", hint)
     if TASK_TIMEOUT_FLAG in ((p.stdout or "") + (p.stderr or "")):
-        return Probe("loadn_task_timeout", "ok", False,
-                     f"{cmd[0]} 支持可配的子代理超时（--task-timeout / LOADN_TASK_TIMEOUT_S）")
-    return Probe("loadn_task_timeout", "warn", False,
-                 "已安装的 loadn 不支持可配的子代理超时（缺 --task-timeout）——"
+        return Probe("task_timeout", "ok", False,
+                     f"{cmd[0]} 支持可配的子代理超时（--task-timeout / {var('TASK_TIMEOUT_S')}）")
+    return Probe("task_timeout", "warn", False,
+                 f"已安装的 {ENGINE} 不支持可配的子代理超时（缺 --task-timeout）——"
                  "Task 子代理单次 300 秒即被掐、成果不回传", hint)
 
 
@@ -146,30 +147,34 @@ def _seam_sources(pkg_dir) -> tuple[str, str] | str:
         return ((pkg / "api" / "app.py").read_text(encoding="utf-8"),
                 (pkg / "config.py").read_text(encoding="utf-8"))
     except OSError as e:
-        return f"读不到 loadn_webui 源码：{e!r}"
+        return f"读不到控制面包的源码：{e!r}"
 
 
-def probe_loadn_seams() -> Probe:
-    hint = ("需要带白标缝的 loadn（commit 2b585c8 起）：pip install '/path/to/loadn[webui]'")
+def probe_seams() -> Probe:
+    """已安装的控制面包带不带两条白标缝（QuantMan 的界面与路由靠它们挂进去）。"""
+    from .engine import ENGINE, routers_group
+    hint = (f"需要带白标缝的 {ENGINE}：helmopc 全系都带；loadn 要 2026-12-12（commit 2b585c8）起的版本——"
+            f"pip install -U '{ENGINE}[webui]'")
     try:
-        import loadn_webui
+        from .engine import webui
+        pkg = webui()
     except Exception as e:  # noqa: BLE001 — 导入失败即探测失败，原因回显
-        return Probe("loadn_seams", "fail", True, f"无法导入 loadn_webui：{e!r}", hint)
-    src = _seam_sources(Path(loadn_webui.__file__).resolve().parent)
+        return Probe("engine_seams", "fail", True, f"无法导入控制面包：{e!r}", hint)
+    src = _seam_sources(Path(pkg.__file__).resolve().parent)
     if isinstance(src, str):
-        return Probe("loadn_seams", "fail", True, src, hint)
+        return Probe("engine_seams", "fail", True, src, hint)
     app_src, cfg_src = src
-    has_routers = (SEAM_ROUTERS_MARK in app_src
+    has_routers = (any(m in app_src for m in SEAM_ROUTERS_MARKS)
                    and SEAM_ROUTER_LOADER_MARK in app_src)
     has_dist = SEAM_DIST_MARK in cfg_src
     if has_routers and has_dist:
-        return Probe("loadn_seams", "ok", True,
-                     f"server.frontend_dist + loadn.webui.routers 均在 "
-                     f"({loadn_webui.__file__})")
-    missing = [n for n, has in (("loadn.webui.routers", has_routers),
+        return Probe("engine_seams", "ok", True,
+                     f"server.frontend_dist + {routers_group()} 均在 "
+                     f"({pkg.__file__})")
+    missing = [n for n, has in (("webui.routers 入口点组", has_routers),
                                 ("server.frontend_dist", has_dist)) if not has]
-    return Probe("loadn_seams", "fail", True,
-                 f"安装的 loadn_webui 缺白标缝：{', '.join(missing)}", hint)
+    return Probe("engine_seams", "fail", True,
+                 f"安装的 {ENGINE}_webui 缺白标缝：{', '.join(missing)}", hint)
 
 
 def resolve_finhack_bin(explicit: str | None = None, root: Path | None = None) -> str | None:
@@ -312,9 +317,9 @@ def run_all(finhack_bin: str | None = None,
     """跑全部探测，单项异常降级为 fail（探测本身不该炸）。``root`` 给了就从它的 config.yaml 取 finhack 路径。"""
     probes: list[Probe] = []
     calls = [
-        ("loadn_engine", True, lambda: probe_loadn_engine()),
-        ("loadn_seams", True, lambda: probe_loadn_seams()),
-        ("loadn_task_timeout", False, probe_loadn_task_timeout),
+        ("engine", True, lambda: probe_engine()),
+        ("engine_seams", True, lambda: probe_seams()),
+        ("task_timeout", False, probe_task_timeout),
         ("llm", True, lambda: probe_llm(root, online=online)),
         ("finhack", True, lambda: probe_finhack(finhack_bin, root)),
         ("finhack_server", False, lambda: probe_finhack_server(finhack_server)),
@@ -389,7 +394,8 @@ LICENSES: dict[str, str] = {
     "pandas-datareader": "BSD-3（干净）",
     "vnpy": "MIT（干净；实盘交易框架）",
     "OpenBB": "Apache-2.0（5.0.0 的 PyPI 元数据与仓库 LICENSE；旧版是 AGPL-3.0——装旧版要另核）",
-    "loadn": "Apache-2.0（干净）",
+    "helmopc": "Apache-2.0（干净）",
+    "loadn": "Apache-2.0（干净；helmopc 的曾用名）",
     "backtrader": "GPL-3.0（copyleft；2023-04-19 起没有再发版）",
     "backtesting": "AGPL-3.0（网络 copyleft：对外提供服务须开源）",
     "vectorbt": "Apache-2.0 + Commons Clause（不能卖，也不能提供价值主要来源于它的服务）",

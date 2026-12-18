@@ -126,7 +126,9 @@ def test_render_html_sanitizes_and_inlines_only_whitelisted_images(ws: Path, tmp
 
 
 def test_render_html_reports_missing_renderer(ws: Path, monkeypatch):
-    monkeypatch.setitem(sys.modules, "loadn_webui.exporter", None)
+    from quantman.engine import webui
+
+    monkeypatch.setitem(sys.modules, f"{webui().__name__}.exporter", None)
     with pytest.raises(rf.FileError) as e:
         rf.render_html(ws, ws / "artifacts" / "report.md")
     assert e.value.status == 501

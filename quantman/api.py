@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
 
 from . import __version__
+from .engine import ENGINE
 
 router = APIRouter(prefix="/api/qm", tags=["quantman"])
 
@@ -47,7 +48,10 @@ def health() -> dict[str, Any]:
     return {
         "name": "QuantMan",
         "version": __version__,
-        "loadn": _pkg_version("loadn"),
+        # ``engine`` / ``engine_version`` 是正式字段；``loadn`` 给旧界面留一版（值同 engine_version）
+        "engine": ENGINE,
+        "engine_version": _pkg_version(ENGINE),
+        "loadn": _pkg_version(ENGINE),
     }
 
 

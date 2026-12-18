@@ -1,4 +1,4 @@
-"""quantman research（loadn 引擎子进程 + stream-json）的用例：argv 契约、环境隔离、fake provider 端到端。"""
+"""quantman research（引擎子进程 + stream-json）的用例：argv 契约、环境隔离、fake provider 端到端。"""
 from __future__ import annotations
 
 import json
@@ -38,13 +38,19 @@ def test_build_cmd_completion_gate_is_on_by_default():
 
 
 def test_research_env_strips_host_session_vars_and_sets_engine_home(tmp_path, monkeypatch):
-    for k, v in {"LOADN_SESSION_ID": "host", "LOADN_STEER_FILE": "/x", "LOADN_WEBUI_HOME": "/host",
-                 "LOADN_STEALTH": "cc", "KEEP_ME": "1"}.items():
+    # 平台会话里正式名与旧名镜像同时存在（helmopc 平台两套都注入）：两套都要摘，只摘一套就会串台
+    for k, v in {"HELMOPC_SESSION_ID": "host", "HELMOPC_STEER_FILE": "/x", "HELMOPC_WEBUI_HOME": "/host",
+                 "HELMOPC_STEALTH": "cc", "KEEP_ME": "1",
+                 "LOADN_SESSION_ID": "host", "LOADN_STEER_FILE": "/x", "LOADN_WEBUI_HOME": "/host",
+                 "LOADN_STEALTH": "cc"}.items():
         monkeypatch.setenv(k, v)
+    monkeypatch.delenv("HELMOPC_PROVIDER", raising=False)
     monkeypatch.delenv("LOADN_PROVIDER", raising=False)
     env = research_env(tmp_path, provider="fake")
-    assert "LOADN_SESSION_ID" not in env and "LOADN_STEER_FILE" not in env
-    assert "LOADN_WEBUI_HOME" not in env and "LOADN_STEALTH" not in env
+    for name in ("SESSION_ID", "STEER_FILE", "WEBUI_HOME", "STEALTH"):
+        assert f"HELMOPC_{name}" not in env and f"LOADN_{name}" not in env, name
+    assert env["HELMOPC_HOME"] == str(tmp_path / "engine_home") and env["HELMOPC_PROVIDER"] == "fake"
+    # 旧名镜像同样给到（只装了旧 loadn 的环境读这一套）
     assert env["LOADN_HOME"] == str(tmp_path / "engine_home") and env["LOADN_PROVIDER"] == "fake"
     assert "KEEP_ME" not in env, "不在白名单里的宿主变量不透传给研究子进程（R12）"
 
@@ -62,13 +68,13 @@ def test_research_env_is_an_allowlist(tmp_path, monkeypatch):
     for k in ("QM_CANARY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "MYAPP_KEY", "SSH_AUTH_SOCK"):
         assert k not in env, k
     assert env["HTTPS_PROXY"] == "http://127.0.0.1:7897" and env["QLIB_PYTHON"] == "/opt/qlab/bin/python".replace("qlab", "qlib")
-    assert env["PATH"] and env["HOME"] and env["LOADN_PROVIDER"] == "fake"
+    assert env["PATH"] and env["HOME"] and env["HELMOPC_PROVIDER"] == "fake"
     assert env["QUANTMAN_HOME"] == str(tmp_path), "显式注入盖过宿主里同名变量"
-    (tmp_path / "config.yaml").write_text("engines:\n  loadn:\n    pass_env: [SSH_AUTH_SOCK, MYAPP_]\n", encoding="utf-8")
+    (tmp_path / "config.yaml").write_text("engines:\n  helmopc:\n    pass_env: [SSH_AUTH_SOCK, MYAPP_]\n", encoding="utf-8")
     env = research_env(tmp_path, provider="fake")
     assert env["SSH_AUTH_SOCK"] == "secret-SSH_AUTH_SOCK" and env["MYAPP_KEY"] == "secret-MYAPP_KEY"
     assert "GITHUB_TOKEN" not in env and "QM_CANARY" not in env, "没点名的不透传"
-    (tmp_path / "config.yaml").write_text("engines:\n  loadn:\n    pass_env: [\"A B;\"]\n", encoding="utf-8")
+    (tmp_path / "config.yaml").write_text("engines:\n  helmopc:\n    pass_env: [\"A B;\"]\n", encoding="utf-8")
     with pytest.raises(ValueError, match="pass_env"):
         research_env(tmp_path, provider="fake"), "写错的透传项直接报错：静默忽略会让人以为生效了"
 
@@ -85,7 +91,7 @@ def test_engine_process_never_sees_unlisted_host_variables(tmp_path, monkeypatch
         "                  'session_id': 'fake-env', 'usage': {'input_tokens': 1, 'output_tokens': 1}}))\n",
         encoding="utf-8")
     fake.chmod(0o755)
-    monkeypatch.setenv("LOADN_ENGINE_BIN", str(fake))
+    monkeypatch.setenv("HELMOPC_ENGINE_BIN", str(fake))
     monkeypatch.setenv("QM_CANARY", "x")
     monkeypatch.setenv("THIRD_PARTY_TOKEN", "y")
     monkeypatch.setattr(agent, "analysis_python", lambda: None)
@@ -96,7 +102,7 @@ def test_engine_process_never_sees_unlisted_host_variables(tmp_path, monkeypatch
     assert rc == 0, lines
     seen = json.loads(out.read_text(encoding="utf-8"))
     assert "QM_CANARY" not in seen and "THIRD_PARTY_TOKEN" not in seen
-    assert seen["LOADN_PROVIDER"] == "fake" and seen["QUANTMAN_HOME"] == str(tmp_path) and seen["HOME"]
+    assert seen["HELMOPC_PROVIDER"] == "fake" and seen["QUANTMAN_HOME"] == str(tmp_path) and seen["HOME"]
 
 
 def test_workspace_slug_and_dirs(tmp_path):
@@ -198,7 +204,7 @@ def test_wall_clock_timeout_kills_the_engine_process_group(tmp_path, monkeypatch
             f"child = os.fork()\n"
             f"if child == 0:\n    time.sleep(120)\n    os._exit(0)\n"
             f"time.sleep(120)\n")
-    monkeypatch.setattr(agent, "resolve_loadn_bin", lambda: [sys.executable, "-c", slow])
+    monkeypatch.setattr(agent, "resolve_engine_bin", lambda: [sys.executable, "-c", slow])
     monkeypatch.setattr(agent, "analysis_python", lambda: None)
     lines: list[str] = []
     t0 = time.monotonic()

@@ -185,8 +185,10 @@ def test_rate_limit_switches_endpoint_and_resumes_same_session(tmp_path, capsys,
     monkeypatch.setattr(agent, "research", fake)
     rc = main(["task", "run", "ctrl-demo", "--home", str(root)])
     assert rc == 0 and [c["endpoint_name"] for c in fake.calls] == ["main", "spare"]
-    assert fake.calls[1]["endpoint"] == {"LOADN_PROVIDER": "openai_compat", "LOADN_BASE_URL": "https://b.example/v1",
-                                         "LOADN_API_KEY": "k-spare-000000", "LOADN_MODEL": "mb"}
+    # 端点环境是两套名字（正式名 + 旧名镜像）：核正式名那四个
+    ep = fake.calls[1]["endpoint"]
+    assert [ep[k] for k in ("HELMOPC_PROVIDER", "HELMOPC_BASE_URL", "HELMOPC_API_KEY", "HELMOPC_MODEL")] == [
+        "openai_compat", "https://b.example/v1", "k-spare-000000", "mb"]
     assert fake.calls[1]["resume"] == fake.calls[0]["session_id"], "换端点也要接着同一个会话"
     out = capsys.readouterr().out
     assert "[限流] 端点 main 被账户速率限制" in out and "[换端点] 改用 spare 续跑" in out

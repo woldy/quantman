@@ -1,16 +1,20 @@
-"""loadn.ext 工具包的用例：真加载、只读标记、每个工具的拒绝路径。"""
+"""引擎扩展（helmopc.ext；曾用名 loadn.ext）工具包的用例：真加载、只读标记、每个工具的拒绝路径。"""
 from __future__ import annotations
 
 import asyncio
 from pathlib import Path
 
 import pytest
-from loadn.core.ext import ExtensionAPI, ExtResult, _load_module
-from loadn.tools.base import ToolContext
 
 from quantman import finhack as fh
 from quantman import trade as tr
+from quantman.engine import core_ext, tools_base
 from quantman.paths import packs_dir
+
+# 经引擎解析取扩展机制与工具基类：helmopc 与只装了旧 loadn 的环境都能跑
+_ext = core_ext()
+ExtensionAPI, ExtResult, _load_module = _ext.ExtensionAPI, _ext.ExtResult, _ext._load_module
+ToolContext = tools_base().ToolContext
 
 
 def _ext_path() -> Path:
@@ -50,12 +54,12 @@ def test_registers_all_tools_with_readonly_flags(tools):
 
 
 def test_tool_data_root_follows_the_engine_data_root(monkeypatch):
-    """控制面起引擎时环境是白名单：QUANTMAN_HOME 不在时从 $LOADN_HOME 反推，不靠数据根恰好是 ~/.quantman。"""
+    """控制面起引擎时环境是白名单：QUANTMAN_HOME 不在时从 $HELMOPC_HOME 反推，不靠数据根恰好是 ~/.quantman。"""
     mod = _load_module(_ext_path())
     monkeypatch.delenv("QUANTMAN_HOME", raising=False)
-    monkeypatch.setenv("LOADN_HOME", "/x/qm/engine_home")
+    monkeypatch.setenv("HELMOPC_HOME", "/x/qm/engine_home")
     assert mod._root() == Path("/x/qm")
-    monkeypatch.setenv("LOADN_HOME", "/home/u/.loadn")
+    monkeypatch.setenv("HELMOPC_HOME", "/home/u/.helmopc")
     assert mod._root() == Path.home() / ".quantman", "不是 QuantMan 的引擎数据根就回落到缺省"
     monkeypatch.setenv("QUANTMAN_HOME", "/explicit")
     assert mod._root() == Path("/explicit")

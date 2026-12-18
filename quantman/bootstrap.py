@@ -1,11 +1,12 @@
 """quantman init：建独立数据根并安装工具包（幂等，可重复执行）。
 
-数据根布局（与 loadn 生产实例完全隔离——控制面读 LOADN_WEBUI_HOME，引擎读 LOADN_HOME）：
+数据根布局（与本机其他 HelmOPC / loadn 实例完全隔离——控制面读 HELMOPC_WEBUI_HOME，引擎读 HELMOPC_HOME；
+过渡期旧名 LOADN_* 镜像同时给）：
 
-    <root>/config.yaml          loadn-web 控制面配置（含白标 frontend_dist 与 quantman: 节）
+    <root>/config.yaml          控制面配置（含白标 frontend_dist 与 quantman: 节）
     <root>/profiles/            角色档案（数据根同名文件覆盖代码根默认值）
     <root>/skills/              平台侧技能库
-    <root>/engine_home/         QuantMan 专用引擎数据根（LOADN_HOME）：AGENT.md · agents/ · extensions/ · skills/
+    <root>/engine_home/         QuantMan 专用引擎数据根（HELMOPC_HOME）：AGENT.md · agents/ · extensions/ · skills/
     <root>/finhack_project/     QuantMan 自建 finhack 项目（策略与回测写这里，不碰 demo_project）
     <root>/research/<ts>/       每次 `quantman research` 的工作区（artifacts/ notes/ work/）
 
@@ -24,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .doctor import DEFAULT_FINHACK_SERVER, _run, resolve_finhack_bin
+from .engine import ENGINE
 from .paths import (
     DEFAULT_PORT,
     data_root,
@@ -34,11 +36,11 @@ from .paths import (
 CONFIG_NAME = "config.yaml"
 MANIFEST_NAME = "packs.manifest.json"
 FINHACK_CREATE_TIMEOUT_S = 240.0
-# 引擎守则：装进引擎数据根的 $LOADN_HOME/AGENT.md——引擎把它当「用户级宪法」置顶，任何角色都生效
+# 引擎守则：装进引擎数据根的 $HELMOPC_HOME/AGENT.md——引擎把它当「用户级宪法」置顶，任何角色都生效
 # （否则引擎会回落到 ~/.claude/CLAUDE.md，那是别的工具的用户宪法，与 QuantMan 无关）
 ENGINE_AGENT_SRC = Path("engine") / "AGENT.md"
 ENGINE_AGENT_DST = Path("engine_home") / "AGENT.md"
-# 引擎的全局权限规则（$LOADN_HOME/settings.json）：QuantMan 只往里写自己管理的拒绝规则
+# 引擎的全局权限规则（引擎数据根下的 settings.json）：QuantMan 只往里写自己管理的拒绝规则
 ENGINE_SETTINGS_DST = Path("engine_home") / "settings.json"
 # config.yaml 的 quantman: 节 → 引擎与工具读的环境变量
 CONFIG_ENV_MAP = {
@@ -61,22 +63,22 @@ PACK_SUBDIRS = {
     "agents": "engine_home/agents",
     "extensions": "engine_home/extensions",
 }
-# 引擎只索引 $LOADN_HOME/skills，所以技能在引擎侧再装一份
+# 引擎只索引自己数据根下的 skills，所以技能在引擎侧再装一份
 SKILLS_ENGINE_DIR = "engine_home/skills"
 
 CONFIG_TEMPLATE = """\
-# QuantMan 配置（`quantman init` 生成）——由 loadn-web 控制面读取；编辑后重启生效
-# 通用键说明见 loadn 文档 docs/CONFIG.md；`quantman:` 节是 QuantMan 自己的，loadn 会忽略
+# QuantMan 配置（`quantman init` 生成）——由 HelmOPC 控制面读取；编辑后重启生效
+# 通用键说明见 HelmOPC 文档 docs/CONFIG.md；`quantman:` 节是 QuantMan 自己的，控制面会忽略
 server:
   host: 127.0.0.1          # 远程访问改 0.0.0.0：非回环地址强制要求 token，并把访问域名加入 extra_hosts
   port: {port}
-  frontend_dist: "{frontend_dist}"   # 白标缝：显式指定后不回落 loadn 上游界面
+  frontend_dist: "{frontend_dist}"   # 白标缝：显式指定后不回落 HelmOPC 上游界面
 engines:
-  default: loadn           # loadn 是唯一的 agent 引擎
-  loadn:                   # 模型端点：`quantman model set --preset <预设> --api-key-stdin` 写这一段
+  default: {engine}           # {engine} 是唯一的 agent 引擎（loadn 是它的曾用名；旧配置里的 engines.loadn 仍读）
+  {engine}:                   # 模型端点：`quantman model set --preset <预设> --api-key-stdin` 写这一段
     # provider: openai_compat（GLM / DeepSeek / Qwen / OpenAI / Ollama / vLLM）| anthropic（Anthropic 形态）
     # base_url 例：https://open.bigmodel.cn/api/paas/v4 · https://api.deepseek.com/v1 · http://127.0.0.1:11434/v1
-    # 也可留空改用环境变量 LOADN_PROVIDER / LOADN_BASE_URL / LOADN_API_KEY / LOADN_MODEL（容器部署走这条）
+    # 也可留空改用环境变量 {env_prefix}PROVIDER / {env_prefix}BASE_URL / {env_prefix}API_KEY / {env_prefix}MODEL（容器部署走这条）
     provider: ""
     base_url: ""
     api_key: ""
@@ -111,7 +113,7 @@ PLACEHOLDER_INDEX = """<!doctype html>
 <main>
   <h1>QuantMan</h1>
   <p>Dashboard 尚未构建，当前以 API-only 模式运行。<code>quantman doctor</code> 可做环境体检。</p>
-  <p><small>powered by loadn</small></p>
+  <p><small>powered by HelmOPC</small></p>
 </main>
 </body>
 </html>
@@ -231,7 +233,7 @@ def read_config(root: Path, *, whole: bool = False) -> dict:
         return {}
     try:
         import yaml
-    except ImportError:  # pragma: no cover — loadn[webui] 依赖 pyyaml，正常不会缺
+    except ImportError:  # pragma: no cover — helmopc[webui] 依赖 pyyaml，正常不会缺
         return {}
     try:
         data = yaml.safe_load(cfg.read_text(encoding="utf-8"))
@@ -318,7 +320,7 @@ def deny_rules(private_dirs: list[str]) -> list[str]:
 
 
 def write_engine_rules(root: Path, private_dirs: list[str]) -> list[str]:
-    """把拒绝规则写进引擎的全局 settings.json（``$LOADN_HOME/settings.json``）。
+    """把拒绝规则写进引擎的全局 settings.json（引擎数据根下的 ``settings.json``）。
 
     命令行研究经 ``--disallowedTools`` 下发同一份规则；dashboard 会话由控制面拉起引擎、拿不到那组参数，
     靠这份文件生效。只替换 QuantMan 自己管理的条目（``_quantman.deny``），用户手写的其它规则不动。
@@ -368,27 +370,27 @@ def config_overrides(root: Path, base_env: dict[str, str] | None = None) -> dict
     return out
 
 
-# config.yaml 的 engines.loadn 段 → 引擎环境变量。命令行 research 与 dashboard 必须是同一份配置：
-# 控制面起引擎时会自己读这一段（build_env），命令行这条路不读——在这里补齐，否则「改了配置文件，
-# 命令行研究还是打不到自己的端点」。进程里已有的同名变量优先（容器/CI 用环境变量显式配置时不被覆盖）。
-LLM_ENV_MAP = {"provider": "LOADN_PROVIDER", "base_url": "LOADN_BASE_URL",
-               "api_key": "LOADN_API_KEY", "model": "LOADN_MODEL",
-               # 研究员派出的单个子代理的上限（秒）：部署级缺省，走引擎的环境变量层——
-               # 任务书 budget.task_timeout_s / 命令行 --task-timeout 给了则以旗标为准（引擎侧旗标优先）。
-               # 控制面那条路同样读这个键（loadn 的 engines.loadn.task_timeout_s → build_env），两路同一份配置
-               "task_timeout_s": "LOADN_TASK_TIMEOUT_S"}
+# config.yaml 的引擎段（engines.helmopc；旧配置的 engines.loadn 也读）→ 引擎环境变量。
+# 命令行 research 与 dashboard 必须是同一份配置：控制面起引擎时会自己读这一段（build_env），命令行这条路不读——
+# 在这里补齐，否则「改了配置文件，命令行研究还是打不到自己的端点」。进程里已有的同名变量优先
+# （正式名或旧名镜像，任一设了就算；容器 / CI 用环境变量显式配置时不被覆盖）。
+LLM_ENV_SUFFIX = {"provider": "PROVIDER", "base_url": "BASE_URL", "api_key": "API_KEY", "model": "MODEL",
+                  # 研究员派出的单个子代理的上限（秒）：部署级缺省，走引擎的环境变量层——
+                  # 任务书 budget.task_timeout_s / 命令行 --task-timeout 给了则以旗标为准（引擎侧旗标优先）。
+                  # 控制面那条路同样读这个键（engines.helmopc.task_timeout_s → build_env），两路同一份配置
+                  "task_timeout_s": "TASK_TIMEOUT_S"}
 
 
 def llm_overrides(root: Path, base_env: dict[str, str] | None = None) -> dict[str, str]:
+    from .engine import get_env, pair, section
+
     base = os.environ if base_env is None else base_env
-    eng = read_config(root, whole=True).get("engines")
-    sub = eng.get("loadn") if isinstance(eng, dict) else None
-    sub = sub if isinstance(sub, dict) else {}
+    sub = section(read_config(root, whole=True).get("engines"))
     out: dict[str, str] = {}
-    for key, env_name in LLM_ENV_MAP.items():
+    for key, suffix in LLM_ENV_SUFFIX.items():
         val = str(sub.get(key) or "").strip()
-        if val and not (base.get(env_name) or "").strip():
-            out[env_name] = val
+        if val and not get_env(suffix, base):
+            out.update(pair(suffix, val))      # 过渡期正式名与旧名镜像各一份：哪一代的引擎都读得到
     return out
 
 
@@ -396,27 +398,27 @@ _PASS_ENV_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*_?")
 
 
 def pass_env_of(root: Path) -> tuple[set[str], tuple[str, ...]]:
-    """config.yaml ``engines.loadn.pass_env`` → 研究子进程额外透传的环境变量：``{名字}`` 与 ``(前缀_, …)``。
+    """config.yaml ``engines.helmopc.pass_env`` → 研究子进程额外透传的环境变量：``{名字}`` 与 ``(前缀_, …)``。
 
     研究引擎的环境是白名单（见 :func:`quantman.agent.research_env`）：与本项研究无关的第三方令牌不透传给研究员。
     确实需要的（SSH 代理、内部工具的令牌）在这里点名——名字要合法定义（字母 / 数字 / 下划线，前缀以 ``_`` 结尾），
     写错的直接报错：静默忽略会让人以为透传生效了。
     """
-    eng = read_config(root, whole=True).get("engines")
-    sub = eng.get("loadn") if isinstance(eng, dict) else None
-    raw = (sub.get("pass_env") if isinstance(sub, dict) else None) or []
+    from .engine import config_key, section
+
+    raw = (section(read_config(root, whole=True).get("engines")).get("pass_env")) or []
     names: set[str] = set()
     prefixes: list[str] = []
     for x in (raw if isinstance(raw, list) else [raw]):
         s = str(x).strip()
         if not _PASS_ENV_RE.fullmatch(s):
-            raise ValueError(f"config.yaml 的 engines.loadn.pass_env 里有不合法的项：{x!r}（环境变量名，或以 _ 结尾的前缀）")
+            raise ValueError(f"config.yaml 的 engines.{config_key()}.pass_env 里有不合法的项：{x!r}（环境变量名，或以 _ 结尾的前缀）")
         prefixes.append(s) if s.endswith("_") else names.add(s)
     return names, tuple(prefixes)
 
 
 def resolve_frontend_dist(root: Path) -> Path:
-    """有真实构建产物用产物；否则在数据根落占位页。绝不返回上游 loadn 的界面目录。"""
+    """有真实构建产物用产物；否则在数据根落占位页。绝不返回上游控制面的界面目录。"""
     real = web_dist()
     if real is not None:
         return real
@@ -430,7 +432,10 @@ def resolve_frontend_dist(root: Path) -> Path:
 
 def _render_config(root: Path, *, port: int, finhack_bin: str | None, finhack_server: str,
                    market_readonly: str, panel: str, private_dirs: list[str]) -> str:
+    from .engine import prefix
+
     return CONFIG_TEMPLATE.format(
+        engine=ENGINE, env_prefix=prefix(),
         port=port, frontend_dist=str(resolve_frontend_dist(root)),
         finhack_bin=finhack_bin or "", finhack_server=finhack_server,
         market_readonly=market_readonly, panel=panel,

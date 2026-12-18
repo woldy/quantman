@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 from .bootstrap import CONFIG_NAME
-from .doctor import resolve_loadn_bin
+from .doctor import resolve_engine_bin
 from .paths import engine_data_root
 
 
@@ -28,19 +28,23 @@ def wrapper_path() -> Path | None:
 
 def real_engine_cmd() -> list[str]:
     """真正的 loadn 命令行：忽略 ``LOADN_ENGINE_BIN``——它指向的就是本包装，照它会无限自我 exec。"""
-    saved = os.environ.pop("LOADN_ENGINE_BIN", None)
+    from .engine import legacy_prefix, var
+    names = (var("ENGINE_BIN"), legacy_prefix() + "ENGINE_BIN")
+    saved = {n: os.environ.pop(n, None) for n in names}
     try:
-        return list(resolve_loadn_bin())
+        return list(resolve_engine_bin())
     finally:
-        if saved is not None:
-            os.environ["LOADN_ENGINE_BIN"] = saved
+        for n, v in saved.items():
+            if v is not None:
+                os.environ[n] = v
 
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     root = engine_data_root()
     if root is None or not (root / CONFIG_NAME).is_file():
-        print("quantman-engine：找不到 QuantMan 数据根（$LOADN_HOME 应为 <数据根>/engine_home）——"
+        from .engine import var
+        print(f"quantman-engine：找不到 QuantMan 数据根（${var('HOME')} 应为 <数据根>/engine_home）——"
               "本命令由 `quantman serve` 间接使用，不直接调用", file=sys.stderr)
         return 2
     from .agent import engine_env

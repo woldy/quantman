@@ -10,7 +10,7 @@ from quantman.cli import main
 
 def _home(tmp_path: Path) -> Path:
     (tmp_path / "config.yaml").write_text(
-        "# 配置\nengines:\n  loadn: {provider: \"\", base_url: \"\", api_key: \"\", model: \"\"}\n", encoding="utf-8")
+        "# 配置\nengines:\n  helmopc: {provider: \"\", base_url: \"\", api_key: \"\", model: \"\"}\n", encoding="utf-8")
     return tmp_path
 
 

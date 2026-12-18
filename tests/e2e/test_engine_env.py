@@ -1,6 +1,6 @@
-"""端到端：dashboard（loadn-web 控制面）拉起的引擎子进程必须拿得到 QuantMan 的环境变量。
+"""端到端：dashboard（HelmOPC 控制面）拉起的引擎子进程必须拿得到 QuantMan 的环境变量。
 
-2026-12-12 实测过反例：loadn 起引擎时环境走白名单（只放行 LOADN_ 等前缀），``QUANTMAN_*`` 一个都到不了引擎——
+2026-12-12 实测过反例：控制面起引擎时环境走白名单（只放行 HELMOPC_ 等前缀），``QUANTMAN_*`` 一个都到不了引擎——
 dashboard 会话里的工具层因此找不到数据根（宿主上因为数据根恰好是 ~/.quantman 才没暴露，容器里就错位）。
 现在控制面经引擎包装 ``quantman-engine`` 起引擎，这里用真 serve + fake 引擎（零 token）核对。
 
@@ -20,6 +20,7 @@ import pytest
 
 from quantman import enginewrap
 from quantman.bootstrap import init
+from quantman.engine import pair, var
 
 
 def _free_port() -> int:
@@ -45,7 +46,7 @@ def test_dashboard_engine_sees_quantman_env(tmp_path):
     (fake / "tools").write_text(json.dumps([{"name": "Bash", "input": {"command": "printenv"}}]), encoding="utf-8")
     port = _free_port()
     env = {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "HOME": str(home),
-           "LOADN_PROVIDER": "fake", "LOADN_FAKE_DIR": str(fake)}
+           **pair("PROVIDER", "fake"), **pair("FAKE_DIR", str(fake))}   # 两代名字都给：哪一代的控制面都读得到
     log = open(home / "serve.log", "w", encoding="utf-8")  # noqa: SIM115
     proc = subprocess.Popen(
         [sys.executable, "-m", "quantman.cli", "serve", "--home", str(home), "--port", str(port)],
@@ -86,7 +87,7 @@ def test_dashboard_engine_sees_quantman_env(tmp_path):
                 lines += payload["content"].splitlines()
         seen = dict(ln.split("=", 1) for ln in lines if "=" in ln)
         assert seen.get("QUANTMAN_HOME") == str(home), "dashboard 会话里的工具层靠它找数据根"
-        assert seen.get("LOADN_HOME") == str(home / "engine_home")
+        assert seen.get(var("HOME")) == str(home / "engine_home")
         assert seen.get("PYTHONDONTWRITEBYTECODE") == "1", "finhack 源码树只读：agent 拉起的一切 Python 都不落字节码"
         assert seen.get("QUANTMAN_FINHACK_SERVER", "").startswith("http://127.0.0.1:")
         assert str(Path(sys.executable).parent) == seen.get("PATH", "").split(":")[0], "quantman 命令行排到 PATH 最前"

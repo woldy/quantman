@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .engine import ENGINE
 from .paths import data_root, packs_dir
 
 TOOL_CATEGORIES: dict[str, str] = {
@@ -183,10 +184,12 @@ def _environment() -> dict[str, Any]:
     try:
         from importlib.metadata import PackageNotFoundError, version
 
-        loadn = version("loadn")
+        engine_ver = version(ENGINE)
     except PackageNotFoundError:
-        loadn = "?"
-    return {"version": ver, "loadn": loadn, "probes": probes}
+        engine_ver = "?"
+    # ``engine`` / ``engine_version`` 是正式字段；``loadn`` 给旧界面留一版（值同 engine_version）
+    return {"version": ver, "engine": ENGINE, "engine_version": engine_ver,
+            "loadn": engine_ver, "probes": probes}
 
 
 def capabilities() -> dict[str, Any]:

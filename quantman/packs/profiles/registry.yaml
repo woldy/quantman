@@ -1,7 +1,7 @@
-# QuantMan 角色档案注册表（数据根 profiles/registry.yaml 整文件覆盖 loadn 代码根默认值）
+# QuantMan 角色档案注册表（数据根 profiles/registry.yaml 整文件覆盖控制面包的默认值）
 #
-# 说明：loadn-web 的 behavior_dirs 是文件级覆盖——数据根里的同名文件整体生效，所以这里必须带上
-# 四个默认角色（researcher / coder / assistant / chat，条目复制自 loadn_webui/profiles/registry.yaml，
+# 说明：控制面的 behavior_dirs 是文件级覆盖——数据根里的同名文件整体生效，所以这里必须带上
+# 四个默认角色（researcher / coder / assistant / chat，条目复制自控制面包的 profiles/registry.yaml，
 # Apache-2.0，版权归 loadn-ai contributors），再加 QuantMan 自己的 quant-researcher。
 # 删掉默认角色会让「新任务」无档可选。
 

@@ -16,6 +16,7 @@ import pytest
 
 from quantman import llm
 from quantman.cli import main
+from quantman.engine import config_key
 from quantman.llm import (
     ANTHROPIC,
     OPENAI_COMPAT,
@@ -24,17 +25,20 @@ from quantman.llm import (
     mask_key,
     resolve,
     set_config,
-    upsert_engines_loadn,
+    upsert_engine_section,
 )
 from quantman.llm import test_endpoint as endpoint_test
 
-BASE = """\
+# 引擎段的正式名字随装的是哪一代（helmopc / loadn）：期望值不手写
+KEY = config_key()
+
+BASE = f"""\
 # QuantMan 配置
 server:
   host: 127.0.0.1
   port: 8793
 engines:
-  default: loadn
+  default: {KEY}
 security:
   sandbox: off
 quantman:
@@ -44,48 +48,48 @@ quantman:
 
 # ---------------------------------------------------------------- YAML 定点改写
 def test_upsert_appends_when_no_engines_block():
-    out = upsert_engines_loadn("server:\n  port: 1\n", provider=OPENAI_COMPAT,
+    out = upsert_engine_section("server:\n  port: 1\n", provider=OPENAI_COMPAT,
                                base_url="https://x/v1", api_key="k", model="m")
     data = __import__("yaml").safe_load(out)
-    assert data["engines"]["default"] == "loadn"
-    assert data["engines"]["loadn"] == {"provider": OPENAI_COMPAT, "base_url": "https://x/v1",
-                                        "api_key": "k", "model": "m"}
+    assert data["engines"]["default"] == KEY
+    assert data["engines"][KEY] == {"provider": OPENAI_COMPAT, "base_url": "https://x/v1",
+                                   "api_key": "k", "model": "m"}
     assert data["server"]["port"] == 1
 
 
 def test_upsert_inserts_when_engines_has_no_loadn():
-    out = upsert_engines_loadn(BASE, provider="", base_url="", api_key="", model="")
+    out = upsert_engine_section(BASE, provider="", base_url="", api_key="", model="")
     data = __import__("yaml").safe_load(out)
-    assert data["engines"]["default"] == "loadn"
-    assert data["engines"]["loadn"]["api_key"] == ""
+    assert data["engines"]["default"] == KEY
+    assert data["engines"][KEY]["api_key"] == ""
     assert data["quantman"]["finhack_bin"] == "/x/finhack"
     assert data["security"]["sandbox"] is False   # YAML 1.1 把裸 off 读成布尔
 
 
 def test_upsert_replaces_existing_block_and_keeps_rest():
-    text = BASE.replace("  default: loadn\n", "  default: loadn\n  loadn:\n    provider: old\n")
-    out = upsert_engines_loadn(text, provider=ANTHROPIC, base_url="https://a", api_key="sk-1", model="c")
+    text = BASE.replace(f"  default: {KEY}\n", f"  default: {KEY}\n  {KEY}:\n    provider: old\n")
+    out = upsert_engine_section(text, provider=ANTHROPIC, base_url="https://a", api_key="sk-1", model="c")
     data = __import__("yaml").safe_load(out)
-    assert data["engines"]["loadn"] == {"provider": ANTHROPIC, "base_url": "https://a",
-                                        "api_key": "sk-1", "model": "c"}
+    assert data["engines"][KEY] == {"provider": ANTHROPIC, "base_url": "https://a",
+                                    "api_key": "sk-1", "model": "c"}
     # 其余段与注释原样保留
     assert "# QuantMan 配置" in out
     assert 'finhack_bin: "/x/finhack"   # 行尾注释要留住' in out
 
 
 def test_upsert_handles_special_characters_via_json_strings():
-    out = upsert_engines_loadn(BASE, provider=OPENAI_COMPAT, base_url="https://x/v1#frag",
+    out = upsert_engine_section(BASE, provider=OPENAI_COMPAT, base_url="https://x/v1#frag",
                                api_key="sk-abc:def # not a comment", model="m")
     data = __import__("yaml").safe_load(out)
-    assert data["engines"]["loadn"]["api_key"] == "sk-abc:def # not a comment"
+    assert data["engines"][KEY]["api_key"] == "sk-abc:def # not a comment"
 
 
 def test_upsert_rejects_unexpected_indent_of_loadn_key():
-    """用户手工把 loadn 缩进改成 4 空格时，宁可原样保留也不能写坏配置。"""
-    text = BASE.replace("  default: loadn\n", "  default: loadn\n    loadn:\n      provider: old\n")
-    out = upsert_engines_loadn(text, provider=OPENAI_COMPAT, base_url="", api_key="", model="")
+    """用户手工把引擎段缩进改成 4 空格时，宁可原样保留也不能写坏配置。"""
+    text = BASE.replace(f"  default: {KEY}\n", f"  default: {KEY}\n    {KEY}:\n      provider: old\n")
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="", api_key="", model="")
     assert "provider: old" in out          # 旧块没被动
-    assert "loadn:" in out                 # 新块被插在段尾（不覆盖、不重复 key）
+    assert f"  {KEY}:" in out                # 新块被插在段尾（不覆盖、不重复 key）
 
 
 # ---------------------------------------------------------------- 写入与解析
@@ -126,9 +130,9 @@ def test_set_config_requires_init(tmp_path):
 def test_resolve_env_wins_over_config(tmp_path):
     root = _init_home(tmp_path)
     set_config(root, provider=OPENAI_COMPAT, base_url="https://config/v1", api_key="sk-c", model="cfg-m")
-    cfg = resolve(root, environ={"LOADN_BASE_URL": "https://env/v1", "LOADN_API_KEY": "sk-e"})
+    cfg = resolve(root, environ={"HELMOPC_BASE_URL": "https://env/v1", "HELMOPC_API_KEY": "sk-e"})
     assert cfg.base_url == "https://env/v1" and cfg.api_key == "sk-e"
-    assert cfg.sources["base_url"] == "LOADN_BASE_URL"
+    assert cfg.sources["base_url"] == "HELMOPC_BASE_URL"
     assert cfg.model == "cfg-m" and cfg.sources["model"] == "config.yaml"
 
 
@@ -174,11 +178,15 @@ def test_llm_overrides_config_to_env_and_env_wins(tmp_path):
     root = _init_home(tmp_path)
     set_config(root, provider=OPENAI_COMPAT, base_url="https://x/v1", api_key="sk-1", model="m")
     env = llm_overrides(root, {})
-    assert env == {"LOADN_PROVIDER": OPENAI_COMPAT, "LOADN_BASE_URL": "https://x/v1",
-                   "LOADN_API_KEY": "sk-1", "LOADN_MODEL": "m"}
-    # 进程里已有的显式变量不被配置文件覆盖（容器 / CI 走环境变量）
-    out = llm_overrides(root, {"LOADN_API_KEY": "sk-env"})
-    assert "LOADN_API_KEY" not in out and out["LOADN_BASE_URL"] == "https://x/v1"
+    official = {"HELMOPC_PROVIDER": OPENAI_COMPAT, "HELMOPC_BASE_URL": "https://x/v1",
+                "HELMOPC_API_KEY": "sk-1", "HELMOPC_MODEL": "m"}
+    # 过渡期正式名与旧名镜像各一份：哪一代的引擎都读得到
+    assert env == {**official, **{k.replace("HELMOPC_", "LOADN_"): v for k, v in official.items()}}
+    # 进程里已有的显式变量不被配置文件覆盖（容器 / CI 走环境变量；旧名镜像设了也算）
+    out = llm_overrides(root, {"HELMOPC_API_KEY": "sk-env"})
+    assert "HELMOPC_API_KEY" not in out and "LOADN_API_KEY" not in out
+    assert out["HELMOPC_BASE_URL"] == "https://x/v1"
+    assert "HELMOPC_MODEL" not in llm_overrides(root, {"LOADN_MODEL": "m-env"})
 
 
 # ---------------------------------------------------------------- 端点验证
@@ -449,9 +457,9 @@ def _configured(tmp_path: Path) -> Path:
     return root
 
 
-def _loadn(root: Path) -> dict:
+def _engine_sec(root: Path) -> dict:
     import yaml
-    return yaml.safe_load((root / "config.yaml").read_text(encoding="utf-8"))["engines"]["loadn"]
+    return yaml.safe_load((root / "config.yaml").read_text(encoding="utf-8"))["engines"][config_key()]
 
 
 @pytest.mark.parametrize("stdin_text", ["", "\n", "   \n"], ids=["已经结束", "空行", "只有空白"])
@@ -468,14 +476,14 @@ def test_api_key_stdin_with_nothing_on_stdin_is_an_error(tmp_path, monkeypatch, 
     err = capsys.readouterr().err
     assert "没有读到密钥" in err and "--api-key-stdin" in err
     assert (root / "config.yaml").read_text(encoding="utf-8") == before
-    assert _loadn(root)["api_key"] == "sk-old-1234567890" and _loadn(root)["model"] == "m1"
+    assert _engine_sec(root)["api_key"] == "sk-old-1234567890" and _engine_sec(root)["model"] == "m1"
 
 
 def test_api_key_stdin_reads_one_line_and_strips(tmp_path, monkeypatch):
     root = _configured(tmp_path)
     monkeypatch.setattr("sys.stdin", io.StringIO("  sk-new-1234567890  \n多余的第二行\n"))
     assert main(["model", "set", "--home", str(root), "--api-key-stdin"]) == 0
-    assert _loadn(root)["api_key"] == "sk-new-1234567890"
+    assert _engine_sec(root)["api_key"] == "sk-new-1234567890"
 
 
 def test_api_key_stdin_in_a_terminal_prompts_and_reads_without_echo(tmp_path, monkeypatch):
@@ -492,7 +500,7 @@ def test_api_key_stdin_in_a_terminal_prompts_and_reads_without_echo(tmp_path, mo
     monkeypatch.setattr(getpass, "getpass", answer)
     assert main(["model", "set", "--home", str(root), "--api-key-stdin"]) == 0
     assert asked and "不回显" in asked[0], "交互终端里必须有提示"
-    assert _loadn(root)["api_key"] == "sk-new-1234567890"
+    assert _engine_sec(root)["api_key"] == "sk-new-1234567890"
 
 
 def test_api_key_stdin_in_a_terminal_empty_answer_is_an_error(tmp_path, monkeypatch, capsys):
@@ -501,7 +509,7 @@ def test_api_key_stdin_in_a_terminal_empty_answer_is_an_error(tmp_path, monkeypa
     monkeypatch.setattr(getpass, "getpass", lambda prompt="": "")
     assert main(["model", "set", "--home", str(root), "--api-key-stdin"]) == 2
     assert "没有读到密钥" in capsys.readouterr().err
-    assert _loadn(root)["api_key"] == "sk-old-1234567890" and _loadn(root)["model"] == "m1"
+    assert _engine_sec(root)["api_key"] == "sk-old-1234567890" and _engine_sec(root)["model"] == "m1"
 
 
 def test_model_set_without_any_key_flag_keeps_the_key(tmp_path, monkeypatch):
@@ -509,7 +517,7 @@ def test_model_set_without_any_key_flag_keeps_the_key(tmp_path, monkeypatch):
     root = _configured(tmp_path)
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
     assert main(["model", "set", "--home", str(root), "--model", "m2"]) == 0
-    assert _loadn(root)["api_key"] == "sk-old-1234567890" and _loadn(root)["model"] == "m2"
+    assert _engine_sec(root)["api_key"] == "sk-old-1234567890" and _engine_sec(root)["model"] == "m2"
 
 
 @pytest.mark.parametrize("flag", ["--api-key-stdin", None], ids=["带参数", "不带参数"])
@@ -529,9 +537,9 @@ def test_ctrl_d_at_the_hidden_prompt_is_not_a_traceback(tmp_path, monkeypatch, c
     assert "Traceback" not in captured.err and "EOFError" not in captured.err
     assert rc == (2 if flag else 0)
     if flag:
-        assert "没有读到密钥" in captured.err and _loadn(root)["model"] == "m1"
+        assert "没有读到密钥" in captured.err and _engine_sec(root)["model"] == "m1"
     else:
-        assert _loadn(root)["api_key"] == "sk-old-1234567890" and _loadn(root)["model"] == "m2"
+        assert _engine_sec(root)["api_key"] == "sk-old-1234567890" and _engine_sec(root)["model"] == "m2"
 
 
 @pytest.mark.parametrize("blank", ["", "   ", "\t "], ids=["空串", "空格", "制表符"])
@@ -550,10 +558,10 @@ def test_explicit_blank_api_key_is_an_error_not_a_silent_wipe(tmp_path, monkeypa
     err = capsys.readouterr().err
     assert "--api-key" in err and "配置没有改动" in err
     assert (root / "config.yaml").read_text(encoding="utf-8") == before
-    assert _loadn(root)["api_key"] == "sk-old-1234567890" and _loadn(root)["model"] == "m1"
+    assert _engine_sec(root)["api_key"] == "sk-old-1234567890" and _engine_sec(root)["model"] == "m1"
 
 
 def test_explicit_api_key_is_stripped_and_accepted(tmp_path):
     root = _configured(tmp_path)
     assert main(["model", "set", "--home", str(root), "--api-key", "  sk-new-1234567890\t"]) == 0
-    assert _loadn(root)["api_key"] == "sk-new-1234567890"
+    assert _engine_sec(root)["api_key"] == "sk-new-1234567890"

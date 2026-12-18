@@ -19,7 +19,7 @@ from quantman import api
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("QUANTMAN_HOME", str(tmp_path))
     (tmp_path / "config.yaml").write_text(
-        "# QuantMan 配置\nengines:\n  loadn:\n    provider: \"\"\n    base_url: \"\"\n    api_key: \"\"\n    model: \"\"\n",
+        "# QuantMan 配置\nengines:\n  helmopc:\n    provider: \"\"\n    base_url: \"\"\n    api_key: \"\"\n    model: \"\"\n",
         encoding="utf-8")
     app = FastAPI()
     app.include_router(api.router)

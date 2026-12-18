@@ -1,7 +1,7 @@
-"""quantman research：以 loadn 引擎跑一次研究（子进程 + stream-json，终端流式渲染）。
+"""quantman research：以 HelmOPC 引擎（曾用名 loadn）跑一次研究（子进程 + stream-json，终端流式渲染）。
 
-- 契约同 loadn-web 驱动引擎的方式：``loadn -p --verbose --output-format stream-json … -- <想法>``；
-- 引擎数据根落在 QuantMan 的 ``<root>/engine_home``（ QuantMan 专用，不与机器上其他 loadn 实例混用）；
+- 契约同控制面驱动引擎的方式：``helmopc -p --verbose --output-format stream-json … -- <想法>``；
+- 引擎数据根落在 QuantMan 的 ``<root>/engine_home``（ QuantMan 专用，不与机器上其他引擎实例混用）；
 - 每次研究一个工作区 ``<root>/research/<时间戳-slug>/``（artifacts/ notes/ work/），原始事件流落
   ``work/stream.jsonl`` 以备审计；新工作区写一份任务书 ``CLAUDE.md``（任务 + 环境指针 + 完成判据 + 角色），
   引擎把它当项目宪法——否则命令行形态的研究员只有工具说明，没有 QuantMan 的工作流；
@@ -36,17 +36,19 @@ from .doctor import (
     DEFAULT_FINHACK_SERVER,
     NO_BYTECODE_ENV,
     analysis_python,
-    resolve_loadn_bin,
+    resolve_engine_bin,
 )
+from .engine import get_env, pair
 from .paths import data_root, packs_dir
 
-# 宿主平台（loadn-web）注入的会话变量：从 loadn 会话里跑 quantman 时必须摘掉，避免与宿主会话串台
-_STRIP_ENV = ("LOADN_SESSION_ID", "LOADN_TURN_ID", "LOADN_STEER_FILE", "LOADN_WEBUI_HOME",
-              "LOADN_STEALTH")
+# 宿主平台（HelmOPC / 曾用名 loadn-web）注入的会话变量：从平台会话里跑 quantman 时必须摘掉，避免与宿主会话串台。
+# 两代前缀都摘：平台会话里正式名与旧名镜像同时存在，只摘一套就会把宿主的会话 id / 插话文件带进研究。
+_STRIP_ENV = tuple(p + n for p in ("HELMOPC_", "LOADN_")
+                   for n in ("SESSION_ID", "TURN_ID", "STEER_FILE", "WEBUI_HOME", "STEALTH"))
 # 研究子进程的环境白名单：引擎与它的工具子进程只拿到这些（外加 engine_env 的显式注入与 config.yaml 点名的透传）。
 # 为什么是白名单而不是「全拷贝、再摘掉几个」：从带第三方令牌的终端启动时，--yolo 下的研究员读得到控制面进程里的
 # 每一个密钥，与本研究无关的也在内（实证，R12）。前缀项以「_」结尾；Windows 上环境变量名不分大小写（os.environ 已归一为大写）。
-PASS_ENV_PREFIXES = ("LOADN_", "QUANTMAN_", "WORKDADDY_")
+PASS_ENV_PREFIXES = ("HELMOPC_", "LOADN_", "QUANTMAN_", "WORKDADDY_")
 PASS_ENV_NAMES = frozenset({
     "PATH", "HOME", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "USER", "LOGNAME", "SHELL",
     "TMPDIR", "TMP", "TEMP", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
@@ -76,7 +78,7 @@ TASK_TIMEOUT_MAX_S = 86400
 
 
 def engine_env(root: Path) -> dict[str, str]:
-    """QuantMan 拉起的 loadn 引擎共用的环境增量（CLI 研究与 dashboard 会话同一份）。
+    """QuantMan 拉起的引擎共用的环境增量（CLI 研究与 dashboard 会话同一份）。
 
     - ``QUANTMAN_HOME``：工具层数据根（不设则工具层回落到 ~/.quantman，与研究工作区不在一处）；
     - ``PATH``：把 ``quantman`` 命令行所在目录放到最前（引擎与数字员工要能直接调 ``quantman …``）；
@@ -101,7 +103,8 @@ def engine_env(root: Path) -> dict[str, str]:
 
 
 def research_env(root: Path, provider: str | None = None) -> dict[str, str]:
-    """研究子进程的环境：白名单 + :func:`engine_env` 的显式注入 + config.yaml ``engines.loadn.pass_env`` 点名的透传。
+    """研究子进程的环境：白名单 + :func:`engine_env` 的显式注入 + config.yaml ``engines.helmopc.pass_env`` 点名的透传
+    （只装了旧 loadn 的环境读 ``engines.loadn``）。
 
     实证过的问题（R12）：这里原来是「拷贝全部环境变量、再摘掉 5 个宿主会话变量」——从带密钥的终端启动时，
     研究引擎与它拉起的一切工具子进程都拿得到控制面进程里的每一个密钥，与本研究无关的第三方令牌也在内。
@@ -111,25 +114,25 @@ def research_env(root: Path, provider: str | None = None) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items()
            if k not in _STRIP_ENV
            and (k in PASS_ENV_NAMES or k in names or any(k.startswith(p) for p in allowed))}
-    env["LOADN_HOME"] = str(root / "engine_home")
+    env.update(pair("HOME", str(root / "engine_home")))
     env.update(engine_env(root))
     if provider:
-        env["LOADN_PROVIDER"] = provider
+        env.update(pair("PROVIDER", provider))
     return env
 
 
 def build_cmd(idea: str, *, session_id: str | None = None, resume: str | None = None,
               model: str | None = None, max_turns: int | None = None, yolo: bool = False,
               grind: bool = True, task_timeout_s: float | None = None) -> list[str]:
-    """argv 契约：想法恒为 argv[-1]，全部旗标在 ``--`` 之前（同 loadn-web 的 build_argv）。
+    """argv 契约：想法恒为 argv[-1]，全部旗标在 ``--`` 之前（同控制面的 build_argv）。
 
     ``--grind``（缺省开）：引擎的完工自检——模型想以纯文本收工时，核对任务里提到的产物路径是否真的存在，
     不存在就续战。研究任务的「做完了」不能只凭模型一句话。
     ``--task-timeout``：研究员派出的单个子代理（审稿人 / 风控官 / 调研员）最多跑多少秒；给了才传
-    （没给走引擎自己的缺省或环境变量 ``LOADN_TASK_TIMEOUT_S``，也保证指到旧引擎时零影响）。
+    （没给走引擎自己的缺省或环境变量 ``HELMOPC_TASK_TIMEOUT_S``，也保证指到旧引擎时零影响）。
     别人的研究目录的拒绝规则不走 argv，而是写进引擎数据根的全局 ``settings.json``（见 :func:`research`）。
     """
-    cmd = [*resolve_loadn_bin(), "-p", "--verbose", "--output-format", "stream-json"]
+    cmd = [*resolve_engine_bin(), "-p", "--verbose", "--output-format", "stream-json"]
     if yolo:
         cmd.append("--dangerously-skip-permissions")
     if grind:
@@ -190,7 +193,7 @@ def write_brief(ws: Path, idea: str, root: Path, env: dict[str, str], model: str
         "{{FINHACK_SERVER}}": env.get("QUANTMAN_FINHACK_SERVER") or DEFAULT_FINHACK_SERVER,
         "{{ROLE}}": prof_p.read_text(encoding="utf-8") if prof_p else "",
         # 研究声明里要写「所用模型」：能从配置里知道就先填上，研究员不必猜
-        "{{MODEL}}": (env.get("LOADN_MODEL") or model or "").strip()
+        "{{MODEL}}": (get_env("MODEL", env) or model or "").strip()
         or "（配置里未指定模型名：以会话记录里的实际模型为准）",
     }
     text = tmpl_p.read_text(encoding="utf-8")
@@ -270,12 +273,12 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     实测需要它：模型网关连续 5 次首响超时后进程会挂着不退，没有墙钟就得人工去杀。
 
     ``endpoint``：端点池选出的端点（``quantman.pool.Endpoint.env()``），盖过配置里的缺省端点；``endpoint_name``
-    只用于落盘记录这一轮用的是谁。``steer``：给引擎设插话文件（loadn 的 ``LOADN_STEER_FILE``），运行中可经
+    只用于落盘记录这一轮用的是谁。``steer``：给引擎设插话文件（``HELMOPC_STEER_FILE``），运行中可经
     ``quantman.steer.append`` 追加；命令行的自由研究关掉它（没有页面往里写）。
 
     ``task_timeout_s``：研究员派出的单个子代理的上限（秒）→ ``--task-timeout``。到点被掐的子代理成果不回传
     ——写死的 300 秒把两个研究任务的独立复核（审稿人 / 风控官）连掐 6 次就是这么来的；不给则走引擎缺省
-    （3600，或环境变量 ``LOADN_TASK_TIMEOUT_S``）。
+    （3600，或环境变量 ``HELMOPC_TASK_TIMEOUT_S``）。
     """
     if not idea or not idea.strip():
         raise ValueError("想法不能为空")
@@ -294,10 +297,10 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     if steer:
         from . import steer as steer_mod
 
-        env["LOADN_STEER_FILE"] = str(steer_mod.ensure(ws))      # research_env 已剔掉宿主会话的；这里给这一份工作区自己的
+        env.update(pair("STEER_FILE", str(steer_mod.ensure(ws))))      # research_env 已剔掉宿主会话的；这里给这一份工作区自己的
     if not resume:
         write_brief(ws, idea, root, env, model=model or "")
-    # 别人的研究目录 → 引擎数据根的全局拒绝规则（引擎加载 $LOADN_HOME/settings.json；bypass 也不豁免）。
+    # 别人的研究目录 → 引擎数据根的全局拒绝规则（引擎加载它数据根下的 settings.json；bypass 也不豁免）。
     # 每次启动前重写一遍：没跑过 init 的数据根、或配置改过，规则都与 config.yaml 保持一致。
     private = private_dirs_from_env(env)
     if private:
@@ -306,7 +309,7 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
                     max_turns=max_turns, yolo=yolo, grind=grind, task_timeout_s=task_timeout_s)
     sid = resume or session_id or cmd[cmd.index("--session-id") + 1]
     meta: dict[str, Any] = {"idea": idea, "session_id": sid, "workspace": str(ws),
-                            "provider": (endpoint or {}).get("LOADN_PROVIDER") or provider or env.get("LOADN_PROVIDER"),
+                            "provider": get_env("PROVIDER", endpoint or {}) or provider or get_env("PROVIDER", env),
                             "endpoint": endpoint_name, "yolo": yolo, "grind": grind, "resumed": bool(resume),
                             "tag": tag, "steer": bool(steer), "task_timeout_s": task_timeout_s,
                             "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
@@ -357,7 +360,7 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     # 模型输出退化：引擎报成功，但最后一段话是多语种乱码，或者只跑了一两轮、一个文件都没写——不当作做完
     if result.get("subtype") == "success":
         deg = detect_degenerate(ws, result, last_text)
-        fake = str(provider or env.get("LOADN_PROVIDER") or "").lower() == "fake"
+        fake = str(provider or get_env("PROVIDER", env) or "").lower() == "fake"
         if deg and not deg["garbled"] and (not tag or fake):
             deg = None          # 「空转收工」只对无人值守的真实研究（task run / 基准带 tag）判；自由研究一问一答不写文件、
             #                     fake 引擎的冒烟一轮就完，都是正常的
@@ -366,7 +369,7 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
             out(f"[退化输出] {deg['why']}——不当作做完：按异常中断处理（续跑 / 换端点）")
             rc = 6
     meta["exit_code"] = rc
-    meta["model"] = (model_seen or (endpoint or {}).get("LOADN_MODEL") or env.get("LOADN_MODEL") or model or "")
+    meta["model"] = (model_seen or get_env("MODEL", endpoint or {}) or get_env("MODEL", env) or model or "")
     meta["timed_out"] = timed_out.is_set()
     meta["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     if result:

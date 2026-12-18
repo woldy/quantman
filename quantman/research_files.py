@@ -227,9 +227,10 @@ def read_bytes(path: Path, cap: int = MAX_FILE_BYTES) -> bytes:
 
 
 def render_html(ws: Path, path: Path) -> str:
-    """Markdown → 消毒过的自包含 HTML（loadn 导出器）。环境里没有渲染器时如实报 501。"""
+    """Markdown → 消毒过的自包含 HTML（控制面的导出器）。环境里没有渲染器时如实报 501。"""
     try:
-        from loadn_webui.exporter import md_to_html
+        from .engine import exporter
+        md_to_html = exporter("md_to_html")
     except ImportError as e:
         raise FileError(501, "当前环境没有 Markdown 渲染器") from e
     text = read_bytes(path, cap=MAX_MD_BYTES).decode("utf-8", errors="replace")

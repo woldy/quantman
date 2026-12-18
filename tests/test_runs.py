@@ -104,7 +104,7 @@ def test_domain_comes_from_front_matter_then_falls_back_by_id():
 
 
 def test_tool_catalog_matches_the_engine_tool_surface():
-    """能力页的 17 个工具必须与引擎实际加载的 loadn.ext 工具面一致：少一个是黑盒，多一个是骗人。"""
+    """能力页的 17 个工具必须与引擎实际加载的扩展工具面一致：少一个是黑盒，多一个是骗人。"""
     import importlib.util
 
     from quantman.paths import packs_dir

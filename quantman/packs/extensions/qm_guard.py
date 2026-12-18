@@ -1,4 +1,4 @@
-"""QuantMan 命令守卫（loadn.ext 进程内钩子）：别人的研究目录，Bash / 代码写入层面逐段判。
+"""QuantMan 命令守卫（引擎进程内钩子）：别人的研究目录，Bash / 代码写入层面逐段判。
 
 引擎的权限拒绝规则对 Bash 是「每个子命令都命中才拒」；这里补那道缝——``find … | head``、
 ``cd x && cat …``、heredoc 与脚本正文里的私有路径都拦（判定核心在 ``quantman.guard``）。

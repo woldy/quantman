@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "quantman"
 version = "0.1.0"
-description = "QuantMan: an open-source quantitative research agent — give it a research task and it returns a report whose every number can be traced to a result file (built on loadn; finhack / qlib as pluggable research backends)"
+description = "QuantMan: an open-source quantitative research agent — give it a research task and it returns a report whose every number can be traced to a result file (built on HelmOPC, formerly loadn; finhack / qlib as pluggable research backends)"
 readme = "README.md"
 # 许可（2026-12-12 所有权人选定）：GPL-3.0，与 finhack 同款。v0.1.0 起按 GPL-3.0-or-later 发布，LICENSE、NOTICE 与各文档同一口径。
 license = "GPL-3.0-or-later"
@@ -15,7 +15,7 @@ authors = [{ name = "QuantMan contributors" }]
 # 关键词按国际检索习惯写：PyPI 与搜索引擎上，别人搜的是「quantitative research」「LLM agent」「backtesting」，不是只有中文圈认识的项目名
 keywords = ["quantitative-research", "quantitative-finance", "llm-agent", "ai-agent", "factor-investing",
             "backtesting", "research-reproducibility", "lookahead-bias", "survivorship-bias", "portfolio",
-            "quant", "loadn", "finhack"]
+            "quant", "helmopc", "loadn", "finhack"]
 classifiers = [
   "Development Status :: 2 - Pre-Alpha",
   "Environment :: Console",
@@ -31,14 +31,17 @@ classifiers = [
   "Topic :: Office/Business :: Financial :: Investment",
   "Topic :: Scientific/Engineering",
 ]
-# loadn 是唯一的 agent 框架依赖（PyPI）。>=0.7.96：白标缝（server.frontend_dist / loadn.webui.routers）、
-# 完工自检两类误判修复、可配的 Task 子代理超时（--task-timeout）都在里面；`quantman doctor` 会探测并给出提示。
-# <0.8：兼容上界——控制面与引擎的契约（server.frontend_dist、routers 入口点组、stream-json 事件名）按 minor 版本走，
+# HelmOPC 是唯一的 agent 框架依赖（PyPI；2026-12 由 loadn 更名，v0.9 起包名 helmopc）。
+# >=0.9.4：正式名齐备（helmopc / helmopc_webui 包、HELMOPC_* 环境变量、engines.helmopc 配置节、helmopc.webui.routers
+# 入口点组）且带白标缝、完工自检修复、可配的 Task 子代理超时；0.9.2–0.9.4 是老装迁移的过渡期修复，取最后一个。
+# <0.10：兼容上界——v1.0 上游要移除旧名兼容层（import loadn / loadn 命令 / LOADN_*），本项目跟到那一版再放开；
+# 控制面与引擎的契约（server.frontend_dist、routers 入口点组、stream-json 事件名）按 minor 版本走，
 # 上游出破坏性变更时由本项目的夜间回归先红，而不是让每一个 `pip install` 的用户先红。
+# 只装了旧 loadn（0.7.x）的环境不经 pip 依赖也还能跑：代码按「helmopc 优先、loadn 兜底」解析（quantman/engine.py）。
 # finhack 不作为 Python 依赖（外部程序，CLI/HTTP 调用）。
 # 注意：[project.urls] 这样的表头必须放在这些键之后——表头之后的键都归那张表（实测踩过：dependencies 被挤进 urls，包就没有依赖了）。
 dependencies = [
-  "loadn[webui]>=0.7.96,<0.8",
+  "helmopc[webui]>=0.9.4,<0.10",
 ]
 [project.urls]
 Homepage = "https://quantman.cn"
@@ -102,10 +105,14 @@ lab-talib = [
 
 [project.scripts]
 quantman = "quantman.cli:main"
-# 引擎包装：控制面起引擎用的可执行文件（补齐 QuantMan 环境后再 exec 真 loadn，见 quantman/enginewrap.py）
+# 引擎包装：控制面起引擎用的可执行文件（补齐 QuantMan 环境后再 exec 真引擎，见 quantman/enginewrap.py）
 quantman-engine = "quantman.enginewrap:main"
 
-# 白标缝：loadn-web 控制面装配期自动挂载（晚于内建路由、早于 SPA 兜底；见 loadn docs/EXTENDING.md §1b）
+# 白标缝：控制面装配期自动挂载（晚于内建路由、早于 SPA 兜底；见 HelmOPC docs/EXTENDING.md §1b）。
+# 两个组都声明：helmopc.webui.routers 是正式名；loadn.webui.routers 给只装了旧 loadn（0.7.x）的控制面。
+[project.entry-points."helmopc.webui.routers"]
+quantman = "quantman.api:router"
+
 [project.entry-points."loadn.webui.routers"]
 quantman = "quantman.api:router"
 

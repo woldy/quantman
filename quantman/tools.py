@@ -48,7 +48,7 @@ def load_registry(path: str | Path | None = None) -> list[dict[str, Any]]:
     p = Path(path) if path is not None else registry_path()
     if p is None or not p.is_file():
         raise RegistryError(f"找不到工具注册表：{p}")
-    import yaml  # PyYAML 随 loadn[webui] 安装
+    import yaml  # PyYAML 随 helmopc[webui] 安装
 
     data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     entries = data.get("tools")

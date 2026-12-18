@@ -2,13 +2,13 @@
 
 起因：两个研究任务的独立复核（审稿人 / 风控官）连派 6 次都撞 loadn 写死的 300 秒——
 到点被掐、成果不回传。现在取值链（高→低）：命令行 ``--task-timeout`` > 任务书
-``budget.task_timeout_s``（两者都走 ``loadn --task-timeout``）> 数据根 config.yaml 的
-``engines.loadn.task_timeout_s``（环境变量 ``LOADN_TASK_TIMEOUT_S``）> 引擎缺省 3600。
+``budget.task_timeout_s``（两者都走引擎的 ``--task-timeout``）> 数据根 config.yaml 的
+``engines.helmopc.task_timeout_s``（环境变量 ``HELMOPC_TASK_TIMEOUT_S``）> 引擎缺省 3600。
 
 三条纪律各有对赌：
 - 没给就不传旗标（钉着旧引擎的部署缺省路径零影响）；
 - 给了必须在取值域内（任务书解析、research 入口两处同一把尺）；
-- ``doctor`` 认旗标不认版本号——装的是旧 loadn 时如实告警并指路。
+- ``doctor`` 认旗标不认版本号——装的是不支持它的旧引擎时如实告警并指路。
 """
 from __future__ import annotations
 
@@ -26,7 +26,8 @@ from quantman.agent import (
     research,
 )
 from quantman.cli import main
-from quantman.doctor import TASK_TIMEOUT_FLAG, exit_code, probe_loadn_task_timeout
+from quantman.doctor import TASK_TIMEOUT_FLAG, exit_code, probe_task_timeout
+from quantman.engine import ENGINE
 
 _STUB_ENGINE = (
     "import json,sys\n"
@@ -77,7 +78,7 @@ def test_research_accepts_boundary_values_without_spawning(tmp_path, monkeypatch
 
 
 def test_research_passes_flag_to_engine_and_records_it(tmp_path, monkeypatch):
-    """端到端（桩引擎，与装的是哪版 loadn 无关）：旗标进了引擎 argv、本轮上限落进会话记录。"""
+    """端到端（桩引擎，与装的是哪一代引擎无关）：旗标进了引擎 argv、本轮上限落进会话记录。"""
     seen: dict = {}
     real_build = agent.build_cmd
 
@@ -86,7 +87,7 @@ def test_research_passes_flag_to_engine_and_records_it(tmp_path, monkeypatch):
         return seen["cmd"]
 
     monkeypatch.setattr(agent, "build_cmd", _build)
-    monkeypatch.setattr(agent, "resolve_loadn_bin", lambda: [sys.executable, "-c", _STUB_ENGINE])
+    monkeypatch.setattr(agent, "resolve_engine_bin", lambda: [sys.executable, "-c", _STUB_ENGINE])
     monkeypatch.setattr(agent, "analysis_python", lambda: None)
     rc, result = research("quantman task-timeout smoke", root=tmp_path, provider="fake",
                           task_timeout_s=1200, out=lambda _x: None)
@@ -104,11 +105,11 @@ def test_research_without_task_timeout_records_null(tmp_path):
 
 
 def test_research_real_engine_accepts_the_flag(tmp_path):
-    """真引擎：装的研究用 loadn 必须认 ``--task-timeout``——不认就是钉点太旧
-    （2026-12-15 之前的提交写死 300 秒），`quantman doctor` 的 loadn_task_timeout 会同时告警。"""
+    """真引擎：装的引擎必须认 ``--task-timeout``——不认就是钉点太旧
+    （loadn 2026-12-15 之前的提交写死 300 秒；HelmOPC 全系支持），`quantman doctor` 的 task_timeout 会同时告警。"""
     rc, result = research("quantman task-timeout real engine", root=tmp_path, provider="fake",
                           task_timeout_s=900, out=lambda _x: None)
-    assert rc == 0, "已安装的 loadn 不认 --task-timeout：升级 loadn（见 quantman doctor）"
+    assert rc == 0, "已安装的引擎不认 --task-timeout：升级引擎（见 quantman doctor）"
     assert result.get("subtype") == "success"
 
 
@@ -192,19 +193,21 @@ def test_task_run_rejects_out_of_range_flag(tmp_path, monkeypatch, capsys):
 # ------------------------------------------------------------------ 数据根配置 → 引擎环境
 
 def test_config_engines_task_timeout_becomes_engine_env(tmp_path, monkeypatch):
-    """config.yaml engines.loadn.task_timeout_s 是部署级缺省：命令行研究经 llm_overrides 进引擎环境
-    （dashboard 那条路由 loadn 控制面自己读同一个键）。进程里已有的同名变量优先。"""
+    """config.yaml 引擎段的 task_timeout_s 是部署级缺省：命令行研究经 llm_overrides 进引擎环境
+    （dashboard 那条路由控制面自己读同一个键）。进程里已有的同名变量优先。"""
     from quantman.bootstrap import llm_overrides
-    monkeypatch.delenv("LOADN_TASK_TIMEOUT_S", raising=False)
+    monkeypatch.delenv("HELMOPC_TASK_TIMEOUT_S", raising=False)
     (tmp_path / "config.yaml").write_text(
-        "engines:\n  loadn:\n    task_timeout_s: 2400\n", encoding="utf-8")
-    assert llm_overrides(tmp_path, {}) == {"LOADN_TASK_TIMEOUT_S": "2400"}
-    assert "LOADN_TASK_TIMEOUT_S" not in llm_overrides(tmp_path, {"LOADN_TASK_TIMEOUT_S": "900"})
-    (tmp_path / "config.yaml").write_text("engines:\n  loadn: {}\n", encoding="utf-8")
+        "engines:\n  helmopc:\n    task_timeout_s: 2400\n", encoding="utf-8")
+    # 过渡期正式名与旧名镜像各一份：哪一代的引擎都读得到
+    assert llm_overrides(tmp_path, {}) == {"HELMOPC_TASK_TIMEOUT_S": "2400", "LOADN_TASK_TIMEOUT_S": "2400"}
+    assert "HELMOPC_TASK_TIMEOUT_S" not in llm_overrides(tmp_path, {"HELMOPC_TASK_TIMEOUT_S": "900"})
+    assert "HELMOPC_TASK_TIMEOUT_S" not in llm_overrides(tmp_path, {"LOADN_TASK_TIMEOUT_S": "900"}), "旧名镜像设了也算"
+    (tmp_path / "config.yaml").write_text("engines:\n  helmopc: {}\n", encoding="utf-8")
     assert llm_overrides(tmp_path, {}) == {}
 
 
-# ------------------------------------------------------------------ doctor：装的是旧 loadn 要说
+# ------------------------------------------------------------------ doctor：装的是旧引擎要说
 
 class _CP:
     def __init__(self, stdout="", stderr=""):
@@ -212,27 +215,27 @@ class _CP:
 
 
 def test_doctor_probe_ok_when_flag_present(monkeypatch):
-    monkeypatch.setattr(doctor, "resolve_loadn_bin", lambda: ["/bin/loadn"])
+    monkeypatch.setattr(doctor, "resolve_engine_bin", lambda: ["/bin/helmopc"])
     monkeypatch.setattr(doctor.subprocess, "run", lambda *a, **k: _CP("usage: … [--task-timeout SECONDS] …"))
-    p = probe_loadn_task_timeout()
+    p = probe_task_timeout()
     assert p.status == "ok" and p.required is False and exit_code([p]) == 0
 
 
 def test_doctor_probe_warns_on_old_loadn(monkeypatch):
     """旧 loadn 的 --help 里没有这个旗标：可选项告警（不拦使用），文案说清后果并指路。"""
-    monkeypatch.setattr(doctor, "resolve_loadn_bin", lambda: ["/bin/loadn"])
+    monkeypatch.setattr(doctor, "resolve_engine_bin", lambda: ["/bin/helmopc"])
     monkeypatch.setattr(doctor.subprocess, "run", lambda *a, **k: _CP("usage: … [--max-turns N] …"))
-    p = probe_loadn_task_timeout()
+    p = probe_task_timeout()
     assert p.status == "warn" and p.required is False
     assert "300" in p.detail and "成果不回传" in p.detail
-    assert "升级 loadn" in p.hint
+    assert f"升级 {ENGINE}" in p.hint
     assert exit_code([p]) == 0, "只是告警，不把体检判红"
 
 
 def test_doctor_probe_survives_unrunnable_engine(monkeypatch):
     def _boom(*a, **k):
         raise OSError("no such file")
-    monkeypatch.setattr(doctor, "resolve_loadn_bin", lambda: ["/nope/loadn"])
+    monkeypatch.setattr(doctor, "resolve_engine_bin", lambda: ["/nope/helmopc"])
     monkeypatch.setattr(doctor.subprocess, "run", _boom)
-    p = probe_loadn_task_timeout()
-    assert p.status == "warn" and "无法向 loadn --help 探测" in p.detail
+    p = probe_task_timeout()
+    assert p.status == "warn" and "无法向引擎 --help 探测" in p.detail

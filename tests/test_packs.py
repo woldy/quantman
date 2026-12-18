@@ -1,4 +1,4 @@
-"""packs/ 的内容门：技能与数字员工的 frontmatter 合规、公开内容守围栏、技能过 loadn 供应链扫描。"""
+"""packs/ 的内容门：技能与数字员工的 frontmatter 合规、公开内容守围栏、技能过引擎的供应链扫描。"""
 from __future__ import annotations
 
 import re
@@ -69,7 +69,9 @@ def _agents() -> list[Path]:
 
 
 def test_all_skills_with_valid_frontmatter():
-    from loadn.util import parse_frontmatter
+    from quantman.engine import util
+
+    parse_frontmatter = util().parse_frontmatter
 
     skills = _skills()
     assert {p.parent.name for p in skills} == {
@@ -85,8 +87,12 @@ def test_all_skills_with_valid_frontmatter():
         assert len(body.strip()) > 200, f"{p} 正文过短"
 
 
-def test_skills_pass_loadn_supply_chain_scan():
-    from loadn_webui.security.skill_scan import scan_skill
+def test_skills_pass_engine_supply_chain_scan():
+    import importlib
+
+    from quantman.engine import webui
+
+    scan_skill = importlib.import_module(f"{webui().__name__}.security.skill_scan").scan_skill
 
     for p in _skills():
         res = scan_skill(p.parent)
@@ -94,7 +100,9 @@ def test_skills_pass_loadn_supply_chain_scan():
 
 
 def test_five_agents_with_builtin_tools_only():
-    from loadn.util import parse_frontmatter
+    from quantman.engine import util
+
+    parse_frontmatter = util().parse_frontmatter
 
     agents = _agents()
     assert [p.stem for p in agents] == ["qm-backtest-engineer", "qm-data-analyst", "qm-factor-researcher",
@@ -105,7 +113,7 @@ def test_five_agents_with_builtin_tools_only():
         assert meta.get("name") == p.stem, p
         assert 8 <= len(str(meta.get("description", ""))) <= 160, p
         tools = [t.strip() for t in str(meta.get("tools", "")).split(",") if t.strip()]
-        assert tools and set(tools) <= builtin_ok, (p, tools)   # loadn.ext 工具不在子代理工具面内
+        assert tools and set(tools) <= builtin_ok, (p, tools)   # 引擎扩展工具不在子代理工具面内
         assert "Task" not in tools and "Skill" not in tools, "技能只能经 skills 绑定开放"
         assert len(body.strip()) > 100, p
 

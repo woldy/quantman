@@ -1,6 +1,6 @@
 """serve 的接线级用例：子进程真装配。
 
-导入 loadn_webui.api.app 会在 import 期读取数据根配置并装配中间件，所以必须在一个 env 隔离的
+导入控制面包的 api.app（helmopc_webui / loadn_webui，经 quantman/engine.py 解析）会在 import 期读取数据根配置并装配中间件，所以必须在一个 env 隔离的
 子进程里做（不能在本测试进程里 import，否则会读到跑测试的环境所指向的数据根）。
 """
 from __future__ import annotations
@@ -15,13 +15,16 @@ import pytest
 
 from quantman import __version__, bootstrap
 from quantman.bootstrap import init
+from quantman.engine import ENGINE, pair
 
 PROBE = r'''
 import json
 import os
 from pathlib import Path
-from loadn_webui.api.app import app
+from importlib import import_module
+from quantman.engine import webui
 from fastapi.testclient import TestClient
+app = import_module(f"{webui().__name__}.api.app").app
 out = {}
 # 研究工作区（命令行研究的落点）：产物预览只读它 artifacts/ 与 notes/ 下的文件和顶层 attestations.json
 ws = Path(os.environ["QUANTMAN_HOME"]) / "research" / "20260101-000000-demo"
@@ -54,7 +57,7 @@ with TestClient(app, base_url="http://127.0.0.1:8793") as c:
     r = c.get("/api/qm/health")
     out["health"] = [r.status_code, r.json()]
     r = c.get("/")
-    out["index"] = [r.status_code, "QuantMan" in r.text, "powered by loadn" in r.text, "loadn webui" in r.text]
+    out["index"] = [r.status_code, "QuantMan" in r.text, "powered by HelmOPC" in r.text, "loadn webui" in r.text]
     r = c.get("/research/some/deep/link")
     out["deeplink"] = [r.status_code, "QuantMan" in r.text]
     r = c.get("/api/sessions")
@@ -72,7 +75,7 @@ with TestClient(app, base_url="http://127.0.0.1:8793") as c:
     r = c.get("/api/qm/finhack/backtest_pkl")
     out["proxy_delete"] = r.status_code
     # 建会话会渲染工作区宪法模板并解析角色档案：数据根必须自带这些行为类资产
-    # （pip 安装的 loadn 不随包带 prompts/ 与 profiles/，缺了在这一步 500）
+    # （pip 安装的引擎不随包带 prompts/ 与 profiles/，缺了在这一步 500）
     r = c.post("/api/sessions", json={"title": "wiring probe", "first_message": "probe",
                                        "profile": "chat", "plan_mode": 0})
     body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
@@ -109,7 +112,11 @@ with TestClient(app, base_url="http://127.0.0.1:8793") as c:
     out["approval_redecide"] = [r.status_code, r.json().get("ok"), bool(r.json().get("code"))]
     r = c.get(f"/api/sessions/{sid}/plan")
     out["plan_empty"] = [r.status_code, r.json()]
-    from loadn_webui import db as db_mod
+    from quantman.engine import webui
+
+    from importlib import import_module
+
+    db_mod = import_module(f"{webui().__name__}.db")
     with db_mod.conn() as kc:
         db_mod.kv_set(kc, f"plan:{sid}", json.dumps(
             {"goal": "目标 g", "steps": ["步骤一"], "files": [], "risks": [], "questions": [],
@@ -197,9 +204,9 @@ def _probe(home: Path) -> dict:
     env = {
         "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
         "HOME": str(home),
-        "LOADN_WEBUI_HOME": str(home),          # serve_env 的同义覆盖
-        "LOADN_HOME": str(home / "engine_home"),
-        "LOADN_PROVIDER": "fake",
+        **pair("WEBUI_HOME", str(home)),          # serve_env 的同义覆盖（两代名字都给：哪一代的控制面都读得到）
+        **pair("HOME", str(home / "engine_home")),
+        **pair("PROVIDER", "fake"),
         "QUANTMAN_HOME": str(home),                  # 与 serve --home 同义：/api/qm/* 读同一份数据根
         "QUANTMAN_FINHACK_SERVER": "http://127.0.0.1:9",   # 回环 discard 端口：finhack 服务视为不可达
     }
@@ -223,7 +230,9 @@ def wired(tmp_path_factory) -> dict:
 def test_qm_health_is_mounted_ahead_of_spa_fallback(wired):
     status, body = wired["health"]
     assert status == 200
-    assert body["name"] == "QuantMan" and body["version"] == __version__ and body["loadn"]
+    assert body["name"] == "QuantMan" and body["version"] == __version__
+    # 正式字段是 engine / engine_version；loadn 给旧界面留一版（值同 engine_version）
+    assert body["engine"] == ENGINE and body["engine_version"] and body["loadn"] == body["engine_version"]
     from quantman import api as qm_api
 
     mounted = wired["order"]["qm_route_paths"]
@@ -335,7 +344,7 @@ def test_research_workspace_artifacts_are_listable_and_previewable(wired):
 
 
 def test_session_creation_works_with_data_root_behavior_assets(wired):
-    # 建会话依赖工作区宪法模板（prompts/）与角色档案（profiles/）：pip 形态的 loadn 不带，init 必须补齐
+    # 建会话依赖工作区宪法模板（prompts/）与角色档案（profiles/）：pip 形态的引擎不带，init 必须补齐
     status, sid, profile = wired["create_session"]
     assert status == 200 and sid, wired["create_session"]
     assert profile == "chat", "显式指定的角色档案须生效"
