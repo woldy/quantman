@@ -57,7 +57,31 @@ def test_main_fills_quantman_env_and_never_execs_itself(tmp_path, monkeypatch):
     assert env["QUANTMAN_HOME"] == str(root) and env["PYTHONDONTWRITEBYTECODE"] == "1"
     assert env["QUANTMAN_FINHACK_SERVER"] == "http://127.0.0.1:5055", "数据根配置里的服务地址随环境下发"
     assert env["PATH"].split(os.pathsep)[0] == str(Path(sys.executable).parent), "quantman 命令行排到 PATH 最前"
-    assert "HELMOPC_SESSION_ID" not in env and "LOADN_STEER_FILE" not in env, "宿主会话的标识变量被摘掉"
+    # 包装不摘任何会话标识变量：控制面正是用它们把本会话交给引擎（插话文件 / 轮次标识），
+    # 在这里摘会让 dashboard 的运行中插话与重启后的收养判活双双失效；宿主的值由 serve 摘（见下一条用例）
+    assert env["HELMOPC_SESSION_ID"] == "/host/HELMOPC_SESSION_ID", "控制面给的会话标识原样转交"
+    assert env["LOADN_STEER_FILE"] == "/host/LOADN_STEER_FILE", "两套名字都不动"
+
+
+def test_main_passes_the_control_plane_session_markers_through(tmp_path, monkeypatch):
+    """控制面用 STEER_FILE / TURN_ID 把本会话交给引擎：引擎只从环境变量取插话文件，重启后的收养判活
+    也读引擎进程环境里的轮次标识。包装在 exec 前摘掉它们 = 运行中插话与收养判活双双失效
+    （2026-12-19 独立评审 B-01：修订 5baf89e 曾在这里多摘一遍）。"""
+    root = tmp_path / "home"
+    (root / "engine_home").mkdir(parents=True)
+    (root / CONFIG_NAME).write_text("quantman:\n  finhack_server: http://127.0.0.1:5055\n", encoding="utf-8")
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    monkeypatch.setenv("HELMOPC_HOME", str(root / "engine_home"))
+    monkeypatch.setenv("HELMOPC_ENGINE_BIN", "/x/quantman-engine")
+    for k in ("HELMOPC_STEER_FILE", "HELMOPC_TURN_ID", "LOADN_STEER_FILE", "LOADN_TURN_ID"):
+        monkeypatch.setenv(k, f"/ctl/{k}")
+    monkeypatch.setattr(enginewrap, "resolve_engine_bin", lambda: ["/opt/venv/bin/helmopc"])
+    calls = []
+    monkeypatch.setattr(os, "execvp", lambda file, cmd: calls.append((file, list(cmd), dict(os.environ))))
+    assert enginewrap.main(["-p"]) == 0
+    env = calls[-1][2]
+    for k in ("HELMOPC_STEER_FILE", "HELMOPC_TURN_ID", "LOADN_STEER_FILE", "LOADN_TURN_ID"):
+        assert env[k] == f"/ctl/{k}", f"控制面给引擎的 {k} 不能在包装里被摘掉"
 
 
 def test_apply_serve_env_drops_host_session_vars(tmp_path, monkeypatch):

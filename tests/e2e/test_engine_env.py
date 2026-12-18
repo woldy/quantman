@@ -97,8 +97,16 @@ def test_dashboard_engine_sees_quantman_env(tmp_path):
         assert seen.get("PYTHONDONTWRITEBYTECODE") == "1", "finhack 源码树只读：agent 拉起的一切 Python 都不落字节码"
         assert seen.get("QUANTMAN_FINHACK_SERVER", "").startswith("http://127.0.0.1:")
         assert str(Path(sys.executable).parent) == seen.get("PATH", "").split(":")[0], "quantman 命令行排到 PATH 最前"
+        # 宿主会话的标识不能漏进引擎——但只按「值」判：控制面自己用同名变量把本会话交给引擎
+        # （引擎只从环境变量取插话文件；重启后的收养判活读引擎进程环境里的轮次标识），
+        # 按「名字不出现」判会连控制面自己的值一起摘掉（2026-12-19 独立评审 B-01）
         for name in ("SESSION_ID", "TURN_ID", "STEER_FILE", "STEALTH"):
-            assert f"HELMOPC_{name}" not in seen and f"LOADN_{name}" not in seen, f"宿主会话的 {name} 漏进了引擎"
+            for p in ("HELMOPC_", "LOADN_"):
+                assert seen.get(p + name) != f"/host/{name}", f"宿主会话的 {name} 漏进了引擎"
+        # 控制面给引擎的插话文件与轮次标识必须到得了引擎，否则运行中插话与收养判活都失效
+        want = "HELMOPC_" if ENGINE == "helmopc" else "LOADN_"
+        assert seen.get(want + "STEER_FILE"), "控制面给引擎的插话文件路径没到引擎——运行中插话会失效"
+        assert seen.get(want + "TURN_ID"), "控制面给引擎的轮次标识没到引擎——重启后的收养判活会失效"
     finally:
         proc.terminate()
         try:

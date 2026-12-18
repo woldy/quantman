@@ -24,8 +24,11 @@ HelmOPC 是 loadn 的新名字（2026-12 更名；v0.9 起包名 `helmopc`，v1.
   `loadn_seams` → `engine_seams`、`loadn_task_timeout` → `task_timeout`。白标缝探测两代的入口点组名都认。
 - **接口**：`/api/qm/health` 与能力接口新增 `engine` / `engine_version` 字段（`loadn` 字段给旧界面留一版，值同 `engine_version`）。
 - **研究子进程的环境**：两代前缀（`HELMOPC_` / `LOADN_`）的宿主会话变量都摘掉——helmopc 平台的会话里两套同时存在，
-  只摘一套会把宿主的会话 id / 插话文件带进研究。`quantman serve` 与引擎包装（dashboard 会话那条路）现在也摘：
-  此前只有命令行研究这条路摘，从平台会话里起服务时宿主的插话文件会经控制面传给引擎。
+  只摘一套会把宿主的会话 id / 插话文件带进研究。`quantman serve` 现在也摘（此前只有命令行研究这条路摘，
+  从平台会话里起服务时宿主的插话文件会经控制面传给引擎）。**引擎包装不摘**：控制面起引擎时正是用
+  `HELMOPC_STEER_FILE` / `HELMOPC_TURN_ID`（旧名镜像同理）把本会话交给引擎——引擎只从环境变量取插话文件，
+  重启后的收养判活也读引擎进程环境里的轮次标识；在包装里摘会让 dashboard 会话的运行中插话与收养判活双双失效。
+  控制面的环境在启动前已经干净，它起的引擎自然干净，包装不需要也不能再摘一遍。
 - **部署**：镜像与编排的构建参数改名 `LOADN_SPEC` → `HELMOPC_SPEC`；`.env` 与 `compose.yaml` 的端点变量用 `HELMOPC_*`
   （没写新名时沿用 v0.1.0 的 `LOADN_*`）；源码包脚本是 `deploy/make-helmopc-tarball.sh`，目录 `deploy/helmopc/`。
 - **依赖约束**：`helmopc==0.9.4`（其余依赖在 helmopc 0.9.4 下 `pip check` 无缺）；夜间回归的「上界之外」作业改盯 HelmOPC。

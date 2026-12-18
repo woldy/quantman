@@ -8,6 +8,12 @@
 ``config.yaml`` 的 ``engines.loadn.bin`` 显式给了则优先）；本进程在 exec 之前按数据根补齐与命令行研究同一份环境
 （:func:`quantman.agent.engine_env`）。数据根从 ``$LOADN_HOME`` 反推（它在白名单里，一定在）。
 exec 保留 pid，控制面的收尸与判活不受影响。
+
+**不摘任何会话标识变量**：控制面起引擎时正是用 ``HELMOPC_STEER_FILE`` / ``HELMOPC_TURN_ID``（旧名镜像同理）把
+「本会话」交给引擎——引擎只从环境变量取插话文件，控制面重启后的收养判活也靠读引擎进程环境里的轮次标识。
+在这里摘掉它们，dashboard 会话里的运行中插话与重启后的收养都会失效。宿主平台会话的同名变量由
+:func:`quantman.server.apply_serve_env` 在启动控制面**之前**摘掉（控制面的环境干净了，它起的引擎自然干净），
+包装继承的就是那份环境，不需要、也不能再摘一遍。
 """
 from __future__ import annotations
 
@@ -50,9 +56,6 @@ def main(argv: list[str] | None = None) -> int:
     from .agent import engine_env
 
     os.environ.update(engine_env(root))
-    from .agent import strip_host_session
-
-    strip_host_session(os.environ)      # 宿主平台会话的标识变量不进引擎（与命令行研究同一份清单）
     cmd = [*real_engine_cmd(), *args]
     try:
         os.execvp(cmd[0], cmd)

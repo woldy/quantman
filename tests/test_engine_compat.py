@@ -148,14 +148,15 @@ def test_upsert_leaves_the_legacy_section_when_both_exist(tmp_path):
 def test_env_endpoints_read_legacy_names_and_official_wins(tmp_path):
     from quantman.llm import resolve
 
-    legacy = E.legacy_prefix()
+    # 期望值写死：装的是哪一代引擎，正式前缀与旧前缀就是哪一套（不用被测函数算期望）
+    official, legacy = ("HELMOPC_", "LOADN_") if E.ENGINE == "helmopc" else ("LOADN_", "HELMOPC_")
     (tmp_path / "config.yaml").write_text(
         f"engines:\n  {E.config_key()}: {{provider: '', base_url: '', api_key: '', model: ''}}\n",
         encoding="utf-8")
     cfg = resolve(tmp_path, environ={legacy + "BASE_URL": "https://env/v1", legacy + "API_KEY": "sk-e"})
     assert cfg.base_url == "https://env/v1" and cfg.sources["base_url"] == legacy + "BASE_URL"
-    both = resolve(tmp_path, environ={E.var("BASE_URL"): "https://new/v1", legacy + "BASE_URL": "https://old/v1"})
-    assert both.base_url == "https://new/v1" and both.sources["base_url"] == E.var("BASE_URL")
+    both = resolve(tmp_path, environ={official + "BASE_URL": "https://new/v1", legacy + "BASE_URL": "https://old/v1"})
+    assert both.base_url == "https://new/v1" and both.sources["base_url"] == official + "BASE_URL"
 
 
 def test_code_paths_follow_a_simulated_legacy_install(tmp_path, monkeypatch):
