@@ -50,6 +50,11 @@ def serve_env(root: Path) -> dict[str, str]:
 
 
 def apply_serve_env(root: Path) -> None:
+    from .agent import strip_host_session
+
+    # 先摘掉宿主平台会话的标识变量（从平台会话里起 serve 时它们在环境里，会经白名单传给引擎），
+    # 再给 QuantMan 自己的那一份——顺序不能反：清单里有 WEBUI_HOME，后摘会把自己刚设的控制面数据根也摘掉
+    strip_host_session(os.environ)
     os.environ.update(serve_env(root))
 
 

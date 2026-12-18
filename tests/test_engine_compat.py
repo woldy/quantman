@@ -186,3 +186,81 @@ def test_routers_entry_points_are_declared_for_both_generations():
     eps = pyproject["project"]["entry-points"]
     assert eps["helmopc.webui.routers"] == {"quantman": "quantman.api:router"}
     assert eps["loadn.webui.routers"] == {"quantman": "quantman.api:router"}
+
+
+TEMPLATE_BLOCK = """\
+engines:
+  default: {KEY}           # {KEY} 是唯一的 agent 引擎
+  {KEY}:                   # 模型端点：`quantman model set --preset <预设> --api-key-stdin` 写这一段
+    # 模型端点：`quantman model set` 会改写这四行；也可留空改用环境变量 XXX_*
+    # provider: openai_compat（GLM / DeepSeek / Qwen / OpenAI / Ollama / vLLM）| anthropic（Anthropic 形态）
+    # base_url 例：https://open.bigmodel.cn/api/paas/v4 · https://api.deepseek.com/v1
+    # 也可留空改用环境变量 XXX_PROVIDER / XXX_API_KEY / XXX_MODEL（容器部署走这条）
+    provider: "openai_compat"
+    base_url: "https://old.example/v1"
+    api_key: "sk-old-1234567890"
+    model: "m1"
+    # 我的备注：超时别改
+    task_timeout_s: 2400
+    # pass_env: [SSH_AUTH_SOCK, MYAPP_]   # 研究子进程额外透传的环境变量
+    pass_env: [SSH_AUTH_SOCK, MYAPP_]
+"""
+
+
+def test_rewrite_keeps_comments_and_other_keys_in_place():
+    """引擎段的原地改写：端点四个字段换新值，其余的键与每一行注释都留在原位、次序不变
+    （独立评审查出：此前整段重建会删掉段内的独立注释行与 init 模板里的三行说明）。两代引擎环境都跑。"""
+    from quantman.llm import OPENAI_COMPAT, upsert_engine_section
+
+    text = ("server:\n  port: 8793\n" + TEMPLATE_BLOCK.replace("{KEY}", E.config_key())
+            + "quantman:\n  finhack_bin: \"/x/finhack\"\n")
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="https://new.example/v1",
+                                api_key="sk-new-1234567890", model="m9")
+    data = yaml.safe_load(out)
+    sec = data["engines"][E.config_key()]
+    assert (sec["provider"], sec["base_url"], sec["api_key"], sec["model"]) == (
+        OPENAI_COMPAT, "https://new.example/v1", "sk-new-1234567890", "m9")
+    assert sec["task_timeout_s"] == 2400 and sec["pass_env"] == ["SSH_AUTH_SOCK", "MYAPP_"], "段里别的键不许丢"
+    assert data["server"]["port"] == 8793 and data["quantman"]["finhack_bin"] == "/x/finhack"
+    lines = out.splitlines()
+    # 独立成行的生成注释只有一份（节名那一行的行尾注释是另一句，不算）
+    assert sum(1 for ln in lines if ln.strip().startswith("# 模型端点：")) == 1
+    assert sum(1 for ln in lines if ln.strip().startswith("# provider: openai_compat")) == 1, "生成的注释不重复"
+
+    def at(needle: str) -> int:
+        return next(i for i, ln in enumerate(lines) if ln.strip().startswith(needle))
+
+    order = ["# 模型端点：", "# provider: openai_compat", "# base_url 例", "# 也可留空改用环境变量", "provider:",
+             "base_url:", "api_key:", 'model: "m9"', "# 我的备注：超时别改", "task_timeout_s: 2400",
+             "# pass_env: [", "pass_env: ["]
+    positions = [at(x) for x in order]
+    assert positions == sorted(positions), "注释与键留在原位、次序不变"
+
+
+def test_model_set_refuses_odd_indent_and_leaves_the_file_untouched(tmp_path, capsys):
+    """引擎段被手工缩进成 4 空格：报错退出、配置一个字节不动（独立评审实测：此前退出码 0，写完后文件无法解析）。"""
+    from quantman.cli import main
+
+    key = E.config_key()
+    for variant in (f"engines:\n    default: {key}\n    {key}:\n      provider: old\n",
+                    f"engines:\n  default: {key}\n    {key}:\n      provider: old\n"):
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text("# 配置\nserver:\n  port: 8793\n" + variant + "quantman:\n  finhack_bin: \"/x/finhack\"\n",
+                       encoding="utf-8")
+        before = cfg.read_bytes()
+        assert main(["model", "set", "--home", str(tmp_path), "--model", "m2"]) == 2
+        assert "两空格缩进" in capsys.readouterr().err
+        assert cfg.read_bytes() == before, "拒写时配置一个字节都不能动"
+        assert not (tmp_path / "config.yaml.tmp").exists()
+
+
+@pytest.mark.skipif(E.ENGINE != "helmopc", reason="旧节搬成新名只发生在 helmopc 那一代")
+def test_default_line_comment_follows_the_rename(tmp_path):
+    """搬节时 `default:` 那一行的行尾注释里的旧名一并改——别留一句「loadn 是唯一的 agent 引擎」的错话。"""
+    from quantman.llm import set_config
+
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(V010_CONFIG, encoding="utf-8")
+    set_config(tmp_path, model="m2")
+    text = cfg_path.read_text(encoding="utf-8")
+    assert "  default: helmopc   # helmopc 是唯一的 agent 引擎" in text and "loadn 是唯一的" not in text

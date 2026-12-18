@@ -489,6 +489,9 @@ def _model_cmd(args: argparse.Namespace) -> int:
         except FileNotFoundError as e:
             print(f"quantman model set：{e}", file=sys.stderr)
             return 2
+        except ValueError as e:      # 配置不是标准形态、改写会写坏——没有改动（见 llm.upsert_engine_section）
+            print(f"quantman model set：{e}", file=sys.stderr)
+            return 2
         print(f"已写入 {cfg.config_path}（权限 0600）")
         print(render(cfg))
         print("\n下一步：quantman model test   # 真打一次端点确认能通")

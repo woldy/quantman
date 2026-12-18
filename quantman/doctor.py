@@ -295,8 +295,11 @@ def probe_llm(root: Path | None = None, *, online: bool = False) -> Probe:
     cfg = resolve(root)
     if not cfg.configured:
         detail = "未配置模型端点" + ("（会回落到 ~/.claude/settings.json）" if cfg.fallback else "")
+        from .engine import var
+
         return Probe("llm", "fail", True, detail,
-                     "quantman model set --preset <预设> --api-key-stdin；或设 LOADN_BASE_URL / LOADN_API_KEY / LOADN_MODEL")
+                     f"quantman model set --preset <预设> --api-key-stdin；或设 "
+                     f"{var('BASE_URL')} / {var('API_KEY')} / {var('MODEL')}")
     where = "，".join(f"{k}←{v}" for k, v in cfg.sources.items() if v) or "config.yaml"
     detail = f"{cfg.provider or '未指定'} {cfg.base_url} [{cfg.model or '未指定'}] key {mask_key(cfg.api_key) or '无'}"
     if not cfg.model:

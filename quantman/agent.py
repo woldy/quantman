@@ -38,17 +38,30 @@ from .doctor import (
     analysis_python,
     resolve_engine_bin,
 )
-from .engine import get_env, pair
+from .engine import both_prefixes, get_env, pair
 from .paths import data_root, packs_dir
 
 # 宿主平台（HelmOPC / 曾用名 loadn-web）注入的会话变量：从平台会话里跑 quantman 时必须摘掉，避免与宿主会话串台。
 # 两代前缀都摘：平台会话里正式名与旧名镜像同时存在，只摘一套就会把宿主的会话 id / 插话文件带进研究。
-_STRIP_ENV = tuple(p + n for p in ("HELMOPC_", "LOADN_")
-                   for n in ("SESSION_ID", "TURN_ID", "STEER_FILE", "WEBUI_HOME", "STEALTH"))
+HOST_SESSION_ENV = tuple(p + n for p in both_prefixes()
+                          for n in ("SESSION_ID", "TURN_ID", "STEER_FILE", "WEBUI_HOME", "STEALTH"))
+_STRIP_ENV = HOST_SESSION_ENV   # 旧名
+
+
+def strip_host_session(env) -> list[str]:
+    """从环境里摘掉宿主平台会话的标识变量（两代前缀都摘），返回摘掉的键。
+
+    命令行研究（白名单里本来就没有）、serve、引擎包装三条路共用：从平台会话里起服务时，宿主的会话 id / 插话文件
+    会经环境传到控制面再传给引擎——研究员就会去读别人的插话文件。
+    """
+    gone = [k for k in HOST_SESSION_ENV if k in env]
+    for k in gone:
+        env.pop(k, None)
+    return gone
 # 研究子进程的环境白名单：引擎与它的工具子进程只拿到这些（外加 engine_env 的显式注入与 config.yaml 点名的透传）。
 # 为什么是白名单而不是「全拷贝、再摘掉几个」：从带第三方令牌的终端启动时，--yolo 下的研究员读得到控制面进程里的
 # 每一个密钥，与本研究无关的也在内（实证，R12）。前缀项以「_」结尾；Windows 上环境变量名不分大小写（os.environ 已归一为大写）。
-PASS_ENV_PREFIXES = ("HELMOPC_", "LOADN_", "QUANTMAN_", "WORKDADDY_")
+PASS_ENV_PREFIXES = (*both_prefixes(), "QUANTMAN_", "WORKDADDY_")
 PASS_ENV_NAMES = frozenset({
     "PATH", "HOME", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "USER", "LOGNAME", "SHELL",
     "TMPDIR", "TMP", "TEMP", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",

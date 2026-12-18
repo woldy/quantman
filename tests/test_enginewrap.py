@@ -44,6 +44,8 @@ def test_main_fills_quantman_env_and_never_execs_itself(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "environ", dict(os.environ))
     monkeypatch.setenv("HELMOPC_HOME", str(root / "engine_home"))
     monkeypatch.setenv("HELMOPC_ENGINE_BIN", "/x/quantman-engine")   # 控制面就是这么起本包装的
+    for k in ("HELMOPC_SESSION_ID", "LOADN_STEER_FILE"):   # 从平台会话里起服务：宿主会话的标识不能带进引擎
+        monkeypatch.setenv(k, f"/host/{k}")
     monkeypatch.delenv("QUANTMAN_HOME", raising=False)
     monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
     monkeypatch.setattr(enginewrap, "resolve_engine_bin", lambda: ["/opt/venv/bin/helmopc"])
@@ -55,6 +57,17 @@ def test_main_fills_quantman_env_and_never_execs_itself(tmp_path, monkeypatch):
     assert env["QUANTMAN_HOME"] == str(root) and env["PYTHONDONTWRITEBYTECODE"] == "1"
     assert env["QUANTMAN_FINHACK_SERVER"] == "http://127.0.0.1:5055", "数据根配置里的服务地址随环境下发"
     assert env["PATH"].split(os.pathsep)[0] == str(Path(sys.executable).parent), "quantman 命令行排到 PATH 最前"
+    assert "HELMOPC_SESSION_ID" not in env and "LOADN_STEER_FILE" not in env, "宿主会话的标识变量被摘掉"
+
+
+def test_apply_serve_env_drops_host_session_vars(tmp_path, monkeypatch):
+    """从平台会话里起 serve：宿主会话的 id / 插话文件不能留在控制面的环境里（它会经白名单传给引擎）。"""
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    monkeypatch.setenv("HELMOPC_SESSION_ID", "host")
+    monkeypatch.setenv("LOADN_STEER_FILE", "/host/steer.jsonl")
+    server.apply_serve_env(tmp_path)
+    assert "HELMOPC_SESSION_ID" not in os.environ and "LOADN_STEER_FILE" not in os.environ
+    assert os.environ["HELMOPC_WEBUI_HOME"] == str(tmp_path)
 
 
 def test_main_refuses_without_a_data_root(monkeypatch, capsys):

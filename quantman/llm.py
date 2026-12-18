@@ -212,7 +212,11 @@ def resolve(root: Path | None = None, environ: dict[str, str] | None = None) -> 
 
 
 # ---------------------------------------------------------------- 写入
-def _render_block(provider: str, base_url: str, api_key: str, model: str, p: str = "HELMOPC_") -> list[str]:
+def _render_block(provider: str, base_url: str, api_key: str, model: str, p: str | None = None) -> list[str]:
+    from .engine import prefix
+
+    p = p or prefix()
+
     def q(v: str) -> str:
         return json.dumps(v, ensure_ascii=False)      # JSON 字符串是合法 YAML，且能吃掉 # : 等特殊字符
     return [
@@ -227,6 +231,15 @@ def _render_block(provider: str, base_url: str, api_key: str, model: str, p: str
 
 def _indent(line: str) -> int:
     return len(line) - len(line.lstrip(" "))
+
+
+def _rename_default_line(line: str, old_key: str, key: str) -> str:
+    """``default: loadn   # loadn 是唯一的 agent 引擎`` → 换成新名；行尾注释里的旧名一并改，别留一句错话。"""
+    head, sep, comment = line.partition("#")
+    head = head.replace(f"default: {old_key}", f"default: {key}", 1).rstrip()
+    if sep and old_key in comment:
+        return f"{head}   #{comment.replace(old_key, key, 1)}"
+    return head + sep + comment
 
 
 _ENDPOINT_KEYS = ("provider", "base_url", "api_key", "model")
@@ -245,30 +258,81 @@ def _sub_end(lines: list[str], sub: int, end: int) -> int:
     return end
 
 
-def _keep_other_keys(lines: list[str], sub: int, sub_end: int) -> list[str]:
-    """引擎段里端点四个字段与注释以外的行原样留下（task_timeout_s、pass_env、bin……）。
+def _odd_indent_lines(lines: list[str], start: int, end: int, names: tuple[str, ...]) -> list[str]:
+    """``engines:`` 段里缩进不是两个空格的引擎节 / ``default:`` 行（模板是两空格；别的缩进说明被人手工改过）。"""
+    pat = re.compile(r"^(\s+)(" + "|".join(re.escape(n) for n in names) + r"):\s*(#.*)?$")
+    out = []
+    for j in range(start + 1, end):
+        m = pat.match(lines[j])
+        if m and _indent(lines[j]) != 2:
+            out.append(lines[j].strip())
+    return out
 
-    此前整段替换会把它们一并删掉——一次 ``quantman model set --model x`` 就把部署级配置清空（v0.1.0 的缺陷）。
+
+def _same_comment(a: str, b: str) -> bool:
+    """两句注释是不是同一句（比开头 10 个字符：同一句注释在不同版本里只改过后半句）。"""
+    return a.strip()[:10] == b.strip()[:10]
+
+
+def _rewrite_section(old: list[str], body: list[str]) -> list[str]:
+    """引擎段的原地改写：端点四个字段换成新值，段里其余的键与注释留在原位。
+
+    - 旧段里有的端点字段：在原来那一行换成新值；没有的补在最后一个端点字段之后（一个都没有就补在段首）；
+    - 只重写本函数自己生成的那两句注释（同位置重新生成，不重复）；其余注释——用户的手写备注、init 模板里的
+      示例说明——原样保留；
+    - 段里的其他键（task_timeout_s、pass_env、bin……）不动。
+    v0.1.0 是整段替换：一次 ``quantman model set --model x`` 就把部署级配置清空（本分支已修），
+    独立评审又查出「段内的独立注释行被删」——这里一并修掉。
     """
-    kept: list[str] = []
-    for ln in lines[sub + 1:sub_end]:
-        s = ln.strip()
-        if not s or s.startswith("#"):
+    rendered = {ln.split(":", 1)[0].strip(): ln for ln in body if not ln.lstrip().startswith("#")}
+    comments = [ln for ln in body if ln.lstrip().startswith("#")]
+    out: list[str] = []
+    seen: set[str] = set()
+    last_ep: int | None = None
+    for ln in old:
+        hit = next((c for c in comments if _same_comment(ln, c)), None)
+        if hit is not None:
+            out.append(hit)                      # 本函数生成的注释：在原来那一行换成重新生成的（前缀可能变了）
             continue
         m = _KEY_RE.match(ln)
-        if m and _indent(ln) == 4 and m.group(2) in _ENDPOINT_KEYS:
-            continue
-        kept.append(ln)
-    return kept
+        k = m.group(2) if m and _indent(ln) == 4 else None
+        if k in rendered:
+            out.append(rendered[k])              # 端点字段：在原来那一行换成新值
+            seen.add(k)
+            last_ep = len(out)
+        else:
+            out.append(ln)                       # 其余的键、注释、空行：原样留在原位
+    missing = [rendered[k] for k in _ENDPOINT_KEYS if k not in seen]
+    if last_ep is None:
+        # 旧段里没有端点字段：有生成的注释就补在最后一句生成注释之后，否则（注释 + 端点字段）放段首
+        pos = max((i for i, ln in enumerate(out) if any(_same_comment(ln, c) for c in comments)), default=-1)
+        if pos < 0:
+            return comments + missing + out
+        out[pos + 1:pos + 1] = missing
+        return out
+    out[last_ep:last_ep] = missing                # 旧段里缺的端点字段：补在最后一个端点字段之后
+    return out
 
 
-def upsert_engine_section(text: str, *, provider: str, base_url: str, api_key: str, model: str,
-                          engine: str | None = None) -> str:
+def _parseable(text: str) -> bool:
+    try:
+        import yaml
+    except ImportError:  # pragma: no cover — helmopc[webui] 依赖 pyyaml，正常不会缺
+        return True                        # 没有解析器就无从核对，不拦
+    try:
+        yaml.safe_load(text)
+    except yaml.YAMLError:
+        return False
+    return True
+
+
+def _upsert_raw(text: str, *, provider: str, base_url: str, api_key: str, model: str,
+                engine: str | None = None) -> str:
     """定点改写 YAML 里的引擎段（``engines.helmopc``），**保留其余内容与注释**。
 
     三种情形都要正确：①没有 ``engines:`` 段（追加）；②有段没有 ``helmopc:``（插入）；
-    ③有 ``helmopc:``（只换端点四个字段，段里别的键原样保留）。只认两个空格缩进——``quantman init`` 的模板就是这个形态，
-    用户手工改成别的缩进时宁可报错也不静默写坏配置。
+    ③有 ``helmopc:``（只换端点四个字段，段里别的键与注释原地保留）。只认两个空格缩进——``quantman init`` 的模板就是这个形态；
+    用户手工改成别的缩进时，改写结果往往无法再解析——外层的 :func:`upsert_engine_section` 会拒写（见那里的说明）。
 
     旧配置（v0.1.0 写的是 ``engines.loadn``）：没有新节而有旧节时，这一步把旧节的键名换成新名（行尾注释留着）、
     ``default: loadn`` 同步改成新名——搬一次之后文件里就只有新名字；新旧两节都有时只动新节。
@@ -302,14 +366,35 @@ def upsert_engine_section(text: str, *, provider: str, base_url: str, api_key: s
         # 引擎缺省那一行还写着旧名时同步改（两代引擎的配置键不同；控制面自己也认旧名，这里只是不让文件里留两套）
         for j in range(idx + 1, end):
             if re.match(rf"^ {{2}}default:\s*{re.escape(old_key)}\s*(#.*)?$", lines[j]):
-                lines[j] = lines[j].replace(f"default: {old_key}", f"default: {key}", 1)
+                lines[j] = _rename_default_line(lines[j], old_key, key)
                 break
     if sub is None:
+        odd = _odd_indent_lines(lines, idx, end, (key, old_key, "default"))
+        if odd:
+            # 引擎段被手工缩进成别的宽度：再插一个两空格的节，轻则文件里留着一份读不到的旧段，重则整个文件解析不了
+            raise ValueError(f"config.yaml 的 engines 段里有不是两空格缩进的行（{odd[0]}）——quantman init 的模板是两空格缩进；"
+                             "为避免写坏配置，这次没有改动。请先把 engines 段整理回模板形态"
+                             "（端点四个字段可用 quantman model set 重写，别的键先抄下来）")
         out = lines[:end] + [f"  {key}:", *body] + lines[end:]
         return "\n".join(out) + "\n"
     sub_end = _sub_end(lines, sub, end)
-    out = lines[:sub + 1] + body + _keep_other_keys(lines, sub, sub_end) + lines[sub_end:]
+    out = lines[:sub + 1] + _rewrite_section(lines[sub + 1:sub_end], body) + lines[sub_end:]
     return "\n".join(out) + "\n"
+
+
+def upsert_engine_section(text: str, *, provider: str, base_url: str, api_key: str, model: str,
+                          engine: str | None = None) -> str:
+    """定点改写 YAML 里的引擎段（``engines.helmopc``），**保留其余内容与注释**；改写后必须还能解析。
+
+    ``engines:`` 段被手工改成非两空格缩进时，插入的节会让整个文件无法解析——这种情况报 ValueError、一个字都不改
+    （命令行按用法错误退出 2）。``quantman init`` 生成的模板不会遇到；遇到了就把 ``engines`` 段整理回模板形态，
+    或删掉该段让它重建（端点四个字段可用 ``quantman model set`` 重写，别的键先抄下来）。
+    """
+    out = _upsert_raw(text, provider=provider, base_url=base_url, api_key=api_key, model=model, engine=engine)
+    if _parseable(text) and not _parseable(out):
+        raise ValueError("config.yaml 的 engines 段不是 quantman init 的两空格缩进形态，改写后会无法解析——"
+                         "为避免写坏配置，这次没有改动；请先把 engines 段整理回 init 模板的形态")
+    return out
 
 
 upsert_engines_loadn = upsert_engine_section   # 旧名（v0.1.0 的调用方）

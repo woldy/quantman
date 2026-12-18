@@ -104,7 +104,7 @@ def parse_task(text: str, source: str = "") -> Task:
         raise TaskError(f"{source or '任务文件'}：缺 front-matter（--- … ---）")
     try:
         import yaml
-    except ImportError:  # pragma: no cover — loadn[webui] 依赖 pyyaml
+    except ImportError:  # pragma: no cover — helmopc[webui] 依赖 pyyaml
         raise TaskError("任务库需要 pyyaml") from None
     try:
         meta = yaml.safe_load(m.group(1)) or {}
@@ -210,7 +210,7 @@ def render_task_file(*, task_id: str, title: str, gate: str, writes: str, domain
     """
     try:
         import yaml
-    except ImportError:  # pragma: no cover — loadn[webui] 依赖 pyyaml
+    except ImportError:  # pragma: no cover — helmopc[webui] 依赖 pyyaml
         raise TaskError("任务库需要 pyyaml") from None
     meta: dict[str, object] = {"id": task_id, "title": normalize_title(title), "gate": gate, "writes": writes}
     if needs:

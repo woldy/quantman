@@ -227,7 +227,7 @@ def _read(path: Path) -> str:
 def _yaml():
     try:
         import yaml
-    except ImportError:  # pragma: no cover — loadn[webui] 依赖 pyyaml，正常不会缺
+    except ImportError:  # pragma: no cover — helmopc[webui] 依赖 pyyaml，正常不会缺
         raise LessonError("教训库需要 pyyaml") from None
     return yaml
 

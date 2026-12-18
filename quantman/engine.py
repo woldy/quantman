@@ -20,6 +20,11 @@ v1.0 之前上游保留兼容层（``import loadn`` / ``loadn`` 命令 / ``LOADN
 | 路由入口点组 | ``helmopc.webui.routers`` | ``loadn.webui.routers`` |
 
 读环境变量一律「正式名 > 旧名」；读配置一律「新节 > 旧节」。写配置只写新节（旧节在写入时搬过去）。
+
+上游 v1.0 移除旧名之后要一起删的东西（依赖上界 ``<0.10`` 挡在那之前）：这里的 ``LOADN`` / ``legacy_prefix`` /
+``legacy_config_key`` / ``legacy_routers_group`` 与 ``pair`` 的镜像项（改成只给正式名）、``exe_names`` 里的旧命令名、
+``detect`` 的 loadn 分支；pyproject 的 ``loadn.webui.routers`` 入口点组；compose / install.sh 对旧 ``.env`` 的回退；
+体检里对旧入口点组名的认领；``engines.loadn`` 旧节的读取与迁移；文档里的「曾用名」说明。
 """
 from __future__ import annotations
 
@@ -63,6 +68,11 @@ ENGINE = detect()
 
 def prefix(engine: str | None = None) -> str:
     return PREFIX[engine or ENGINE]
+
+
+def both_prefixes() -> tuple[str, ...]:
+    """两代前缀（正式名在前）：白名单 / 要摘掉的宿主变量都按它展开——别在别处手写两个字面量。"""
+    return (prefix(), legacy_prefix())
 
 
 def legacy_prefix(engine: str | None = None) -> str:

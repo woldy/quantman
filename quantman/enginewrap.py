@@ -50,6 +50,9 @@ def main(argv: list[str] | None = None) -> int:
     from .agent import engine_env
 
     os.environ.update(engine_env(root))
+    from .agent import strip_host_session
+
+    strip_host_session(os.environ)      # 宿主平台会话的标识变量不进引擎（与命令行研究同一份清单）
     cmd = [*real_engine_cmd(), *args]
     try:
         os.execvp(cmd[0], cmd)

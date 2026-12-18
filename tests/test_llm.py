@@ -84,12 +84,12 @@ def test_upsert_handles_special_characters_via_json_strings():
     assert data["engines"][KEY]["api_key"] == "sk-abc:def # not a comment"
 
 
-def test_upsert_rejects_unexpected_indent_of_loadn_key():
-    """用户手工把引擎段缩进改成 4 空格时，宁可原样保留也不能写坏配置。"""
+def test_upsert_rejects_unexpected_indent_of_engine_key():
+    """用户手工把引擎段缩进改成 4 空格：报错、不写——再插一个两空格的节，轻则文件里留着一份读不到的旧段，
+    重则整个文件解析不了（独立评审实测；此前这里断言的是「插一个新节」，等于认可了写坏）。"""
     text = BASE.replace(f"  default: {KEY}\n", f"  default: {KEY}\n    {KEY}:\n      provider: old\n")
-    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="", api_key="", model="")
-    assert "provider: old" in out          # 旧块没被动
-    assert f"  {KEY}:" in out                # 新块被插在段尾（不覆盖、不重复 key）
+    with pytest.raises(ValueError, match="两空格缩进"):
+        upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="", api_key="", model="")
 
 
 # ---------------------------------------------------------------- 写入与解析
