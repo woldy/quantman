@@ -44,8 +44,8 @@ def test_main_fills_quantman_env_and_never_execs_itself(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "environ", dict(os.environ))
     monkeypatch.setenv("HELMOPC_HOME", str(root / "engine_home"))
     monkeypatch.setenv("HELMOPC_ENGINE_BIN", "/x/quantman-engine")   # 控制面就是这么起本包装的
-    for k in ("HELMOPC_SESSION_ID", "LOADN_STEER_FILE"):   # 从平台会话里起服务：宿主会话的标识不能带进引擎
-        monkeypatch.setenv(k, f"/host/{k}")
+    for k in ("HELMOPC_SESSION_ID", "LOADN_STEER_FILE"):   # 控制面起引擎时会话标识就在环境里：包装原样转交、不摘
+        monkeypatch.setenv(k, f"/ctl/{k}")
     monkeypatch.delenv("QUANTMAN_HOME", raising=False)
     monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
     monkeypatch.setattr(enginewrap, "resolve_engine_bin", lambda: ["/opt/venv/bin/helmopc"])
@@ -59,8 +59,8 @@ def test_main_fills_quantman_env_and_never_execs_itself(tmp_path, monkeypatch):
     assert env["PATH"].split(os.pathsep)[0] == str(Path(sys.executable).parent), "quantman 命令行排到 PATH 最前"
     # 包装不摘任何会话标识变量：控制面正是用它们把本会话交给引擎（插话文件 / 轮次标识），
     # 在这里摘会让 dashboard 的运行中插话与重启后的收养判活双双失效；宿主的值由 serve 摘（见下一条用例）
-    assert env["HELMOPC_SESSION_ID"] == "/host/HELMOPC_SESSION_ID", "控制面给的会话标识原样转交"
-    assert env["LOADN_STEER_FILE"] == "/host/LOADN_STEER_FILE", "两套名字都不动"
+    assert env["HELMOPC_SESSION_ID"] == "/ctl/HELMOPC_SESSION_ID", "控制面给的会话标识原样转交"
+    assert env["LOADN_STEER_FILE"] == "/ctl/LOADN_STEER_FILE", "两套名字都不动"
 
 
 def test_main_passes_the_control_plane_session_markers_through(tmp_path, monkeypatch):
