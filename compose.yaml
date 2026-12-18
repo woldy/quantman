@@ -12,10 +12,10 @@ services:
       # app（缺省）= QuantMan + finhack；app-slim = 不带 finhack（33 个任务里 30 个照常跑，镜像小一半以上）
       target: ${QUANTMAN_BUILD_TARGET:-app}
       args:
-        # loadn 白标缝发版前（< v0.7.94）：缺省钉含缝的源码提交（与 Dockerfile 一致，需能访问 github.com）。
-        # 构建网络 clone 不稳时：deploy/make-loadn-tarball.sh 生成源码包，再在 .env 里设
-        #   LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz
-        LOADN_SPEC: ${LOADN_SPEC:-loadn[webui]>=0.7.96,<0.8}
+        # 引擎（HelmOPC，曾用名 loadn）缺省从 PyPI 装，版本范围与 Dockerfile / pyproject 同一口径。
+        # 构建网络到不了 PyPI 时：deploy/make-helmopc-tarball.sh 生成源码包，再在 .env 里设
+        #   HELMOPC_SPEC=helmopc[webui] @ file:///tmp/helmopc-src/helmopc-<commit>.tar.gz
+        HELMOPC_SPEC: ${HELMOPC_SPEC:-helmopc[webui]>=0.9.4,<0.10}
         # finhack 源码：缺省从 GitHub 取这个公开提交的源码包（与 Dockerfile 一致）；构建网络到不了 GitHub 时
         #   deploy/make-finhack-tarball.sh <commit> 生成 deploy/finhack/finhack-src.tar.gz，构建自动优先用它
         FINHACK_REF: ${FINHACK_REF:-71e16e1cd56717284c8b32ff9e9debed68f3ac48}
@@ -26,12 +26,13 @@ services:
     environment:
       QUANTMAN_HOME: /data
       # 模型端点（写在 .env，不进仓库）：二选一
-      #   OpenAI 兼容：LOADN_PROVIDER=openai_compat LOADN_BASE_URL=…/v1 LOADN_API_KEY=… LOADN_MODEL=…
-      #   Anthropic 形：LOADN_PROVIDER=anthropic   LOADN_BASE_URL=…    LOADN_API_KEY=… LOADN_MODEL=…
-      LOADN_PROVIDER: ${LOADN_PROVIDER:-}
-      LOADN_BASE_URL: ${LOADN_BASE_URL:-}
-      LOADN_API_KEY: ${LOADN_API_KEY:-}
-      LOADN_MODEL: ${LOADN_MODEL:-}
+      #   OpenAI 兼容：HELMOPC_PROVIDER=openai_compat HELMOPC_BASE_URL=…/v1 HELMOPC_API_KEY=… HELMOPC_MODEL=…
+      #   Anthropic 形：HELMOPC_PROVIDER=anthropic   HELMOPC_BASE_URL=…    HELMOPC_API_KEY=… HELMOPC_MODEL=…
+      #   v0.1.0 的 .env 里写的是 LOADN_*：没写新名时沿用旧名（过渡期；上游 v1.0 起不再认旧名，届时请改 .env）
+      HELMOPC_PROVIDER: ${HELMOPC_PROVIDER:-${LOADN_PROVIDER:-}}
+      HELMOPC_BASE_URL: ${HELMOPC_BASE_URL:-${LOADN_BASE_URL:-}}
+      HELMOPC_API_KEY: ${HELMOPC_API_KEY:-${LOADN_API_KEY:-}}
+      HELMOPC_MODEL: ${HELMOPC_MODEL:-${LOADN_MODEL:-}}
       # 行情目录挂进容器的位置（只读，见下方 volumes）：首次启动按它给自建 finhack 项目做只读挂接；没挂就只告警
       QUANTMAN_FINHACK_MARKET: ${QUANTMAN_FINHACK_MARKET:-/mnt/market}
       # 自己指定首次启动的初始化参数时用它（例如接入宿主 finhack 环境：见下方 volumes 的注释与 docs/deploy.md）

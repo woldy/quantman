@@ -30,8 +30,8 @@ third_party/
 /PROGRESS.md
 /state.json
 
-# loadn 源码包（deploy/make-loadn-tarball.sh 生成，不入库）
-deploy/loadn/*.tar.gz
+# 引擎（HelmOPC）源码包（deploy/make-helmopc-tarball.sh 生成，不入库）
+deploy/helmopc/*.tar.gz
 
 # finhack 源码包（deploy/make-finhack-tarball.sh 生成，不入库：本仓库不分发 finhack 源码，
 # 镜像构建缺省从 finhack 上游仓库钉住的公开提交取）

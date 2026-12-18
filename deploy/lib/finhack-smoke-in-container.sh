@@ -52,7 +52,7 @@ cd /tmp/qm/finhack_project || exit 2
 FINHACK_CACHE_TYPE=file setsid "$FB" server run port=5000 > /tmp/finhack-server.log 2>&1 < /dev/null &
 sleep 15
 cd /tmp/qm || exit 2
-LOADN_PROVIDER=fake QUANTMAN_FINHACK_SERVER=http://127.0.0.1:5000 setsid quantman serve --home /tmp/qm --host 127.0.0.1 --port 8793 > /tmp/serve.log 2>&1 < /dev/null &
+HELMOPC_PROVIDER=fake QUANTMAN_FINHACK_SERVER=http://127.0.0.1:5000 setsid quantman serve --home /tmp/qm --host 127.0.0.1 --port 8793 > /tmp/serve.log 2>&1 < /dev/null &
 sleep 12
 python - <<'PY'
 import urllib.request

@@ -40,9 +40,10 @@ def test_quantman_never_imports_finhack():
 def test_license_is_gpl3_and_notice_names_both_upstreams():
     text = (_repo() / "pyproject.toml").read_text(encoding="utf-8")
     assert 'license = "GPL-3.0-or-later"' in text
-    assert "loadn[webui]" in text and "finhack" not in text.split("dependencies")[1].split("]")[0]
+    assert "helmopc[webui]" in text and "finhack" not in text.split("dependencies")[1].split("]")[0]
     notice = (_repo() / "NOTICE").read_text(encoding="utf-8")
-    assert "loadn" in notice and "Apache-2.0" in notice
+    assert "HelmOPC" in notice and "https://github.com/helmopc/helmopc" in notice and "Apache-2.0" in notice
+    assert "loadn" in notice, "改编自 loadn 的数据文件的归属说明要留着"
     assert "finhack" in notice and "GPL-3.0" in notice
     head = (_repo() / "LICENSE").read_text(encoding="utf-8").splitlines()[:3]
     assert any("GNU GENERAL PUBLIC LICENSE" in x for x in head) and any("Version 3" in x for x in head)

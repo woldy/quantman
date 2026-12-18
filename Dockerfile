@@ -64,19 +64,18 @@ CMD ["finhack", "server", "run", "port=5000"]
 
 # ---------------------------------------------------------------- QuantMan（不带 finhack）
 FROM python:3.12-slim-bookworm AS app-slim
-# loadn 的白标缝（server.frontend_dist / loadn.webui.routers）自 v0.7.94 起随 PyPI 发布；
-# >=0.7.96 另含完工自检两类误判修复与可配的 Task 子代理超时（--task-timeout——研究员派出的审稿人 / 风控官
-# 不再被 300 秒掐掉）。
-#   缺省：LOADN_SPEC="loadn[webui]>=0.7.96,<0.8"（从 PyPI 装；上界与 pyproject 的依赖声明同一口径）
-#   构建网络到不了 PyPI 时用本地源码包：deploy/make-loadn-tarball.sh <commit> 生成
-#      deploy/loadn/loadn-<commit>.tar.gz，然后 .env 里写
-#      LOADN_SPEC="loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz"
-COPY deploy/loadn/ /tmp/loadn-src/
-ARG LOADN_SPEC="loadn[webui]>=0.7.96,<0.8"
-# git 只在从 VCS 源装 loadn 时需要：装完即卸，不留在最终镜像
+# HelmOPC（曾用名 loadn，2026-12 更名）全系都带白标缝（server.frontend_dist / helmopc.webui.routers）、
+# 完工自检修复与可配的 Task 子代理超时（--task-timeout）；>=0.9.4 是老装迁移过渡期修复之后的第一个版本。
+#   缺省：HELMOPC_SPEC="helmopc[webui]>=0.9.4,<0.10"（从 PyPI 装；上界与 pyproject 的依赖声明同一口径）
+#   构建网络到不了 PyPI 时用本地源码包：deploy/make-helmopc-tarball.sh <commit> 生成
+#      deploy/helmopc/helmopc-<commit>.tar.gz，然后 .env 里写
+#      HELMOPC_SPEC="helmopc[webui] @ file:///tmp/helmopc-src/helmopc-<commit>.tar.gz"
+COPY deploy/helmopc/ /tmp/helmopc-src/
+ARG HELMOPC_SPEC="helmopc[webui]>=0.9.4,<0.10"
+# git 只在从 VCS 源装引擎时需要：装完即卸，不留在最终镜像
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
-    && pip install --no-cache-dir "$LOADN_SPEC" \
+    && pip install --no-cache-dir "$HELMOPC_SPEC" \
     && apt-get purge -y --auto-remove git \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app

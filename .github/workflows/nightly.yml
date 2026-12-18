@@ -2,7 +2,7 @@ name: nightly
 
 # 每天一次「区间内的最新版本还过不过」：持续集成按 constraints.txt 钉死了版本，回答不了这个问题。
 #   latest  不带约束装（只受 pyproject 的版本区间约束）→ 全量测试
-#   loadn   连 loadn 的兼容上界也不认（上界之外的新版本）→ 全量测试：上界该不该抬，这里先给答案
+#   engine  连引擎（HelmOPC）的兼容上界也不认（上界之外的新版本）→ 全量测试：上界该不该抬，这里先给答案
 #   audit   依赖漏洞每日一查（新披露的漏洞不等到下一次合并请求才发现）
 # 失败会出现在 Actions 页；不会阻塞任何合并请求。
 
@@ -32,12 +32,12 @@ jobs:
           pip install --upgrade pip
           pip install -e ".[dev,lab,lab-quantlib,open-data]"
       - name: 实际装到了什么版本
-        run: python -m pip list | grep -iE "^(loadn|numpy|pandas|scipy|akshare|QuantLib|fastapi|uvicorn|pydantic) "
+        run: python -m pip list | grep -iE "^(helmopc|loadn|numpy|pandas|scipy|akshare|QuantLib|fastapi|uvicorn|pydantic) "
       - name: 全量测试（零 token）
         run: python -m pytest tests/ -p no:cacheprovider
 
-  loadn:
-    name: loadn · 上界之外的新版本
+  engine:
+    name: engine · 上界之外的新版本
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -45,15 +45,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # actions/setup-python v7.1.0
         with:
           python-version: "3.12"
-      - name: 安装（去掉 pyproject 里 loadn 的上界后照常安装：拿到的是最新的 loadn 与全套可选依赖）
+      - name: 安装（去掉 pyproject 里引擎的上界后照常安装：拿到的是最新的 HelmOPC 与全套可选依赖）
         run: |
           pip install --upgrade pip
           # 上界的写法变了就让它在这里失败，而不是悄悄测回了区间内的版本
-          grep -n 'loadn\[webui\]>=0.7.96,<0.8' pyproject.toml
-          sed -i 's/"loadn\[webui\]>=0.7.96,<0.8"/"loadn[webui]>=0.7.96"/' pyproject.toml
+          grep -n 'helmopc\[webui\]>=0.9.4,<0.10' pyproject.toml
+          sed -i 's/"helmopc\[webui\]>=0.9.4,<0.10"/"helmopc[webui]>=0.9.4"/' pyproject.toml
           pip install -e ".[dev,lab,lab-quantlib,open-data]"
       - name: 实际装到了什么版本
-        run: python -m pip list | grep -iE "^(loadn|fastapi|uvicorn|pydantic) "
+        run: python -m pip list | grep -iE "^(helmopc|loadn|fastapi|uvicorn|pydantic) "
       - name: 全量测试（零 token）：过了就说明兼容上界可以抬
         # 排除两个「断言 pyproject 里写着上界」的打包用例：这个作业上一步刚把上界删了，它们在这里必然红——
         # 它们验的是声明而不是兼容性。第一次真实排期运行（2026-12-17）就是这么红的：2 失败 / 691 过。

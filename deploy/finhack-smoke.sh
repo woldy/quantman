@@ -22,5 +22,5 @@ docker compose build >/dev/null 2>&1 || { echo "镜像构建失败：先看 dock
 exec docker compose run --rm --no-deps -T --user root --entrypoint sh \
   -v "$ENV_DIR:$ENV_DIR:ro" -v "$SRC_DIR:$SRC_DIR:ro" -v "$MARKET:/mnt/market:ro" \
   -v "$PWD/deploy/lib/finhack-smoke-in-container.sh:/check.sh:ro" \
-  -e FINHACK_ENV="$ENV_DIR" -e FINHACK_SRC="$SRC_DIR" -e LOADN_PROVIDER=fake \
+  -e FINHACK_ENV="$ENV_DIR" -e FINHACK_SRC="$SRC_DIR" -e HELMOPC_PROVIDER=fake \
   quantman /check.sh

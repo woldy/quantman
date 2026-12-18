@@ -48,7 +48,7 @@ quantman doctor --home /tmp/qm --json > /tmp/doctor.json 2>/tmp/doctor.err
 python - <<'PY'
 import json
 probes = {p["name"]: p for p in json.load(open("/tmp/doctor.json"))}
-for name in ("loadn_engine", "loadn_seams", "finhack", "finhack_server", "analysis_python"):
+for name in ("engine", "engine_seams", "finhack", "finhack_server", "analysis_python"):
     p = probes.get(name) or {}
     print(f"  {name:16s} {p.get('status', '缺失'):4s} {str(p.get('detail', ''))[:170]}")
 print(f"  （其余：llm={probes.get('llm', {}).get('status')} licenses={probes.get('licenses', {}).get('status')}）")
@@ -114,7 +114,7 @@ cd /tmp/qm/finhack_project || exit 2
 FINHACK_CACHE_TYPE=file setsid "$FB" server run port=5000 > /tmp/finhack-server.log 2>&1 < /dev/null &
 sleep 20
 cd /tmp/qm || exit 2
-LOADN_PROVIDER=fake QUANTMAN_FINHACK_SERVER=http://127.0.0.1:5000 setsid quantman serve --home /tmp/qm --host 127.0.0.1 --port 8793 > /tmp/serve.log 2>&1 < /dev/null &
+HELMOPC_PROVIDER=fake QUANTMAN_FINHACK_SERVER=http://127.0.0.1:5000 setsid quantman serve --home /tmp/qm --host 127.0.0.1 --port 8793 > /tmp/serve.log 2>&1 < /dev/null &
 sleep 15
 python - <<'PY'
 import urllib.request
