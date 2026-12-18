@@ -376,7 +376,7 @@ def _read_key(args: argparse.Namespace, *, prompt: bool = True) -> str | None:
     if explicit is not None:
         key = explicit.strip()
         if not key:
-            raise ValueError("--api-key 是空的（只有空白）——配置没有改动；不要密钥就不带任何 --api-key*")
+            raise ValueError("--api-key 是空的（只有空白）——配置没有改动；要保留原密钥就不要带 --api-key")
         return key
     if getattr(args, "api_key_stdin", False):
         line = _hidden_input("模型 API key（输入不回显）: ") if sys.stdin.isatty() else sys.stdin.readline()
