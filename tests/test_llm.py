@@ -290,6 +290,28 @@ def test_404_on_models_still_chats(fake_gateway):
     assert res.ok and "不提供模型清单" in res.detail
 
 
+def test_chat_404_names_the_model_when_the_list_is_available(fake_gateway):
+    """对话 404 而模型清单是通的：多半是模型名不在清单里——提示要点名模型，别让人去改地址
+    （2026-12-18 实测：方舟把 deepseek-v4.1-flash-1214 换成了 deepseek-v4-1-flash-261214，旧名字 404）。"""
+    base, handler = fake_gateway
+    handler.status_chat = 404
+    cfg = LLMConfig(provider=OPENAI_COMPAT, base_url=base, api_key="sk-x", model="no-such-model",
+                    config_path="/dev/null")
+    res = endpoint_test(cfg, timeout=5)
+    assert not res.ok and "'no-such-model'" in res.hint and "可用模型" in res.hint and "m1" in res.hint
+    assert "地址不对" not in res.hint
+
+
+def test_chat_404_keeps_the_address_hint_when_the_model_is_listed(fake_gateway):
+    """模型就在清单里、对话还是 404：那是地址 / 形态的问题，保留原来的提示。"""
+    base, handler = fake_gateway
+    handler.status_chat = 404
+    cfg = LLMConfig(provider=OPENAI_COMPAT, base_url=base, api_key="sk-x", model="m1",
+                    config_path="/dev/null")
+    res = endpoint_test(cfg, timeout=5)
+    assert not res.ok and "地址不对" in res.hint and "可用模型里" not in res.hint
+
+
 def test_anthropic_models_retried_with_bearer(fake_gateway):
     """火山方舟的形态：对话接口认 x-api-key，列模型接口只认 Bearer——密钥有效时不能报「密钥无效」。"""
     base, handler = fake_gateway

@@ -321,6 +321,22 @@ def _endpoint_url(base: str, provider: str, kind: str) -> str:
     return f"{b}/chat/completions" if kind == "chat" else f"{b}/models"
 
 
+def _chat_hint(err: HTTPError, cfg: LLMConfig, models: list[str]) -> str:
+    """对话请求被拒时的提示：模型清单是通的而模型不在清单里——点名模型，别让人去改地址。
+
+    2026-12-18 实测：方舟把 ``deepseek-v4.1-flash-1214`` 换成了 ``deepseek-v4-1-flash-261214``，旧名字对话 404，
+    此前的提示只会说「地址不对」（模型清单接口明明是通的）。
+    """
+    hint = _hint_for(err)
+    if err.code in (400, 404) and models:
+        want = api_model_name(cfg.model)
+        if want not in models:
+            shown = "、".join(models[:3]) + (" …" if len(models) > 3 else "")
+            return (f"模型名 {want!r} 不在端点的可用模型里（这次列到 {len(models)} 个，如 {shown}）——"
+                    "改成清单里的名字；地址没问题（模型清单接口是通的）")
+    return hint
+
+
 def _hint_for(err: Exception) -> str:
     if isinstance(err, HTTPError):
         if err.code in (401, 403):
@@ -410,7 +426,8 @@ def test_endpoint(cfg: LLMConfig | None = None, *, timeout: float = TEST_TIMEOUT
         note = _empty_reply_note(payload) if not got else ""
         return TestResult(True, "ok", f"{detail}；对话 {ms} ms，回复 {got!r}{note}", ms, models)
     except HTTPError as e:
-        return TestResult(False, "fail", f"HTTP {e.code}（POST 对话）", 0, models, _hint_for(e))
+        return TestResult(False, "fail", f"HTTP {e.code}（POST 对话）", 0, models,
+                          _chat_hint(e, cfg, models))
     except Exception as e:                                                  # noqa: BLE001
         return TestResult(False, "fail", f"对话请求失败：{e}", 0, models, _hint_for(e))
 
