@@ -11,8 +11,7 @@ Four routes, easiest first. Each one says how to confirm it worked; if something
 | Want to change what is inside the image, or need an arm64 image | Route 3 (build from source) |
 | Want to change the code | Route 4 (source checkout + editable install) |
 
-**The project is not on PyPI yet** (the release pipeline's upload job waits for the owner to register a trusted publisher):
-`pip install quantman` does not work — use one of the routes below; a package of that name on another channel is not published by this project.
+**The easiest install**: `pip install quantman` (Python 3.11+). To change the code or the image, use routes 3 / 4 below; a package of that name on another channel is not published by this project.
 
 ## Route 1: one-line script (prebuilt image — the easiest)
 
@@ -159,7 +158,7 @@ A test guards this table (`tests/test_docs_consistency.py`): when the code or a 
 | macOS / Windows | the CLI and the process layer are adapted, **not verified on real machines**; Docker Desktop can run the image |
 | Python | 3.11–3.12 (QuantMan); finhack's environment is separate, 3.11.5–3.13 |
 | CPU architecture | images are published for amd64 only; on arm64 run `docker compose build` yourself |
-| Install channels | the wheel and the source archive on the release page, and the GHCR images (`0.1.0` / `slim-0.1.0` and other version tags); **not on PyPI yet** (the trusted publisher is not registered), so `pip install quantman` does not work |
+| Install channels | PyPI (`pip install quantman`, since 0.1.1), the wheel and the source archive on the release page, and the GHCR images (`0.1.1` / `slim-0.1.1` and other version tags) |
 
 ## Troubleshoot by error message
 
@@ -201,7 +200,7 @@ defaults to `/mnt/market`). If the data root already existed before you mounted 
 `docker compose run --rm quantman quantman init --finhack-market /mnt/market`. 30 of the 33 built-in tasks do not need it.
 
 **`pip install quantman` says `No matching distribution found`**
-The project is not on PyPI yet (the release pipeline's upload job waits for the owner to register a trusted publisher).
+`pip install quantman` needs Python 3.11+ (on 3.10 it fails with `Could not find a version … (from versions: none)`); pin a version with `pip install quantman==0.1.1`.
 Take Route 2: install the wheel from the release page.
 
 **`pip install` complains about the Python version**
