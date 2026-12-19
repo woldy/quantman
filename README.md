@@ -59,6 +59,7 @@ sha256sum -c SHA256SUMS --ignore-missing            # 核对下载的文件没�
 .venv/bin/quantman --version                        # quantman 0.1.1
 
 # 2) 建数据根（~/.quantman）：配置、工具包、自建 finhack 项目（幂等）
+#    没装 finhack 时这一步会跳过建项目（⚠ 提示，退出码 0）；不想看到提示加 --skip-finhack
 .venv/bin/quantman init
 .venv/bin/quantman demo seed                          # 可选：示例行情 + 三份示例研究，先看看产品长什么样
 
@@ -70,10 +71,11 @@ sha256sum -c SHA256SUMS --ignore-missing            # 核对下载的文件没�
 
 # 4) 体检并启动
 .venv/bin/quantman doctor                               # 必需项：模型端点 / HelmOPC 引擎 / 白标缝 / finhack（pip 安装没带 finhack 时这一项是 ✗，不影响起服务）
-.venv/bin/quantman serve                                # http://127.0.0.1:8793（设置页也能改模型端点）
+.venv/bin/quantman serve                                # http://127.0.0.1:8793（设置页也能改模型端点）；启动时会打印自动生成的访问令牌（数据根 var/server_token）
 ```
 
-没配密钥也能先看个大概：`quantman demo seed` 之后打开 dashboard 就是带示例数据的样子；`quantman research "你的问题" --provider fake` 是零 token 冒烟，
+没配密钥也能先看个大概：`quantman demo seed` 之后打开 dashboard 就是带示例数据的样子；`quantman research "你的问题" --provider fake` 是零 token 冒烟
+（只有一句话的收尾：不产研报，也不会有门禁裁决文件），
 `quantman task list` 看内置的量化投研任务。容器部署用环境变量配端点：
 `HELMOPC_PROVIDER / HELMOPC_BASE_URL / HELMOPC_API_KEY / HELMOPC_MODEL`（见 `.env.example`）。
 

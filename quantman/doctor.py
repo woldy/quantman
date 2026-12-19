@@ -259,12 +259,27 @@ def probe_analysis_python() -> Probe:
     return Probe("analysis_python", "ok", False, f"{py} → {info}")
 
 
+def _without_finhack_scope(root: Path | None) -> str:
+    """没找到 finhack 时说清影响面：pip 安装本来就不带它、不影响起服务，任务库里多数任务不依赖它。
+
+    数字按任务库现数（数据根里没有任务书时读仓库内置的），不写死——任务库变了文档与提示一起变。
+    数不出来也不能让体检因此不出提示（2026-12-20 独立评审：新用户看到这一项 ✗ 以为装坏了，得翻文档才敢往下走）。
+    """
+    try:
+        from . import tasks as tk
+
+        ts = tk.load_tasks(root)
+        return f"pip 安装没带 finhack 属预期，不影响起服务；{len(ts)} 个任务里 {sum(1 for t in ts if not t.needs_finhack)} 个不依赖它。"
+    except Exception:  # noqa: BLE001 — 任务库坏了 / 读不到：提示照给，只是不带数字
+        return "pip 安装没带 finhack 属预期，不影响起服务。"
+
+
 def probe_finhack(finhack_bin: str | None = None, root: Path | None = None) -> Probe:
     hint = ("安装 finhack（Python 3.11.5–3.13，从源码）：见 docs/finhack-environment.md；"
             "或在 quantman 配置里指定 finhack.bin")
     path = resolve_finhack_bin(finhack_bin, root)
     if not path:
-        return Probe("finhack", "fail", True, "未找到 finhack 可执行文件", hint)
+        return Probe("finhack", "fail", True, "未找到 finhack 可执行文件", _without_finhack_scope(root) + hint)
     rc, out = _run([path, "--version"])
     if rc != 0:
         return Probe("finhack", "fail", True, f"{path} --version 退出码 {rc}：{out or '无输出'}", hint)

@@ -217,10 +217,20 @@ def write_brief(ws: Path, idea: str, root: Path, env: dict[str, str], model: str
     return dst
 
 
-def render_event(d: dict[str, Any], out, last_text: str = "") -> str:
+def result_summary(d: dict[str, Any]) -> str:
+    """result 事件的收尾行（``[完成] …``）。单独成函数：research 要等进程退出、确定没被墙钟掐掉之后才打印它。"""
+    usage = d.get("usage") or {}
+    return (f"[完成] {d.get('subtype')}  轮次 {d.get('num_turns')}  "
+            f"tokens 入 {usage.get('input_tokens', '?')} / 出 {usage.get('output_tokens', '?')}  "
+            f"耗时 {round((d.get('duration_ms') or 0) / 1000, 1)}s")
+
+
+def render_event(d: dict[str, Any], out, last_text: str = "", *, summary: bool = True) -> str:
     """把一条 stream-json 事件渲染成终端行（未知事件静默跳过）。
 
     返回「最近一条 assistant 消息的文本」：result 事件带的是同一段终文，已打印过就不再重复。
+    ``summary=False``：result 事件只打印终文、不打印 ``[完成]`` 收尾行——收尾行说的是「这一轮做完了」，
+    引擎发了 result 不等于做完（发完还挂着不退时会被墙钟掐掉），由 :func:`research` 在确认之后自己打。
     """
     t = d.get("type")
     if t == "system" and d.get("subtype") == "init":
@@ -240,10 +250,8 @@ def render_event(d: dict[str, Any], out, last_text: str = "") -> str:
         if text and text.strip() != last_text.strip():
             out("")
             out(text)
-        usage = d.get("usage") or {}
-        out(f"[完成] {d.get('subtype')}  轮次 {d.get('num_turns')}  "
-            f"tokens 入 {usage.get('input_tokens', '?')} / 出 {usage.get('output_tokens', '?')}  "
-            f"耗时 {round((d.get('duration_ms') or 0) / 1000, 1)}s")
+        if summary:
+            out(result_summary(d))
     return last_text
 
 
@@ -270,6 +278,82 @@ def detect_degenerate(ws: Path, result: dict[str, Any], last_text: str = "") -> 
     return None
 
 
+def empty_result(result: dict[str, Any]) -> bool:
+    """引擎报了成功，却一轮都没跑、一句话都没有：没打到模型就收工（端点连不上时引擎重试后照样发 success——
+    2026-12-20 独立评审 D1）。``empty_run`` 抓不到它（那边只看「跑了一两轮却没写文件」）。
+    fake 引擎的冒烟是 1 轮、有一句话，不会落在这里。"""
+    try:
+        turns = int(result.get("num_turns") or 0)
+    except (TypeError, ValueError):                     # noqa: BLE001 — 引擎给了个坏字段也不能让收尾炸掉
+        turns = 0
+    return (result.get("subtype") == "success" and turns == 0
+            and not str(result.get("result") or "").strip())
+
+
+# 引擎因模型端点拒绝而退出时留在 stderr 里的那一行（quantman.runs 读的是同一条：dashboard 详情页的「端点拒绝」）
+_PROVIDER_ERROR = re.compile(r"^provider error:\s*(.+)$", re.M)
+_STDERR_TAIL_BYTES = 65536
+
+
+def stderr_tail(path: Path, offset: int = 0, size: int = _STDERR_TAIL_BYTES) -> str:
+    """``offset`` 之后新增的 stderr（至多末尾 ``size`` 字节）。续跑是追加写：offset 之前是上一轮的。"""
+    try:
+        with path.open("rb") as fh:
+            fh.seek(max(offset, path.stat().st_size - size))
+            return fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def failure_hint(stderr_text: str) -> str:
+    """把引擎 stderr 里的端点报错翻成一句人话——措辞与 ``doctor --online`` 同一套（:func:`quantman.llm.hint_for_text`）。
+
+    先认 ``provider error:`` 那一行（带状态码就说状态码）；没有它、只有 provider 的重试告警（ConnectError 一类）
+    也算连不上。认不出返回空串。**只回人话，不回显原文**：各家网关的报错原文可能带着密钥片段，
+    原文留在工作区的 ``work/stderr.log`` 里就够了。
+    """
+    from . import llm
+
+    text = stderr_text or ""
+    hits = _PROVIDER_ERROR.findall(text)
+    line = hits[-1].strip() if hits else ""
+    m = re.search(r"\b([45]\d\d)\b", line)
+    if m:
+        return f"模型端点拒绝了请求：HTTP {m.group(1)}——{llm.hint_for_text(line)}"
+    why = llm.hint_for_text(line or text)
+    return f"连不上模型端点——{why}" if why else ""
+
+
+def endpoint_guide() -> str:
+    """配端点的指路：与 ``doctor`` 的 llm 必需项同一句（tests/test_research_honesty.py 对赌两处不漂移）。"""
+    from .engine import var
+
+    return (f"quantman model set --preset <预设> --api-key-stdin；"
+            f"或设 {var('BASE_URL')} / {var('API_KEY')} / {var('MODEL')}")
+
+
+def missing_endpoint(root: Path, provider: str | None = None) -> str:
+    """起引擎之前先看端点配没配：没配返回指路（命令行以退出码 2 结束），配好了或 fake 引擎返回空串。
+
+    判法与 ``doctor`` 的 llm 必需项同口径（:func:`quantman.llm.resolve`：环境变量 > config.yaml 的引擎段；
+    回落到 ~/.claude/settings.json 不算配好）。不先拦的后果（2026-12-20 独立评审 D2）：引擎自己报
+    「未配置模型端点」并把人引向 loadn setup / 引擎的 config.json——那是第二处配置，与「配置只有一处」相悖，
+    还留下一条失败的研究记录。``provider``（或环境里的 PROVIDER）是 fake 时不需要端点——零 token 冒烟。
+    """
+    from . import llm
+    from .engine import get_env
+
+    if (provider or get_env("PROVIDER") or "").strip().lower() == "fake":
+        return ""
+    cfg = llm.resolve(root)
+    if not cfg.configured:
+        note = "（引擎会回落到 ~/.claude/settings.json——那是别的工具的设置，不算配好）" if cfg.fallback else ""
+        return f"未配置模型端点{note}——研究任务打不出去，这次没有起引擎。先跑：\n  {endpoint_guide()}"
+    if not cfg.model:
+        return "配置里没有模型名（model）——研究任务打不出去，这次没有起引擎。先跑：\n  quantman model set --model <模型名>"
+    return ""
+
+
 def research(idea: str, *, root: Path | None = None, workspace: Path | None = None,
              provider: str | None = None, yolo: bool = False, model: str | None = None,
              max_turns: int | None = None, session_id: str | None = None, resume: str | None = None,
@@ -285,6 +369,10 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     ``timeout_s``：墙钟上限。引擎在自己的进程组里跑（连同它拉起的回测与分析子进程）；超时、Ctrl-C 或
     本进程异常退出时整组终止，不留孤儿。超时返回 124——产物留在工作区，可 ``--resume`` 续跑。
     实测需要它：模型网关连续 5 次首响超时后进程会挂着不退，没有墙钟就得人工去杀。
+    **引擎发了 result 不等于做完**：端点连不上时它照样发一条 0 轮的 success 然后挂着不退（2026-12-20 独立评审 D1）。
+    超时就是 124，不被 success 盖掉；没超时但 0 轮、一句话都没有的，也不当作做完（退出码 6）。
+    返回的退出码是 QuantMan 的裁决；``session.json`` 里 ``exit_code`` / ``timed_out`` 与它一致，
+    ``result.subtype`` 是引擎的原话（审计用）——``sessions`` / ``status`` 列表以前者为准。
 
     ``endpoint``：端点池选出的端点（``quantman.pool.Endpoint.env()``），盖过配置里的缺省端点；``endpoint_name``
     只用于落盘记录这一轮用的是谁。``steer``：给引擎设插话文件（``HELMOPC_STEER_FILE``），运行中可经
@@ -333,8 +421,10 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     last_text = ""
     model_seen = ""        # 引擎在 init 事件里报告的实际模型：研究声明里的 model 以它为准（门禁拿它核对）
     mode = "a" if resume or (ws / STREAM_FILE).exists() else "w"   # 同一工作区的审计流只追加，绝不截断
+    err_path = ws / "work" / "stderr.log"
+    err_off = err_path.stat().st_size if err_path.is_file() else 0    # stderr 也是追加：失败原因只认本轮新增的部分
     with open(ws / STREAM_FILE, mode, encoding="utf-8") as raw, \
-            open(ws / "work" / "stderr.log", mode, encoding="utf-8") as err:
+            open(err_path, mode, encoding="utf-8") as err:
         p = subprocess.Popen(cmd, cwd=str(ws), env=env, **spawn_kwargs(),
                              stdout=subprocess.PIPE, stderr=err, text=True)
         assert p.stdout is not None
@@ -358,21 +448,35 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
                     d = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                last_text = render_event(d, out, last_text)
-                if d.get("type") == "system" and d.get("subtype") == "init" and d.get("model"):
-                    model_seen = str(d["model"])
                 if d.get("type") == "result":
                     result = d
+                    last_text = render_event(d, out, last_text, summary=False)   # 收尾行等进程退出、没被墙钟掐掉再打
+                else:
+                    last_text = render_event(d, out, last_text)
+                if d.get("type") == "system" and d.get("subtype") == "init" and d.get("model"):
+                    model_seen = str(d["model"])
             rc = p.wait()
         finally:
             if timer is not None:
                 timer.cancel()
             kill_group(p)      # 已退出则无操作；Ctrl-C / 异常时不给引擎留孤儿
-    if timed_out.is_set():
-        out(f"[超时] 引擎超过 {timeout_s:.0f}s 仍未收工，已终止其进程组——产物留在工作区，可续跑（--resume）")
+    # 这一轮没做成时，把引擎 stderr 里的端点报错翻成人话（401 / 404 / 连不上）。原因只在 stderr.log 里的话，
+    # 终端上看到的就只有一个 error_during_execution（2026-12-20 独立评审 D3）
+    why = failure_hint(stderr_tail(err_path, err_off))
+    timed_out_now = timed_out.is_set()
+    if timed_out_now:
+        # 墙钟超时优先于一切：引擎自报的 success 不算做完。退出码就是 124——不许再被 success 盖成 0
+        # （D1：端点连不上时引擎重试后发了一条 0 轮的 success 然后挂着不退，此前命令行以 0 退出）
         rc = 124
+        out(f"[超时] 引擎超过 {timeout_s:.0f}s 仍未收工，已终止其进程组——这一轮没做完（退出码 124）；"
+            "产物留在工作区，可续跑（--resume）")
+        if why:
+            out(f"[原因] {why}")
+    elif result and not empty_result(result):
+        # 进程自己退出了、没被墙钟掐、也不是「0 轮 + 一句话都没有」：这才敢说「完成」（空结果在下面判「未完成」）
+        out(result_summary(result))
     # 模型输出退化：引擎报成功，但最后一段话是多语种乱码，或者只跑了一两轮、一个文件都没写——不当作做完
-    if result.get("subtype") == "success":
+    if result.get("subtype") == "success" and not timed_out_now:
         deg = detect_degenerate(ws, result, last_text)
         fake = str(provider or get_env("PROVIDER", env) or "").lower() == "fake"
         if deg and not deg["garbled"] and (not tag or fake):
@@ -382,9 +486,17 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
             meta["degenerate"] = deg
             out(f"[退化输出] {deg['why']}——不当作做完：按异常中断处理（续跑 / 换端点）")
             rc = 6
+        elif empty_result(result):
+            # 0 轮、一句话都没有：没打到模型就收工。自由研究也判——这一轮什么都没发生，谈不上「一问一答」
+            meta["degenerate"] = {"why": "引擎报成功，但一轮都没跑、一句话都没有——没打到模型就收工了",
+                                  "garbled": False, "empty_run": False, "empty_result": True}
+            out(f"[未完成] {meta['degenerate']['why']}——不当作做完（退出码 6）")
+            rc = 6
+    if why and not timed_out_now and (rc != 0 or not result or result.get("subtype") != "success"):
+        out(f"[原因] {why}")
     meta["exit_code"] = rc
     meta["model"] = (model_seen or get_env("MODEL", endpoint or {}) or get_env("MODEL", env) or model or "")
-    meta["timed_out"] = timed_out.is_set()
+    meta["timed_out"] = timed_out_now
     meta["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     if result:
         # 结果摘要随元数据落盘：sessions / cost / status 不必回头解析十几 MB 的事件流
@@ -394,6 +506,10 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     with open(ws / HISTORY_FILE, "a", encoding="utf-8") as hist:
         hist.write(json.dumps(meta, ensure_ascii=False) + "\n")   # 每一轮一行：续跑也是完整审计链
     if not result:
-        out(f"[失败] 引擎退出码 {rc}，未产生 result 事件——见 {ws / 'work' / 'stderr.log'}")
+        out(f"[失败] 引擎退出码 {rc}，未产生 result 事件——见 {err_path}")
         return rc or 1, {}
-    return rc if rc == 6 else (0 if result.get("subtype") == "success" else 1), result
+    if timed_out_now:
+        return 124, result
+    if rc == 6:
+        return 6, result
+    return (0 if result.get("subtype") == "success" else 1), result

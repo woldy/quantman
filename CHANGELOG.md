@@ -19,6 +19,22 @@
 - **已有数据根里的残留**：`quantman doctor` 新增一项**可选**探测 `upstream_residue`——数据根里有上游的角色文件、非 QuantMan 的
   技能目录、`registry.yaml` 的 `team` 条目时报 ⚠，点名数量并给出「先备份、再按名单删」的清理命令；**只报不删**，不影响退出码。
 
+### Fixed — 2026-12-20：研究命令行的退出码、终端与研究记录说实话（独立评审 D1–D4）
+
+- **`quantman research` 超时不再假成功**：端点连不上时引擎会先发一条 0 轮的 success 然后挂着不退；此前墙钟到点后命令行仍以
+  退出码 0 结束、终端打「[完成] success」、`quantman sessions` 把这一轮列为 success（`session.json` 记的其实是 124）。现在：
+  墙钟超时一律退出码 124，终端说「这一轮没做完」并带一句原因；引擎自己退出但 0 轮、一句话都没有的，判「未完成」
+  （退出码 6）；`sessions` / `status` 以 `timed_out` / `exit_code` 为准，不再跟着引擎的原话写 success。
+- **没配模型端点直接跑 `research`**：此前起了引擎才由上游引擎报错，`stderr.log` 里让人去跑 `loadn setup` 或改引擎自己的
+  配置（第二处配置）。现在起引擎之前就停下（退出码 2），给的是 `quantman model set --preset <预设> --api-key-stdin`，
+  不留下失败的研究记录。
+- **失败原因说人话**：401 / 404 / 429 / 5xx / 连不上 / 超时，`research` 的收尾带一句与 `doctor --online` 同一套措辞的原因
+  （原文留在 `work/stderr.log`，终端不回显——可能带密钥片段）。
+- `quantman model show` 未配置时的提示改成 `--api-key-stdin`（此前推荐把密钥写在命令行里）；`doctor` 的 finhack ✗ 提示补一句
+  「pip 安装没带 finhack 属预期，不影响起服务；N 个任务里 M 个不依赖它」（数字按任务库现数）。
+- 文档：README 与安装页（中英）补上「没装 finhack 时 `init` 会跳过建项目」「`serve` 启动时会打印访问令牌」
+  「fake 冒烟不产研报与门禁裁决文件」。
+
 ### Fixed — 2026-12-20：文档里的版本号与上架状态没有跟上 v0.1.1
 
 v0.1.1 改版本号时漏了教人下载和安装的那几处（平台要求独立评审、备评审包时自查发现，不是用户报告）：

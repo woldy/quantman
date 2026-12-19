@@ -1513,9 +1513,15 @@ def main(argv: list[str] | None = None) -> int:
 
         return serve(_home(args), host=getattr(args, "host", None), port=getattr(args, "port", None))
     if args.cmd == "research":
-        from .agent import research
+        from .agent import missing_endpoint, research
 
         ws = Path(args.workspace).expanduser() if args.workspace else None
+        # 没配端点就不起引擎（判法与 doctor 的 llm 必需项同口径）：否则报错的是上游引擎，它把人引向
+        # loadn setup / 引擎自己的 config.json——第二处配置，还留下一条失败的研究记录（2026-12-20 独立评审 D2）
+        missing = missing_endpoint(_home(args) or data_root(), args.provider)
+        if missing:
+            print(f"quantman research：{missing}", file=sys.stderr)
+            return 2
         try:
             rc, _ = research(args.idea, root=_home(args), workspace=ws, provider=args.provider,
                              yolo=args.yolo, model=args.model, max_turns=args.max_turns,

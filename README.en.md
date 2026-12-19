@@ -57,6 +57,7 @@ sha256sum -c SHA256SUMS --ignore-missing            # check the download is inta
 .venv/bin/quantman --version                        # quantman 0.1.1
 
 # 2) data root (~/.quantman): config, tool packs, own finhack project (idempotent)
+#    without finhack this step skips the project (one ⚠ line, exit code 0); add --skip-finhack to silence it
 .venv/bin/quantman init
 .venv/bin/quantman demo seed                          # optional: sample data + three sample studies
 
@@ -68,10 +69,11 @@ sha256sum -c SHA256SUMS --ignore-missing            # check the download is inta
 
 # 4) health check and serve
 .venv/bin/quantman doctor                            # required: model endpoint / HelmOPC engine / seams / finhack (✗ without finhack on a pip install — expected; serving still works)
-.venv/bin/quantman serve                             # http://127.0.0.1:8793 (the Settings page edits the endpoint too)
+.venv/bin/quantman serve                             # http://127.0.0.1:8793 (the Settings page edits the endpoint too); startup prints the auto-generated access token (var/server_token under the data root)
 ```
 
-Without a key you can still look around: `quantman research "…" --provider fake` is a zero-token smoke test and
+Without a key you can still look around: `quantman research "…" --provider fake` is a zero-token smoke test (a one-sentence
+finish only: no report and no gate verdict file) and
 `quantman task list` shows the built-in tasks. Containers configure the endpoint through
 `HELMOPC_PROVIDER / HELMOPC_BASE_URL / HELMOPC_API_KEY / HELMOPC_MODEL` (see `.env.example`).
 
