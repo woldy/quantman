@@ -133,11 +133,11 @@ python3.12 -m venv .venv
 .venv/bin/pip install "./quantman-0.1.1-py3-none-any.whl[lab,lab-quantlib,open-data]"   # 界面与工具包都在 wheel 里
 
 # 建数据根、配模型端点、体检、启动
-.venv/bin/quantman init
+.venv/bin/quantman init                       # 没装 finhack 时会跳过建项目（⚠ 提示，退出码 0）；不想看到提示加 --skip-finhack
 .venv/bin/quantman demo seed                 # 可选：示例数据，先看看产品长什么样
 .venv/bin/quantman model set --preset deepseek --api-key-stdin   # 等你粘贴密钥后回车（不回显）
 .venv/bin/quantman doctor                    # pip 安装没带 finhack：这一项 ✗ 属预期；上一步没配上密钥时 llm 也是 ✗
-.venv/bin/quantman serve                     # http://127.0.0.1:8793
+.venv/bin/quantman serve                     # http://127.0.0.1:8793；启动时会打印自动生成的访问令牌（数据根 var/server_token）
 ```
 
 `pip install quantman`（Python 3.11+）就能装。要改代码、要改镜像里的东西，见[安装](/docs/install)里的源码两条路；

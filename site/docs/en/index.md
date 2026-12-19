@@ -133,11 +133,11 @@ python3.12 -m venv .venv
 .venv/bin/pip install "./quantman-0.1.1-py3-none-any.whl[lab,lab-quantlib,open-data]"   # the dashboard and the tool packs are inside the wheel
 
 # Create the data root, set a model endpoint, check, and serve
-.venv/bin/quantman init
+.venv/bin/quantman init                       # without finhack this step skips the project (one ⚠ line, exit code 0); add --skip-finhack to silence it
 .venv/bin/quantman demo seed                 # optional: sample data to see what it looks like
 .venv/bin/quantman model set --preset deepseek --api-key-stdin   # waits for you to paste the key, then Enter (no echo)
 .venv/bin/quantman doctor                    # a pip install without finhack: this probe is ✗ by design; without a key llm is ✗ too
-.venv/bin/quantman serve                     # http://127.0.0.1:8793
+.venv/bin/quantman serve                     # http://127.0.0.1:8793; startup prints the auto-generated access token (var/server_token under the data root)
 ```
 
 `pip install quantman` (Python 3.11+) is all it takes. To change the code or what is inside the image, see the two
