@@ -9,8 +9,7 @@
 | 要改镜像里的东西，或需要 arm64 镜像 | 路三（从源码构建） |
 | 要改代码 | 路四（源码检出 + 可编辑安装） |
 
-**本项目还没有把包发到 PyPI**（发布流水线的上传作业要等所有权人登记可信发布者）：`pip install quantman` 目前装不到，
-请用下面的路；别的渠道出现的同名包不是本项目发布的。
+**最省事的安装**：`pip install quantman`（Python 3.11+）。要改代码、要改镜像里的东西，用下面的路三 / 路四；别的渠道出现的同名包不是本项目发布的。
 
 ## 路一：一键脚本（预构建镜像，最省事）
 
@@ -32,10 +31,11 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 - 确认：`docker compose -f ~/quantman/compose.yaml exec quantman quantman doctor`——`llm`、`engine`、`engine_seams`、`finhack` 四个必需项都 ✓。
   `llm` 那一项取决于你填的密钥：没填时它是 ✗，补好 `~/quantman/.env` 再 `docker compose -f ~/quantman/compose.yaml up -d`。
 
-## 路二：发布页的 wheel（pip；不用源码，也不用 Node）
+## 路二：pip 安装（PyPI；不用源码，也不用 Node）
 
-界面与工具包都打在 wheel 里：装完 `quantman init` 不会报「未找到 packs/」，首页不是占位页。在
-[发布页](https://github.com/woldy/quantman/releases/tag/v0.1.0) 下载 `quantman-0.1.0-py3-none-any.whl` 与 `SHA256SUMS`，在下载目录里：
+界面与工具包都打在 wheel 里：装完 `quantman init` 不会报「未找到 packs/」，首页不是占位页。
+**最省事**：`pip install quantman`（0.1.1 起已上 PyPI）。要核对校验和或装指定版本，从
+[发布页](https://github.com/woldy/quantman/releases/tag/v0.1.1) 下载 `quantman-0.1.1-py3-none-any.whl` 与 `SHA256SUMS`，在下载目录里：
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing                       # 只下了 wheel：没下的源码包不报错。签名怎么核对见 docs/deploy.md
@@ -146,7 +146,7 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 | macOS / Windows | 命令行与进程层做了适配，**没有真机验证**；Docker Desktop 可用镜像 |
 | Python | 3.11–3.12（QuantMan）；finhack 的环境独立，3.11.5–3.13 |
 | CPU 架构 | 镜像只发了 amd64；arm64 自己 `docker compose build` |
-| 安装渠道 | 发布页的 wheel 与源码包、GHCR 镜像（`0.1.0` / `slim-0.1.0` 等版本标签）；**PyPI 暂未上架**（可信发布者待登记），`pip install quantman` 目前装不到 |
+| 安装渠道 | PyPI（`pip install quantman`，0.1.1 起）、发布页的 wheel 与源码包、GHCR 镜像（`0.1.1` / `slim-0.1.1` 等版本标签） |
 
 ## 排错（按报错查）
 
@@ -180,7 +180,7 @@ PyPI 慢就给构建加镜像源：`docker compose build --build-arg PIP_INDEX_U
 `docker compose run --rm quantman quantman init --finhack-market /mnt/market`。33 个内置任务里 30 个不依赖它。
 
 **`pip install quantman` 报 `No matching distribution found`**
-本项目还没有把包发到 PyPI（发布流水线的上传作业要等所有权人登记可信发布者）。走路二：从发布页下载 wheel 安装。
+`pip install quantman` 需要 Python 3.11+（3.10 会报 `Could not find a version … (from versions: none)`）；要装指定版本用 `pip install quantman==0.1.1`。
 
 **`pip install` 报 Python 版本不符**
 QuantMan 要 3.11+；finhack 要 3.11.5–3.13（3.10 及以下、3.14 都不行）。两个解释器可以各用各的。

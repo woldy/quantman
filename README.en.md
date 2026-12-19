@@ -75,7 +75,7 @@ Without a key you can still look around: `quantman research "…" --provider fak
 `quantman task list` shows the built-in tasks. Containers configure the endpoint through
 `HELMOPC_PROVIDER / HELMOPC_BASE_URL / HELMOPC_API_KEY / HELMOPC_MODEL` (see `.env.example`).
 
-The project is **not on PyPI yet** (the upload job waits for the owner to register a trusted publisher): `pip install quantman` does not work — install the wheel from the release page.
+`pip install quantman` (Python 3.11+). The wheel and the source archive are also on the [release page](https://github.com/woldy/quantman/releases/latest).
 
 ### Install from source (developers)
 
