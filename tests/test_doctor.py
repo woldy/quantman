@@ -1,6 +1,9 @@
 """doctor 的对赌用例：每个判定门至少一个「不该通过」的反向用例。真实环境零 token。"""
 from __future__ import annotations
 
+import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -171,7 +174,7 @@ def test_run_all_degrades_probe_exception_to_fail(monkeypatch):
     by = {p.name: p for p in probes}
     assert by["engine"].status == "fail" and "probe exploded" in by["engine"].detail
     assert set(by) == {"engine", "engine_seams", "task_timeout", "llm", "finhack",
-                       "finhack_server", "analysis_python", "licenses"}
+                       "finhack_server", "analysis_python", "licenses", "upstream_residue"}
 
 
 def test_probe_subprocesses_never_write_bytecode(monkeypatch):
@@ -243,3 +246,205 @@ def test_license_probe_survives_broken_interpreter(monkeypatch):
     monkeypatch.setattr(doctor, "analysis_python", lambda: None)
     monkeypatch.setattr(doctor, "_run", lambda *a, **k: (127, "找不到"))
     assert doctor.probe_licenses().status in ("ok", "warn")
+
+
+def _residue_root(tmp_path, *, polluted: bool) -> Path:
+    """造一个数据根：干净时角色 / 技能与包内清单一模一样；污染时多放旧版 serve 写进来的那三类东西。"""
+    root = tmp_path / "home"
+    agents, skills, profiles = (
+        root / "engine_home" / "agents",
+        root / "engine_home" / "skills",
+        root / "profiles",
+    )
+    for d in (agents, skills, profiles):
+        d.mkdir(parents=True)
+    pkg_agents, pkg_skills = doctor.package_manifest()
+    for n in pkg_agents:
+        (agents / n).write_text("---\nname: qm\n---\n", encoding="utf-8")
+    for n in pkg_skills:
+        (skills / n).mkdir()
+        (skills / n / "SKILL.md").write_text("# skill\n", encoding="utf-8")
+    (profiles / "registry.yaml").write_text(
+        "profiles:\n  chat:\n    description: 聊天\n", encoding="utf-8"
+    )
+    if polluted:
+        for n in ("霍谨言.md", "陆知远.md"):
+            (agents / n).write_text("---\nname: 上游角色\n---\n", encoding="utf-8")
+        for n in ("pay-hands-on", "doc-export"):
+            (skills / n).mkdir()
+            (skills / n / "SKILL.md").write_text("# 上游技能\n", encoding="utf-8")
+        (profiles / "registry.yaml.pre-opc-team.bak").write_text(
+            "profiles:\n  chat:\n", encoding="utf-8"
+        )
+        (profiles / "registry.yaml").write_text(
+            "profiles:\n  chat:\n    description: 聊天\n  team:\n    description: 智能体团队负责人\n",
+            encoding="utf-8",
+        )
+    return root
+
+
+def test_upstream_residue_is_quiet_while_the_data_root_matches_the_package(tmp_path):
+    p = doctor.probe_upstream_residue(_residue_root(tmp_path, polluted=False))
+    assert p.status == "ok" and not p.required, (p.status, p.detail)
+    fresh = doctor.probe_upstream_residue(tmp_path / "uninitialized")
+    assert fresh.status == "ok", "没 init 过的数据根没有残留可言"
+
+
+def test_upstream_residue_reports_counts_and_gives_a_cleanup_recipe(tmp_path):
+    """被旧版 serve 污染过的数据根：⚠ 并写明三类数量、来源版本与清理命令（第一步是备份）；
+    非必需项不改退出码；体检不动数据根里的任何文件。"""
+    root = _residue_root(tmp_path, polluted=True)
+    before = sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+    p = doctor.probe_upstream_residue(root)
+    assert p.status == "warn" and not p.required
+    assert "上游角色文件 2 个" in p.detail and "霍谨言.md" in p.detail and "陆知远.md" in p.detail
+    assert "非 QuantMan 的技能 2 个" in p.detail and "pay-hands-on" in p.detail
+    assert "registry.yaml 有 team 条目" in p.detail and "registry.yaml.pre-opc-team.bak" in p.detail
+    hint = p.hint
+    assert "v0.1.1" in hint and "只报不删" in hint and "重启 quantman serve" in hint, hint
+    assert hint.split("\n")[1].startswith("① 先备份"), "清理办法的第一步必须是备份"
+    assert "rm -f -- 陆知远.md 霍谨言.md" in hint and "rm -rf -- doc-export pay-hands-on" in hint, (
+        hint
+    )
+    assert (
+        f"cp -a {root}/profiles/registry.yaml.pre-opc-team.bak {root}/profiles/registry.yaml"
+        in hint
+    ), hint
+    assert sorted(str(x.relative_to(root)) for x in root.rglob("*")) == before, (
+        "体检不许动数据根里的任何东西"
+    )
+    assert exit_code([p]) == 0, "非必需项：有残留也不改退出码"
+    shown = doctor.render_text([p]).split("\n")
+    assert shown[0].startswith("[!] upstream_residue 可选  上游角色文件 2 个"), shown[0]
+    assert shown[1].startswith("      ↳ 本修复之前的 quantman serve"), shown[1]
+    assert len(shown) > 2 and all(ln.startswith("        ") for ln in shown[2:]), (
+        "多行提示的续行要缩进对齐"
+    )
+
+
+def test_upstream_residue_cleanup_recipe_actually_cleans(tmp_path):
+    """提示里的清理办法必须真的能用：在被污染的临时数据根上逐条执行提示里的命令行（第一步是备份），
+    再体检应回到 ok；备份包里留着清理前的文件；QuantMan 自己的角色与技能一个不动。"""
+    root = _residue_root(tmp_path, polluted=True)
+    assert root.parent == tmp_path, "只许在临时目录里执行清理命令"
+    pkg_skills = doctor.package_manifest()[1]
+
+    def quantman_own() -> dict:
+        return {
+            str(p.relative_to(root)): p.read_bytes()
+            for p in root.rglob("*")
+            if p.is_file() and (p.name.startswith("qm-") or p.parent.name in pkg_skills)
+        }
+
+    keep = quantman_own()
+    assert keep
+    hint = doctor.probe_upstream_residue(root).hint
+    lines = hint.split("\n")
+    assert lines[1].startswith("① 先备份"), lines[1]
+    cmds = [ln[4:] for ln in lines[1:] if ln.startswith("    ")]
+    assert len(cmds) >= 4, "备份、删角色、删技能、还原 registry 各至少一条"
+    assert not any(ln.startswith("  ") and not ln.startswith("    ") for ln in lines[1:]), (
+        "说明与命令各占一行"
+    )
+    for cmd in cmds:  # 命令里出现的每个绝对路径都必须落在这个临时数据根里（或是数据根本身）
+        for path in re.findall(r"(?<![\w.-])/[\w.@%+~=:/-]+", cmd):
+            assert path == str(root) or path.startswith(str(root) + "/"), (
+                f"清理命令碰到了数据根之外的路径：{path}"
+            )
+    backup_dir = tmp_path / "backup"
+    backup_dir.mkdir()
+    for cmd in cmds:
+        r = subprocess.run(["bash", "-c", cmd], cwd=backup_dir, capture_output=True, text=True)
+        assert r.returncode == 0, (cmd, r.stderr)
+    assert doctor.probe_upstream_residue(root).status == "ok", (
+        "照着清理办法做完，体检应回到没有残留"
+    )
+    tars = sorted(backup_dir.glob("quantman-upstream-residue-*.tgz"))
+    assert len(tars) == 1, tars
+    archived = subprocess.run(
+        ["tar", "-tzf", str(tars[0])], capture_output=True, text=True, check=True
+    ).stdout.split()
+    assert (
+        "engine_home/agents/霍谨言.md" in archived
+        and "profiles/registry.yaml.pre-opc-team.bak" in archived
+    )
+    assert (root / "profiles" / "registry.yaml").read_text(
+        encoding="utf-8"
+    ) == "profiles:\n  chat:\n"
+    assert quantman_own() == keep, "清理办法不许动 QuantMan 自己的角色与技能"
+
+
+def test_upstream_residue_recipe_follows_what_is_actually_there(tmp_path):
+    """只有 team 条目、没有备份：给手删的办法；只剩备份：只删备份；带 shell 特殊字符的名字加引号；
+    registry.yaml 解析不了时不谎报「无 team 条目」。"""
+    root = _residue_root(tmp_path, polluted=False)
+    registry = root / "profiles" / "registry.yaml"
+    clean_text = "profiles:\n  chat:\n    description: 聊天\n"
+
+    def cmds(p) -> list[str]:
+        return [ln[4:] for ln in p.hint.split("\n")[1:] if ln.startswith("    ")]
+
+    registry.write_text(clean_text + "  team:\n    description: x\n", encoding="utf-8")
+    p = doctor.probe_upstream_residue(root)
+    assert p.detail == "registry.yaml 有 team 条目"
+    assert "手工删掉 `  team:`" in p.hint and not any("cp -a" in c for c in cmds(p)), p.hint
+    registry.write_text(clean_text, encoding="utf-8")
+    (root / "profiles" / "registry.yaml.pre-opc-team.bak").write_text(
+        "profiles:\n  chat:\n", encoding="utf-8"
+    )
+    p = doctor.probe_upstream_residue(root)
+    assert p.detail == "留有备份 registry.yaml.pre-opc-team.bak", p.detail
+    assert (
+        "只剩备份" in p.hint
+        and cmds(p)[-1] == f"rm -f {root}/profiles/registry.yaml.pre-opc-team.bak"
+    ), p.hint
+    (root / "profiles" / "registry.yaml.pre-opc-team.bak").unlink()
+    odd = root / "engine_home" / "skills" / "my skill;rm -rf x"
+    odd.mkdir()
+    (odd / "SKILL.md").write_text("# 定制技能\n", encoding="utf-8")
+    p = doctor.probe_upstream_residue(root)
+    assert p.detail == "非 QuantMan 的技能 1 个（my skill;rm -rf x）；registry.yaml 无 team 条目", (
+        p.detail
+    )
+    assert cmds(p)[-1].endswith("rm -rf -- 'my skill;rm -rf x'"), p.hint
+    shutil.rmtree(odd)
+    registry.write_text("profiles: [没闭合\n", encoding="utf-8")
+    p = doctor.probe_upstream_residue(root)
+    assert (
+        p.status == "warn" and "registry.yaml 读不了" in p.detail and "无 team 条目" not in p.detail
+    ), p.detail
+
+
+def test_upstream_residue_says_so_when_it_cannot_judge(tmp_path, monkeypatch):
+    """registry.yaml 读不了、或包内清单不全：不能假装没事，要如实说「没法判定」（可选告警，不改退出码）。"""
+    root = _residue_root(tmp_path, polluted=False)
+    (root / "profiles" / "registry.yaml").write_text("profiles: [没闭合\n", encoding="utf-8")
+    p = doctor.probe_upstream_residue(root)
+    assert p.status == "warn" and "registry.yaml 读不了" in p.detail and exit_code([p]) == 0
+    (root / "profiles" / "registry.yaml").write_text("profiles: {}\n", encoding="utf-8")
+    monkeypatch.setattr(doctor, "package_manifest", lambda: None)
+    p = doctor.probe_upstream_residue(root)
+    assert p.status == "warn" and "清单缺失" in p.detail and "QUANTMAN_PACKS" in p.hint, (
+        p.detail,
+        p.hint,
+    )
+    # 清单在但缺了一半：按「全部不符」报会把 QuantMan 自己的角色说成上游的——同样如实说没法判定
+    monkeypatch.setattr(doctor, "package_manifest", lambda: (set(), {"a"}))
+    p = doctor.probe_upstream_residue(root)
+    assert p.status == "warn" and "清单缺失" in p.detail and "qm-" not in p.detail, p.detail
+
+
+def test_residue_verdict_reads_only_the_quantman_package_list(tmp_path, monkeypatch):
+    """残留只认「与 QuantMan 包内清单不符」：判定路径上不许 import 上游的控制面包（它一导入就读数据根配置）。"""
+    import builtins
+
+    real_import = builtins.__import__
+
+    def guarded(name, *args, **kwargs):
+        if name.startswith("helmopc_webui") or name.startswith("loadn_webui"):
+            pytest.fail(f"上游残留探测不该依赖上游包：import {name}")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guarded)
+    p = doctor.probe_upstream_residue(_residue_root(tmp_path, polluted=True))
+    assert p.status == "warn" and "上游角色文件 2 个" in p.detail, p.detail

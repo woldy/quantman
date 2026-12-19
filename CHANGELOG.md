@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+### Fixed — 2026-12-20：`quantman serve` 不再把上游产品的岗位、技能与任务类型写进数据根（白标）
+
+- **现象**：全新数据根 `quantman init` 之后是干净的；但 `quantman serve` 一次之后，`engine_home/agents/` 多出上游的 5 个角色文件，
+  `engine_home/skills/` 从 10 个涨到 34 个（多出 24 个非量化的岗位技能），`profiles/registry.yaml` 末尾被追加 `team:` 任务类型
+  （并留下 `registry.yaml.pre-opc-team.bak`），启动日志打「[OPC] 岗位技能：新 …」。helmopc 0.9.4 与 0.9.13 都这样——
+  是既有缺陷，不是某个引擎版本带来的；研究员引擎按 `engine_home/skills` 发现技能，这些它都看得到。
+- **成因**：上游控制面的启动引导 `helmopc_webui/opc_bootstrap.py`（lifespan 末尾调用）。上游没有正式的白标开关，
+  `HELMOPC_TEST_NO_OPC_SYNC` 是目前唯一能关掉它的环境变量。
+- **修法**：`quantman serve` 在创建上游应用之前、在本进程环境里设上这个开关（不进用户的全局环境，也不下发给引擎）。
+  新增守卫用例 `tests/test_white_label.py`（走真实的 `serve`，子进程环境故意不带开关）：上游哪天把开关改名、或有人把那一行
+  拿掉，用例必须红。
+- **已有数据根里的残留**：`quantman doctor` 新增一项**可选**探测 `upstream_residue`——数据根里有上游的角色文件、非 QuantMan 的
+  技能目录、`registry.yaml` 的 `team` 条目时报 ⚠，点名数量并给出「先备份、再按名单删」的清理命令；**只报不删**，不影响退出码。
+
 ### Fixed — 2026-12-20：文档里的版本号与上架状态没有跟上 v0.1.1
 
 v0.1.1 改版本号时漏了教人下载和安装的那几处（平台要求独立评审、备评审包时自查发现，不是用户报告）：

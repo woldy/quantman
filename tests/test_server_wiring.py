@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
-from quantman import __version__, bootstrap
+from quantman import __version__, bootstrap, server
 from quantman.bootstrap import init
 from quantman.engine import ENGINE, pair
 
@@ -209,6 +209,8 @@ def _probe(home: Path) -> dict:
         **pair("PROVIDER", "fake"),
         "QUANTMAN_HOME": str(home),                  # 与 serve --home 同义：/api/qm/* 读同一份数据根
         "QUANTMAN_FINHACK_SERVER": "http://127.0.0.1:9",   # 回环 discard 端口：finhack 服务视为不可达
+        # 与 quantman serve 一致：关掉上游控制面的启动引导——否则这次装配会把上游的岗位 / 技能 / 任务类型写进数据根
+        server.OPC_SYNC_DISABLE_ENV: "1",
     }
     p = subprocess.run([sys.executable, "-c", PROBE], env=env, capture_output=True, text=True,
                        timeout=240, cwd=str(home))
