@@ -166,80 +166,184 @@ def _package_version() -> str:
 
 
 # 「指向当前版本」的写法：每一类都拿文档里写的版本号去对 pyproject 的版本号。
-# 路线图记的是历史（第一个正式版本 v0.1.0 的镜像标签），「指路」类的几条不看它；「最新版本」这类说法任何文件都要对。
+# 2026-12-20 独立复核实测：此前只扫手写清单里的文件、只认收了的写法——清单外新增的文件、CITATION.cff、被整份豁免的
+# 路线图、清单内文件换一种写法说同样的错话（「当前版本：v0.1.0」「22 条命令」「not listed on PyPI yet」），11 步变异全部存活。
+# 现在改成：扫描集 = 全部受跟踪的「像文档或配置」的文件（另有一份带理由的豁免清单），写法按语义放宽，
+# 历史提法只按行豁免（路线图里已勾选的条目及其续行）。
+DOC_SUFFIXES = (".md", ".yaml", ".yml", ".toml", ".cff", ".sh")
+DOC_NAMES = ("Dockerfile", ".env.example", "config.ts")      # config.ts 只会命中 site/docs/.vitepress/config.ts（导航与站点描述）
+# 豁免：路径 → 理由。被豁免的文件不进下面三条口径的扫描；别的用例（任务数等）照旧。条目里的文件必须仍然存在（有用例守）。
+DOC_EXEMPT = {
+    "CHANGELOG.md": "当时的事实",
+}
+
+
+_SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__", ".mypy_cache", ".pytest_cache",
+              ".ruff_cache", ".tox"}
+
+
+def _checkout_files() -> list[str] | None:
+    """检出里的全部文件（相对路径）：受跟踪的，加上还没 `git add` 但也没被忽略的（新写的文档先于提交就得被扫到）。
+    不在 git 检出里（比如在装好的包里跑测试）就按目录走一遍，跳过依赖与构建产物目录。"""
+    import os
+    import subprocess
+
+    try:
+        r = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                           capture_output=True, check=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        out: list[str] = []
+        for root, dirs, files in os.walk(REPO):
+            dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+            out += [str((Path(root) / f).relative_to(REPO)) for f in files]
+        return out
+    return [n.decode("utf-8") for n in r.stdout.split(b"\0") if n]
+
+
+def _tracked_doc_files() -> list[str]:
+    """检出里的、像文档或配置的文件（相对路径，全量）。"""
+    return sorted(n for n in _checkout_files() or [] if n.lower().endswith(DOC_SUFFIXES) or Path(n).name in DOC_NAMES)
+
+
+def _doc_files() -> list[tuple[str, Path]]:
+    return [(n, REPO / n) for n in _tracked_doc_files() if n not in DOC_EXEMPT and (REPO / n).is_file()]
+
+
+def _history_lines(text: str) -> set[int]:
+    """路线图里已勾选的条目（连同它的缩进续行）记的是历史：返回这些行的行号（1 起）。没勾选的条目是前瞻，照常查。"""
+    out: set[int] = set()
+    in_item = False
+    for i, ln in enumerate(text.splitlines(), 1):
+        if re.match(r"^\s*-\s*\[[xX]\]", ln):
+            in_item = True
+        elif ln.strip() and not ln.startswith((" ", "\t")):
+            in_item = False
+        if in_item:
+            out.add(i)
+    return out
+
+
 _VERSION_POINTERS = (
     (re.compile(r"quantman-(\d+\.\d+\.\d+)-py3-none-any\.whl"), "wheel 文件名"),
     (re.compile(r"quantman==(\d+\.\d+\.\d+)"), "`pip install quantman==X`"),
     (re.compile(r"quantman --version\s+#\s*quantman (\d+\.\d+\.\d+)"), "`--version` 后面的注释"),
-    (re.compile(r"releases/tag/v(\d+\.\d+\.\d+)"), "发布页链接"),
-    (re.compile(r"ghcr\.io/woldy/quantman:(\d+\.\d+\.\d+)(?![\w.-])"), "镜像标签"),
+    (re.compile(r"releases/(?:tag|download)/v(\d+\.\d+\.\d+)"), "发布页链接"),
+    (re.compile(r"ghcr\.io/woldy/quantman:v?(\d+\.\d+\.\d+)(?![\w.-])"), "镜像标签"),
     (re.compile(r":slim-(\d+\.\d+\.\d+)(?![\w.-])"), "精简镜像标签"),
-    (re.compile(r"`(\d+\.\d+\.\d+)`\s*/\s*`slim-\d+\.\d+\.\d+`"), "渠道表里的镜像标签"),
+    (re.compile(r"`v?(\d+\.\d+\.\d+)`\s*/\s*`slim-\d+\.\d+\.\d+`"), "渠道表里的镜像标签"),
     (re.compile(r"refs/tags/v(\d+\.\d+\.\d+)"), "签名核对示例里的标签"),
 )
-_LATEST_WORDING = re.compile(r"(?:最新版本|当前版本|最新正式版本|Latest release|Current release:)\s*\**\s*(?:\[)?v(\d+\.\d+\.\d+)")
+# 「最新 / 当前版本」的说法：冒号可有可无、全角半角都认、v 可省、粗体与链接语法都认
+_LATEST_WORDINGS = (
+    re.compile(r"(?:最新版本|最新正式版本|当前版本)\s*(?:是|[:：])?\s*\**\s*\[?\s*v?(\d+\.\d+\.\d+)"),
+    re.compile(r"(?:latest|latest stable|latest formal|current)\s+release\s*(?:is|[:：])?\s*\**\s*\[?\s*v?(\d+\.\d+\.\d+)",
+               re.I),
+)
+# 这条用例至少要看到的命中数：写法全改了、正则一条都对不上时，不能因为「零命中、零错误」而绿着
+_VERSION_SEEN_FLOOR = 10
 
 
 def test_docs_point_at_the_current_release():
     """发 v0.1.1 时版本号只改了十来处，漏掉的偏偏是教人下载和安装的地方：README、安装页、站点首页的代码块仍让人装
     `quantman-0.1.0-…whl`（链接指向的发布页上没有这个文件，照着敲就断在第一步），「最新版本」仍写 v0.1.0，
     「装稳定版」仍点名 0.1.0 的镜像。版本号散落在十几处、靠记忆改必漏——这里逐类对上 pyproject 的版本号，
-    漏一处就判红。"""
+    漏一处就判红；扫描的是全部受跟踪的文档类文件，不是一份手写清单。"""
     v = _package_version()
     bad: list[str] = []
-    for p in _files():
-        history = p.name == "ROADMAP.md"
+    seen = 0
+    for rel, p in _doc_files():
+        history = _history_lines(p.read_text(encoding="utf-8", errors="replace")) if p.name == "ROADMAP.md" else set()
         for i, ln in _lines(p):
-            for m in _LATEST_WORDING.finditer(ln):
-                if m.group(1) != v:
-                    bad.append(f"{p.relative_to(REPO)}:{i}: 「最新 / 当前版本」写的是 {m.group(1)}（当前版本 {v}）")
-            if history:
+            for rx in _LATEST_WORDINGS:
+                for m in rx.finditer(ln):
+                    seen += 1
+                    if m.group(1) != v:
+                        bad.append(f"{rel}:{i}: 「最新 / 当前版本」写的是 {m.group(1)}（当前版本 {v}）")
+            if i in history:
                 continue
             for rx, what in _VERSION_POINTERS:
                 for m in rx.finditer(ln):
+                    seen += 1
                     if m.group(1) != v:
-                        bad.append(f"{p.relative_to(REPO)}:{i}: {what}指向 {m.group(1)}（当前版本 {v}）")
-    assert not bad, "文档里的版本号没有跟上发布：\n" + "\n".join(bad)
+                        bad.append(f"{rel}:{i}: {what}指向 {m.group(1)}（当前版本 {v}）")
+    assert seen >= _VERSION_SEEN_FLOOR and not bad, (
+        "文档里的版本号没有跟上发布：\n" + "\n".join(bad) if bad else
+        f"版本写法一条都没认出来（只命中 {seen} 处，少于 {_VERSION_SEEN_FLOOR}）：文档写法变了，同步 _VERSION_POINTERS / _LATEST_WORDINGS")
+
+
+def test_citation_version_matches_the_package():
+    """CITATION.cff 是别人引用本项目时读的版本：此前没有任何用例看它（2026-12-20 独立复核的变异 B10 存活）。"""
+    m = re.search(r'^version:\s*"?([^"\s]+)"?', (REPO / "CITATION.cff").read_text(encoding="utf-8"), re.M)
+    assert m and m.group(1) == _package_version(), f"CITATION.cff 的版本应是 {_package_version()}，现在是 {m.group(1) if m else '找不到'}"
 
 
 _NOT_ON_PYPI = re.compile(
-    r"还没上\s*PyPI|暂未上架|尚未上架|没有把包发到\s*PyPI|不在\s*PyPI|-\s*\[\s\][^\n]*PyPI 上架"
-    r"|not (?:yet )?(?:on|published to|available on) PyPI", re.I)
+    r"还没上\s*PyPI|还没发布到\s*PyPI|尚未发布到\s*PyPI|暂未上架|尚未上架|没有把包发到\s*PyPI|不在\s*PyPI"
+    r"|PyPI\s*上(?:还|尚)没有|-\s*\[\s\][^\n]*PyPI 上架"
+    r"|`pip install quantman`[^.\n。]{0,24}(?:装不上|装不到|装不了|does not work|fails)"
+    r"|not (?:yet )?(?:on|listed on|published to|uploaded to|available on)\s*PyPI"
+    r"|has not been (?:uploaded|published) to\s*PyPI", re.I)
 
 
 def test_no_doc_says_the_package_is_not_on_pypi():
     """包已在 PyPI（v0.1.1 起）。上架后只拿几句中文关键词搜旧口径，漏了英文首页的
-    「The project is not on PyPI yet: `pip install quantman` does not work」、安全策略与路线图里的同义说法——中英一起扫。"""
+    「The project is not on PyPI yet: `pip install quantman` does not work」、安全策略与路线图里的同义说法；
+    独立复核又实测出「还没发布到 PyPI」「has not been uploaded to PyPI yet」「not listed on PyPI yet」都拦不住——
+    中英一起扫、按语义放宽，扫的是全部受跟踪的文档类文件。"""
     bad: list[str] = []
-    for p in _files():
+    seen = 0
+    for rel, p in _doc_files():
         for i, ln in _lines(p):
-            if _NOT_ON_PYPI.search(ln):
-                bad.append(f"{p.relative_to(REPO)}:{i}: {ln.strip()[:110]}")
-    assert not bad, "文档里还写着「没上 PyPI」（包自 v0.1.1 起在 PyPI 上）：\n" + "\n".join(bad)
+            m = _NOT_ON_PYPI.search(ln)
+            if m:
+                bad.append(f"{rel}:{i}: {ln.strip()[:110]}")
+            if "PyPI" in ln:
+                seen += 1
+    assert seen >= 8 and not bad, ("文档里还写着「没上 PyPI」（包自 v0.1.1 起在 PyPI 上）：\n" + "\n".join(bad) if bad else
+                               "文档里提到 PyPI 的行太少，扫描集可能不对")
 
 
 _SUBCOMMAND_COUNT = (
-    re.compile(r"(\d+)\s*个子命令"), re.compile(r"(\d+)\s*个命令(?!节点)"),
-    re.compile(r"(\d+)\s+subcommands"), re.compile(r"(\d+)\s+commands(?!\s+nodes)"),
+    re.compile(r"(\d+)\s*个子命令"), re.compile(r"(\d+)\s*个命令(?!节点)"), re.compile(r"(\d+)\s*个一级命令"),
+    re.compile(r"(\d+)\s*条命令"),
+    re.compile(r"(\d+)\s+subcommands"), re.compile(r"(\d+)\s+(?:top-level\s+|sub-)?commands(?!\s+nodes)"),
 )
 
 
 def test_subcommand_count_in_docs_matches_the_cli():
     """命令行加入 `quantman helmopc` 之后是 23 个子命令：README 与命令行参考跟上了，架构说明、站点中英首页还写着 22。
-    命令行参考的命令树是脚本反射出来的，文档里手写的数字逐处对它。"""
+    命令行参考的命令树是脚本反射出来的，文档里手写的数字逐处对它；写法按语义放宽（「22 条命令」「22 个一级命令」
+    「22 top-level commands」是 2026-12-20 独立复核实测的存活变异）。"""
     import json
 
     top = {n["path"] for n in json.loads(_cli_reference("--json")) if " " not in n["path"]} - {"quantman"}   # 去掉根节点
     bad: list[str] = []
     seen = 0
-    for p in _files():
+    for rel, p in _doc_files():
         for i, ln in _lines(p):
             for rx in _SUBCOMMAND_COUNT:
                 for m in rx.finditer(ln):
                     seen += 1
                     if int(m.group(1)) != len(top):
-                        bad.append(f"{p.relative_to(REPO)}:{i}: {m.group(0)}（命令行入口现在是 {len(top)} 个子命令）")
+                        bad.append(f"{rel}:{i}: {m.group(0)}（命令行入口现在是 {len(top)} 个子命令）")
     assert seen >= 4 and not bad, "\n".join(bad) or "文档里的子命令数写法变了：同步更新 _SUBCOMMAND_COUNT"
+
+
+def test_doc_scan_set_is_the_whole_checkout_and_exemptions_still_exist():
+    """扫描集的守卫：手写清单里受跟踪的文档（.py 是代码，给别的用例用）必须在扫描集里（被删 / 改名要有人知道）；
+    豁免清单里的文件必须仍然存在（烂掉的豁免等于悄悄把文件移出扫描）；几个必须被扫到的文件真的在扫。"""
+    tracked = set(_tracked_doc_files())
+    everything = set(_checkout_files() or [])
+    facing = {str(p.relative_to(REPO)) for p in _files()} & everything
+    missing = sorted(n for n in facing if n not in tracked and not n.endswith(".py"))
+    assert not missing, f"手写清单里有文档不在检出文件集合里：{missing}"
+    gone = sorted(n for n in DOC_EXEMPT if not (REPO / n).is_file())
+    assert not gone, f"豁免清单里的文件已不存在，删掉这条豁免：{gone}"
+    scanned = {n for n, _ in _doc_files()}
+    must = ("README.md", "README.en.md", "docs/install.md", "docs/en/install.md", "site/docs/index.md",
+            "site/docs/en/index.md", "CITATION.cff", "ROADMAP.md", "site/docs/.vitepress/config.ts", "pyproject.toml")
+    not_scanned = [n for n in must if n not in scanned]
+    assert not not_scanned, f"这些文件必须在扫描集里：{not_scanned}"
 
 
 # 英文文档里拆开写的任务数：docs/en/tasks.md 与 docs/en/install.md、站点英文首页
