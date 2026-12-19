@@ -70,8 +70,9 @@
 - [x] 仓库公开；打第一个正式标签（v0.1.0）让 GHCR 上有预构建镜像
 - [x] 发布后的安装复验（v0.1.0）：发布页的 wheel 与一键脚本（预构建镜像）两条路在全新环境走通；从源码构建一路受测试机
       出口带宽所限没跑完——旁证是发布流水线用同一份 Dockerfile 从标签源码构建出三个镜像并冒烟通过
-- [ ] PyPI 上架：所有权人在 pypi.org 给 `quantman` 登记可信发布者（本仓库的 `.github/workflows/release.yml`），
-      再重跑 v0.1.0 发布运行里失败的 `pypi` 作业；在那之前只能从发布页或镜像安装
+- [ ] PyPI 上架：待定发布者已登记（`quantman` / `release.yml`）。**但可信发布者不能创建新项目**——
+      PyPI 回 `400 Non-user identities cannot create new projects`，项目必须先由真实用户用 API 令牌传第一次，
+      之后可信发布才能接管。等所有权人创建令牌并存进平台保险库，用发布页上同一批文件手工传一次
 - [ ] finhack 的待推提交：镜像实测用的 finhack 源码提交 `f06219a` 还没推到上游 GitHub（领先 `origin/new` 19 个提交）——
       别人按 Dockerfile 复现的是公开提交 `71e16e1`（能构建、能跑，但锁文件没钉 duckdb / QuantStats / yfinance）；
       要复现实测过的那个，得先推上去再改 `FINHACK_REF`，或分发 `docker save` 的镜像包

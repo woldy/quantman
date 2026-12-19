@@ -1,9 +1,14 @@
 # Changelog
 
 本文件记录 QuantMan 的全部值得注意的变更，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
-版本号遵循语义化版本。QuantMan 依赖 loadn（agent 框架），直接从 PyPI 安装 `loadn[webui]>=0.7.96`。
+版本号遵循语义化版本。QuantMan 依赖 HelmOPC（agent 框架，曾用名 loadn），直接从 PyPI 安装 `helmopc[webui]>=0.9.4`。
 
 ## [Unreleased]
+
+## [0.1.1] — 2026-12-19
+
+> 这个版本把底层引擎换成 **HelmOPC**（loadn 的新名字），并包含 v0.1.0 之后的两处修复：
+> `--api-key` 给了空白值时不再悄悄清掉原密钥；镜像构建的一处改名漏网。
 
 ### Changed — 2026-12-18：底层引擎从 loadn 换成 HelmOPC（曾用名 loadn）
 
@@ -31,6 +36,8 @@ HelmOPC 是 loadn 的新名字（2026-12 更名；v0.9 起包名 `helmopc`，v1.
   控制面的环境在启动前已经干净，它起的引擎自然干净，包装不需要也不能再摘一遍。
 - **部署**：镜像与编排的构建参数改名 `LOADN_SPEC` → `HELMOPC_SPEC`；`.env` 与 `compose.yaml` 的端点变量用 `HELMOPC_*`
   （没写新名时沿用 v0.1.0 的 `LOADN_*`）；源码包脚本是 `deploy/make-helmopc-tarball.sh`，目录 `deploy/helmopc/`。
+  `.dockerignore` 的白名单也跟着改（`!deploy/loadn/**` → `!deploy/helmopc/**`）——不改的话整个目录会被排除出构建上下文，
+  镜像在「计算缓存键」那步就失败（`"/deploy/helmopc": not found`）。这处改名漏网由镜像作业第一次跑时暴露。
 - **依赖约束**：`helmopc==0.9.4`（其余依赖在 helmopc 0.9.4 下 `pip check` 无缺）；夜间回归的「上界之外」作业改盯 HelmOPC。
 - **文档与界面**：README 中英、安装 / 端点配置 / 部署 / 兼容矩阵 / 工具接入 / 任务页、架构说明、仓库约定、官网首页、
   前端页脚与徽标统一口径（HelmOPC，曾用名 loadn）。
