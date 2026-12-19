@@ -347,7 +347,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _key_flags(p: argparse.ArgumentParser) -> None:
     """密钥入参的三条路：命令行（会进 shell 历史，不推荐）/ 标准输入 / 环境变量名。"""
     g = p.add_mutually_exclusive_group()
-    g.add_argument("--api-key", help="密钥（会留在 shell 历史里；更稳妥用 --api-key-stdin）")
+    g.add_argument("--api-key", help="密钥（会留在 shell 历史里；更稳妥用 --api-key-stdin）；空白值报错退出")
     g.add_argument("--api-key-stdin", action="store_true",
                    help="从标准输入读一行密钥（echo 'sk-…' | quantman model set …；交互终端里会提示粘贴，不回显）；"
                         "读到空行报错退出")
@@ -370,9 +370,14 @@ def _read_key(args: argparse.Namespace, *, prompt: bool = True) -> str | None:
     `--api-key-stdin` 是「密钥在标准输入」的明确约定：读到空行或已经结束一律报 ValueError（调用方按用法错误
     退出 2），配置不动。此前空输入被当成「没给密钥」——命令打印「已写入」并返回 0，密钥却没写进去。
     要保留原密钥就不带任何 `--api-key*`。交互终端里经 getpass 读（有提示、不回显），不用 readline（会回显）。
+    `--api-key` 显式给了却只有空白（`--api-key "$VAR"` 而 VAR 是空的）同样报错——此前它会悄悄清掉原密钥并报成功。
     """
-    if getattr(args, "api_key", None):
-        return args.api_key.strip()
+    explicit = getattr(args, "api_key", None)
+    if explicit is not None:
+        key = explicit.strip()
+        if not key:
+            raise ValueError("--api-key 是空的（只有空白）——配置没有改动；要保留原密钥就不要带 --api-key")
+        return key
     if getattr(args, "api_key_stdin", False):
         line = _hidden_input("模型 API key（输入不回显）: ") if sys.stdin.isatty() else sys.stdin.readline()
         key = line.strip()

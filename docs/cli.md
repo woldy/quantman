@@ -28,7 +28,7 @@
 
 - `--home <数据根>`：多数子命令都接受，缺省 `~/.quantman`（环境变量 `QUANTMAN_HOME`）。下文命令树顶部的统计写着有多少个命令接受它。
 - `--json`：带这个开关的命令输出 JSON，便于脚本处理。
-- 密钥：模型密钥用 `--api-key-stdin` 或 `--api-key-env <变量名>` 给，不进 shell 历史；交互终端里什么都不给时会问一次（不回显）。带了 `--api-key-stdin` 而标准输入读到空行（或什么都没喂）会报错退出（`2`），配置不动。
+- 密钥：模型密钥用 `--api-key-stdin` 或 `--api-key-env <变量名>` 给，不进 shell 历史；交互终端里什么都不给时会问一次（不回显）。带了 `--api-key-stdin` 而标准输入读到空行（或什么都没喂）会报错退出（`2`），配置不动；显式给了 `--api-key` 而只有空白同样报错退出。
 - 退出码：`0` 成功；`1` 体检有必需项不过，或门禁不通过；`2` 用法错误。`task run` 另有 `3`（停下来等你回答）、
   `4`（端点都在冷却且指定了 `--no-wait-endpoints`）、`5`（token 预算用完）、`124`（墙钟超时）——含义见[给它任务](tasks.md)。
 - `web` 是 `serve` 的别名。
@@ -483,7 +483,7 @@
 | `--provider <provider>` | openai_compat（多数网关）\| anthropic |
 | `--base-url <base_url>` | 端点地址，OpenAI 兼容一般以 /v1 结尾 |
 | `--model <model>` | 模型名，如 glm-4.6 / deepseek-chat |
-| `--api-key <api_key>` | 密钥（会留在 shell 历史里；更稳妥用 --api-key-stdin）（与同组其它选项互斥） |
+| `--api-key <api_key>` | 密钥（会留在 shell 历史里；更稳妥用 --api-key-stdin）；空白值报错退出（与同组其它选项互斥） |
 | `--api-key-stdin` | 从标准输入读一行密钥（echo 'sk-…' \| quantman model set …；交互终端里会提示粘贴，不回显）；读到空行报错退出（与同组其它选项互斥） |
 | `--api-key-env <api_key_env>` | 从该环境变量读密钥（如 DEEPSEEK_API_KEY），密钥不进命令行（与同组其它选项互斥） |
 
@@ -520,7 +520,7 @@
 | `--base-url <base_url>` | 端点地址 |
 | `--model <model>` | 模型名 |
 | `--priority <priority>` | 数字小的先用（缺省 100；缺省端点是 1000） |
-| `--api-key <api_key>` | 密钥（会留在 shell 历史里；更稳妥用 --api-key-stdin）（与同组其它选项互斥） |
+| `--api-key <api_key>` | 密钥（会留在 shell 历史里；更稳妥用 --api-key-stdin）；空白值报错退出（与同组其它选项互斥） |
 | `--api-key-stdin` | 从标准输入读一行密钥（echo 'sk-…' \| quantman model set …；交互终端里会提示粘贴，不回显）；读到空行报错退出（与同组其它选项互斥） |
 | `--api-key-env <api_key_env>` | 从该环境变量读密钥（如 DEEPSEEK_API_KEY），密钥不进命令行（与同组其它选项互斥） |
 

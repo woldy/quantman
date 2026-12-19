@@ -44,6 +44,13 @@ def test_model_pool_cli_roundtrip(tmp_path, capsys, monkeypatch):
                  "--api-key-stdin"]) == 2
     assert (home / "config.yaml").read_text(encoding="utf-8") == before and "ma3" not in before
     capsys.readouterr()
+    # 显式给了 --api-key 却只有空白（`--api-key "$VAR"` 而 VAR 是空的）：报错退出，池不动——
+    # 此前会新增一个密钥为空的端点并报成功（第 7 轮独立评审查出）。必须带全 --provider / --model：缺了会先死在参数校验上，
+    # 那个退出码 2 不是密钥校验给的。
+    assert main(["model", "endpoint-add", "--home", str(home), "--name", "blank", "--provider", "openai_compat",
+                 "--base-url", "https://c.example/v1", "--model", "mc", "--api-key", "   "]) == 2
+    assert (home / "config.yaml").read_text(encoding="utf-8") == before and "blank" not in before
+    capsys.readouterr()
     assert main(["model", "endpoint-add", "--home", str(home), "--name", "bad", "--provider", "p"]) == 2
     assert main(["model", "endpoint-remove", "--home", str(home), "--name", "ghost"]) == 2
     assert main(["model", "endpoint-remove", "--home", str(home), "--name", "spare"]) == 0
