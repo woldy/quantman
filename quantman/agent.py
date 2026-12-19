@@ -218,9 +218,14 @@ def write_brief(ws: Path, idea: str, root: Path, env: dict[str, str], model: str
 
 
 def result_summary(d: dict[str, Any]) -> str:
-    """result 事件的收尾行（``[完成] …``）。单独成函数：research 要等进程退出、确定没被墙钟掐掉之后才打印它。"""
+    """result 事件的收尾行（成功是 ``[完成] …``，其余是 ``[未成功] …``）。
+
+    单独成函数：research 要等进程退出、确定没被墙钟掐掉之后才打印它。引擎自己以 error_during_execution 一类收尾的
+    那一轮不叫「完成」——2026-12-20 独立复核的观察项：终端打出「[完成] error_during_execution」措辞别扭。
+    """
     usage = d.get("usage") or {}
-    return (f"[完成] {d.get('subtype')}  轮次 {d.get('num_turns')}  "
+    mark = "[完成]" if d.get("subtype") == "success" else "[未成功]"
+    return (f"{mark} {d.get('subtype')}  轮次 {d.get('num_turns')}  "
             f"tokens 入 {usage.get('input_tokens', '?')} / 出 {usage.get('output_tokens', '?')}  "
             f"耗时 {round((d.get('duration_ms') or 0) / 1000, 1)}s")
 

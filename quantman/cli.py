@@ -1490,8 +1490,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.cmd == "doctor":
         from .bootstrap import read_config
-        from .paths import data_root
 
+        # 这里不要再写 `from .paths import data_root`：模块顶部已经导入过，函数内再导入一次会让 data_root 成为
+        # 整个 main() 的局部名——没走到这个分支的命令（如 research）取到的是未赋值的局部变量，直接 Traceback
+        # （2026-12-20 复核 N0：不带 --home 的 quantman research 一律 UnboundLocalError）
         cfg = read_config(_home(args) or data_root())
         server = (args.finhack_server or str(cfg.get("finhack_server") or "").strip()
                   or DEFAULT_FINHACK_SERVER)

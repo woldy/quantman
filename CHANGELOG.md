@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+### Fixed — 2026-12-20：`quantman research` 不带 `--home` 直接崩溃（上一条修复引入的回归）；失败原因不再把日志时间戳当状态码
+
+- **回归（独立复核打出，阻塞级）**：上一条修复在 `main()` 的 doctor 分支里留了一句函数内导入 `from .paths import data_root`，
+  它让 `data_root` 成为整个 `main()` 的局部名；`research` 分支取到的是未赋值的局部变量——**不带 `--home` 的
+  `quantman research` 一律 Traceback、退出码 1**（没配端点、fake 冒烟、端点已配好、设了 `QUANTMAN_HOME` 四种场景全中；
+  README 里招人的写法正是这一种）。仓库里经命令行跑 `research` 的用例此前全都带 `--home`，所以全绿也没拦住。
+  现在删掉那句多余的导入（模块顶部早已导入），并补一条不带 `--home` 的回归用例（缺省数据根下 init → fake 冒烟 →
+  没配端点 → 设 `QUANTMAN_HOME`）。
+- **失败原因误报（独立复核打出）**：`research` 失败收尾把 stderr 翻成人话时，旧正则在整段文本里找任意 4xx / 5xx 样式的数字，
+  日志时间戳的毫秒位（`02:43:29,512`）会被当成状态码——端点没起时说成「网关侧错误（5xx）：换个模型」。
+  现在只在明确的上下文里认状态码（`HTTP 401` / `Error code: 404` / `status code: 503` / `429 Too Many Requests` /
+  行首的裸状态码），其余只按连接类关键词判。
+- **收尾行措辞**（独立复核的观察项）：引擎自己以 `error_during_execution` 一类收尾的那一轮，终端不再打「[完成] …」，改打「[未成功] …」。
+
 ### Fixed — 2026-12-20：`quantman serve` 不再把上游产品的岗位、技能与任务类型写进数据根（白标）
 
 - **现象**：全新数据根 `quantman init` 之后是干净的；但 `quantman serve` 一次之后，`engine_home/agents/` 多出上游的 5 个角色文件，

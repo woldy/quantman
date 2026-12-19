@@ -518,15 +518,28 @@ def _connect_hint(reason: str) -> str:
     return f"无法连接：{reason}"
 
 
+# 状态码只在明确的上下文里认：「HTTP 401」「Error code: 404」「status code: 503」「429 Too Many Requests」、行首的裸状态码。
+# 不在整段文本里找「任意一个 4xx / 5xx 样式的数字」——日志时间戳的毫秒位（02:43:29,512）、端口、请求 id 里
+# 到处都是这种数字（2026-12-20 复核 N1：端点没起时把人引去「网关侧错误 5xx，换个模型」）。
+_STATUS_IN_TEXT = re.compile(
+    r"(?:(?:HTTP[ /]?|Error code:?\s*|status(?:[ _]?code)?[:= ]+)(?P<code>[45]\d\d)\b)"
+    r"|(?P<phrase>[45]\d\d)\s+(?:Unauthorized|Forbidden|Not Found|Bad Request|Too Many Requests"
+    r"|Internal Server Error|Authentication|Client Error|Server Error)"
+    r"|(?m:^\s*(?P<bare>[45]\d\d)\b)",
+    re.I,
+)
+
+
 def hint_for_text(text: str) -> str:
     """一段报错**文本**（引擎 stderr 里的那一行）→ 同一套人话；认不出返回空串。
 
     手里只有文本、没有异常对象时用它（research 的失败收尾）。只回人话与状态码，不回显原文——
     各家网关的报错原文可能带着密钥片段，原文留在工作区的 ``work/stderr.log`` 里就够了。
     """
-    m = re.search(r"\b([45]\d\d)\b", text or "")
-    if m:
-        return hint_for_status(int(m.group(1)))
+    m = _STATUS_IN_TEXT.search(text or "")
+    code = (m.group("code") or m.group("phrase") or m.group("bare")) if m else None
+    if code:
+        return hint_for_status(int(code))
     if any(k in (text or "").lower() for k in _CONNECT_WORDS):
         return _HINT_UNREACHABLE
     return ""
