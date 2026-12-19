@@ -14,9 +14,9 @@ from quantman import tasks as tk
 REPO = Path(__file__).resolve().parents[1]
 # 当前面向用户的文件。CHANGELOG 不在其内（那是当时的事实）；站点的文档副本 site/docs/docs/ 由 sync-docs.py
 # 在构建时生成、不入库，所以不在这里扫。docs/tasks.md 的「实跑记录」写的是历史批次（如「新品种 11 个任务」），只核对拆开写的两个数。
-FACING = ["README.md", "README.en.md", "ARCHITECTURE.md", "ROADMAP.md", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md",
-          "GOVERNANCE.md", "Dockerfile", "compose.yaml", ".env.example", "install.sh", "docs/*.md", "deploy/**/*.sh",
-          "deploy/**/*.py", "deploy/**/*.md", "site/docs/index.md", "site/docs/en/*.md", "docs/en/*.md"]
+FACING = ["README.md", "README.en.md", "ARCHITECTURE.md", "ROADMAP.md", "SECURITY.md", "AGENTS.md", "CLAUDE.md",
+          "CONTRIBUTING.md", "GOVERNANCE.md", "Dockerfile", "compose.yaml", ".env.example", "install.sh", "docs/*.md",
+          "deploy/**/*.sh", "deploy/**/*.py", "deploy/**/*.md", "site/docs/index.md", "site/docs/en/*.md", "docs/en/*.md"]
 
 
 def _files() -> list[Path]:
@@ -157,6 +157,89 @@ def test_release_badge_shows_the_package_version():
     svg = (REPO / "site" / "docs" / "public" / "badges" / "release.svg").read_text(encoding="utf-8")
     assert f"release: v{version.group(1)}" in svg, (
         f"徽章上的版本与 pyproject 的 {version.group(1)} 不一致：重跑 python3 site/scripts/make_badges.py")
+
+
+def _package_version() -> str:
+    version = re.search(r'^version\s*=\s*"([^"]+)"', (REPO / "pyproject.toml").read_text(encoding="utf-8"), re.M)
+    assert version, "pyproject.toml 里找不到 version"
+    return version.group(1)
+
+
+# 「指向当前版本」的写法：每一类都拿文档里写的版本号去对 pyproject 的版本号。
+# 路线图记的是历史（第一个正式版本 v0.1.0 的镜像标签），「指路」类的几条不看它；「最新版本」这类说法任何文件都要对。
+_VERSION_POINTERS = (
+    (re.compile(r"quantman-(\d+\.\d+\.\d+)-py3-none-any\.whl"), "wheel 文件名"),
+    (re.compile(r"quantman==(\d+\.\d+\.\d+)"), "`pip install quantman==X`"),
+    (re.compile(r"quantman --version\s+#\s*quantman (\d+\.\d+\.\d+)"), "`--version` 后面的注释"),
+    (re.compile(r"releases/tag/v(\d+\.\d+\.\d+)"), "发布页链接"),
+    (re.compile(r"ghcr\.io/woldy/quantman:(\d+\.\d+\.\d+)(?![\w.-])"), "镜像标签"),
+    (re.compile(r":slim-(\d+\.\d+\.\d+)(?![\w.-])"), "精简镜像标签"),
+    (re.compile(r"`(\d+\.\d+\.\d+)`\s*/\s*`slim-\d+\.\d+\.\d+`"), "渠道表里的镜像标签"),
+    (re.compile(r"refs/tags/v(\d+\.\d+\.\d+)"), "签名核对示例里的标签"),
+)
+_LATEST_WORDING = re.compile(r"(?:最新版本|当前版本|最新正式版本|Latest release|Current release:)\s*\**\s*(?:\[)?v(\d+\.\d+\.\d+)")
+
+
+def test_docs_point_at_the_current_release():
+    """发 v0.1.1 时版本号只改了十来处，漏掉的偏偏是教人下载和安装的地方：README、安装页、站点首页的代码块仍让人装
+    `quantman-0.1.0-…whl`（链接指向的发布页上没有这个文件，照着敲就断在第一步），「最新版本」仍写 v0.1.0，
+    「装稳定版」仍点名 0.1.0 的镜像。版本号散落在十几处、靠记忆改必漏——这里逐类对上 pyproject 的版本号，
+    漏一处就判红。"""
+    v = _package_version()
+    bad: list[str] = []
+    for p in _files():
+        history = p.name == "ROADMAP.md"
+        for i, ln in _lines(p):
+            for m in _LATEST_WORDING.finditer(ln):
+                if m.group(1) != v:
+                    bad.append(f"{p.relative_to(REPO)}:{i}: 「最新 / 当前版本」写的是 {m.group(1)}（当前版本 {v}）")
+            if history:
+                continue
+            for rx, what in _VERSION_POINTERS:
+                for m in rx.finditer(ln):
+                    if m.group(1) != v:
+                        bad.append(f"{p.relative_to(REPO)}:{i}: {what}指向 {m.group(1)}（当前版本 {v}）")
+    assert not bad, "文档里的版本号没有跟上发布：\n" + "\n".join(bad)
+
+
+_NOT_ON_PYPI = re.compile(
+    r"还没上\s*PyPI|暂未上架|尚未上架|没有把包发到\s*PyPI|不在\s*PyPI|-\s*\[\s\][^\n]*PyPI 上架"
+    r"|not (?:yet )?(?:on|published to|available on) PyPI", re.I)
+
+
+def test_no_doc_says_the_package_is_not_on_pypi():
+    """包已在 PyPI（v0.1.1 起）。上架后只拿几句中文关键词搜旧口径，漏了英文首页的
+    「The project is not on PyPI yet: `pip install quantman` does not work」、安全策略与路线图里的同义说法——中英一起扫。"""
+    bad: list[str] = []
+    for p in _files():
+        for i, ln in _lines(p):
+            if _NOT_ON_PYPI.search(ln):
+                bad.append(f"{p.relative_to(REPO)}:{i}: {ln.strip()[:110]}")
+    assert not bad, "文档里还写着「没上 PyPI」（包自 v0.1.1 起在 PyPI 上）：\n" + "\n".join(bad)
+
+
+_SUBCOMMAND_COUNT = (
+    re.compile(r"(\d+)\s*个子命令"), re.compile(r"(\d+)\s*个命令(?!节点)"),
+    re.compile(r"(\d+)\s+subcommands"), re.compile(r"(\d+)\s+commands(?!\s+nodes)"),
+)
+
+
+def test_subcommand_count_in_docs_matches_the_cli():
+    """命令行加入 `quantman helmopc` 之后是 23 个子命令：README 与命令行参考跟上了，架构说明、站点中英首页还写着 22。
+    命令行参考的命令树是脚本反射出来的，文档里手写的数字逐处对它。"""
+    import json
+
+    top = {n["path"] for n in json.loads(_cli_reference("--json")) if " " not in n["path"]} - {"quantman"}   # 去掉根节点
+    bad: list[str] = []
+    seen = 0
+    for p in _files():
+        for i, ln in _lines(p):
+            for rx in _SUBCOMMAND_COUNT:
+                for m in rx.finditer(ln):
+                    seen += 1
+                    if int(m.group(1)) != len(top):
+                        bad.append(f"{p.relative_to(REPO)}:{i}: {m.group(0)}（命令行入口现在是 {len(top)} 个子命令）")
+    assert seen >= 4 and not bad, "\n".join(bad) or "文档里的子命令数写法变了：同步更新 _SUBCOMMAND_COUNT"
 
 
 # 英文文档里拆开写的任务数：docs/en/tasks.md 与 docs/en/install.md、站点英文首页

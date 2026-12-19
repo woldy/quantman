@@ -7,7 +7,7 @@ Four routes, easiest first. Each one says how to confirm it worked; if something
 | Your situation | Take |
 |---|---|
 | Just want to use it, and Docker is available | Route 1 (one command; the prebuilt image ships finhack) |
-| Just want to use it, in your own Python environment | Route 2 (the wheel from the release page: no source checkout, no Node) |
+| Just want to use it, in your own Python environment | Route 2 (pip install from PyPI, or the wheel from the release page: no source checkout, no Node) |
 | Want to change what is inside the image, or need an arm64 image | Route 3 (build from source) |
 | Want to change the code | Route 4 (source checkout + editable install) |
 
@@ -30,24 +30,25 @@ Read it before running: [install.sh](https://github.com/woldy/quantman/blob/main
 (it points at the development version of that moment). For the latest formal release, name the version tag:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --image ghcr.io/woldy/quantman:0.1.0 --with-demo
+curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --image ghcr.io/woldy/quantman:0.1.1 --with-demo
 ```
 
 - Confirm: `docker compose -f ~/quantman/compose.yaml exec quantman quantman doctor` — the four required probes `llm`, `engine`,
   `engine_seams`, `finhack` all show ✓. The `llm` probe depends on the key you entered: without one it is ✗ — fill in `~/quantman/.env`
   and run `docker compose -f ~/quantman/compose.yaml up -d` again.
 
-## Route 2: the wheel from the release page (pip; no source checkout, no Node)
+## Route 2: pip install (PyPI; no source checkout, no Node)
 
 The dashboard and the tool packs are inside the wheel: after installing, `quantman init` does not report "packs/ not found"
-and the home page is not a placeholder. Download `quantman-0.1.0-py3-none-any.whl` and `SHA256SUMS` from the
-[release page](https://github.com/woldy/quantman/releases/tag/v0.1.0) and, in the download directory:
+and the home page is not a placeholder. **The easiest way**: `pip install quantman` (on PyPI since 0.1.1). To verify checksums
+or install a pinned version, download `quantman-0.1.1-py3-none-any.whl` and `SHA256SUMS` from the
+[release page](https://github.com/woldy/quantman/releases/tag/v0.1.1) and, in the download directory:
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing                       # only the wheel was downloaded: the missing sdist is not an error. Verifying the signature: docs/deploy.md
 python3.12 -m venv .venv                                       # Python 3.11–3.12; see step 0 of the README quick start if the system has none
-.venv/bin/pip install "./quantman-0.1.0-py3-none-any.whl[lab,lab-quantlib,open-data]"   # numerical stack / QuantLib / open data; drop what you do not need from the brackets
-.venv/bin/quantman --version                                   # quantman 0.1.0
+.venv/bin/pip install "./quantman-0.1.1-py3-none-any.whl[lab,lab-quantlib,open-data]"   # numerical stack / QuantLib / open data; drop what you do not need from the brackets
+.venv/bin/quantman --version                                   # quantman 0.1.1
 .venv/bin/quantman init && .venv/bin/quantman demo seed
 .venv/bin/quantman model set --preset deepseek --api-key-stdin   # this line prompts for the key, then Enter (no echo); Enter on an empty line is an error, run it again; or feed it with echo 'sk-…' | …
 .venv/bin/quantman doctor                                      # a pip install without finhack: the finhack probe is ✗ (exit 1) by design; without a key in the previous step llm is ✗ too
