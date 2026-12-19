@@ -1,6 +1,6 @@
 # 部署：Docker Compose
 
-QuantMan 独立部署，一条命令起服务。**缺省镜像（`app`）里有 Python 3.12、loadn、QuantMan、已构建的 dashboard，
+QuantMan 独立部署，一条命令起服务。**缺省镜像（`app`）里有 Python 3.12、HelmOPC（曾用名 loadn）、QuantMan、已构建的 dashboard，
 以及一份装在独立环境（`/opt/fh`）里的 finhack**——回测类任务与 finhack 页面开箱即用，不需要宿主上另装 finhack。
 不想要 finhack 就构建精简镜像（`app-slim`）。构建与运行期实测见文末「实测记录」。
 
@@ -16,7 +16,7 @@ docker compose logs -f quantman
 - 数据落在命名卷 `quantman-data`（容器内 `/data`）：`config.yaml`、会话库、引擎数据根、自建 finhack 项目。
 - 首次启动时入口脚本初始化数据根（已有 `config.yaml` 则跳过），之后交还给 `quantman serve`。
 - 端口默认只绑本机（`127.0.0.1:8793`，宿主端口被占就在 `.env` 里改 `QUANTMAN_PORT`）。对外服务请自行加反向代理与 HTTPS。
-- **构建机需要能访问 GitHub 与 PyPI**（loadn 从源码装、finhack 从上游取源码包）；到不了 GitHub 时两者都有本地源码包这条路
+- **构建机需要能访问 GitHub 与 PyPI**（HelmOPC 从 PyPI 装、finhack 从上游取源码包）；到不了 GitHub 时两者都有本地源码包这条路
   （见下文「源码从哪来」）。
 
 ### 首次启动做了什么
@@ -102,7 +102,7 @@ docker compose -f deploy/finhack/compose.yaml exec finhack finhack check --targe
 
 | 上游 | 缺省 | 本地源码包 |
 |---|---|---|
-| loadn（Apache-2.0） | PyPI `loadn[webui]>=0.7.96,<0.8`（含白标缝、完工自检两类误判修复与可配的 Task 子代理超时；到不了 PyPI 时用源码包，见 install.md 排错） | `deploy/make-loadn-tarball.sh <commit>` → `.env` 里 `LOADN_SPEC=loadn[webui] @ file:///tmp/loadn-src/loadn-<commit>.tar.gz` |
+| HelmOPC（曾用名 loadn；Apache-2.0） | PyPI `helmopc[webui]>=0.9.4,<0.10`（含白标缝、完工自检两类误判修复与可配的 Task 子代理超时；到不了 PyPI 时用源码包，见 install.md 排错） | `deploy/make-helmopc-tarball.sh <commit>` → `.env` 里 `HELMOPC_SPEC=helmopc[webui] @ file:///tmp/helmopc-src/helmopc-<commit>.tar.gz` |
 | finhack（GPL-3.0 / 商业双授权） | GitHub 上游 `new` 分支的公开提交 `71e16e1`（Dockerfile 的 `FINHACK_REF`；可用 `.env` 改） | `deploy/make-finhack-tarball.sh <commit> <仓库路径>` → 生成 `deploy/finhack/finhack-src.tar.gz`，构建自动优先用它 |
 
 finhack 的 PyPI 版本是 2024 年的旧包，只能从源码装；镜像里是 **finhack 0.0.3.dev2、Python 3.12.16、非 editable 安装**，
@@ -181,7 +181,7 @@ deploy/finhack-image-smoke.sh          # 缺省测 quantman:local 与 quantman-f
 
 ## 远程访问
 
-容器内服务监听 `0.0.0.0`，loadn 对非回环地址强制要求访问令牌：
+容器内服务监听 `0.0.0.0`，控制面对非回环地址强制要求访问令牌：
 
 ```bash
 docker compose exec quantman cat /data/var/server_token
@@ -197,7 +197,7 @@ docker compose exec quantman cat /data/var/server_token
 
 | 透传 | 例子 |
 |---|---|
-| `LOADN_*` / `QUANTMAN_*` / `WORKDADDY_*` 前缀 | 模型端点、数据根、finhack 服务地址、面板挂接点 |
+| `HELMOPC_*` / `QUANTMAN_*` / `WORKDADDY_*` 前缀 | 模型端点、数据根、finhack 服务地址、面板挂接点 |
 | 进程与语言环境 | `PATH` `HOME` `LANG` `LC_ALL` `TZ` `TERM` `USER` `TMPDIR` … |
 | 代理与证书 | `HTTPS_PROXY` `NO_PROXY` `SSL_CERT_FILE` `REQUESTS_CA_BUNDLE` …（出网访问模型端点与开源数据要用） |
 | 外部工具指针 | `QLIB_PYTHON` `ALPHALENS_PYTHON` `QUANTSTATS_PYTHON` `TUSHARE_TOKEN` |
@@ -209,12 +209,12 @@ docker compose exec quantman cat /data/var/server_token
 
 ```yaml
 engines:
-  loadn:
+  helmopc:
     pass_env: [SSH_AUTH_SOCK, MYAPP_]
 ```
 
 写错的项（空格、分号、不以 `_` 结尾的前缀写法）会在起研究时直接报错，不会被静默忽略。
-这项只管**研究子进程**；dashboard 会话由控制面起引擎，走的是 loadn 自己的环境白名单。
+这项只管**研究子进程**；dashboard 会话由控制面起引擎，走的是控制面自己的环境白名单。
 
 ## 备份与升级
 

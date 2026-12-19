@@ -97,7 +97,7 @@ export function HomePage({ onNavigate, onOpen }: { onNavigate: (p: string) => vo
         <div className="flow">
           {(cap.data?.workflow ?? [
             { title: '任务书', desc: '内置任务书写清研究问题、数据口径、评价方法与要交什么。' },
-            { title: '研究员自主研究', desc: 'loadn 引擎驱动的研究员调 17 个工具：查数据、写脚本、算因子、定价、回测、出图；每一步留痕。' },
+            { title: '研究员自主研究', desc: 'HelmOPC 引擎驱动的研究员调 17 个工具：查数据、写脚本、算因子、定价、回测、出图；每一步留痕。' },
             { title: '独立复核', desc: '审稿人与风控官两个数字员工各复核一遍，问题要么修、要么如实写分歧。' },
             { title: '确定性门禁', desc: '五道门由代码裁决——研报里的每个数字都要能回溯。' },
           ]).map((w) => (

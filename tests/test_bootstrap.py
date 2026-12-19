@@ -17,6 +17,7 @@ from quantman.bootstrap import (
     mount_market,
 )
 from quantman.doctor import resolve_finhack_bin
+from quantman.engine import pair
 
 
 def _read(root: Path, rel: str) -> str:
@@ -32,7 +33,11 @@ def test_init_writes_isolated_config_and_is_idempotent(tmp_path, monkeypatch):
     cfg = _read(root, CONFIG_NAME)
     assert "port: 9999" in cfg
     assert 'frontend_dist: "%s"' % (root / "web_placeholder") in cfg   # 白标：绝对路径
-    assert "default: loadn" in cfg and "sandbox: off" in cfg
+    from quantman.engine import ENGINE
+
+    # 期望值写死：这一代引擎的配置节名（不用 config_key() 算期望）
+    want_engine = "helmopc" if ENGINE == "helmopc" else "loadn"
+    assert f"default: {want_engine}" in cfg and "sandbox: off" in cfg
     assert "pass_env: [SSH_AUTH_SOCK, MYAPP_]" in cfg, "生成的配置要提到 pass_env：它有消费点（研究子进程的环境透传）"
     assert bootstrap.pass_env_of(root) == (set(), ()), "注释掉的示例不生效；生成完的配置本身合法"
     for sub in ("var", "profiles", "skills", "engine_home", "research"):
@@ -53,7 +58,7 @@ def test_placeholder_page_is_quantman_branded_not_upstream(tmp_path, monkeypatch
     init(root, skip_finhack=True)
     html = _read(root, "web_placeholder/index.html")
     assert "<title>QuantMan</title>" in html
-    assert "powered by loadn" in html
+    assert "powered by HelmOPC" in html
     assert "loadn webui" not in html and "loadn</title>" not in html
 
 
@@ -233,7 +238,7 @@ def test_real_pack_profile_is_installed(tmp_path):
     assert "quant-researcher" in _read(root, "profiles/registry.yaml")
     assert (root / "profiles" / "quant-researcher.md").is_file()
     # 数据根 registry 引用的四个默认角色与工作区宪法模板必须一并就位：
-    # pip 安装的 loadn 不随包带 loadn_webui/{profiles,prompts}，缺了建会话会 500
+    # pip 安装的引擎不随包带控制面的 {profiles,prompts}，缺了建会话会 500
     for name in ("researcher", "coder", "assistant", "chat"):
         assert (root / "profiles" / f"{name}.md").is_file(), name
     tmpl = _read(root, "prompts/workspace.md.tmpl")
@@ -246,7 +251,7 @@ def test_real_pack_profile_is_installed(tmp_path):
 
 
 def test_engine_agent_rules_installed_as_user_constitution(tmp_path):
-    """引擎守则装进 $LOADN_HOME/AGENT.md（引擎当用户级宪法置顶，任何角色都生效）；清单只记它，不记引擎运行期文件。"""
+    """引擎守则装进 $HELMOPC_HOME/AGENT.md（引擎当用户级宪法置顶，任何角色都生效）；清单只记它，不记引擎运行期文件。"""
     root = tmp_path / "home"
     init(root, skip_finhack=True)
     rules = _read(root, "engine_home/AGENT.md")
@@ -376,9 +381,14 @@ def test_private_dirs_are_enforced_by_engine_rules(tmp_path, monkeypatch):
     assert "WebSearch" in deny and settings["permissions"]["allow"] == ["Bash:ls *"]
     assert not any(str(private) in r for r in deny), "不再登记的目录：规则要撤掉"
     assert any(str(other) in r for r in deny)
-    # 用 loadn 自己的权限引擎验证：bypass（--yolo）也不豁免
-    from loadn.core.permissions import PermissionEngine
-    monkeypatch.setenv("LOADN_HOME", str(root / "engine_home"))
+    # 用引擎自己的权限引擎验证：bypass（--yolo）也不豁免
+    from importlib import import_module
+
+    from quantman.engine import ENGINE
+
+    PermissionEngine = import_module(f"{ENGINE}.core.permissions").PermissionEngine
+    for k, v in pair("HOME", str(root / "engine_home")).items():      # 哪一代的权限引擎读哪一套，两套都给
+        monkeypatch.setenv(k, v)
     engine = PermissionEngine.load(tmp_path, mode="bypassPermissions")
     assert not engine.check("Read", {"file_path": str(other / "x.py")}).allowed
     assert not engine.check("Grep", {"pattern": "x", "path": str(other)}).allowed
@@ -432,9 +442,14 @@ def test_recursive_scans_over_private_dirs_are_denied(tmp_path, monkeypatch):
     (private / "scripts").mkdir(parents=True)
     root = tmp_path / "home"
     init(root, skip_finhack=True, private_dirs=[str(private)])
-    from loadn.core.permissions import PermissionEngine
+    from importlib import import_module
 
-    monkeypatch.setenv("LOADN_HOME", str(root / "engine_home"))
+    from quantman.engine import ENGINE
+
+    PermissionEngine = import_module(f"{ENGINE}.core.permissions").PermissionEngine
+
+    for k, v in pair("HOME", str(root / "engine_home")).items():
+        monkeypatch.setenv(k, v)
     eng = PermissionEngine.load(tmp_path, mode="bypassPermissions")
     base = tmp_path / "research_data"
     for cmd in (f"grep -rln panel.parquet {base}",

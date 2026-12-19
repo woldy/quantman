@@ -13,7 +13,7 @@ from quantman import steer as S
 
 CFG = """
 engines:
-  loadn:
+  helmopc:
     provider: openai_compat
     base_url: https://default.example/v1
     api_key: sk-default-1234567890  # gitleaks:allow 测试用假密钥
@@ -34,10 +34,19 @@ def test_endpoints_order_default_and_dedupe(tmp_path):
     eps = P.endpoints(_root(tmp_path))
     assert [(e.name, e.source) for e in eps] == [("main", "pool"), ("spare", "pool"), ("same", "pool")]
     assert "default" not in [e.name for e in eps], "池里已有同地址同模型的端点时，缺省端点不再重复出现"
-    assert eps[0].env() == {"LOADN_PROVIDER": "anthropic", "LOADN_BASE_URL": "https://main.example",
-                            "LOADN_API_KEY": "sk-main-1234567890", "LOADN_MODEL": "m1"}  # gitleaks:allow 测试用假密钥
+    # 过渡期两套名字（正式名 + 旧名镜像）各一份，值相同：哪一代的引擎都读得到
+    official = {"HELMOPC_PROVIDER": "anthropic", "HELMOPC_BASE_URL": "https://main.example",
+                "HELMOPC_API_KEY": "sk-main-1234567890", "HELMOPC_MODEL": "m1"}  # gitleaks:allow 测试用假密钥
+    assert eps[0].env() == {**official, **{k.replace("HELMOPC_", "LOADN_"): v for k, v in official.items()}}
     m = eps[0].masked()["api_key"]
     assert "sk-main-1234567890" not in m and m.startswith("sk-") and "…" in m
+
+
+def test_legacy_config_section_still_resolves(tmp_path):
+    """v0.1.0 写的是 engines.loadn：升级后不改配置也照常读（新节没有才读旧节）。"""
+    legacy = _root(tmp_path, CFG.replace("  helmopc:\n    provider: openai_compat", "  loadn:\n    provider: openai_compat"))
+    assert [e.name for e in P.endpoints(legacy)] == ["main", "spare", "same"]
+    assert "default" not in [e.name for e in P.endpoints(legacy)]
 
 
 def test_default_only_and_env_fallback(tmp_path):
@@ -46,11 +55,15 @@ def test_default_only_and_env_fallback(tmp_path):
     assert [(e.name, e.source) for e in eps] == [("default", "default")]
     empty = tmp_path / "empty"
     empty.mkdir()
-    (empty / "config.yaml").write_text("engines:\n  loadn: {provider: '', base_url: '', api_key: '', model: ''}\n", encoding="utf-8")
+    (empty / "config.yaml").write_text("engines:\n  helmopc: {provider: '', base_url: '', api_key: '', model: ''}\n", encoding="utf-8")
     assert P.endpoints(empty, base_env={}) == []
-    env_ep = P.endpoints(empty, base_env={"LOADN_PROVIDER": "openai_compat", "LOADN_MODEL": "x",
-                                          "LOADN_BASE_URL": "http://h/v1", "LOADN_API_KEY": "k"})
+    env_ep = P.endpoints(empty, base_env={"HELMOPC_PROVIDER": "openai_compat", "HELMOPC_MODEL": "x",
+                                          "HELMOPC_BASE_URL": "http://h/v1", "HELMOPC_API_KEY": "k"})
     assert [(e.name, e.source) for e in env_ep] == [("env", "env")]
+    # 只设了旧名 LOADN_*（v0.1.0 的部署、老容器）也算配了端点
+    legacy_ep = P.endpoints(empty, base_env={"LOADN_PROVIDER": "openai_compat", "LOADN_MODEL": "x",
+                                              "LOADN_BASE_URL": "http://h/v1", "LOADN_API_KEY": "k"})
+    assert [(e.name, e.model, e.base_url) for e in legacy_ep] == [("env", "x", "http://h/v1")]
 
 
 @pytest.mark.parametrize("cfg, needle", [

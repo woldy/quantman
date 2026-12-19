@@ -6,7 +6,7 @@
 
 ```bash
 python3.12 -m venv .venv
-.venv/bin/pip install -e ".[dev,lab]"          # loadn（agent 框架）作为依赖从 PyPI 一起装
+.venv/bin/pip install -e ".[dev,lab]"          # HelmOPC（agent 框架，曾用名 loadn）作为依赖从 PyPI 一起装
 .venv/bin/quantman init          # 建数据根（~/.quantman）
 .venv/bin/quantman model set --preset <预设> --api-key-stdin
 cd web && npm ci                 # dashboard
@@ -69,7 +69,7 @@ cd web && npm ci                 # dashboard
 ## 边界（不要提的 PR）
 
 - **不要 `import finhack`。** 它是外部程序，只能 CLI/HTTP 调用（`tests/test_license_boundary.py` 会拦）。
-- **不要改 loadn 源码来解决 QuantMan 的问题。** 用公开缝（entry point 组、`server.frontend_dist`）。
+- **不要改 HelmOPC 源码来解决 QuantMan 的问题。** 用公开缝（entry point 组、`server.frontend_dist`）。
 - **不要把私有数据路径带进代码或文档。** 开源发布不含任何本地数据。
 - **不要提交密钥。** `.env` 在 `.gitignore` 里，但 `config.yaml` 也可能在你的工作区——提交前看一眼 `git status`。
 
@@ -81,5 +81,5 @@ cd web && npm ci                 # dashboard
 ## 报告问题
 
 提 issue 时请给：`quantman doctor` 的输出、`quantman model show` 的输出（密钥是指纹，安全）、
-复现步骤、`quantman --version` 与 `loadn` 版本。涉及某次研究跑坏了，把工作区的 `work/stderr.log`
+复现步骤、`quantman --version` 与引擎版本（`quantman doctor` 里有）。涉及某次研究跑坏了，把工作区的 `work/stderr.log`
 尾部贴上（注意别贴私有数据）。仓库页的 **New issue** 里有缺陷报告、需求、设计提案三种模板。

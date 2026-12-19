@@ -51,7 +51,7 @@ quantman data open-status
 
 | 谁 | 入口 |
 |---|---|
-| 研究员（loadn 引擎） | `QuantMarketData` / `QuantPricing` / `QuantAssetPricing` / `QuantPortfolio` / `QuantVol` / `QuantOptions` 六个工具 |
+| 研究员（HelmOPC 引擎） | `QuantMarketData` / `QuantPricing` / `QuantAssetPricing` / `QuantPortfolio` / `QuantVol` / `QuantOptions` 六个工具 |
 | 数字员工、脚本、终端 | `quantman lab <recipe> --json '{…}'`（`--params-file` 传大参数；结果 JSON 到 stdout，失败退出码 1） |
 
 配方名：`market-data`、`pricing`、`asset-pricing`、`portfolio`、`volatility`、`options`、`attribution`，以及 2026-12-15 新增的

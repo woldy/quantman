@@ -131,7 +131,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # actions/checkout v7.0.1
-      # 缺省目标 app = QuantMan + finhack：loadn 从 PyPI 装、finhack 从上游钉住的公开提交取源码包，都要能出网。
+      # 缺省目标 app = QuantMan + finhack：HelmOPC 从 PyPI 装、finhack 从上游钉住的公开提交取源码包，都要能出网。
       # 没有本地源码包（deploy/finhack/finhack-src.tar.gz 不入库）——这里走的正是别人 clone 下来的那条路。
       - name: docker build
         run: docker build -t quantman:ci .

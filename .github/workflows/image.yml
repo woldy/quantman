@@ -42,7 +42,7 @@ jobs:
           tags: |
             type=raw,value=latest
             type=sha,prefix=,format=short
-      # 缺省目标 app = QuantMan + finhack：loadn 从 PyPI、finhack 从上游钉住的公开提交取源码包，都要能出网
+      # 缺省目标 app = QuantMan + finhack：HelmOPC 从 PyPI、finhack 从上游钉住的公开提交取源码包，都要能出网
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # docker/build-push-action v7.4.0
         with:
           context: .

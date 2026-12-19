@@ -13,7 +13,7 @@
 # 用法（仓库根目录）：deploy/finhack-image-smoke.sh [完整镜像] [独立镜像] <行情目录>
 #   镜像缺省 quantman:local 与 quantman-finhack:local（与两份 compose 文件同名）；行情目录必须给——行情在哪只有你自己知道，
 #   脚本不猜任何机器上的位置。
-#   C 段会按 compose.yaml 重新构建并覆盖 quantman:local 这个标签；loadn 的源码沿用 .env 里的 LOADN_SPEC。
+#   C 段会按 compose.yaml 重新构建并覆盖 quantman:local 这个标签；引擎的源码包沿用 .env 里的 HELMOPC_SPEC。
 # 退出码：0 = 全部通过。
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -36,7 +36,7 @@ LOG=/tmp/finhack-image-smoke-A.$$.log
 docker run --rm --entrypoint sh \
   -v "$MARKET:/mnt/market:ro" \
   -v "$PWD/deploy/lib/finhack-image-smoke-in-container.sh:/check.sh:ro" \
-  -e LOADN_PROVIDER=fake -e LOADN_API_KEY= -e LOADN_BASE_URL= -e LOADN_MODEL= \
+  -e HELMOPC_PROVIDER=fake -e HELMOPC_API_KEY= -e HELMOPC_BASE_URL= -e HELMOPC_MODEL= \
   "$FULL" /check.sh > "$LOG" 2>&1
 rcA=$?
 cat "$LOG"
@@ -85,7 +85,7 @@ fi
 section "C compose 一条命令路径（临时项目名、临时卷、临时端口；会重建并覆盖 quantman:local）"
 PROJ="qmfhsmoke${RANDOM}"
 PORT=$(python3 -c "import socket; s=socket.socket(); s.bind(('127.0.0.1', 0)); print(s.getsockname()[1]); s.close()")
-export LOADN_PROVIDER=fake LOADN_API_KEY= LOADN_BASE_URL= LOADN_MODEL= QUANTMAN_PORT="$PORT" QUANTMAN_BUILD_TARGET=app
+export HELMOPC_PROVIDER=fake HELMOPC_API_KEY= HELMOPC_BASE_URL= HELMOPC_MODEL= QUANTMAN_PORT="$PORT" QUANTMAN_BUILD_TARGET=app
 CLOG=/tmp/finhack-image-smoke-C-$PROJ.log
 if ! docker compose -p "$PROJ" up -d --build > "$CLOG" 2>&1; then
   echo "  ✗ docker compose up -d --build 失败："

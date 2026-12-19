@@ -100,7 +100,9 @@ def test_cli_data_import_options_roundtrip(tmp_path, lab_py, capsys):
 def test_ext_tools_route_to_lab_and_report_errors(tmp_path, lab_py):
     import asyncio
 
-    from loadn.tools.base import ToolContext
+    from quantman.engine import tools_base
+
+    ToolContext = tools_base().ToolContext
 
     from tests.test_ext import _ext_path, _load_module
 
@@ -117,7 +119,9 @@ def test_ext_tools_route_to_lab_and_report_errors(tmp_path, lab_py):
 def test_lab_unavailable_message(monkeypatch, tmp_path):
     import asyncio
 
-    from loadn.tools.base import ToolContext
+    from quantman.engine import tools_base
+
+    ToolContext = tools_base().ToolContext
 
     from tests.test_ext import _ext_path, _load_module
 
@@ -134,7 +138,7 @@ def test_describe_mentions_optional_libs(lab_py):
 
 
 def test_run_passes_only_allowlisted_env(tmp_path, lab_py, monkeypatch):
-    """子进程只拿到 QUANTMAN_ / TUSHARE_TOKEN 与基础环境：别的宿主变量不继承（与 loadn 起引擎同一个思路）。"""
+    """子进程只拿到 QUANTMAN_ / TUSHARE_TOKEN 与基础环境：别的宿主变量不继承（与控制面起引擎同一个思路）。"""
     import subprocess
 
     captured: dict = {}

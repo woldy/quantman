@@ -1,6 +1,6 @@
-"""端到端：dashboard（loadn-web 控制面）拉起的引擎子进程必须拿得到 QuantMan 的环境变量。
+"""端到端：dashboard（HelmOPC 控制面）拉起的引擎子进程必须拿得到 QuantMan 的环境变量。
 
-2026-12-12 实测过反例：loadn 起引擎时环境走白名单（只放行 LOADN_ 等前缀），``QUANTMAN_*`` 一个都到不了引擎——
+2026-12-12 实测过反例：控制面起引擎时环境走白名单（只放行 HELMOPC_ 等前缀），``QUANTMAN_*`` 一个都到不了引擎——
 dashboard 会话里的工具层因此找不到数据根（宿主上因为数据根恰好是 ~/.quantman 才没暴露，容器里就错位）。
 现在控制面经引擎包装 ``quantman-engine`` 起引擎，这里用真 serve + fake 引擎（零 token）核对。
 
@@ -20,6 +20,7 @@ import pytest
 
 from quantman import enginewrap
 from quantman.bootstrap import init
+from quantman.engine import ENGINE, pair
 
 
 def _free_port() -> int:
@@ -45,7 +46,10 @@ def test_dashboard_engine_sees_quantman_env(tmp_path):
     (fake / "tools").write_text(json.dumps([{"name": "Bash", "input": {"command": "printenv"}}]), encoding="utf-8")
     port = _free_port()
     env = {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "HOME": str(home),
-           "LOADN_PROVIDER": "fake", "LOADN_FAKE_DIR": str(fake)}
+           **pair("PROVIDER", "fake"), **pair("FAKE_DIR", str(fake))}   # 两代名字都给：哪一代的控制面都读得到
+    # 宿主平台会话的标识变量两套都在（从平台会话里起 serve 就是这个样子）：引擎一个都不该看到
+    env.update({p + n: f"/host/{n}" for p in ("HELMOPC_", "LOADN_")
+               for n in ("SESSION_ID", "TURN_ID", "STEER_FILE", "STEALTH")})
     log = open(home / "serve.log", "w", encoding="utf-8")  # noqa: SIM115
     proc = subprocess.Popen(
         [sys.executable, "-m", "quantman.cli", "serve", "--home", str(home), "--port", str(port)],
@@ -86,10 +90,23 @@ def test_dashboard_engine_sees_quantman_env(tmp_path):
                 lines += payload["content"].splitlines()
         seen = dict(ln.split("=", 1) for ln in lines if "=" in ln)
         assert seen.get("QUANTMAN_HOME") == str(home), "dashboard 会话里的工具层靠它找数据根"
-        assert seen.get("LOADN_HOME") == str(home / "engine_home")
+        # 控制面按自己那一代的环境白名单起引擎：helmopc 只放行 HELMOPC_ 前缀、旧 loadn 只放行 LOADN_——
+        # 所以这里只能断言「这一代的数据根变量」到了引擎（期望是写死的字面量，只按装的是哪一代选其中一个）
+        want_home = "HELMOPC_HOME" if ENGINE == "helmopc" else "LOADN_HOME"
+        assert seen[want_home] == str(home / "engine_home")
         assert seen.get("PYTHONDONTWRITEBYTECODE") == "1", "finhack 源码树只读：agent 拉起的一切 Python 都不落字节码"
         assert seen.get("QUANTMAN_FINHACK_SERVER", "").startswith("http://127.0.0.1:")
         assert str(Path(sys.executable).parent) == seen.get("PATH", "").split(":")[0], "quantman 命令行排到 PATH 最前"
+        # 宿主会话的标识不能漏进引擎——但只按「值」判：控制面自己用同名变量把本会话交给引擎
+        # （引擎只从环境变量取插话文件；重启后的收养判活读引擎进程环境里的轮次标识），
+        # 按「名字不出现」判会连控制面自己的值一起摘掉（2026-12-19 独立评审 B-01）
+        for name in ("SESSION_ID", "TURN_ID", "STEER_FILE", "STEALTH"):
+            for p in ("HELMOPC_", "LOADN_"):
+                assert seen.get(p + name) != f"/host/{name}", f"宿主会话的 {name} 漏进了引擎"
+        # 控制面给引擎的插话文件与轮次标识必须到得了引擎，否则运行中插话与收养判活都失效
+        want = "HELMOPC_" if ENGINE == "helmopc" else "LOADN_"
+        assert seen.get(want + "STEER_FILE"), "控制面给引擎的插话文件路径没到引擎——运行中插话会失效"
+        assert seen.get(want + "TURN_ID"), "控制面给引擎的轮次标识没到引擎——重启后的收养判活会失效"
     finally:
         proc.terminate()
         try:

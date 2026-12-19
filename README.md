@@ -4,7 +4,7 @@
 
 > **给它一个投研任务，它交回一份可核查的研报。**
 >
-> 开源量化研究智能体：以 **loadn** 为唯一底层 agent 框架，以 **finhack** 为底层量化投研框架，可插接 qlib 等开源量化工具。
+> 开源量化研究智能体：以 **HelmOPC**（曾用名 loadn）为唯一底层 agent 框架，以 **finhack** 为底层量化投研框架，可插接 qlib 等开源量化工具。
 > 许可：GPL-3.0-or-later。**Pre-Alpha**：命令行、研究门禁与 dashboard 已可用，详见状态表。
 >
 > 最新版本 **v0.1.0**（2026-12-17）：[发布页](https://github.com/woldy/quantman/releases/tag/v0.1.0) · [变更记录](CHANGELOG.md) · [安装](docs/install.md)
@@ -29,7 +29,7 @@
 
 | 层 | 是什么 | 许可 |
 |---|---|---|
-| agent 层 | [loadn](https://github.com/loadn-ai/loadn)：agent 引擎 + Web 控制面 + 安全栈 | Apache-2.0 |
+| agent 层 | [HelmOPC](https://github.com/helmopc/helmopc)（曾用名 loadn）：agent 引擎 + Web 控制面 + 安全栈 | Apache-2.0 |
 | 量化投研层 | [finhack](https://github.com/FinHackCN/finhack)：数据采集、因子、挖掘、训练、回测（外部程序，CLI/HTTP 调用） | GPL-3.0 / 商业双授权 |
 | 产品层 | 本仓库：`quantman` 命令行、`web/` dashboard、`quantman/packs/` 工具包 | GPL-3.0-or-later |
 
@@ -69,13 +69,13 @@ sha256sum -c SHA256SUMS --ignore-missing            # 核对下载的文件没�
 .venv/bin/quantman model test                           # 真打一次端点：列模型 + 一条极短对话，401/404/超时都有人话提示
 
 # 4) 体检并启动
-.venv/bin/quantman doctor                               # 必需项：模型端点 / loadn 引擎 / 白标缝 / finhack（pip 安装没带 finhack 时这一项是 ✗，不影响起服务）
+.venv/bin/quantman doctor                               # 必需项：模型端点 / HelmOPC 引擎 / 白标缝 / finhack（pip 安装没带 finhack 时这一项是 ✗，不影响起服务）
 .venv/bin/quantman serve                                # http://127.0.0.1:8793（设置页也能改模型端点）
 ```
 
 没配密钥也能先看个大概：`quantman demo seed` 之后打开 dashboard 就是带示例数据的样子；`quantman research "你的问题" --provider fake` 是零 token 冒烟，
 `quantman task list` 看内置的量化投研任务。容器部署用环境变量配端点：
-`LOADN_PROVIDER / LOADN_BASE_URL / LOADN_API_KEY / LOADN_MODEL`（见 `.env.example`）。
+`HELMOPC_PROVIDER / HELMOPC_BASE_URL / HELMOPC_API_KEY / HELMOPC_MODEL`（见 `.env.example`）。
 
 本项目还没有把包发到 PyPI：`pip install quantman` 装不到，请从发布页下载 wheel。
 
@@ -84,7 +84,7 @@ sha256sum -c SHA256SUMS --ignore-missing            # 核对下载的文件没�
 ```bash
 git clone https://github.com/woldy/quantman.git && cd quantman
 python3.12 -m venv .venv
-.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"       # loadn（agent 框架，>=0.7.96）会作为依赖从 PyPI 一起装好
+.venv/bin/pip install -e ".[dev,lab,lab-quantlib,open-data]"       # HelmOPC（agent 框架，>=0.9.4）会作为依赖从 PyPI 一起装好
 .venv/bin/pip install -e ".[lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf]"   # 可选：独立裁判与港美股数据（都是 MIT·BSD·Apache）
 cd web && npm ci && npm run lint && npm run build && cd ..          # dashboard 是前端产物，源码检出要自己构建（Node 22；约 10 秒）
 ```
@@ -94,7 +94,7 @@ cd web && npm ci && npm run lint && npm run build && cd ..          # dashboard 
 
 ## 你得到什么
 
-- **研究会话**：loadn 驱动研究；agent 有十七个领域工具——finhack 系（FinhackCLI、FinhackAPI、QuantPanel、
+- **研究会话**：HelmOPC 引擎驱动研究；agent 有十七个领域工具——finhack 系（FinhackCLI、FinhackAPI、QuantPanel、
   QuantBacktest、QuantReport、QuantTrade，以及可选的 QuantQlib）与数值栈系（QuantMarketData、QuantPricing、
   QuantAssetPricing、QuantPortfolio、QuantVol、QuantOptions、QuantAttribution，以及 2026-12-15 新增的 QuantFactor
   因子诊断、QuantPerformance 绩效与对拍、QuantSignals 技术指标），十个技能与五个数字员工。
@@ -161,7 +161,7 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 
 | 能力 | 状态 |
 |---|---|
-| 命令行 22 个子命令（逐条见[命令行参考](docs/cli.md)）：环境 `doctor` / `init` / `serve`（`web` 为别名）/ `status`；模型 `model`（含端点池）；研究 `research` / `task` / `gate`（check / verify / seal）/ `sessions` / `cost` / `ctx` / `archive` / `lesson` / `bench`；数据与扩展 `data` / `lab` / `tools` / `mcp` / `demo` / `finhack --` / `loadn --` | 已实现 |
+| 命令行 23 个子命令（逐条见[命令行参考](docs/cli.md)）：环境 `doctor` / `init` / `serve`（`web` 为别名）/ `status`；模型 `model`（含端点池）；研究 `research` / `task` / `gate`（check / verify / seal）/ `sessions` / `cost` / `ctx` / `archive` / `lesson` / `bench`；数据与扩展 `data` / `lab` / `tools` / `mcp` / `demo` / `finhack --` / `helmopc --`（别名 `loadn --`） | 已实现 |
 | `lab`（定价 / 资产定价 / 组合 / 波动率 / 期权 / 多资产数据）与 `data`（期权行情采集 / 导入 / 现状）：数值栈各配方两套引擎互验（纯 Python 对 QuantLib 到 1e-9） | 已实现，合成数据与真实数据两套用例 |
 | dashboard：十个入口（研究：任务库 / 直接对话 / 研究记录 / 教训；能力：它能做什么 / 基准；系统：定时任务 / 成本 / 设置）；研究记录三种看法（全部记录 / 案例 / 按问题）；研究、对话、问题、对比共用一种详情页（结果 / 过程 / 证据 / 文件 / 上下文）；直接对话（新建 + 实时流 + 发消息 + **历史回看** + 任务清单 + **计划卡** + **审批卡** + 产物预览 + 文件上传）；会话改名 / 删除；定时任务；成本面板；设置页（含端点池）；内置引擎的原始记录（折叠在「它能做什么」页尾）；明暗主题 | 已实现 |
 | 内置任务用真实模型实跑：股票研究 13 个 + 多品种 11 个，全部过门禁（期权隐含波动率曲面、备兑与领口、期货 CTA、期货期限结构、协整配对、三因子、风险平价、基金风格、GARCH 目标波动、可转债双低、跨资产、收益率曲线） | 已实跑，见 [给它任务](docs/tasks.md#实跑记录2026-12-12) |

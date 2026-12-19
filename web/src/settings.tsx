@@ -206,7 +206,7 @@ export function SettingsPage(): ReactNode {
               <li>国内直连：智谱 GLM、DeepSeek、通义千问、Moonshot、硅基流动。</li>
               <li>本地/内网：Ollama（11434）、vLLM（8000），密钥随便填。</li>
               <li>长任务建议上下文 ≥ 128k 的模型——研究任务动辄几十轮工具调用。</li>
-              <li>容器部署用环境变量 LOADN_PROVIDER / LOADN_BASE_URL / LOADN_API_KEY / LOADN_MODEL 更方便。</li>
+              <li>容器部署用环境变量 HELMOPC_PROVIDER / HELMOPC_BASE_URL / HELMOPC_API_KEY / HELMOPC_MODEL 更方便。</li>
             </ul>
           </Section>
         </div>

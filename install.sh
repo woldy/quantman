@@ -39,15 +39,15 @@ else
 # QuantMan 部署环境变量（密钥只放这里，不要提交到任何仓库）
 # 模型端点二选一：
 #   OpenAI 兼容（GLM / DeepSeek / 通义 / Moonshot / OpenAI / Ollama / vLLM）
-LOADN_PROVIDER=openai_compat
-LOADN_BASE_URL=https://api.deepseek.com/v1
-LOADN_API_KEY=
-LOADN_MODEL=deepseek-chat
+HELMOPC_PROVIDER=openai_compat
+HELMOPC_BASE_URL=https://api.deepseek.com/v1
+HELMOPC_API_KEY=
+HELMOPC_MODEL=deepseek-chat
 #   Anthropic 形态
-# LOADN_PROVIDER=anthropic
-# LOADN_BASE_URL=https://open.bigmodel.cn/api/anthropic
-# LOADN_API_KEY=
-# LOADN_MODEL=glm-5.4
+# HELMOPC_PROVIDER=anthropic
+# HELMOPC_BASE_URL=https://open.bigmodel.cn/api/anthropic
+# HELMOPC_API_KEY=
+# HELMOPC_MODEL=glm-5.4
 # 宿主端口（8793 被占时改）
 # QUANTMAN_PORT=8793
 ENV
@@ -64,10 +64,11 @@ services:
       - "127.0.0.1:${QUANTMAN_PORT:-8793}:8793"
     environment:
       QUANTMAN_HOME: /data
-      LOADN_PROVIDER: ${LOADN_PROVIDER:-}
-      LOADN_BASE_URL: ${LOADN_BASE_URL:-}
-      LOADN_API_KEY: ${LOADN_API_KEY:-}
-      LOADN_MODEL: ${LOADN_MODEL:-}
+      # v0.1.0 的 .env 里写的是 LOADN_*：没写新名时沿用旧名（过渡期）
+      HELMOPC_PROVIDER: ${HELMOPC_PROVIDER:-${LOADN_PROVIDER:-}}
+      HELMOPC_BASE_URL: ${HELMOPC_BASE_URL:-${LOADN_BASE_URL:-}}
+      HELMOPC_API_KEY: ${HELMOPC_API_KEY:-${LOADN_API_KEY:-}}
+      HELMOPC_MODEL: ${HELMOPC_MODEL:-${LOADN_MODEL:-}}
       QUANTMAN_FINHACK_MARKET: ${QUANTMAN_FINHACK_MARKET:-/mnt/market}
     volumes:
       - quantman-data:/data
@@ -80,14 +81,14 @@ YAML
 sed -i "s|__IMAGE__|$IMAGE|" "$DIR/compose.yaml"
 
 if [ "$START" = 1 ]; then
-  if [ -t 0 ] && grep -q '^LOADN_API_KEY=$' "$DIR/.env"; then
+  if [ -t 0 ] && grep -q '^HELMOPC_API_KEY=$' "$DIR/.env"; then
     say "填模型端点（直接回车跳过，之后手改 $DIR/.env）"
     printf '  OpenAI 兼容地址 [https://api.deepseek.com/v1]: '; read -r base || true
     printf '  模型名 [deepseek-chat]: '; read -r model || true
     printf '  密钥（输入不回显）: '; stty -echo 2>/dev/null || true; read -r key || true; stty echo 2>/dev/null || true; printf '\n'
-    [ -n "$base" ] && sed -i "s|^LOADN_BASE_URL=.*|LOADN_BASE_URL=$base|" "$DIR/.env"
-    [ -n "$model" ] && sed -i "s|^LOADN_MODEL=.*|LOADN_MODEL=$model|" "$DIR/.env"
-    [ -n "$key" ] && sed -i "s|^LOADN_API_KEY=$|LOADN_API_KEY=$key|" "$DIR/.env"
+    [ -n "$base" ] && sed -i "s|^HELMOPC_BASE_URL=.*|HELMOPC_BASE_URL=$base|" "$DIR/.env"
+    [ -n "$model" ] && sed -i "s|^HELMOPC_MODEL=.*|HELMOPC_MODEL=$model|" "$DIR/.env"
+    [ -n "$key" ] && sed -i "s|^HELMOPC_API_KEY=$|HELMOPC_API_KEY=$key|" "$DIR/.env"
   fi
   say "拉镜像并启动（第一次要几分钟）"
   if docker pull "$IMAGE" >/dev/null 2>&1; then

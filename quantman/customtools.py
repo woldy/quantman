@@ -352,8 +352,11 @@ def _schema(spec: dict[str, Any]) -> dict:
 
 
 def build_tool(spec: dict[str, Any]):
-    """把一份说明变成 loadn 工具实例。"""
-    from loadn.tools.base import Tool
+    """把一份说明变成引擎工具实例（基类随装的是哪一代引擎：helmopc.tools.base / loadn.tools.base）。"""
+
+    from .engine import tools_base
+
+    Tool: Any = tools_base().Tool
 
     class DeclarativeTool(Tool):
         name = spec["name"]

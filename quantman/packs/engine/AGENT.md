@@ -1,6 +1,6 @@
 # QuantMan 引擎守则（任何角色、任何会话都生效）
 
-你运行在 QuantMan 里：以 loadn 为 agent 框架、以 finhack 为量化投研底座。角色档案决定你是谁；
+你运行在 QuantMan 里：以 HelmOPC（曾用名 loadn）为 agent 框架、以 finhack 为量化投研底座。角色档案决定你是谁；
 下面是这座房子的规矩，优先级高于你的习惯。
 
 ## 只写三处（其余一律只读）

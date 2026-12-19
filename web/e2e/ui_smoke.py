@@ -6,9 +6,9 @@
   任务清单与产物 → 产物预览 → 刷新后历史回看仍在 → 审批卡（拒绝）→ 另开一个「先出计划」的会话 → 计划卡（改选项、
   批准执行）→ 任务库：任务书按领域分组、可读、预置研究在运行记录里 → 研究详情（统一详情头；结果 / 过程 / 证据 / 文件，
   研报可预览）→ 从页面下发一个只读任务并看到它结束 → 按问题（问题详情是路由，刷新还在）→ 案例看法 →
-  旧的 #/backtests 落到「它能做什么」页尾的原始记录。并检查各页可见文案不含上游品牌（只允许 powered by loadn）。
+  旧的 #/backtests 落到「它能做什么」页尾的原始记录。并检查各页可见文案不含上游品牌（只允许 powered by HelmOPC）。
 
-fake 引擎由控制文件驱动（LOADN_FAKE_DIR）：todos / tools / reply，脚本在流程中写入与删除。
+fake 引擎由控制文件驱动（HELMOPC_FAKE_DIR）：todos / tools / reply，脚本在流程中写入与删除。
 用法：python3 ui_smoke.py <base_url> <screenshot_path> [fake_dir data_root]
 """
 import json
@@ -90,7 +90,8 @@ with sync_playwright() as p:
     page.wait_for_selector("text=个内置任务书", timeout=15000)
     report["title"] = page.title()
     body = page.inner_text("body")
-    report["overview_has_loadn_version"] = ("powered by" in body and "loadn" in body)
+    # 概览页脚注写的是引擎的名字与版本（HelmOPC；曾用名 loadn）
+    report["overview_has_engine_version"] = ("powered by" in body and "helmopc" in body.lower())
     report["overview_explains_product"] = ("怎么工作" in body and "确定性门禁" in body and "独立复核" in body)
     report["overview_stats"] = ("份研报过了门禁" in body and "个内置任务书" in body)
     report["upstream_brand_leak"] = leaks(body)
@@ -535,7 +536,7 @@ with sync_playwright() as p:
 
 report["seconds"] = round(time.time() - t0, 1)
 checks = [
-    "overview_has_loadn_version", "overview_explains_product", "overview_stats",
+    "overview_has_engine_version", "overview_explains_product", "overview_stats",
     "capabilities_tools", "capabilities_flow",
     "tool_line_seen", "turn_finished_line", "reply_seen",
     "tool_line_kept_after_turn", "todos_seen", "artifact_preview_seen", "history_after_reload",

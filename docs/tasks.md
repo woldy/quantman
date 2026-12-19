@@ -88,10 +88,10 @@ quantman init --private-dir /path/to/their/research --private-dir /path/to/their
 
 1. **规则**（引擎守则）：数据文件只经 QuantMan 的挂接点读（`finhack_project/data/market`、`$QUANTMAN_PANEL`——
    `quantman init --panel` 把面板只读挂进数据根 `data/panel.parquet`）；别人的脚本、笔记、实验记录不读、不引用。
-2. **引擎拒绝规则**（`$LOADN_HOME/settings.json`，`--yolo` 也不豁免）：对登记目录的 Read / Grep / Glob / Edit / Write
+2. **引擎拒绝规则**（`$HELMOPC_HOME/settings.json`，`--yolo` 也不豁免）：对登记目录的 Read / Grep / Glob / Edit / Write
    按路径拒，Bash 命令里出现该路径也拒，以「私有目录的上一级」为根的递归扫描（`grep -r` / `find` / `rg` / `tree` / `du`）
    也拒。引擎对 Bash 的规则要求每个子命令都命中才拒——管道与多段命令是它的盲区。
-3. **进程内命令守卫**（`quantman/packs/extensions/qm_guard.py`，loadn `PreToolUse` 钩子）补那道缝：逐段判命令——`find … | head`、
+3. **进程内命令守卫**（`quantman/packs/extensions/qm_guard.py`，引擎 `PreToolUse` 钩子）补那道缝：逐段判命令——`find … | head`、
    `cd … && cat …`、heredoc 里的私有路径、往 `.py` / `.sh` 里写私有路径，一律阻断并说明理由。数据文件本身
    （面板）放行；finhack 源码目录不受影响。实跑里这三种写法 agent 都用过。
 
@@ -235,8 +235,8 @@ quantman init --private-dir /path/to/their/research --private-dir /path/to/their
   候选表里明明有 −2.15% 的。研究员核实后「不采信该字段」并在研报里点名。已修（取回撤最小者，`2b5e2bc`），在它的数据上复验：
   现在选中 `cdar β=0.999`、回撤 −2.15%。同一次实跑里 β=0.99 的 CVaR 在 80 期的内层训练窗上算不出来，`nested_cv` 原来直接报错——
   现在把算不出来的候选按折记进 `grid_errors`，任务书的 `inner` 从 60 改成 120。
-- **独立复核没做成**：研究员两次派 `qm-审稿人` / `qm-风控官` 都撞 loadn `Task` 工具写死的 300 秒超时（`loop.py`：`tool.timeout_s or 300`），
-  改为自检并在研报里如实写明「这是自检、不是独立复核」。要恢复真正的第三方复核，得让 Task 的超时可配（loadn 侧）。
+- **独立复核没做成**：研究员两次派 `qm-审稿人` / `qm-风控官` 都撞当时引擎（loadn）`Task` 工具写死的 300 秒超时（`loop.py`：`tool.timeout_s or 300`），
+  改为自检并在研报里如实写明「这是自检、不是独立复核」。要恢复真正的第三方复核，得让 Task 的超时可配（引擎侧）。
 
 ## 自己写任务
 
@@ -288,9 +288,9 @@ budget: {max_turns: 60, max_backtests: 6, max_tokens: 3000000, max_resumes: 2, t
 - `task_timeout_s`：研究员**派出的单个子代理**（审稿人、风控官、调研员）最多跑多少秒，30–86400。到点被掐的子代理
   成果不回传——写死的 300 秒曾把两个研究任务的独立复核连掐 6 次。取值由高到低：
   `quantman task run --task-timeout` > 任务书 `budget.task_timeout_s` > 数据根 `config.yaml` 的
-  `engines.loadn.task_timeout_s`（环境变量 `LOADN_TASK_TIMEOUT_S` 同义）> 引擎缺省 3600。
+  `engines.helmopc.task_timeout_s`（环境变量 `HELMOPC_TASK_TIMEOUT_S` 同义）> 引擎缺省 3600。
   这一轮用了多少记在 `work/session.json` 的 `task_timeout_s`。研究员自己派单时还可以给 `Task` 写更小的 `timeout_s`。
-  需要 loadn 认 `--task-timeout`（2026-12-15 起）：`quantman doctor` 的 `loadn_task_timeout` 一项会如实告警。
+  需要引擎认 `--task-timeout`（loadn 2026-12-15 起；HelmOPC 全系支持）：`quantman doctor` 的 `task_timeout` 一项会如实告警。
 
 **停下来问人**：无人值守的研究里，研究员遇到只有你能定的事（两张表口径二选一、范围取舍、要不要为补数据花钱）会写
 `work/ASK.md` 并收尾本轮，运行以退出码 3 停下、研究记录标成「等你回答」。在详情页的回答框里回答（或

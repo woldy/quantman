@@ -24,7 +24,8 @@ def engine_data_root() -> Path | None:
     控制面拉起的引擎子进程拿不到 ``QUANTMAN_HOME``（loadn 起引擎用的是环境白名单，只放行 ``LOADN_`` 等前缀），
     但 ``LOADN_HOME`` 一定在——引擎包装与工具层据此找到数据根，不靠环境变量碰巧存在。
     """
-    home = os.environ.get("LOADN_HOME")
+    from .engine import get_env
+    home = get_env("HOME")
     if not home:
         return None
     p = Path(home).expanduser()

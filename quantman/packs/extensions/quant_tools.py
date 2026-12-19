@@ -1,4 +1,4 @@
-"""QuantMan 量化工具（loadn.ext 扩展）：以 finhack 为量化投研底座。
+"""QuantMan 量化工具（引擎扩展）：以 finhack 为量化投研底座。
 
 安装位置：``<QuantMan 数据根>/engine_home/extensions/``（``quantman init`` 负责安装，引擎自动加载）。
 本文件在引擎进程里作为独立模块被加载，依赖同环境里可 import 的 ``quantman`` 包。
@@ -12,7 +12,7 @@ FinhackCLI          否      在 QuantMan 自建 finhack 项目里执行一条 f
 FinhackAPI          是      finhack 自带 HTTP 服务的只读端点
 QuantPanel          否      panel.parquet（含退市股的 A 股面板）概况与切片
 QuantBacktest       是      回测结果 pkl → 结构化指标
-QuantReport         否      研报 markdown → 自包含 html / docx（复用 loadn 导出器）
+QuantReport         否      研报 markdown → 自包含 html / docx（复用控制面的导出器）
 QuantTrade          是      unitrader 只读查询（行情/账户/持仓/委托/成交）；下单未实现
 QuantQlib           否      用 qlib 自己的解释器跑 qrun 等命令（可选工具，未装则如实报）
 QuantMarketData …   否      数值栈系（QuantMan 自己的配方，JSON 进 JSON 出）
@@ -29,13 +29,18 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-
-from loadn.tools.base import Tool, ToolContext
+from typing import Any
 
 from quantman import finhack as fh
 from quantman import trade as tr
+from quantman.engine import tools_base
 from quantman.lab.paths import panel_path as _lab_panel_path
 from quantman.paths import data_root, engine_data_root
+
+# 引擎的工具基类：helmopc.tools.base（只装了旧 loadn 的环境是 loadn.tools.base），解析见 quantman/engine.py
+_ToolBase: Any = tools_base()
+Tool: Any = _ToolBase.Tool
+ToolContext: Any = _ToolBase.ToolContext
 
 TAIL = 1500
 
@@ -44,7 +49,8 @@ def _root() -> Path:
     """工具层的数据根：``QUANTMAN_HOME`` > 引擎数据根的上一级 > ``~/.quantman``。
 
     控制面起引擎时环境是白名单，``QUANTMAN_HOME`` 靠引擎包装（``quantman-engine``）补齐；包装不在时
-    ``$LOADN_HOME``（``<数据根>/engine_home``）一定在，从它反推——不靠数据根恰好是 ``~/.quantman``。
+    引擎数据根变量（``$HELMOPC_HOME``，旧名 ``$LOADN_HOME``；``<数据根>/engine_home``）一定在，从它反推——
+    不靠数据根恰好是 ``~/.quantman``。
     """
     explicit = os.environ.get("QUANTMAN_HOME")
     if explicit:
@@ -222,7 +228,9 @@ class QuantReportTool(Tool):
         if not src.is_file():
             return _fail(f"研报不存在：{src}")
         formats = [str(x) for x in (args.get("formats") or ["html"])]
-        from loadn_webui.exporter import md_to_docx, md_to_html
+        from quantman.engine import exporter
+
+        md_to_docx, md_to_html = exporter("md_to_docx"), exporter("md_to_html")
 
         done = []
         try:
@@ -562,7 +570,7 @@ TOOLS = (FinhackCLITool, FinhackAPITool, QuantPanelTool, QuantBacktestTool, Quan
 
 
 def load(ext) -> None:
-    """loadn.ext 入口：注册全部量化工具（与内置工具无重名，不做替换），再挂上数据根 tools.d 里的声明式自定义工具。"""
+    """引擎扩展入口：注册全部量化工具（与内置工具无重名，不做替换），再挂上数据根 tools.d 里的声明式自定义工具。"""
     for cls in TOOLS:
         ext.register_tool(cls())
     from quantman import customtools

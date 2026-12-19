@@ -18,7 +18,7 @@ for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
         continue
     rows.append((name, version))
 rows.sort(key=lambda kv: kv[0].lower())
-head = """# 持续集成与开发环境的依赖约束（2026-12-16 生成自全量实测通过的环境：Python 3.12、loadn 0.7.96）
+head = """# 持续集成与开发环境的依赖约束（2026-12-16 生成自全量实测通过的环境：Python 3.12、HelmOPC 0.9.4）
 #
 # 这是给**本仓库的开发与 CI** 的：`pip install -c constraints.txt -e ".[dev,…]"`，保证两次安装解析出同一套依赖。
 # 不是给用户的——用户 `pip install quantman` 只受 pyproject 里的版本区间约束，解析到的是区间内的最新版本；

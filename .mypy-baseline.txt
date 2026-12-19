@@ -113,7 +113,6 @@ quantman/mcp_server.py: error: Incompatible types in assignment (expression has 
 quantman/mcp_server.py: error: Item "None" of "Any | dict[Any, Any] | None" has no attribute "get"  [union-attr]
 quantman/mcp_server.py: error: Item "None" of "Any | dict[Any, Any] | None" has no attribute "get"  [union-attr]
 quantman/mcp_server.py: error: Item "None" of "Any | dict[Any, Any] | None" has no attribute "get"  [union-attr]
-quantman/pool.py: error: Item "None" of "Any | dict[Any, Any] | None" has no attribute "get"  [union-attr]
 quantman/runs.py: error: Argument 1 to "reversed" has incompatible type "Any | list[Any] | None"; expected "_SupportsReversed[Any]"  [arg-type]
 quantman/runs.py: error: Argument 2 to "_tool_summary" has incompatible type "Any | None"; expected "dict[Any, Any]"  [arg-type]
 quantman/runs.py: error: Argument 2 to "_tool_summary" has incompatible type "Any | None"; expected "dict[Any, Any]"  [arg-type]

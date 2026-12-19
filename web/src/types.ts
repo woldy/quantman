@@ -212,5 +212,5 @@ export interface Capabilities {
   skills: { id: string; name: string; description: string }[]
   agents: { id: string; description: string; tools: string }[]
   data: DataCatalog
-  env: { status: string; version?: string; loadn?: string; probes?: Probe[] }
+  env: { status: string; version?: string; engine?: string; engine_version?: string; loadn?: string; probes?: Probe[] }
 }

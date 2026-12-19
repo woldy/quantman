@@ -64,8 +64,9 @@ def main() -> int:
     if (REPO / "web" / "dist" / "index.html").is_file() is False:
         raise SystemExit("先在 web/ 里 npm run build")
     home = Path(tempfile.mkdtemp(prefix="qm-shots-"))
-    env = {**os.environ, "LOADN_PROVIDER": "fake"}
-    for k in ("LOADN_API_KEY", "LOADN_BASE_URL", "LOADN_MODEL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+    env = {**os.environ, "HELMOPC_PROVIDER": "fake"}
+    for k in ("HELMOPC_API_KEY", "HELMOPC_BASE_URL", "HELMOPC_MODEL", "LOADN_API_KEY", "LOADN_BASE_URL", "LOADN_MODEL",
+             "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
         env.pop(k, None)
     subprocess.run([str(PY), "-m", "quantman.cli", "init", "--home", str(home), "--skip-finhack"], env=env, check=True,
                    capture_output=True, timeout=180)

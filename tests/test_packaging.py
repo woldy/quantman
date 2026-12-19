@@ -22,23 +22,26 @@ PYPROJECT = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
 def test_pyproject_declares_the_dependency_with_a_bound_and_the_links():
     """依赖声明、项目链接、入口点都还在 [project] 这张表里（表头插错位置会把后面的键挤走）。"""
     project = PYPROJECT["project"]
-    loadn = [d for d in project["dependencies"] if d.startswith("loadn")]
-    assert loadn == ["loadn[webui]>=0.7.96,<0.8"], "loadn 是唯一的 agent 框架依赖，带兼容上界"
+    engine = [d for d in project["dependencies"] if d.startswith("helmopc")]
+    assert engine == ["helmopc[webui]>=0.9.4,<0.10"], "HelmOPC 是唯一的 agent 框架依赖，带兼容上界"
+    assert not [d for d in project["dependencies"] if d.startswith("loadn")], "旧名 loadn 不再是依赖（上游 v1.0 移除）"
     assert set(project["urls"]) == {"Homepage", "Documentation", "Repository", "Issues", "Security", "Changelog"}
     assert project["urls"]["Homepage"] == "https://quantman.cn"
     assert project["scripts"]["quantman"] == "quantman.cli:main"
+    # 两个入口点组都声明：helmopc.webui.routers 是正式名，loadn.webui.routers 给只装了旧控制面的环境
+    assert PYPROJECT["project"]["entry-points"]["helmopc.webui.routers"] == {"quantman": "quantman.api:router"}
     assert PYPROJECT["project"]["entry-points"]["loadn.webui.routers"] == {"quantman": "quantman.api:router"}
     assert "quantitative-research" in project["keywords"] and "llm-agent" in project["keywords"], "按国际检索习惯写关键词"
 
 
-def test_loadn_bound_is_the_same_in_every_place_that_states_it():
-    """pyproject、镜像构建、编排文件、兼容矩阵里的 loadn 依赖写法是同一口径——上界抬了哪一处没跟，这里判红。"""
-    spec = "loadn[webui]>=0.7.96,<0.8"
-    for rel, needle in (("Dockerfile", f'ARG LOADN_SPEC="{spec}"'),
-                        ("compose.yaml", f"LOADN_SPEC: ${{LOADN_SPEC:-{spec}}}"),
-                        ("docs/compatibility.md", "`>= 0.7.96, < 0.8`"),
+def test_engine_bound_is_the_same_in_every_place_that_states_it():
+    """pyproject、镜像构建、编排文件、兼容矩阵、部署页里的引擎依赖写法是同一口径——上界抬了哪一处没跟，这里判红。"""
+    spec = "helmopc[webui]>=0.9.4,<0.10"
+    for rel, needle in (("Dockerfile", f'ARG HELMOPC_SPEC="{spec}"'),
+                        ("compose.yaml", f"HELMOPC_SPEC: ${{HELMOPC_SPEC:-{spec}}}"),
+                        ("docs/compatibility.md", "`>= 0.9.4, < 0.10`"),
                         ("docs/deploy.md", f"PyPI `{spec}`")):
-        assert needle in (REPO / rel).read_text(encoding="utf-8"), f"{rel} 里的 loadn 依赖写法与 pyproject 不一致"
+        assert needle in (REPO / rel).read_text(encoding="utf-8"), f"{rel} 里的引擎依赖写法与 pyproject 不一致"
 
 
 def _build_wheel(tmp: Path) -> Path:
@@ -82,13 +85,14 @@ def test_wheel_ships_packs_and_the_dashboard(tmp_path, with_web):
     assert ("quantman/static/index.html" in names) is has_static, "界面产物：工作树里有则包里必须有，没有则不虚报"
     meta = next(n for n in names if n.endswith("METADATA"))
     text = zipfile.ZipFile(wheel).read(meta).decode("utf-8")
-    assert "Requires-Dist: loadn[webui]<0.8,>=0.7.96" in text, "依赖声明必须进元数据——缺了它装出来的包不会带 loadn"
+    assert "Requires-Dist: helmopc[webui]<0.10,>=0.9.4" in text, "依赖声明必须进元数据——缺了它装出来的包不会带引擎"
     assert "Project-URL: Homepage, https://quantman.cn" in text
     assert "Project-URL: Security, https://github.com/woldy/quantman/blob/main/SECURITY.md" in text
     assert "License-Expression: GPL-3.0-or-later" in text, "许可证要用 SPDX 表达式声明（PyPI 与依赖审计工具读它）"
     ep = next(n for n in names if n.endswith("entry_points.txt"))
     entry = zipfile.ZipFile(wheel).read(ep).decode("utf-8")
-    assert "quantman = quantman.cli:main" in entry and "[loadn.webui.routers]" in entry
+    assert "quantman = quantman.cli:main" in entry and "[helmopc.webui.routers]" in entry
+    assert "[loadn.webui.routers]" in entry, "旧控制面（只装了 loadn）也要能挂上 QuantMan 的路由"
     for junk in ("build", "quantman.egg-info"):
         if (REPO / junk).is_dir():
             shutil.rmtree(REPO / junk, ignore_errors=True)      # 构建留下的中间产物不留在工作树里

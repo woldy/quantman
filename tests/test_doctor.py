@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import loadn_webui
 import pytest
 
 from quantman import doctor
-from quantman.doctor import Probe, exit_code, probe_loadn_seams, render_json
+from quantman.doctor import Probe, exit_code, probe_seams, render_json
+from quantman.engine import webui
 
 
 def test_exit_code_only_required_fail_is_fatal():
@@ -99,14 +99,14 @@ def _env_path_lines(dockerfile_src: str) -> str:
     return "\n".join(out)
 
 
-def test_seams_present_in_installed_loadn():
-    """开发与 CI 环境的依赖本身应带两条缝（commit 2b585c8 起）。"""
-    p = probe_loadn_seams()
+def test_seams_present_in_installed_engine():
+    """开发与 CI 环境装的引擎本身应带两条缝（helmopc 全系都带）。"""
+    p = probe_seams()
     assert p.status == "ok", p.detail
 
 
 def _fake_pkg(tmp_path, app_src: str, cfg_src: str):
-    pkg = tmp_path / "loadn_webui"
+    pkg = tmp_path / "helmopc_webui"
     (pkg / "api").mkdir(parents=True)
     (pkg / "__init__.py").write_text("", encoding="utf-8")
     (pkg / "api" / "app.py").write_text(app_src, encoding="utf-8")
@@ -116,10 +116,10 @@ def _fake_pkg(tmp_path, app_src: str, cfg_src: str):
 
 def test_seams_absent_when_neither_mark_exists(tmp_path, monkeypatch):
     pkg = _fake_pkg(tmp_path, "app = None\n", "class ServerConfig:\n    host = '127.0.0.1'\n")
-    monkeypatch.setattr(loadn_webui, "__file__", str(pkg / "__init__.py"))
-    p = probe_loadn_seams()
+    monkeypatch.setattr(webui(), "__file__", str(pkg / "__init__.py"))
+    p = probe_seams()
     assert p.status == "fail" and p.required
-    assert "loadn.webui.routers" in p.detail and "server.frontend_dist" in p.detail
+    assert "webui.routers 入口点组" in p.detail and "server.frontend_dist" in p.detail
     assert "2b585c8" in p.hint
 
 
@@ -127,23 +127,33 @@ def test_seams_half_present_reports_only_the_missing_one(tmp_path, monkeypatch):
     """守卫是「与」：只有路由缝时必须仍然判失败，且只点名缺的那一条。"""
     pkg = _fake_pkg(
         tmp_path,
-        f'{doctor.SEAM_ROUTERS_MARK}\n{doctor.SEAM_ROUTER_LOADER_MARK}(): ...\n',
+        f'{doctor.SEAM_ROUTERS_MARKS[0]}\n{doctor.SEAM_ROUTER_LOADER_MARK}(): ...\n',
         "class ServerConfig:\n    host = '127.0.0.1'\n")
-    monkeypatch.setattr(loadn_webui, "__file__", str(pkg / "__init__.py"))
-    p = probe_loadn_seams()
+    monkeypatch.setattr(webui(), "__file__", str(pkg / "__init__.py"))
+    p = probe_seams()
     assert p.status == "fail"
     assert "server.frontend_dist" in p.detail
-    assert "loadn.webui.routers" not in p.detail
+    assert "入口点组" not in p.detail
+
+
+def test_seams_accepts_the_legacy_group_mark(tmp_path, monkeypatch):
+    """只装了旧 loadn（0.7.x）的环境：入口点组叫 loadn.webui.routers，也算带缝（旧名兜底）。"""
+    pkg = _fake_pkg(
+        tmp_path,
+        f'{doctor.SEAM_ROUTERS_MARKS[1]}\n{doctor.SEAM_ROUTER_LOADER_MARK}(): ...\n',
+        f"class ServerConfig:\n    {doctor.SEAM_DIST_MARK}\n")
+    monkeypatch.setattr(webui(), "__file__", str(pkg / "__init__.py"))
+    assert probe_seams().status == "ok"
 
 
 def test_seams_router_name_typo_is_not_accepted(tmp_path, monkeypatch):
     """组名写错不算数（防「看起来像」的假缝）。"""
     pkg = _fake_pkg(
         tmp_path,
-        f'ROUTERS_ENTRYPOINT_GROUP = "loadn.webui.router"\n{doctor.SEAM_ROUTER_LOADER_MARK}(): ...\n',
+        f'ROUTERS_ENTRYPOINT_GROUP = "helmopc.webui.router"\n{doctor.SEAM_ROUTER_LOADER_MARK}(): ...\n',
         f"class ServerConfig:\n    {doctor.SEAM_DIST_MARK}\n")
-    monkeypatch.setattr(loadn_webui, "__file__", str(pkg / "__init__.py"))
-    assert probe_loadn_seams().status == "fail"
+    monkeypatch.setattr(webui(), "__file__", str(pkg / "__init__.py"))
+    assert probe_seams().status == "fail"
 
 
 def test_server_probe_unreachable_is_optional_warn():
@@ -156,11 +166,11 @@ def test_run_all_degrades_probe_exception_to_fail(monkeypatch):
     def boom():
         raise RuntimeError("probe exploded")
 
-    monkeypatch.setattr(doctor, "probe_loadn_engine", boom)
+    monkeypatch.setattr(doctor, "probe_engine", boom)
     probes = doctor.run_all(finhack_bin="/nonexistent/finhack", finhack_server="http://127.0.0.1:9")
     by = {p.name: p for p in probes}
-    assert by["loadn_engine"].status == "fail" and "probe exploded" in by["loadn_engine"].detail
-    assert set(by) == {"loadn_engine", "loadn_seams", "loadn_task_timeout", "llm", "finhack",
+    assert by["engine"].status == "fail" and "probe exploded" in by["engine"].detail
+    assert set(by) == {"engine", "engine_seams", "task_timeout", "llm", "finhack",
                        "finhack_server", "analysis_python", "licenses"}
 
 

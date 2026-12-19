@@ -61,13 +61,13 @@ def call_tool(name: str, arguments: dict, *, root: Path | None = None) -> tuple[
     r = _root(root)
     try:
         if name == "quantman_health":
-            from .doctor import resolve_loadn_bin
+            from .doctor import resolve_engine_bin
             from .paths import packs_dir
 
             research = r / "research"
             n = len([p for p in research.iterdir() if p.is_dir() and not p.name.startswith(".")]) if research.is_dir() else 0
             return json.dumps({"ok": True, "version": __version__, "data_root": str(r), "research_workspaces": n,
-                               "engine": resolve_loadn_bin()[0] if resolve_loadn_bin() else None,
+                               "engine": resolve_engine_bin()[0],
                                "packs": str(packs_dir()) if packs_dir() else None}, ensure_ascii=False), False
         if name == "quantman_list_tasks":
             from . import tasks as tk

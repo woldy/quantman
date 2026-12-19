@@ -11,7 +11,7 @@ QuantMan 的瓶颈是额度，不是并行度。
 配置（数据根 ``config.yaml``）::
 
     engines:
-      loadn:                      # 原有的缺省端点，照旧生效（向后兼容）
+      helmopc:                    # 原有的缺省端点，照旧生效（旧配置里的 loadn: 也读）
         provider: …  base_url: …  api_key: …  model: …
       endpoints:                  # 可选：端点池，按 priority 升序
         - {name: main,  provider: openai_compat, base_url: …, api_key: …, model: …, priority: 10}
@@ -39,7 +39,7 @@ RATE_COOLDOWN_S = 600.0            # 1302 / HTTP 429：账户速率限制，十�
 CAP_FALLBACK_S = 5 * 3600.0       # 1308 读不到重置时刻时的缺省冷却
 CAP_MARGIN_S = 120.0              # 重置时刻之后多等两分钟，别掐着点再撞一次
 MAX_WAIT_S = 5 * 3600.0           # 全部端点都在冷却时最多等多久
-ENV_KEYS = ("LOADN_PROVIDER", "LOADN_BASE_URL", "LOADN_API_KEY", "LOADN_MODEL")
+ENV_SUFFIX = ("PROVIDER", "BASE_URL", "API_KEY", "MODEL")     # 前缀随引擎那一代（HELMOPC_ / LOADN_）
 _CAP_RE = re.compile(r"限额将在\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s*重置")
 
 
@@ -55,11 +55,16 @@ class Endpoint:
     api_key: str
     model: str
     priority: int = 100
-    source: str = "pool"           # pool（config.yaml 的 endpoints）| default（engines.loadn）| env（环境变量）
+    source: str = "pool"           # pool（config.yaml 的 endpoints）| default（engines.helmopc）| env（环境变量）
 
     def env(self) -> dict[str, str]:
-        return {"LOADN_PROVIDER": self.provider, "LOADN_BASE_URL": self.base_url,
-                "LOADN_API_KEY": self.api_key, "LOADN_MODEL": self.model}
+        """注入研究环境的端点变量：过渡期正式名与旧名镜像各一份（见 quantman/engine.py）。"""
+        from .engine import pair
+
+        out: dict[str, str] = {}
+        for suffix, value in zip(ENV_SUFFIX, (self.provider, self.base_url, self.api_key, self.model), strict=True):
+            out.update(pair(suffix, value))
+        return out
 
     def masked(self) -> dict:
         """给接口与页面看的：密钥只留指纹。"""
@@ -98,7 +103,7 @@ def _one(raw: object, where: str) -> Endpoint:
 
 
 def endpoints(root: Path | None = None, *, base_env: dict[str, str] | None = None) -> list[Endpoint]:
-    """端点列表（按 priority 升序、同名稳定）。缺省端点（``engines.loadn``）与池里重复时只留池里那个；
+    """端点列表（按 priority 升序、同名稳定）。缺省端点（``engines.helmopc``，旧配置的 ``engines.loadn`` 也读）与池里重复时只留池里那个；
     环境变量配的端点（容器）在既没有池也没有缺省端点时顶上。一个都没有返回空列表。"""
     root = Path(root) if root is not None else data_root()
     eng = _cfg_engines(root)
@@ -110,7 +115,9 @@ def endpoints(root: Path | None = None, *, base_env: dict[str, str] | None = Non
             raise PoolError(f"端点名重复：{ep.name!r}")
         seen.add(ep.name)
         out.append(ep)
-    default = eng.get("loadn") if isinstance(eng.get("loadn"), dict) else {}
+    from .engine import get_env, section
+
+    default = section(eng)
     fields = {k: str(default.get(k) or "").strip() for k in ("provider", "base_url", "api_key", "model")}
     if fields["provider"] and fields["model"]:
         d = Endpoint(name="default", priority=1000, **fields, source="default")
@@ -118,11 +125,11 @@ def endpoints(root: Path | None = None, *, base_env: dict[str, str] | None = Non
             out.append(d)
     if not out:
         env = os.environ if base_env is None else base_env
-        vals = {k: str(env.get(k) or "").strip() for k in ENV_KEYS}
-        if vals["LOADN_PROVIDER"] and vals["LOADN_MODEL"]:
-            out.append(Endpoint(name="env", priority=2000, provider=vals["LOADN_PROVIDER"],
-                                base_url=vals["LOADN_BASE_URL"], api_key=vals["LOADN_API_KEY"],
-                                model=vals["LOADN_MODEL"], source="env"))
+        vals = {k: get_env(k, env) for k in ENV_SUFFIX}
+        if vals["PROVIDER"] and vals["MODEL"]:
+            out.append(Endpoint(name="env", priority=2000, provider=vals["PROVIDER"],
+                                base_url=vals["BASE_URL"], api_key=vals["API_KEY"],
+                                model=vals["MODEL"], source="env"))
     return sorted(out, key=lambda x: (x.priority, x.name))
 
 
@@ -273,7 +280,7 @@ def _render_endpoints(items: list[dict]) -> list[str]:
 def upsert_endpoints(text: str, items: list[dict]) -> str:
     """把 ``engines.endpoints`` 整块换成 ``items``（空列表 = 删掉这一块）。``engines:`` 节不存在就在文件末尾补一个。
 
-    只动这一块：``engines.loadn``（缺省端点）、注释、其余配置原样保留——配置文件是人手维护的，不能被整份重排。
+    只动这一块：引擎段（缺省端点）、注释、其余配置原样保留——配置文件是人手维护的，不能被整份重排。
     """
     lines = text.splitlines()
     start = next((i for i, ln in enumerate(lines) if re.match(r"^engines:\s*(#.*)?$", ln)), None)

@@ -23,7 +23,7 @@ Docker 部署：`{"command": "docker", "args": ["compose", "exec", "-i", "quantm
 
 | 工具 | 读 / 写 | 做什么 |
 |---|---|---|
-| `quantman_health` | 读 | 数据根、版本、研究工作区数量、loadn 引擎是否找得到 |
+| `quantman_health` | 读 | 数据根、版本、研究工作区数量、引擎是否找得到 |
 | `quantman_list_tasks` | 读 | 任务库里的任务模板：id / 标题 / 领域 / 门禁 / 依赖 |
 | `quantman_list_runs` | 读 | 最近的研究运行：结论头条、门禁、状态、起止时间、花费（`limit` 1–100） |
 | `quantman_get_run` | 读 | 一次研究的概况：结论、门禁逐关、任务书、花费、是否在等你回答 |

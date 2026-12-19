@@ -22,7 +22,7 @@
 | 换模型、改技能之后看结论有没有变差 | `quantman bench …` | [研究基准](bench.md) |
 | 外部工具与许可证体检 | `quantman tools doctor` | [开源金融工具](libraries.md) |
 | 示例数据 | `quantman demo seed` | [部署](deploy.md) |
-| 带守卫地执行一条 finhack 命令、透传引擎 | `quantman finhack -- …`、`quantman loadn -- …` | [finhack 环境](finhack-environment.md) |
+| 带守卫地执行一条 finhack 命令、透传引擎 | `quantman finhack -- …`、`quantman helmopc -- …`（别名 `loadn`） | [finhack 环境](finhack-environment.md) |
 
 ## 通用约定
 
@@ -39,11 +39,11 @@
 
 <!-- 由 scripts/gen_cli_reference.py 从 quantman.cli.build_parser() 生成：不要手改这一段。 -->
 
-22 个子命令、58 个命令节点；其中 41 个接受 `--home <数据根>`。每个命令的帮助原文如下，选项只列名字与一句话说明。
+23 个子命令、59 个命令节点；其中 42 个接受 `--home <数据根>`。每个命令的帮助原文如下，选项只列名字与一句话说明。
 
 ### `doctor`
 
-环境体检（只读：模型端点 / loadn 引擎 / 白标缝 / finhack / finhack server）
+环境体检（只读：模型端点 / 引擎 / 白标缝 / finhack / finhack server）
 
 | 选项 | 说明 |
 |---|---|
@@ -81,14 +81,14 @@
 
 ### `research`
 
-以 loadn 引擎跑一次研究（终端流式输出）
+以 HelmOPC 引擎跑一次研究（终端流式输出）
 
 位置参数：`<idea>`（研究想法，例如 "检验低波动因子在 A 股 2023 年的表现"）
 
 | 选项 | 说明 |
 |---|---|
 | `--home <home>` | 数据根（缺省 QUANTMAN_HOME 或 ~/.quantman） |
-| `--provider <provider>` | LOADN_PROVIDER（测试用 fake；缺省沿用环境） |
+| `--provider <provider>` | HELMOPC_PROVIDER（测试用 fake；缺省沿用环境） |
 | `--model <model>` | 模型（可填档位别名 sonnet/opus/haiku） |
 | `--max-turns <max_turns>` | 最大轮次 |
 | `--session-id <session_id>` | 指定会话 id（缺省新建） |
@@ -97,7 +97,7 @@
 | `--yolo` | 跳过引擎权限确认（没有平台策略层兜底，后果自负） |
 | `--no-grind` | 关闭引擎完工自检（缺省开：模型以纯文本收工前核对任务里提到的产物是否真的存在） |
 | `--timeout <timeout>` | 墙钟上限（秒）：超时终止引擎进程组，退出码 124，可 --resume 续跑 |
-| `--task-timeout <task_timeout>` | 研究员派出的单个子代理（审稿人 / 风控官 / 调研员）的上限（秒）：到点被掐、成果不回传；不给走引擎缺省（3600 或环境变量 LOADN_TASK_TIMEOUT_S） |
+| `--task-timeout <task_timeout>` | 研究员派出的单个子代理（审稿人 / 风控官 / 调研员）的上限（秒）：到点被掐、成果不回传；不给走引擎缺省（3600 或环境变量 HELMOPC_TASK_TIMEOUT_S） |
 
 ### `task`
 
@@ -142,7 +142,7 @@
 |---|---|
 | `--request <request>` | 下发端写的请求文件（JSON）：任务 id 与参数都在里面——网页 / MCP 下发时用。不带值时路径取自环境变量 QUANTMAN_LAUNCH_REQUEST；用户写的补充要求不进命令行参数 |
 | `--home <home>` | 数据根 |
-| `--provider <provider>` | LOADN_PROVIDER（测试用 fake；缺省沿用环境） |
+| `--provider <provider>` | HELMOPC_PROVIDER（测试用 fake；缺省沿用环境） |
 | `--model <model>` | 模型（可填档位别名 sonnet/opus/haiku） |
 | `--max-turns <max_turns>` | 最大轮次 |
 | `--workspace <workspace>` | 指定工作区目录（缺省 <数据根>/research/<时间戳-slug>） |
@@ -152,7 +152,7 @@
 | `--resume` | 接着这个任务最近一次的工作区与会话继续（required 任务先跑门禁，不过就把结果回灌；研究员停下来问人时，用它带上 --note 回答） |
 | `--note <note>` | 给研究员的补充要求：续跑时这一轮按它来；首次下发时追加在任务书后面 |
 | `--timeout <timeout>` | 每轮的墙钟上限（秒）：超时终止引擎进程组并按未完成处理 |
-| `--task-timeout <task_timeout>` | 单个子代理的上限（秒）：到点被掐、成果不回传；不给走引擎缺省（3600 或环境变量 LOADN_TASK_TIMEOUT_S）。缺省取任务书 budget.task_timeout_s |
+| `--task-timeout <task_timeout>` | 单个子代理的上限（秒）：到点被掐、成果不回传；不给走引擎缺省（3600 或环境变量 HELMOPC_TASK_TIMEOUT_S）。缺省取任务书 budget.task_timeout_s |
 | `--no-wait-endpoints` | 端点池里的端点都在限流冷却时不等待，直接以退出码 4 停下（缺省等到最早恢复再续跑） |
 
 ### `finhack`
@@ -166,11 +166,21 @@
 | `--home <home>` | 数据根 |
 | `--finhack-bin <finhack_bin>` | finhack 可执行文件路径 |
 
+### `helmopc`
+
+透传给 HelmOPC 引擎（引擎数据根用 QuantMan 自己的）
+
+位置参数：`<rest>`（-- 之后是引擎的参数）
+
+| 选项 | 说明 |
+|---|---|
+| `--home <home>` | 数据根 |
+
 ### `loadn`
 
-透传给 loadn 引擎（引擎数据根用 QuantMan 自己的）
+helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 
-位置参数：`<rest>`（-- 之后是 loadn 的参数）
+位置参数：`<rest>`（-- 之后是引擎的参数）
 
 | 选项 | 说明 |
 |---|---|
@@ -451,7 +461,7 @@
 | `endpoint-test` | 只测池里的某一个端点（真打一次：列模型 + 一条极短对话） |
 | `endpoints` | 端点池：多个模型端点按优先级排队，被限流的冷却、换下一个续跑 |
 | `presets` | 列出内置的模型网关预设 |
-| `set` | 写入模型端点（落 config.yaml 的 engines.loadn，0600） |
+| `set` | 写入模型端点（落 config.yaml 的 engines.helmopc，0600） |
 | `show` | 当前生效的模型端点与来源（不显示明文密钥） |
 | `test` | 真打一次端点：列模型 + 发一条极短对话（零成本级） |
 
@@ -474,7 +484,7 @@
 
 #### `model set`
 
-写入模型端点（落 config.yaml 的 engines.loadn，0600）
+写入模型端点（落 config.yaml 的 engines.helmopc，0600）
 
 | 选项 | 说明 |
 |---|---|
@@ -671,7 +681,7 @@
 |---|---|
 | `--home <home>` | 数据根（结果落 <数据根>/bench/last.json，研究工作区落 research/） |
 | `--case <case>` | 只跑点名的用例（可重复）；缺省全部 |
-| `--provider <provider>` | LOADN_PROVIDER（测试用 fake） |
+| `--provider <provider>` | HELMOPC_PROVIDER（测试用 fake） |
 | `--max-turns <max_turns>` | 每题最多多少轮（缺省 40） |
 | `--timeout <timeout>` | 每题的墙钟上限秒（缺省 1800） |
 | `--force` | 重建沙盒数据（缺省复用已生成的——数据是确定性的） |

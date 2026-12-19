@@ -16,6 +16,7 @@ dashboard 会话与命令行研究拿到的是同一套环境。2026-12-12 实�
 """
 from __future__ import annotations
 
+import importlib
 import os
 from pathlib import Path
 
@@ -29,24 +30,31 @@ def serve_env(root: Path) -> dict[str, str]:
 
     ``LOADN_ENGINE_BIN`` 只在包装已安装时才设；``config.yaml`` 的 ``engines.loadn.bin`` 显式给了则被控制面优先采用。
     """
+    from .engine import legacy_prefix, pair, prefix
     from .enginewrap import wrapper_path
 
     env = {
-        "LOADN_WEBUI_HOME": str(root),
-        "LOADN_HOME": str(root / "engine_home"),
+        **pair("WEBUI_HOME", str(root)),
+        **pair("HOME", str(root / "engine_home")),
         **engine_env(root),
     }
     # 模型端点不往 serve 进程里灌：控制面起引擎时自己会读 config.yaml 的 engines.loadn 段，
     # 灌进来只会让 `quantman model show` 的「来源」显示成环境变量，掩盖「用户到底配在哪」。
-    for k in ("LOADN_PROVIDER", "LOADN_BASE_URL", "LOADN_API_KEY", "LOADN_MODEL"):
-        env.pop(k, None)
+    for p in (prefix(), legacy_prefix()):
+        for k in ("PROVIDER", "BASE_URL", "API_KEY", "MODEL"):
+            env.pop(p + k, None)
     wrapper = wrapper_path()
     if wrapper is not None:
-        env["LOADN_ENGINE_BIN"] = str(wrapper)
+        env.update(pair("ENGINE_BIN", str(wrapper)))
     return env
 
 
 def apply_serve_env(root: Path) -> None:
+    from .agent import strip_host_session
+
+    # 先摘掉宿主平台会话的标识变量（从平台会话里起 serve 时它们在环境里，会经白名单传给引擎），
+    # 再给 QuantMan 自己的那一份——顺序不能反：清单里有 WEBUI_HOME，后摘会把自己刚设的控制面数据根也摘掉
+    strip_host_session(os.environ)
     os.environ.update(serve_env(root))
 
 
@@ -60,8 +68,14 @@ def serve(root: Path | None = None, *, host: str | None = None, port: int | None
     (root / "engine_home").mkdir(parents=True, exist_ok=True)
 
     import uvicorn
-    from loadn_webui.api.app import app
-    from loadn_webui.config import CONFIG, ensure_dirs
+
+    from .engine import webui
+
+    # 必须在设好环境变量之后再导入控制面包（它的配置在导入期读取）；用正式包名、不经兼容壳
+    ui = webui()
+    app = importlib.import_module(f"{ui.__name__}.api.app").app
+    config_mod = importlib.import_module(f"{ui.__name__}.config")
+    CONFIG, ensure_dirs = config_mod.CONFIG, config_mod.ensure_dirs
 
     ensure_dirs()
     bind_host = host or CONFIG.server.host

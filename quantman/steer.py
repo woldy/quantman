@@ -1,11 +1,12 @@
 """运行中插话：把用户的一句话追加到研究工作区的 steer 文件，引擎在下一轮 LLM 调用前消费。
 
-协议来自 loadn（docs/PROTOCOL.md §5）：环境变量 ``LOADN_STEER_FILE`` 指向一个 NDJSON 文件，每行 ``{"ts","text"}``；
+协议来自引擎（HelmOPC 文档 docs/PROTOCOL.md §5）：环境变量 ``HELMOPC_STEER_FILE``（曾用名 ``LOADN_STEER_FILE``）
+指向一个 NDJSON 文件，每行 ``{"ts","text"}``；
 引擎启动时记下文件大小作为偏移（启动前写的内容不重放），之后每轮调用前增量读取；每消费一条向事件流回发
 ``{"type": "steer", "text": …}``。所以「已消费几条」= 事件流里 steer 事件的条数；多出来的是「没赶上这一轮」的。
 
 为什么要它：研究在跑时以前只能看着——要改口径、补一句「注意用复权价」，只能等它跑完再带补充要求续跑。
-（ARTEX 有 ask_operator 与人工介入聊天；loadn 的通道现成，研究任务此前没接。）
+（ARTEX 有 ask_operator 与人工介入聊天；引擎的插话通道现成，研究任务此前没接。）
 """
 from __future__ import annotations
 

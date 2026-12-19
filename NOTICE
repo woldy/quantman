@@ -6,10 +6,11 @@ Licensed under the GNU General Public License, version 3 or later
 
 QuantMan is built on the following open-source projects:
 
-  loadn    https://github.com/loadn-ai/loadn     Apache-2.0
-           Agent engine and web control plane. QuantMan uses loadn as its sole
-           agent framework and talks to its HTTP API. The dashboard in `web/` is
-           original QuantMan code. A few data files under `quantman/packs/profiles/` and
+  HelmOPC  https://github.com/helmopc/helmopc  Apache-2.0
+           Agent engine and web control plane (formerly loadn; renamed in
+           2026-12). QuantMan uses HelmOPC as its sole agent framework and talks
+           to its HTTP API. The dashboard in `web/` is original QuantMan code. A
+           few data files under `quantman/packs/profiles/` and
            `quantman/packs/prompts/` are adapted from loadn (role profiles and the
            workspace constitution template); each carries an Apache-2.0
            attribution header and remains available under the Apache License,

@@ -17,7 +17,7 @@ labels: ["bug"]
 ## 环境
 
 - `quantman --version`：
-- `loadn` 版本（`quantman doctor` 里有）：
+- 引擎版本（HelmOPC / 曾用名 loadn，`quantman doctor` 里有）：
 - 操作系统与 Python：
 - 部署形态：pip / 源码检出 / Docker
 
