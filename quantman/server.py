@@ -3,7 +3,9 @@
 装配方式（发行版方案，不改 loadn 源码）：
 - 控制面：直接复用 ``loadn_webui.api.app.app``（会话/turn/SSE/审批/调度/成本 + W0–W6 中间件）；
 - 自有路由：``quantman.api:router`` 经 entry point 组 ``loadn.webui.routers`` 在装配期自动挂载；
-- 前端：``config.yaml`` 的 ``server.frontend_dist`` 指向 QuantMan 产物（显式指定即不回落上游界面）。
+- 前端：``config.yaml`` 的 ``server.frontend_dist`` 指向 QuantMan 产物（显式指定即不回落上游界面）；
+- 白标：启动前设 ``HELMOPC_TEST_NO_OPC_SYNC``，上游控制面的启动引导不往数据根写上游的岗位 / 技能 / 任务类型
+  （上游没有正式的白标开关，这是目前唯一的；见 :data:`OPC_SYNC_DISABLE_ENV`）。
 
 隔离：``LOADN_WEBUI_HOME`` 与 ``LOADN_HOME`` 都落在 QuantMan 数据根内，与本机其他 loadn 实例互不相干。
 **必须在 import loadn_webui 之前设置环境变量**（其配置在 import 期读取）。
@@ -23,6 +25,17 @@ from pathlib import Path
 from .agent import engine_env
 from .bootstrap import CONFIG_NAME
 from .paths import data_root
+
+# 上游控制面（helmopc_webui.api.app）的 lifespan 里有段启动引导 opc_bootstrap.bootstrap()：把包内的岗位主
+# Skill 同步进引擎数据根、补齐上游的组织与角色定义文件、往数据根 profiles/registry.yaml 追加 team: 任务类型。
+# 2026-12-20 实测（helmopc 0.9.4 与 0.9.13 各一次）：全新数据根 serve 一次，engine_home/agents/ 多出上游 5 个
+# 角色、engine_home/skills/ 从 10 个涨到 34 个、registry.yaml 留下 team: 条目与 .pre-opc-team.bak。
+# QuantMan 是白标产品——数据根里只能有 QuantMan 自己的品牌、角色与技能；研究员引擎按 engine_home/skills
+# 发现技能，这些上游技能它全都看得到。上游没有正式的白标开关，HELMOPC_TEST_NO_OPC_SYNC 是目前唯一能关掉
+# 这段引导的开关（任何非空值都关；名字里的 TEST 是上游自己拿它关测试树）。只设在 quantman serve 自己的进程
+# 里：不进用户的全局环境 / shell 配置，也不写进引擎环境（引擎不读它，没必要跟着下发）。
+# 上游哪天把它改名或拆掉，tests/test_white_label.py 会红——那时改这里，别去改上游，也别在用例里把开关补上。
+OPC_SYNC_DISABLE_ENV = "HELMOPC_TEST_NO_OPC_SYNC"
 
 
 def serve_env(root: Path) -> dict[str, str]:
@@ -66,6 +79,8 @@ def serve(root: Path | None = None, *, host: str | None = None, port: int | None
         return 2
     apply_serve_env(root)
     (root / "engine_home").mkdir(parents=True, exist_ok=True)
+    # 关掉上游控制面的启动引导（白标）：必须在导入控制面包、跑 lifespan 之前设，原因见 OPC_SYNC_DISABLE_ENV
+    os.environ[OPC_SYNC_DISABLE_ENV] = "1"
 
     import uvicorn
 

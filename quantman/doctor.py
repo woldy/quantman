@@ -1,6 +1,6 @@
 """quantman doctor：只读环境体检（零 token、不写任何文件）。
 
-四项探测，各有「必需 / 可选」属性：
+探测项，各有「必需 / 可选」属性：
 
 1. ``engine``（必需）——定位引擎可执行文件并取版本（HelmOPC，曾用名 loadn；哪一代见 ``quantman/engine.py``）；
 2. ``engine_seams``（必需）——已安装的控制面包是否带两条白标缝
@@ -13,7 +13,9 @@
 3. ``finhack``（必需）——finhack 可执行文件与其解释器版本（显式指定 > 环境变量 > 数据根配置 > conda
    环境候选 > 镜像自带的 ``/opt/fh`` > ``PATH``）；
 4. ``finhack_server``（可选）——finhack 自带 HTTP 服务的探活，离线只告警；
-5. ``analysis_python``（可选）——带 pandas / pyarrow 的解释器（面板上的因子分析用），没有只告警。
+5. ``analysis_python``（可选）——带 pandas / pyarrow 的解释器（面板上的因子分析用），没有只告警；
+6. ``upstream_residue``（可选）——数据根里有没有上游产品的残留（旧版 ``serve`` 启动时写进来的角色文件、
+   非 QuantMan 的技能、``registry.yaml`` 的 ``team`` 条目）；有则告警并给清理办法，**只报不删**。
 
 退出码：必需项失败 → 1；仅可选项告警 → 0；全部正常 → 0。
 
@@ -24,6 +26,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -328,6 +332,7 @@ def run_all(finhack_bin: str | None = None,
         ("finhack_server", False, lambda: probe_finhack_server(finhack_server)),
         ("analysis_python", False, probe_analysis_python),
         ("licenses", False, probe_licenses),
+        ("upstream_residue", False, lambda: probe_upstream_residue(root)),
     ]
     for name, required, call in calls:
         try:
@@ -351,7 +356,9 @@ def render_text(probes: list[Probe]) -> str:
         tag = "必需" if p.required else "可选"
         lines.append(f"[{_MARK[p.status]}] {p.name:15s} {tag}  {p.detail}")
         if p.hint and p.status != "ok":
-            lines.append(f"      ↳ {p.hint}")
+            # 提示可以分多行（清理办法一条命令一行）：首行带 ↳，续行缩进对齐
+            for i, ln in enumerate(p.hint.split("\n")):
+                lines.append(("      ↳ " if i == 0 else "        ") + ln)
     return "\n".join(lines)
 
 
@@ -444,3 +451,227 @@ def probe_licenses(python: str | None = None) -> Probe:
                      f"{len(found)} 个数值依赖已装，许可均干净（MIT/BSD/Apache）")
     return Probe("licenses", "warn", False, "没有装数值依赖（[lab] 可选依赖）",
                  "要跑定价 / 组合 / 波动率 / 归因，装 quantman[lab]")
+
+
+# ------------------------------------------------------------------ 上游残留（白标）
+# 旧版 `quantman serve` 每次启动都让上游控制面的启动引导往数据根写上游的岗位、技能与任务类型
+# （现已由 quantman/server.py 的 OPC_SYNC_DISABLE_ENV 关掉）。这里只认「数据根里的名字与 QuantMan 包内
+# 清单不符」：不读上游包的路径做依赖——上游装没装、装在哪、内置清单怎么变，都不影响这项判定。
+# 上游往 registry.yaml 追加 team: 条目之前会先留一份备份，名字是固定的
+UPSTREAM_TEAM_BAK_SUFFIX = ".pre-opc-team.bak"
+# 详情里最多点名的名字数（再多只给数量）
+RESIDUE_NAMES_SHOWN = 8
+# 不加引号也安全的名字（汉字、字母、数字与这几个符号）；清理命令里其余名字按 shell 规则加引号
+SAFE_SHELL_NAME = re.compile(r"[\w.@%+=:-]+")
+# 清理办法的步骤编号
+_STEP_MARKS = "①②③④⑤⑥"
+
+
+def package_manifest() -> tuple[set[str], set[str]] | None:
+    """QuantMan 包内的清单：(角色文件名 ``packs/agents/*.md``，技能目录名 ``packs/skills/<name>/``)。
+
+    找不到 packs/ 返回 None——没有清单就谈不上「与清单不符」，调用方要如实说没法判定。
+    """
+    from .paths import packs_dir
+
+    packs = packs_dir()
+    if packs is None:
+        return None
+    agents_dir, skills_dir = packs / "agents", packs / "skills"
+    agents = {p.name for p in agents_dir.glob("*.md")} if agents_dir.is_dir() else set()
+    skills = (
+        {p.name for p in skills_dir.iterdir() if p.is_dir() and (p / "SKILL.md").is_file()}
+        if skills_dir.is_dir()
+        else set()
+    )
+    return agents, skills
+
+
+def registry_has_team(path: Path) -> tuple[bool, str]:
+    """``profiles/registry.yaml`` 里有没有 ``team:`` 任务类型；读不了返回 (False, 原因)。"""
+    try:
+        import yaml
+
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except ImportError:  # pragma: no cover — helmopc[webui] 依赖 pyyaml，正常不会缺
+        return False, "缺 pyyaml，registry.yaml 没查"
+    except (OSError, yaml.YAMLError) as e:
+        return False, f"registry.yaml 读不了：{e!r}"
+    profiles = data.get("profiles") if isinstance(data, dict) else None
+    return isinstance(profiles, dict) and "team" in profiles, ""
+
+
+def upstream_residue(root: Path, manifest: tuple[set[str], set[str]]) -> dict:
+    """数据根里的上游残留（只读）：包外的角色文件 ``agents``、包外的技能目录 ``skills``、registry 的 ``team``
+    条目、追加时留下的 ``backups``；``note`` 是 registry 没能判定时的说明。"""
+    pkg_agents, pkg_skills = manifest
+    agents_dir = root / "engine_home" / "agents"
+    skills_dir = root / "engine_home" / "skills"
+    profiles = root / "profiles"
+    registry = profiles / "registry.yaml"
+    team, note = registry_has_team(registry) if registry.is_file() else (False, "")
+    return {
+        "agents": (
+            sorted(p.name for p in agents_dir.glob("*.md") if p.name not in pkg_agents)
+            if agents_dir.is_dir()
+            else []
+        ),
+        "skills": (
+            sorted(p.name for p in skills_dir.iterdir() if p.is_dir() and p.name not in pkg_skills)
+            if skills_dir.is_dir()
+            else []
+        ),
+        "team": team,
+        "backups": (
+            sorted(p.name for p in profiles.glob("*" + UPSTREAM_TEAM_BAK_SUFFIX))
+            if profiles.is_dir()
+            else []
+        ),
+        "note": note,
+    }
+
+
+def _named_count(label: str, names: list[str]) -> str:
+    shown = "、".join(names[:RESIDUE_NAMES_SHOWN]) + (
+        " …" if len(names) > RESIDUE_NAMES_SHOWN else ""
+    )
+    return f"{label} {len(names)} 个" + (f"（{shown}）" if names else "")
+
+
+def _shell_name(text: str) -> str:
+    """名字进清理命令时的写法：汉字 / 字母 / 数字与常见符号原样，其余按 shell 规则加引号。"""
+    return text if SAFE_SHELL_NAME.fullmatch(text) else shlex.quote(text)
+
+
+def residue_hint(root: Path, found: dict) -> str:
+    """清理办法（只给文字与命令，一步都不执行）：先备份，再按点名的删，最后处理 ``registry.yaml`` 的 team 条目。
+
+    命令按这个数据根现拼（名单就是 ``upstream_residue`` 查出来的那些）。一条命令一行、行里不挂说明文字——
+    整行粘进 shell 就是这条命令本身；说明在前一行。备份包落在当前目录。
+    """
+    agents_dir, skills_dir = root / "engine_home" / "agents", root / "engine_home" / "skills"
+    registry = root / "profiles" / "registry.yaml"
+    backups = [root / "profiles" / n for n in found["backups"]]
+    members = [
+        m for m in ("engine_home/agents", "engine_home/skills", "profiles") if (root / m).exists()
+    ]
+    steps: list[tuple[str, list[str]]] = [
+        (
+            "先备份（备份包落在当前目录）",
+            [
+                "tar -czf quantman-upstream-residue-$(date +%Y%m%d-%H%M%S).tgz "
+                f"-C {_shell_name(str(root))} " + " ".join(members)
+            ],
+        )
+    ]
+    if found["agents"]:
+        steps.append(
+            (
+                "删上游角色文件",
+                [
+                    f"cd {_shell_name(str(agents_dir))} && rm -f -- "
+                    + " ".join(_shell_name(n) for n in found["agents"])
+                ],
+            )
+        )
+    if found["skills"]:
+        steps.append(
+            (
+                "删非 QuantMan 的技能目录（自己放的定制技能也在名单里，要留就把它从命令里去掉）",
+                [
+                    f"cd {_shell_name(str(skills_dir))} && rm -rf -- "
+                    + " ".join(_shell_name(n) for n in found["skills"])
+                ],
+            )
+        )
+    pre_team = [b for b in backups if b.name == registry.name + UPSTREAM_TEAM_BAK_SUFFIX]
+    if found["team"] and pre_team:
+        steps.append(
+            (
+                "registry.yaml 的 team 条目：用追加前的原文还原，再删掉备份（备份之后手工改过 registry.yaml 的话"
+                "别还原，只删文件末尾 `  team:` 起的那一段，再删备份）",
+                [
+                    f"cp -a {_shell_name(str(pre_team[0]))} {_shell_name(str(registry))}",
+                    "rm -f " + " ".join(_shell_name(str(b)) for b in backups),
+                ],
+            )
+        )
+    elif found["team"]:
+        steps.append(
+            (
+                f"registry.yaml 的 team 条目：上游追加在文件末尾，手工删掉 `  team:` 起的那一段"
+                f"（{_shell_name(str(registry))}）",
+                [],
+            )
+        )
+    elif backups:
+        steps.append(
+            (
+                "team 条目已不在，只剩备份——删掉它",
+                ["rm -f " + " ".join(_shell_name(str(b)) for b in backups)],
+            )
+        )
+    if found["note"]:
+        steps.append(
+            ("registry.yaml 解析不了，team 条目这次没查：先修好它，再跑一次 quantman doctor", [])
+        )
+    head = (
+        "本修复之前的 quantman serve（已发布的 v0.1.1 就是；helmopc 0.9.4 与 0.9.13 实测都会写）启动时上游控制面"
+        "写进来的，本版起不再写。体检只报不删；要清理就按下面的顺序做，清完重启 quantman serve："
+    )
+    lines = [head]
+    for i, (prose, cmds) in enumerate(steps):
+        lines.append(f"{_STEP_MARKS[i]} {prose}：")
+        lines.extend("    " + c for c in cmds)
+    return "\n".join(lines)
+
+
+def probe_upstream_residue(root: Path | None = None) -> Probe:
+    """数据根里的上游残留（可选，只报不删）：修掉本问题之前的 ``quantman serve`` 启动时上游控制面写进来的
+    岗位 / 技能 / 任务类型。
+
+    残留不影响现有功能，所以不是必需项；但研究员引擎按 ``engine_home/skills`` 发现技能，上游那批岗位技能
+    它全都看得到——白标产品不该把它们留在数据根里。清不清理是用户的决定：这里写明数量、名字与命令，
+    不删任何东西。
+    """
+    from .paths import data_root
+
+    root = Path(root) if root is not None else data_root()
+    name = "upstream_residue"
+    agents_dir = root / "engine_home" / "agents"
+    skills_dir = root / "engine_home" / "skills"
+    registry = root / "profiles" / "registry.yaml"
+    if not (agents_dir.is_dir() or skills_dir.is_dir() or registry.is_file()):
+        return Probe(name, "ok", False, f"{root} 里没有 init 过的数据根内容，无上游残留可言")
+    manifest = package_manifest()
+    if manifest is None or not manifest[0] or not manifest[1]:
+        return Probe(
+            name,
+            "warn",
+            False,
+            "packs/ 里的角色或技能清单缺失，没法按 QuantMan 包内清单比对上游残留",
+            hint="安装不完整：源码检出形态在仓库 quantman/packs/，随包形态应随包分发；"
+            "也可用 QUANTMAN_PACKS 指向一份 packs 目录",
+        )
+    found = upstream_residue(root, manifest)
+    if not (
+        found["agents"] or found["skills"] or found["team"] or found["backups"] or found["note"]
+    ):
+        return Probe(name, "ok", False, "没有上游残留：角色、技能与任务类型都只来自 QuantMan 包")
+    parts = [
+        s
+        for s in (
+            _named_count("上游角色文件", found["agents"]),
+            _named_count("非 QuantMan 的技能", found["skills"]),
+        )
+        if not s.endswith(" 0 个")
+    ]
+    if found["team"]:
+        parts.append("registry.yaml 有 team 条目")
+    elif not found["note"] and parts:
+        parts.append("registry.yaml 无 team 条目")
+    if found["backups"]:
+        parts.append("留有备份 " + "、".join(found["backups"]))
+    if found["note"]:
+        parts.append(found["note"])
+    return Probe(name, "warn", False, "；".join(parts), residue_hint(root, found))

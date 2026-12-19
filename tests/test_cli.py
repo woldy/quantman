@@ -21,7 +21,7 @@ def test_doctor_json_shape_and_exit_code(capsys):
     data = json.loads(capsys.readouterr().out)
     assert [d["name"] for d in data] == [
         "engine", "engine_seams", "task_timeout", "llm", "finhack", "finhack_server",
-        "analysis_python", "licenses"]
+        "analysis_python", "licenses", "upstream_residue"]
     assert {d["status"] for d in data} <= {"ok", "warn", "fail"}
     # finhack 是必需项，此处显式给了不存在的路径 → 必须以 1 退出
     assert rc == 1
