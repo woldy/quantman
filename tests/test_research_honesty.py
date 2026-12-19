@@ -252,6 +252,8 @@ def test_401_failure_prints_the_same_plain_words_as_doctor_online(tmp_path, monk
     assert main(["research", "x", "--home", str(home), "--provider", "fake"]) == 1
     out = capsys.readouterr().out
     assert "error_during_execution" in out
+    assert "[未成功] error_during_execution" in out and "[完成] error_during_execution" not in out, (
+        "失败轮的收尾行不叫「完成」：" + out)
     assert "401" in out and doctor_hint in out, "终端要能看懂为什么失败：" + out
     assert "sk-live-FAKEsecret1234" not in out, "不回显引擎的报错原文（可能带密钥片段）"
     assert llm.hint_for_status(401) == doctor_hint
@@ -302,3 +304,49 @@ def test_doctor_finhack_hint_says_pip_install_is_expected_and_how_many_tasks_do_
     m = re.search(r"(\d+) 个任务里 (\d+) 个不依赖它", hint)
     tasks = tk.load_tasks(tmp_path)                       # 数据根没有 tasks/ → 仓库 packs/ 的内置任务
     assert m and (int(m.group(1)), int(m.group(2))) == (len(tasks), sum(1 for t in tasks if not t.needs_finhack)), hint
+
+
+# ------------------------------------------------------------------ 复核 N0 / N1（2026-12-20 第三路复核打出）
+def test_research_on_the_default_data_root_needs_no_home_flag(tmp_path, monkeypatch, capsys):
+    """不带 --home（文档里招人的写法）：缺省数据根在 HOME 下。#38 让 doctor 分支里的函数内导入把 data_root 变成
+    main() 的局部名，research 分支取到的是未赋值的局部变量——四种场景全部 Traceback（复核 N0，主路径不可用）。
+    仓库里经命令行跑 research 的用例此前全都带 --home，所以没拦住。"""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("QUANTMAN_HOME", raising=False)
+    (tmp_path / "home").mkdir()
+    default_root = tmp_path / "home" / ".quantman"
+    _no_endpoint(monkeypatch)
+    assert main(["init", "--skip-finhack"]) == 0, capsys.readouterr()
+    assert (default_root / "config.yaml").is_file(), "init 不带 --home 应落在缺省数据根"
+    _engine(monkeypatch, tmp_path, f"print({_py(RESULT_SPOKEN)})\n")
+    assert main(["research", "x", "--provider", "fake"]) == 0, capsys.readouterr()
+    assert "[完成] success" in capsys.readouterr().out
+    assert ss.load_runs(default_root), "研究记录落在缺省数据根"
+    # 没配端点：起引擎之前就停（退出码 2 + 指路），同样不需要 --home
+    marker = tmp_path / "engine-was-started"
+    _engine(monkeypatch, tmp_path,
+            f"import pathlib\npathlib.Path({_py(str(marker))}).touch()\nprint({_py(RESULT_SPOKEN)})\n")
+    assert main(["research", "y"]) == 2
+    err = capsys.readouterr().err
+    assert "quantman model set" in err and not marker.exists(), err
+    # 端点配好（或用环境变量指数据根）时也不需要 --home
+    monkeypatch.setenv("QUANTMAN_HOME", str(default_root))
+    _engine(monkeypatch, tmp_path, f"print({_py(RESULT_SPOKEN)})\n")
+    assert main(["research", "z", "--provider", "fake"]) == 0, capsys.readouterr()
+
+
+def test_failure_hint_does_not_mistake_log_timestamps_for_http_status_codes():
+    """复核 N1：旧正则在整段 stderr 里找任意 4xx / 5xx 样式的数字，时间戳的毫秒位（02:43:29,512）会被当成状态码——
+    端点没起时把人引去「网关侧错误（5xx）：换个模型」。"""
+    noisy = ("2026-12-20 02:43:29,512 WARNING provider 调用失败（第 1/5 次，1.0s 后重试）："
+             "ConnectError('All connection attempts failed')\n")
+    hint = agent.failure_hint(noisy)
+    assert "5xx" not in hint and "连不上" in hint, hint
+    for ms in ("401", "404", "429", "500", "503"):
+        stamp = f"2026-12-20 02:43:29,{ms} INFO request_id: 45917c9d-13e5-4a4d-93ea-3a78d5cadc80\n"
+        assert llm.hint_for_text(stamp) == "", ms
+    assert "密钥无效" in llm.hint_for_text("provider error: HTTPStatusError: HTTP 401: Authentication Fails")
+    assert "地址不对" in llm.hint_for_text("provider error: Error code: 404 - Model Not Found")
+    assert "限流" in llm.hint_for_text("provider error: 429 Too Many Requests")
+    assert "网关侧错误" in llm.hint_for_text("provider error: upstream returned status code: 503")
+    assert "密钥无效" in llm.hint_for_text("401\n"), "行首的裸状态码仍然认"
