@@ -248,7 +248,7 @@ v0.1.0 起有预构建镜像：`ghcr.io/woldy/quantman:0.1.1`（版本标签，�
 
 ```bash
 cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-  --certificate-identity 'https://github.com/woldy/quantman/.github/workflows/release.yml@refs/tags/v0.1.0' \
+  --certificate-identity 'https://github.com/woldy/quantman/.github/workflows/release.yml@refs/tags/v0.1.1' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
 ```
 

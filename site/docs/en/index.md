@@ -116,7 +116,7 @@ A model saying "done" does not count as done: a completion check makes sure the 
 
 ## Quick start {#quickstart}
 
-Current release: v0.1.0. You need an LLM endpoint (Zhipu, DeepSeek, Qwen, Moonshot, OpenAI, Ollama, vLLM and others are built in); everything else depends on how you install.
+Current release: v0.1.1. You need an LLM endpoint (Zhipu, DeepSeek, Qwen, Moonshot, OpenAI, Ollama, vLLM and others are built in); everything else depends on how you install.
 
 **With Docker** (easiest — the prebuilt image ships finhack, nothing to install on the host):
 
@@ -125,12 +125,12 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 # open http://127.0.0.1:8793 when it finishes; the script asks for your model endpoint
 ```
 
-**Into your own Python environment** (3.11–3.12; no source checkout, no Node) — download the wheel and `SHA256SUMS` from the [release page](https://github.com/woldy/quantman/releases/tag/v0.1.0) first, then in the download directory:
+**Into your own Python environment** (3.11–3.12; no source checkout, no Node) — download the wheel and `SHA256SUMS` from the [release page](https://github.com/woldy/quantman/releases/tag/v0.1.1) first, then in the download directory:
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing       # check the download is intact
 python3.12 -m venv .venv
-.venv/bin/pip install "./quantman-0.1.0-py3-none-any.whl[lab,lab-quantlib,open-data]"   # the dashboard and the tool packs are inside the wheel
+.venv/bin/pip install "./quantman-0.1.1-py3-none-any.whl[lab,lab-quantlib,open-data]"   # the dashboard and the tool packs are inside the wheel
 
 # Create the data root, set a model endpoint, check, and serve
 .venv/bin/quantman init
@@ -140,8 +140,8 @@ python3.12 -m venv .venv
 .venv/bin/quantman serve                     # http://127.0.0.1:8793
 ```
 
-The project is not on PyPI yet: `pip install quantman` does not work. To change the code or what is inside the image, see the two
-source routes in the install guide; every one of the 22 commands is described in the [CLI reference](/docs/cli) (Chinese).
+`pip install quantman` (Python 3.11+) is all it takes. To change the code or what is inside the image, see the two
+source routes in the install guide; every one of the 23 commands is described in the [CLI reference](/docs/cli) (Chinese).
 Full steps, troubleshooting and upgrades: [Install and troubleshoot](/en/install). Deployment docs are currently in Chinese: [部署](/docs/deploy).
 
 ## Three layers

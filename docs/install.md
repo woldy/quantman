@@ -5,7 +5,7 @@
 | 你的情况 | 走哪条 |
 |---|---|
 | 只想用，机器上有 Docker | 路一（一条命令，预构建镜像自带 finhack） |
-| 只想用，想装进自己的 Python 环境 | 路二（发布页的 wheel：不用源码，也不用 Node） |
+| 只想用，想装进自己的 Python 环境 | 路二（pip 安装：PyPI，或发布页的 wheel；不用源码，也不用 Node） |
 | 要改镜像里的东西，或需要 arm64 镜像 | 路三（从源码构建） |
 | 要改代码 | 路四（源码检出 + 可编辑安装） |
 
@@ -25,7 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 **装稳定版**：脚本缺省拉 `latest`，它每次往主分支推代码都会被重写（指向当时的开发版）。要最新正式版本就点名版本标签：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --image ghcr.io/woldy/quantman:0.1.0 --with-demo
+curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --image ghcr.io/woldy/quantman:0.1.1 --with-demo
 ```
 
 - 确认：`docker compose -f ~/quantman/compose.yaml exec quantman quantman doctor`——`llm`、`engine`、`engine_seams`、`finhack` 四个必需项都 ✓。
@@ -40,8 +40,8 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing                       # 只下了 wheel：没下的源码包不报错。签名怎么核对见 docs/deploy.md
 python3.12 -m venv .venv                                       # 要 Python 3.11–3.12；系统没有时怎么装见 README 快速开始第 0 步
-.venv/bin/pip install "./quantman-0.1.0-py3-none-any.whl[lab,lab-quantlib,open-data]"   # 数值栈 / QuantLib / 开源数据接口；不要的从方括号里去掉
-.venv/bin/quantman --version                                   # quantman 0.1.0
+.venv/bin/pip install "./quantman-0.1.1-py3-none-any.whl[lab,lab-quantlib,open-data]"   # 数值栈 / QuantLib / 开源数据接口；不要的从方括号里去掉
+.venv/bin/quantman --version                                   # quantman 0.1.1
 .venv/bin/quantman init && .venv/bin/quantman demo seed
 .venv/bin/quantman model set --preset deepseek --api-key-stdin   # 这一行会提示你粘贴密钥，回车结束（不回显）；直接回车会报错退出，重新执行即可；也可以 echo 'sk-…' | 喂进去
 .venv/bin/quantman doctor                                      # pip 安装没带 finhack：finhack 这一项是 ✗、退出码 1，属预期；上一步没配上密钥时 llm 也是 ✗
