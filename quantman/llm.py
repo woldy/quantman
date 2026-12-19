@@ -478,30 +478,67 @@ def _chat_hint(err: HTTPError, cfg: LLMConfig, models: list[str]) -> str:
     return hint
 
 
+# 端点报错的人话。doctor --online、model test、research 的失败收尾共用这一套——一处改、处处改。
+_HINT_KEY = "密钥无效或无权限：检查 api_key（注意不要带前缀、不要有多余空格）"
+_HINT_400 = "请求体不被接受：常见是模型名不对（网关列出的模型里没有它），或该模型不支持对话"
+_HINT_404 = "地址不对：OpenAI 兼容网关一般以 /v1 结尾（如 https://api.deepseek.com/v1）；Anthropic 形态不要带 /v1"
+_HINT_429 = "限流或余额不足：检查账户额度与速率限制"
+_HINT_5XX = "网关侧错误（5xx）：稍后重试，或换一个模型"
+_HINT_REFUSED = "连接被拒绝：服务没启动，或地址/端口写错（本地 Ollama 默认 11434、vLLM 默认 8000）"
+_HINT_TIMEOUT = "连接超时：网络不通、需要代理，或端点地址写错"
+_HINT_SSL = "TLS 失败：检查证书/代理（公司网关常需要 HTTPS_PROXY）"
+_HINT_UNREACHABLE = "服务没启动、地址或端口写错，或需要代理"
+_CONNECT_WORDS = ("connection", "connecterror", "connect error", "timed out", "timeout", "getaddrinfo",
+                  "name or service", "refused", "unreachable", "远程主机")
+
+
+def hint_for_status(code: int) -> str:
+    """HTTP 状态码 → 一句人话（认不出的只报状态码）。"""
+    if code in (401, 403):
+        return _HINT_KEY
+    if code == 400:
+        return _HINT_400
+    if code == 404:
+        return _HINT_404
+    if code == 429:
+        return _HINT_429
+    if code >= 500:
+        return _HINT_5XX
+    return f"HTTP {code}"
+
+
+def _connect_hint(reason: str) -> str:
+    low = reason.lower()
+    if "refused" in low:
+        return _HINT_REFUSED
+    if "timed out" in low:
+        return _HINT_TIMEOUT
+    if "ssl" in low:
+        return _HINT_SSL
+    return f"无法连接：{reason}"
+
+
+def hint_for_text(text: str) -> str:
+    """一段报错**文本**（引擎 stderr 里的那一行）→ 同一套人话；认不出返回空串。
+
+    手里只有文本、没有异常对象时用它（research 的失败收尾）。只回人话与状态码，不回显原文——
+    各家网关的报错原文可能带着密钥片段，原文留在工作区的 ``work/stderr.log`` 里就够了。
+    """
+    m = re.search(r"\b([45]\d\d)\b", text or "")
+    if m:
+        return hint_for_status(int(m.group(1)))
+    if any(k in (text or "").lower() for k in _CONNECT_WORDS):
+        return _HINT_UNREACHABLE
+    return ""
+
+
 def _hint_for(err: Exception) -> str:
     if isinstance(err, HTTPError):
-        if err.code in (401, 403):
-            return "密钥无效或无权限：检查 api_key（注意不要带前缀、不要有多余空格）"
-        if err.code == 400:
-            return "请求体不被接受：常见是模型名不对（网关列出的模型里没有它），或该模型不支持对话"
-        if err.code == 404:
-            return "地址不对：OpenAI 兼容网关一般以 /v1 结尾（如 https://api.deepseek.com/v1）；Anthropic 形态不要带 /v1"
-        if err.code == 429:
-            return "限流或余额不足：检查账户额度与速率限制"
-        if err.code >= 500:
-            return "网关侧错误（5xx）：稍后重试，或换一个模型"
-        return f"HTTP {err.code}"
+        return hint_for_status(err.code)
     if isinstance(err, URLError):
-        r = getattr(err, "reason", "")
-        if "refused" in str(r).lower():
-            return "连接被拒绝：服务没启动，或地址/端口写错（本地 Ollama 默认 11434、vLLM 默认 8000）"
-        if "timed out" in str(r).lower():
-            return "连接超时：网络不通、需要代理，或端点地址写错"
-        if "ssl" in str(r).lower():
-            return "TLS 失败：检查证书/代理（公司网关常需要 HTTPS_PROXY）"
-        return f"无法连接：{r}"
+        return _connect_hint(str(getattr(err, "reason", "")))
     if isinstance(err, TimeoutError):
-        return "连接超时：网络不通或端点地址写错"
+        return _HINT_TIMEOUT
     return ""
 
 
@@ -620,5 +657,5 @@ def render(cfg: LLMConfig) -> str:
                      "换机器/换用户就失效）。建议 `quantman model set` 显式写进 QuantMan 配置。")
     elif not cfg.configured:
         lines.append("  ✗ 未配置模型端点——研究任务会打不出去。"
-                     "先跑 `quantman model set --preset <预设> --api-key <密钥>`。")
+                     "先跑 `quantman model set --preset <预设> --api-key-stdin`（密钥走标准输入，不进 shell 历史）。")
     return "\n".join(lines)

@@ -55,6 +55,11 @@ python3.12 -m venv .venv                                       # Python 3.11–3
 .venv/bin/quantman serve                                       # port taken: serve --port 18793
 ```
 
+Two things look like a broken install but are expected: without finhack, `quantman init` skips creating the finhack project
+(one ⚠ line, exit code 0; add `--skip-finhack` to silence it); `quantman serve` prints the auto-generated access token at
+startup (the file is `var/server_token` under the data root, mode 0600) — loopback access needs no token during the grace
+period; from another machine, enter it when the page asks.
+
 Windows: `python3.12` → `py -3.12`, `.venv/bin/` → `.venv\Scripts\`. For the independent referees or HK/US data, add the extras
 inside the same brackets (`lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf`).
 

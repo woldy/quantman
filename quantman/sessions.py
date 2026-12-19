@@ -119,18 +119,42 @@ def _add(out: dict, res: dict) -> None:
     out["subtype"] = str(res.get("subtype") or "")
 
 
+def _judged(res: dict, meta: dict | None) -> dict:
+    """引擎自报 success、而 QuantMan 的收尾不是 0 的那一轮：以 ``timed_out`` / ``exit_code`` 为准，不列为 success。
+
+    2026-12-20 独立评审 D1：端点连不上时引擎发了一条 0 轮的 success 然后被墙钟掐掉——事件流里是 success、
+    ``session.json`` 记的是 ``exit_code: 124, timed_out: true``，列表却跟着引擎写 success。
+    引擎的 ``subtype`` 是它的原话；做没做完看 QuantMan 的退出码（124 墙钟超时 / 6 退化或空结果）。
+    """
+    if not meta or res.get("subtype") != "success":
+        return res
+    code = meta.get("exit_code")
+    code = int(code) if isinstance(code, (int, float)) and not isinstance(code, bool) else 0
+    if code == 0 and not meta.get("timed_out"):
+        return res
+    honest = "超时(124)" if meta.get("timed_out") or code == 124 else ("退化(6)" if code == 6 else f"未完成({code})")
+    return {**res, "subtype": honest}
+
+
 def _agg(metas: list[dict], ws: Path) -> dict:
     """各轮合计。事件流是主记录（每个收尾的会话恰有一条 result 事件）；流不在时才用元数据里的结果摘要。"""
     out = {"rounds": 0, "turns": 0, "in": 0, "out": 0, "cache": 0, "dur": 0.0, "subtype": ""}
     streamed = _results_from_stream(ws)
     if streamed:
-        for res in streamed:
-            _add(out, res)
+        judged_metas = [m for m in metas if m.get("result")]   # 流里有 result 事件的轮，元数据里才有结果摘要
+        same_len = len(judged_metas) == len(streamed)
+        for i, res in enumerate(streamed):
+            # 两份文件在同一处追加，第 i 条 result 就是第 i 份带摘要的元数据。数量对不上（早期版本截过流、
+            # 或手工改过）就只认能确定的最后一轮——列表显示的正是它
+            meta = (judged_metas[i] if same_len
+                    else judged_metas[-1] if i == len(streamed) - 1 and judged_metas and judged_metas[-1] is metas[-1]
+                    else None)
+            _add(out, _judged(res, meta))
         return out
     for m in metas:
         res = m.get("result")
         if res:
-            _add(out, res)
+            _add(out, _judged(res, m))
     return out
 
 

@@ -48,6 +48,10 @@ python3.12 -m venv .venv                                       # 要 Python 3.11
 .venv/bin/quantman serve                                       # 端口被占：serve --port 18793
 ```
 
+两处容易让人以为装坏了、其实属预期：没装 finhack 时 `quantman init` 会跳过建 finhack 项目（打一行 ⚠ 提示，退出码 0；
+不想看到提示加 `--skip-finhack`）；`quantman serve` 启动时会把自动生成的访问令牌打到终端（文件是数据根下的 `var/server_token`，
+权限 0600）——本机回环访问在宽限期内不需要令牌，从别的机器访问时按页面提示输入它。
+
 Windows：`python3.12` → `py -3.12`，`.venv/bin/` → `.venv\Scripts\`。要独立裁判或港美股数据，安装时把 extras 加进同一个方括号
 （`lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf`）。
 
