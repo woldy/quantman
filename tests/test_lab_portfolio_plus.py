@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -220,7 +219,7 @@ def test_nested_cv_reports_the_out_of_sample_number_not_the_inner_score():
     assert out["naive_in_sample_selection"]["sharpe"] == pytest.approx(out["nested_oos"]["sharpe"], abs=1e-9)
 
 
-def test_nested_cv_beats_equal_weight_when_one_asset_really_is_better():
+def test_nested_cv_beats_equal_weight_when_one_asset_really_is_better(tmp_path):
     rng = np.random.default_rng(4)
     good = rng.normal(0.001, 0.005, 600)
     noise = rng.normal(0.0, 0.01, (600, 3))
@@ -236,8 +235,8 @@ def test_nested_cv_beats_equal_weight_when_one_asset_really_is_better():
         P.nested_cv(df, "mean_variance", grid, train=560, test=60, inner=60)
     with pytest.raises(LabError, match="inner"):
         P.nested_cv(df, "mean_variance", grid, train=300, test=60, inner=300)
-    tmp = Path("/tmp") / "qm_nested_cv_grid_check"
-    tmp.mkdir(exist_ok=True)
+    # 用 pytest 的临时目录：不往写死的 /tmp 路径写（同机别的用户会撞权限，跑完也没人清）
+    tmp = tmp_path
     (tmp / "x.csv").write_text(df.to_csv(index_label="date"), encoding="utf-8")
     with pytest.raises(LabError, match="grid 须是参数字典的列表"):
         P.run({"action": "nested_cv", "file": "x.csv", "grid": [1, 2]}, tmp)
