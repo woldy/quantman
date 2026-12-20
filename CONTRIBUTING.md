@@ -15,6 +15,16 @@ cd web && npm ci                 # dashboard
 没配模型密钥也能改代码：`quantman research "…" --provider fake` 是零 token 冒烟，
 测试套件（`pytest`）默认强制 fake provider，不会连真实端点。
 
+数据根同样有硬闸：`HOME` 下有真实数据目录（`~/.quantman`，或 HelmOPC 平台自己的 `~/.helmopc-data`——
+审计账本落在那里）、或环境里的 `QUANTMAN_HOME` / `HELMOPC_WEBUI_HOME` 不在临时目录时，整个套件拒绝开跑
+（退出码 4），一条用例都不跑。本机装过 QuantMan（或跑着 HelmOPC 平台）时这样跑：
+
+```bash
+HOME=/tmp/qm-test-home .venv/bin/python -m pytest tests/ -q           # 单元 + 集成
+# 端到端要用真实的 HOME（浏览器装在 ~/.cache）：两处数据根都钉到临时目录
+QUANTMAN_HOME=/tmp/qm-test-root HELMOPC_WEBUI_HOME=/tmp/qm-test-webui .venv/bin/python -m pytest tests/e2e -q
+```
+
 ## 测试
 
 ```bash
