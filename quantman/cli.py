@@ -1484,6 +1484,16 @@ def _tools_cmd(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """命令行入口。用户给的路径 / 文件名不可用（目录建不出来、文件名过长、权限不足……）时一句话报错、退出码 2，
+    不吐 Traceback——这类 OSError 是输入的问题，不是程序缺陷（全面测试班 L4–L7）。其余异常照常冒出来。"""
+    try:
+        return _dispatch(argv)
+    except OSError as e:
+        print(f"[错误] {e}", file=sys.stderr)
+        return 2
+
+
+def _dispatch(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.cmd is None:
         build_parser().print_help()

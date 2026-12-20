@@ -615,7 +615,7 @@ def run_reproduce(slug: str, body: dict[str, Any] | None = None) -> dict[str, An
             raise HTTPException(status_code=409, detail=f"这次研究是基准用例 {case!r}，但基准里已经没有这一题，复现不了") from None
         try:
             mt = int(body.get("max_turns") or 40)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):     # int(inf) 抛的是 OverflowError——不是 ValueError 的子类
             raise HTTPException(status_code=422, detail="max_turns 须是整数") from None
         try:
             st = runner.start([case], max_turns=mt)

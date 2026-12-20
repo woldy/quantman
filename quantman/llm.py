@@ -412,6 +412,10 @@ def set_config(root: Path | None = None, *, provider: str | None = None, base_ur
     cfg_path = root / CONFIG_NAME
     if not cfg_path.is_file():
         raise FileNotFoundError(f"{cfg_path} 不存在——先跑 `quantman init` 建数据根")
+    text0 = cfg_path.read_text(encoding="utf-8")
+    if not _parseable(text0):
+        # 现有配置解析不了就不替用户「修」：此前会把预设缺省写进去并报成功（全面测试班 L3）。原文件一个字节不动。
+        raise ValueError(f"{cfg_path} 不是合法 YAML（语法有错；常见原因：引擎段要两空格缩进（收到的是别的缩进））——没有改动；修好再执行 model set")
     cur = resolve(root, environ={})
     # 兜底值（回落到 claude settings 的那部分）不能被当成「原值」写进配置文件
     prev = ({"provider": "", "base_url": "", "api_key": "", "model": ""} if cur.fallback
@@ -427,7 +431,7 @@ def set_config(root: Path | None = None, *, provider: str | None = None, base_ur
               "base_url": pick(base_url, "base_url"),
               "api_key": pick(api_key, "api_key"),
               "model": pick(model, "model")}
-    text = upsert_engine_section(cfg_path.read_text(encoding="utf-8"), **merged)
+    text = upsert_engine_section(text0, **merged)
     tmp = cfg_path.with_name(cfg_path.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)          # 0600：里面有密钥
