@@ -556,7 +556,12 @@ def _lesson_dict(it: Any) -> dict[str, Any]:
 def lessons(status: str | None = None, domain: str | None = None) -> dict[str, Any]:
     from . import lessons as L
 
-    return {"lessons": [_lesson_dict(x) for x in L.list_lessons(status=status, domain=domain)],
+    # status 不在 STATUSES 里时 list_lessons 抛 LessonError——此前没人接，一个查询参数就是 500
+    try:
+        items = L.list_lessons(status=status, domain=domain)
+    except L.LessonError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    return {"lessons": [_lesson_dict(x) for x in items],
             "counts": {s: len(L.list_lessons(status=s)) for s in L.STATUSES}}
 
 
@@ -603,9 +608,17 @@ def run_reproduce(slug: str, body: dict[str, Any] | None = None) -> dict[str, An
             if data_changed else "")
     if task_id.startswith(("bench-", "bench:")):        # tag 是 bench:<用例>；没有 tag 时是目录名里的 bench-<用例>
         case = task_id.split(":", 1)[1] if task_id.startswith("bench:") else task_id[6:]
-        runner.C.get(case)
         try:
-            st = runner.start([case], max_turns=int(body.get("max_turns") or 40))
+            runner.C.get(case)
+        except KeyError:
+            # 用例改名 / 下线后再点「复现」：此前 KeyError 没人接，直接 500
+            raise HTTPException(status_code=409, detail=f"这次研究是基准用例 {case!r}，但基准里已经没有这一题，复现不了") from None
+        try:
+            mt = int(body.get("max_turns") or 40)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=422, detail="max_turns 须是整数") from None
+        try:
+            st = runner.start([case], max_turns=mt)
         except runner.BenchError as e:
             raise HTTPException(status_code=409, detail=str(e)) from None
         return {"ok": True, "kind": "bench", "case": case, "state": st, "note": "已在后台重跑这一题；结果出现在「基准」页" + hint}
