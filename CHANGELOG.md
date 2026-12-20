@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+## [0.1.2] — 2026-12-20
+
+> 这个版本把 v0.1.1 之后主分支上的修复发给 `pip install quantman` 的用户：`quantman research` 端点连不上时不再报成功
+> （退出码、终端与研究记录三方一致）；`quantman serve` 不再把上游产品的岗位、技能与任务类型写进数据根；
+> `quantman research` 不带 `--home` 不再崩溃；文档里指错的版本号与「还没上 PyPI」的说法已更正——
+> 0.1.1 的 PyPI 项目页说明是发版时 README 的快照，这一版一并覆盖。
+
 ### Fixed — 2026-12-20：两处测试卫生问题（不改产品行为）
 
 - **`test_init_mounts_nothing_unless_told_to` 在 `/data` 下且构建过界面的检出里必红**：它断言 `quantman init` 的摘要里不出现

@@ -25,7 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 **装稳定版**：脚本缺省拉 `latest`，它每次往主分支推代码都会被重写（指向当时的开发版）。要最新正式版本就点名版本标签：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --image ghcr.io/woldy/quantman:0.1.1 --with-demo
+curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --image ghcr.io/woldy/quantman:0.1.2 --with-demo
 ```
 
 - 确认：`docker compose -f ~/quantman/compose.yaml exec quantman quantman doctor`——`llm`、`engine`、`engine_seams`、`finhack` 四个必需项都 ✓。
@@ -35,13 +35,13 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 
 界面与工具包都打在 wheel 里：装完 `quantman init` 不会报「未找到 packs/」，首页不是占位页。
 **最省事**：`pip install quantman`（0.1.1 起已上 PyPI）。要核对校验和或装指定版本，从
-[发布页](https://github.com/woldy/quantman/releases/tag/v0.1.1) 下载 `quantman-0.1.1-py3-none-any.whl` 与 `SHA256SUMS`，在下载目录里：
+[发布页](https://github.com/woldy/quantman/releases/tag/v0.1.2) 下载 `quantman-0.1.2-py3-none-any.whl` 与 `SHA256SUMS`，在下载目录里：
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing                       # 只下了 wheel：没下的源码包不报错。签名怎么核对见 docs/deploy.md
 python3.12 -m venv .venv                                       # 要 Python 3.11–3.12；系统没有时怎么装见 README 快速开始第 0 步
-.venv/bin/pip install "./quantman-0.1.1-py3-none-any.whl[lab,lab-quantlib,open-data]"   # 数值栈 / QuantLib / 开源数据接口；不要的从方括号里去掉
-.venv/bin/quantman --version                                   # quantman 0.1.1
+.venv/bin/pip install "./quantman-0.1.2-py3-none-any.whl[lab,lab-quantlib,open-data]"   # 数值栈 / QuantLib / 开源数据接口；不要的从方括号里去掉
+.venv/bin/quantman --version                                   # quantman 0.1.2
 .venv/bin/quantman init && .venv/bin/quantman demo seed
 .venv/bin/quantman model set --preset deepseek --api-key-stdin   # 这一行会提示你粘贴密钥，回车结束（不回显）；直接回车会报错退出，重新执行即可；也可以 echo 'sk-…' | 喂进去
 .venv/bin/quantman doctor                                      # pip 安装没带 finhack：finhack 这一项是 ✗、退出码 1，属预期；上一步没配上密钥时 llm 也是 ✗
@@ -150,7 +150,7 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 | macOS / Windows | 命令行与进程层做了适配，**没有真机验证**；Docker Desktop 可用镜像 |
 | Python | 3.11–3.12（QuantMan）；finhack 的环境独立，3.11.5–3.13 |
 | CPU 架构 | 镜像只发了 amd64；arm64 自己 `docker compose build` |
-| 安装渠道 | PyPI（`pip install quantman`，0.1.1 起）、发布页的 wheel 与源码包、GHCR 镜像（`0.1.1` / `slim-0.1.1` 等版本标签） |
+| 安装渠道 | PyPI（`pip install quantman`，0.1.1 起）、发布页的 wheel 与源码包、GHCR 镜像（`0.1.2` / `slim-0.1.2` 等版本标签） |
 
 ## 排错（按报错查）
 
@@ -184,7 +184,7 @@ PyPI 慢就给构建加镜像源：`docker compose build --build-arg PIP_INDEX_U
 `docker compose run --rm quantman quantman init --finhack-market /mnt/market`。33 个内置任务里 30 个不依赖它。
 
 **`pip install quantman` 报 `No matching distribution found`**
-`pip install quantman` 需要 Python 3.11+（3.10 会报 `Could not find a version … (from versions: none)`）；要装指定版本用 `pip install quantman==0.1.1`。
+`pip install quantman` 需要 Python 3.11+（3.10 会报 `Could not find a version … (from versions: none)`）；要装指定版本用 `pip install quantman==0.1.2`。
 
 **`pip install` 报 Python 版本不符**
 QuantMan 要 3.11+；finhack 要 3.11.5–3.13（3.10 及以下、3.14 都不行）。两个解释器可以各用各的。

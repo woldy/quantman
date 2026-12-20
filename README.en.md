@@ -7,7 +7,7 @@
 > through a small set of governed paths. License: GPL-3.0-or-later.
 > **Pre-Alpha.** `doctor` / `init` / `serve` / `research` / `task` work; see the status table below.
 >
-> Latest release **v0.1.1** (2026-12-19): [release](https://github.com/woldy/quantman/releases/tag/v0.1.1) · [changelog](CHANGELOG.md) · [install](docs/en/install.md)
+> Latest release **v0.1.2** (2026-12-20): [release](https://github.com/woldy/quantman/releases/tag/v0.1.2) · [changelog](CHANGELOG.md) · [install](docs/en/install.md)
 
 ## What it looks like
 
@@ -44,17 +44,17 @@ Three ways to install; full steps, troubleshooting and upgrades are in [Install 
 
 - **With Docker** (easiest): `curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo`
   — the prebuilt image ships finhack; open http://127.0.0.1:8793 afterwards and set the model endpoint when asked.
-- **Into your own Python environment**: download the wheel from the [release page](https://github.com/woldy/quantman/releases/tag/v0.1.1) and follow the four steps below.
+- **Into your own Python environment**: download the wheel from the [release page](https://github.com/woldy/quantman/releases/tag/v0.1.2) and follow the four steps below.
 - **To change the code**: see [Install from source](#install-from-source-developers) below.
 
 ```bash
 # 0) Python 3.11–3.12 (Ubuntu 22.04 ships 3.10 — see docs/install.md); on Windows use `py -3.12` and .venv\Scripts\
 # 1) install: from the release page, into a venv — the dashboard and tool packs are inside the wheel
 python3.12 -m venv .venv
-# download quantman-0.1.1-py3-none-any.whl and SHA256SUMS from https://github.com/woldy/quantman/releases/tag/v0.1.1 into this directory
+# download quantman-0.1.2-py3-none-any.whl and SHA256SUMS from https://github.com/woldy/quantman/releases/tag/v0.1.2 into this directory
 sha256sum -c SHA256SUMS --ignore-missing            # check the download is intact; verifying the signature: docs/deploy.md
-.venv/bin/pip install "./quantman-0.1.1-py3-none-any.whl[lab,lab-quantlib,open-data]"   # numerical stack / QuantLib / open data (akshare); HelmOPC (>=0.9.4) is pulled from PyPI as a dependency
-.venv/bin/quantman --version                        # quantman 0.1.1
+.venv/bin/pip install "./quantman-0.1.2-py3-none-any.whl[lab,lab-quantlib,open-data]"   # numerical stack / QuantLib / open data (akshare); HelmOPC (>=0.9.4) is pulled from PyPI as a dependency
+.venv/bin/quantman --version                        # quantman 0.1.2
 
 # 2) data root (~/.quantman): config, tool packs, own finhack project (idempotent)
 #    without finhack this step skips the project (one ⚠ line, exit code 0); add --skip-finhack to silence it
