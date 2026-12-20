@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### Fixed — 2026-12-20：上一条测试卫生修复不完整（独立评审 F-1）
+
+- **`test_init_mounts_nothing_unless_told_to` 在 `/data` 下的检出里仍会红**：上一条只把摘要里的「前端目录」摘掉，而
+  `packs …（来源 <检出>/quantman/packs）` 一行同样带着检出自己的路径。现在前端目录与 packs 来源都先摘掉再查；
+  别的机器路径照旧会被拦。只动测试，不影响产品行为，不需要重发版本。
+
 ## [0.1.2] — 2026-12-20
 
 > 这个版本把 v0.1.1 之后主分支上的修复发给 `pip install quantman` 的用户：`quantman research` 端点连不上时不再报成功

@@ -500,10 +500,12 @@ def test_init_mounts_nothing_unless_told_to(tmp_path, monkeypatch):
     assert not (root / "data" / "panel.parquet").exists()
     assert not (root / "finhack_project" / "data" / "market").exists()
     text = rep.summary() + "\n" + "\n".join(rep.warnings)
-    # 前端目录来自环境变量 / 检出自己的构建产物 / 包内，不是猜来的机器路径——摘掉它再看；
+    # 前端目录与 packs 来源来自环境变量 / 检出自己的构建产物与包内目录，不是猜来的机器路径——摘掉再看；
     # 否则在 /data 下且构建过界面的检出里，这一例会把检出自己的路径当成「别人的路径」。
-    if rep.frontend_dist:
-        text = text.replace(str(rep.frontend_dist), "<前端目录>")
+    # （独立评审 F-1：只摘前端目录不够，packs 的来源行同样带着检出路径。）
+    for own in (rep.frontend_dist, rep.packs_source):
+        if own:
+            text = text.replace(str(own), "<本安装>")
     assert "/data/" not in text and "anaconda" not in text, text
 
 
