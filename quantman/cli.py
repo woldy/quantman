@@ -1622,6 +1622,22 @@ def _task_cmd(args: argparse.Namespace) -> int:
                 print(f"✗ {p}", file=sys.stderr)
             return 1
         return 0
+    if args.kcmd == "run" and args.id:        # 没有 id 的用法错误交给下面按原样说明（退出码 2）
+        # 同一任务同时只许一份：命令行、网页、MCP 三条下发路最后都走到这里，锁加在这里才三条路都管得住。
+        # 此前下发器只看得到自己起的记录，命令行 task run 在跑时网页 / MCP 照样能再起一份（2026-12-22 净室实测）。
+        from . import tasklock
+
+        try:
+            with tasklock.hold(_home(args) or data_root(), args.id):
+                return _task_show_or_run(args, tasks, problems)
+        except tasklock.Busy as e:
+            print(f"quantman task：{e}——等它结束、取消它，或稍后 --resume", file=sys.stderr)
+            return 6
+    return _task_show_or_run(args, tasks, problems)
+
+
+def _task_show_or_run(args: argparse.Namespace, tasks: list, problems: list) -> int:
+    """task show / run 的主体。run 走到这里时已经持有该任务的运行锁（见 tasklock）。"""
     task = next((t for t in tasks if t.id == args.id), None)
     if task is None:
         print(f"quantman task：没有任务 {args.id!r}（`quantman task list` 看有哪些"

@@ -94,7 +94,9 @@ constraints live in the code:
 
 - **only library tasks can be launched** (the web side takes no free-form prompt, so there is no "arbitrary instruction +
   skip permissions" entrance);
-- **one run per task at a time** (the shared finhack project and workspace naming do not survive concurrent writes);
+- **one run per task at a time** (the shared finhack project and workspace naming do not survive concurrent writes) — the CLI, the web
+  and MCP share one per-task run lock: while a CLI run holds it, web / MCP launches are refused and a second CLI run exits with code `6`;
+  the lock is released automatically when the process exits;
 - a launch is its own process group, so a control-plane restart does not kill it; logs go to
   `~/.quantman/var/task-runs/<token>.log`, visible and cancellable on the page (SIGTERM to the whole group, SIGKILL after
   a grace period — the engine may be holding backtest or analysis subprocesses);

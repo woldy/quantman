@@ -145,6 +145,12 @@ def launch(task_id: str, *, yolo: bool, root: Path | None = None, max_turns: int
     running = [x for x in launches(root) if x.task_id == task_id and x.running]
     if running:
         raise LaunchError(f"任务 {task_id!r} 已有一份下发在跑（pid {running[0].pid}），等它结束或先取消")
+    # 命令行 task run 不经下发器、上面那条看不到它：再探一下按任务加的运行锁（三条下发路共用，见 quantman/tasklock.py）
+    from . import tasklock
+
+    busy = tasklock.holder(root, task_id)
+    if busy:
+        raise LaunchError(f"任务 {task_id!r} 已有一份在跑（{busy}），等它结束或先取消")
     token = f"{time.strftime('%Y%m%d-%H%M%S')}-{task_id}-{uuid.uuid4().hex[:6]}"
     ldir = launch_dir(root)
     ldir.mkdir(parents=True, exist_ok=True)
