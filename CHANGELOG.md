@@ -14,6 +14,14 @@
 - 发布工作流以「在标签上」为正式发布：标签推送、或被派发到标签上都算；派发时先看 PyPI，已经在 PyPI 上的版本不重发。
 - 维护者指南补「一键发（推荐）」与停住时的处置；手工步骤保留作后备。
 
+### Added — 2026-12-21：数据与文件管理
+
+- **数据下载任务**（`quantman data job add / list / show / edit / enable / disable / remove / run / history`）：把要下的数据存成任务（数据根 `data/jobs/<名字>.yaml`，字段白名单，令牌进不了任务文件），增量执行（开源日线按代码只拉库里没有的日子），运行记录逐次落盘且失败如实记；定时（每天 / 每周一的某个时刻之后），`quantman serve` 运行时每分钟查一次到期任务。
+- **数据集总目录**（`quantman data catalog / inspect / remove / restore / trash`、`audit --dataset`）：开源日线、期权行情、数据根里的用户文件合成一张表（行数、列、时间范围、代码数、大小、更新时间、哪个代码掉队）；一个坏文件不拖垮整张表。
+- **全局文件管理**（`quantman files list / usage / delete / restore / trash / import`）：研究产物、会话文件、数据、任务书四个区域统一检索与占用统计；读取面是白名单，删除一律进回收站且能恢复，导入数据区的文件会出现在数据集总目录里。
+- dashboard 新增「数据」页（数据集 / 下载任务两个页签）与「文件」页；侧栏从十个入口变成十二个，`#/data` 让给数据页，引擎原始记录的那一块挪到 `#/raw/data`。新文档[数据与文件管理](docs/data.md)。
+- HTTP 接口十七条：`/api/qm/datasets*`、`/api/qm/data-jobs*`、`/api/qm/files*`、`/api/qm/file`，见 [HTTP 接口参考](docs/api.md)。
+
 ### Fixed — 2026-12-21：徽章在各台机器上生成得一样
 
 - `site/scripts/make_badges.py` 量字宽不再按字体族名找字体（开发机找到的是 Verdana，GitHub 的运行机两种都找不到——

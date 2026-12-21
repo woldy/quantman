@@ -280,7 +280,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("files", help="全局文件管理：跨研究运行、会话、数据区、任务书检索文件（list / usage），"
                                    "下载以外的操作：删除进回收站（delete）、恢复（restore）、看回收站（trash）、"
-                                   "把文件放进数据区（import）")
+                                   "真的清掉一个回收站条目（purge，要 --yes）、把文件放进数据区（import）")
     fsub = p.add_subparsers(dest="fcmd")
     fl = fsub.add_parser("list", help="检索：关键字、区域、工作区 / 会话、扩展名；按时间 / 大小 / 名字排")
     fl.add_argument("--area", choices=["research", "sessions", "data", "tasks"], help="只看一个区域（缺省全部）")
@@ -304,6 +304,10 @@ def build_parser() -> argparse.ArgumentParser:
     fr = fsub.add_parser("restore", help="从回收站恢复到原处（原处已有东西时不覆盖）")
     fr.add_argument("id", help="回收站条目编号（quantman files trash 里的）")
     fr.add_argument("--home", help="数据根")
+    fp = fsub.add_parser("purge", help="真的删掉回收站里的一个条目（不可恢复）；只给命令行，界面里没有这个按钮")
+    fp.add_argument("id", help="回收站条目编号（quantman files trash 里的）")
+    fp.add_argument("--yes", action="store_true", help="确认不可恢复（不带只预演）")
+    fp.add_argument("--home", help="数据根")
     ft = fsub.add_parser("trash", help="回收站：从哪删的、什么时候、多大")
     ft.add_argument("--json", action="store_true", help="输出 JSON")
     ft.add_argument("--home", help="数据根")
@@ -1004,7 +1008,7 @@ def _data_job_cmd(args: argparse.Namespace) -> int:
                 print("\n\n".join(_job_summary(j) if not j.get("broken") else f"{j['id']}  任务文件坏了：{j['broken']}"
                                   for j in jobs) or "还没有任务：quantman data job add …")
         elif args.jcmd == "show":
-            job = next((j for j in datajobs.list_jobs(home) if j.get("id") == args.id), None)
+            job = next((j for j in datajobs.list_jobs(home) if j.get("id") == args.id), {})
             if args.json:
                 emit({"job": job or datajobs.load(home, args.id), "history": datajobs.history(home, args.id, limit=10)})
             else:
@@ -1079,7 +1083,7 @@ KIND_NAMES = {"open": "开源日线", "options": "期权行情", "file": "用户
 
 def _dataset_line(d: dict) -> list[str]:
     rng = d.get("range")
-    lines = [f"{d['id']}  {KIND_NAMES.get(d.get('kind'), d.get('kind'))}"
+    lines = [f"{d['id']}  {KIND_NAMES.get(str(d.get('kind')), str(d.get('kind')))}"
              f"  {str(d.get('rows') if d.get('rows') is not None else '—'):>10} 行"
              + (f"  {d.get('codes')} 个代码" if d.get("codes") is not None else "")
              + (f"  {rng[0]} ~ {rng[1]}" if rng else "")
@@ -1224,6 +1228,12 @@ def _files_cmd(args: argparse.Namespace) -> int:
             return 1 if rec["refused"] else 0
         if args.fcmd == "restore":
             print(f"已恢复到 {fileindex.restore(home, args.id)}")
+            return 0
+        if args.fcmd == "purge":
+            if not args.yes:
+                print(f"（预演）会真的删掉回收站条目 {args.id}，不可恢复；确认就加 --yes")
+                return 0
+            print(f"已删掉 {args.id}，腾出 {_human(fileindex.purge(home, args.id))}")
             return 0
         if args.fcmd == "import":
             src = Path(args.file).expanduser()

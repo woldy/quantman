@@ -227,8 +227,29 @@ def test_trash_list_shows_the_legacy_research_trash_but_cannot_restore_it(tmp_pa
     assert [(r["id"], r["legacy"]) for r in rows] == [("research-legacy/20260101-000000-old-run", True)]
     with pytest.raises(F.FileError, match="旧式回收站"):
         F.restore(home, "research-legacy/20260101-000000-old-run")
+    with pytest.raises(F.FileError, match="旧式回收站"):
+        F.purge(home, "research-legacy/20260101-000000-old-run")
+    (home / "research" / WS / "work" / "gone.csv").write_text("x", encoding="utf-8")
+    entry = F.delete(home, [{"area": "research", "path": f"{WS}/work/gone.csv"}])["moved"][0]["trash"]
+    assert cli_purge_preview(home, entry) == 0 and entry in {m["id"] for m in F.trash_list(home)}, "不带 --yes 只预演"
+    assert cli_purge(home, entry) == 0
+    assert entry not in {m["id"] for m in F.trash_list(home)}, "--yes 之后真的删掉"
+    with pytest.raises(F.FileError, match="没有"):
+        F.purge(home, entry)
     with pytest.raises(F.FileError, match="没有"):
         F.restore(home, "data/20260101-000000-nope")
+
+
+def cli_purge(home: Path, entry: str) -> int:
+    from quantman import cli
+
+    return cli.main(["files", "purge", entry, "--yes", "--home", str(home)])
+
+
+def cli_purge_preview(home: Path, entry: str) -> int:
+    from quantman import cli
+
+    return cli.main(["files", "purge", entry, "--home", str(home)])
 
 
 def test_cli_files_commands(tmp_path, monkeypatch, capsys):

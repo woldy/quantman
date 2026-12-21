@@ -317,6 +317,16 @@ def trash_list(home: Path | str | None = None) -> list[dict[str, Any]]:
     return rows
 
 
+def purge(home: Path | str | None, item_id: str) -> int:
+    """真的删掉回收站里的一个条目（不可恢复）。只由显式动作调用；旧式研究回收站不在这里删。返回腾出的字节数。"""
+    if str(item_id).startswith(LEGACY_PREFIX):
+        raise FileError("这是旧式回收站里的整次研究（research/.trash/<名字>）：要清掉请直接删那个目录")
+    try:
+        return _trash_module.purge(_home(home), str(item_id))
+    except TrashError as e:
+        raise FileError(str(e)) from e
+
+
 def restore(home: Path | str | None, item_id: str) -> Path:
     if str(item_id).startswith(LEGACY_PREFIX):
         raise FileError("这是旧式回收站里的整次研究（research/.trash/<名字>）：要捞回就把它挪回 research/ 下")

@@ -41,7 +41,11 @@ quantman/
   gates.py          确定性研究门禁（五道）
   runs.py           研究运行与对比（读工作区，不解析事件流全文）
   research_files.py 研究产物读取（白名单子树、防路径穿越与符号链接逃逸）
-  api.py            dashboard 的 HTTP 路由（经 entry point 挂进 helmopc-web）
+  datajobs.py       数据下载任务：定义 / 增量执行 / 运行记录 / 到期调度（serve 里每分钟查一次）
+  datasets.py       数据集总目录（定位 / 删除 / 恢复；扫描交给数值解释器的 lab/datasets）
+  fileindex.py      全局文件索引：四区域白名单、检索、占用、删除与导入
+  trash.py          回收站（删除一律先进这里，留清单，能恢复）
+  api.py            dashboard 的 HTTP 路由（经 entry point 挂进 helmopc-web；数据与文件的路由在 api_data.py）
   server.py         serve：把 helmopc-web 控制面按 QuantMan 的数据根拉起来
   enginewrap.py     引擎包装：控制面起引擎时补齐 QuantMan 环境
   _proc.py          跨平台进程控制（进程组 / 存活探测 / 降级）
@@ -51,7 +55,7 @@ quantman/
   evidence.py / ctxstats.py / topics.py 证据封存与复核、上下文构成遥测、按问题看研究
   bench/            研究基准（七个带已知真值的合成用例）
   mcp_server.py / customtools.py 作为 MCP 服务；声明式自定义工具
-  lab/              数值栈：数据 / 定价 / 资产定价 / 组合 / 波动率 / 期权 / 归因
+  lab/              数值栈：数据 / 数据集目录 / 定价 / 资产定价 / 组合 / 波动率 / 期权 / 归因
   adapters/qlib     qlib 适配器
   packs/            随包分发的内容：角色 / 技能 / 数字员工 / 工具 / 任务库 / 引擎守则
 web/                React 19 + Vite + TypeScript 的 dashboard

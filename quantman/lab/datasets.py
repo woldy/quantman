@@ -67,10 +67,10 @@ def _per_code(df: pd.DataFrame, time_col: str, code_col: str, cap: int = 300) ->
     d = df[[time_col, code_col]].copy()
     d["t"] = pd.to_datetime(d[time_col], errors="coerce")
     d = d.dropna(subset=["t"])
-    rows = []
+    rows: list[dict[str, Any]] = []
     for code, g in d.groupby(code_col, sort=True):
         rows.append({"code": str(code), "first": str(g["t"].min().date()), "last": str(g["t"].max().date()), "rows": int(len(g))})
-    rows.sort(key=lambda r: r["last"])                  # 掉队的排在前面
+    rows.sort(key=lambda r: str(r["last"]))             # 掉队的排在前面
     return rows[:cap]
 
 
