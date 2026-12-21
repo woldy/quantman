@@ -3,8 +3,12 @@ import { defineConfig } from 'vitepress'
 // 站点导航里「文档」区的顺序；与 scripts/sync-docs.py 的 NAV 保持一致（同步脚本会核对这些文件都在）
 const DOCS = [
   { text: '安装', link: '/docs/install' },
+  { text: '常见问题', link: '/docs/faq' },
+  { text: '按现象排错', link: '/docs/troubleshooting' },
   { text: '模型端点', link: '/docs/llm' },
   { text: '任务书与预算', link: '/docs/tasks' },
+  { text: '配置参考', link: '/docs/configuration' },
+  { text: 'HTTP 接口参考', link: '/docs/api' },
   { text: '部署（Docker / 云主机）', link: '/docs/deploy' },
   { text: '开源金融工具与许可证', link: '/docs/libraries' },
   { text: '多品种研究', link: '/docs/multi-asset' },
@@ -14,6 +18,7 @@ const DOCS = [
   { text: '兼容性', link: '/docs/compatibility' },
   { text: 'finhack 环境', link: '/docs/finhack-environment' },
   { text: '工具接入约定', link: '/docs/tool-integration' },
+  { text: '维护者指南', link: '/docs/maintainers' },
 ]
 
 // 英文文档区（docs/en/，目前译了上手三篇）；顺序与 scripts/sync-docs.py 的 NAV_EN 一致。

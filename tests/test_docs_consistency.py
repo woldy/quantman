@@ -444,3 +444,29 @@ def test_every_env_var_the_code_reads_is_in_the_install_table():
         missing = [f"{n}（第一次出现在 {loc}）" for n, loc in sorted(names.items())
                    if n not in _NOT_AN_ENV_VAR and not re.search(rf"\b{n}\b", text)]
         assert not missing, f"{doc} 的环境变量表漏了：" + "；".join(missing)
+
+
+def test_api_reference_routes_are_generated_not_hand_copied():
+    """docs/api.md 的接口清单由脚本从路由对象反射生成。新增 / 改了路由或文档串而没重新生成 → 这里判红：
+    运行 .venv/bin/python scripts/gen_api_reference.py。"""
+    import subprocess
+    import sys
+
+    doc = REPO / "docs" / "api.md"
+    assert doc.is_file(), "docs/api.md 不见了：.venv/bin/python scripts/gen_api_reference.py 生成"
+    text = doc.read_text(encoding="utf-8")
+    assert "<!-- api:auto-start -->" in text and "<!-- api:auto-end -->" in text, "docs/api.md 缺自动生成段的标记"
+    r = subprocess.run([sys.executable, str(REPO / "scripts" / "gen_api_reference.py"), "--check"],
+                       cwd=REPO, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, (r.stdout + r.stderr).strip()[-800:]
+
+
+def test_every_docs_page_has_an_entry_point():
+    """docs/ 下每一篇中文文档都要有入口：README 里链到、站点导航里列着、或站点首页链到——没人点得到等于没写。
+    新加文档时三处至少补一处（站点导航在 site/docs/.vitepress/config.ts 与 site/scripts/sync-docs.py 的 NAV）。"""
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    nav = (REPO / "site" / "docs" / ".vitepress" / "config.ts").read_text(encoding="utf-8")
+    home = (REPO / "site" / "docs" / "index.md").read_text(encoding="utf-8")
+    orphan = [p.name for p in sorted(REPO.glob("docs/*.md"))
+              if f"docs/{p.name}" not in readme and f"/docs/{p.stem}" not in nav and f"/docs/{p.stem}" not in home]
+    assert not orphan, f"这些文档没有入口（README 或站点导航）：{orphan}"

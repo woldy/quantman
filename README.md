@@ -176,12 +176,12 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 
 ## 文档
 
-**上手**：[安装与排错](docs/install.md) · [命令行参考](docs/cli.md) · [模型端点配置](docs/llm.md) · [给它任务](docs/tasks.md) · [多品种量化](docs/multi-asset.md) ·
+**上手**：[安装与排错](docs/install.md) · [命令行参考](docs/cli.md) · [模型端点配置](docs/llm.md) · [给它任务](docs/tasks.md) · [常见问题](docs/faq.md) · [按现象排错](docs/troubleshooting.md) · [多品种量化](docs/multi-asset.md) ·
 [部署](docs/deploy.md)
 
 **版本**：[发布页](https://github.com/woldy/quantman/releases) · [变更记录](CHANGELOG.md) · [版本兼容矩阵](docs/compatibility.md)
 
-**深一层**：[研究基准](docs/bench.md) · [自定义工具](docs/custom-tools.md) · [MCP 服务](docs/mcp.md)
+**深一层**：[研究基准](docs/bench.md) · [自定义工具](docs/custom-tools.md) · [MCP 服务](docs/mcp.md) · [配置参考](docs/configuration.md) · [HTTP 接口参考](docs/api.md) · [维护者指南](docs/maintainers.md)
 
 **English**：上手三篇有英文版（命令与中文版一致）：[Install & troubleshoot](docs/en/install.md) · [Model endpoint](docs/en/llm.md) ·
 [Give it a task](docs/en/tasks.md)；其余文档目前只有中文。
@@ -192,6 +192,9 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 
 **参与**：[贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [治理](GOVERNANCE.md) ·
 [行为准则](CODE_OF_CONDUCT.md) · [路线图](ROADMAP.md) · [引用](CITATION.cff)
+
+**求助与反馈**：[常见问题](docs/faq.md) · [按现象排错](docs/troubleshooting.md)；还是卡住就[开一个议题](https://github.com/woldy/quantman/issues/new/choose)，文档写错了也走这里（有单独的「文档问题」模板）。
+安全漏洞请按[安全策略](SECURITY.md)走私密渠道。致谢：上游与第三方工具的归属见 [NOTICE](NOTICE)。
 
 ## 免责声明
 

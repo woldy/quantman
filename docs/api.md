@@ -1,0 +1,93 @@
+# HTTP 接口参考（`/api/qm/*`）
+
+> 读者：要把 QuantMan 接进自己的脚本或面板的人。前置：已按[安装与排错](install.md)装好，并用 `quantman serve` 起了服务。
+
+QuantMan 自有的 HTTP 接口都挂在控制面的 `/api/qm/` 下，给 dashboard 用，也可以直接调。交互式文档在服务的 `/docs`
+（要访问令牌）——那是上游控制面自带的 OpenAPI 页，连上游自己的会话、事件流等接口一起列；本页只列 QuantMan 自有的这一组。
+「接口清单」一节由 `scripts/gen_api_reference.py` 从路由对象生成（改了路由就重新生成，有用例核对）。
+
+## 约定
+
+- **基地址**：`http://127.0.0.1:8793`（容器部署或改过端口的以你的为准；远程访问见[部署](deploy.md)）。
+- **鉴权**：控制面对 `/api/*` 强制访问令牌——请求头 `Authorization: Bearer <访问令牌>`。令牌在 `<数据根>/var/server_token`
+  （权限 0600；`quantman serve` 首次启动会打印它的路径，不打印令牌本身）。全新部署起服后的 14 天是宽限期，不带令牌也放行
+  （服务端日志里有告警）；在 `config.yaml` 里自己配了 `server.token` 则立即强制。请求的 `Host` 必须在白名单里（回环地址；
+  用域名访问要把域名加进 `server.extra_hosts`），否则 403。
+- **请求与响应**都是 JSON；文件、研报导出、数据曲线这几类例外，见表里「用途」一列。
+- **出错**时响应体是 `{"detail": "<说清楚的原因>"}`，不带堆栈与服务器上的路径：`400` 参数不对 · `404` 没有这个对象 ·
+  `409` 现在的状态不允许（还在跑、已存在、没在跑）· `422` 请求体校验不过 · `503` 依赖的 finhack 服务不可达。
+- **密钥类字段只返回指纹**：模型密钥是首尾各 4 位，端点池里是首尾各 3 位；地址里嵌的凭证（`https://user:口令@host`）同样只留指纹。
+- 时间是带时区的 ISO 8601。
+
+## 示例
+
+列出最近的研究运行（只看前几十行）：
+
+```bash
+curl -s -H "Authorization: Bearer <访问令牌>" http://127.0.0.1:8793/api/qm/runs | python3 -m json.tool | head -n 40
+```
+
+改模型端点但不换密钥（`api_key` 不传 = 保留原值；传空串才是清空）：
+
+```bash
+curl -s -X POST -H "Authorization: Bearer <访问令牌>" -H "Content-Type: application/json" \
+  -d '{"provider":"openai_compat","base_url":"https://api.deepseek.com/v1","model":"deepseek-chat"}' \
+  http://127.0.0.1:8793/api/qm/llm
+```
+
+返回里 `api_key_masked` 是密钥指纹、`saved: true` 表示已写入 `config.yaml`（新起的研究立即生效，正在跑的沿用旧值）。
+
+真打一次端点确认能通（列模型 + 一条极短对话，会消耗几个 token）：
+
+```bash
+curl -s -X POST -H "Authorization: Bearer <访问令牌>" http://127.0.0.1:8793/api/qm/llm/test
+```
+
+## 接口清单
+
+下表由脚本生成。「参数」一列只列路径参数以外的：`名字:类型=缺省值`；`body {…}` 是请求体的字段，带 `?` 的是可选。
+「成功」一列是正常返回时的状态码（没写的就是 200）。
+
+<!-- api:auto-start -->
+
+| 方法 | 路径 | 用途 | 参数 | 成功 |
+|---|---|---|---|---|
+| GET | `/api/qm/bench` | 研究基准：有哪些用例、最近一轮逐键结果、历史得分、这一轮的状态。 | `—` | 200 |
+| POST | `/api/qm/bench/run` | 后台起一轮基准（独立进程）。用的是你配的模型端点：七题 × 几十轮工具调用。 | `body {cases:list[str] \| None?, max_turns:int=40, timeout_s:float=1800}` | 202 |
+| GET | `/api/qm/capabilities` | QuantMan 会什么：工具矩阵、工作流与门禁、技能、数字员工、数据地图、运行环境（慢的两块首屏可能「加载中」）。 | `—` | 200 |
+| GET | `/api/qm/config` | 运行期非敏感配置（给 dashboard 用；不含任何密钥）。 | `—` | 200 |
+| GET | `/api/qm/finhack/{path:path}` | 只读反代 finhack 自带 HTTP 服务：/api/qm/finhack/vendors → finhack /api/vendors。 | `—` | 200 |
+| GET | `/api/qm/health` | QuantMan 面探活：身份、版本、依赖的 loadn 版本。无副作用。 | `—` | 200 |
+| GET | `/api/qm/lessons` | 教训库：按状态 / 领域筛，附带各状态的条数。status 给了不认识的值返回 400。 | `status:str \| None=None；domain:str \| None=None` | 200 |
+| POST | `/api/qm/lessons` | 往教训库加一条（一句话、触发条件、证据）；写不进去返回 400 并说明原因。 | `body {lesson:str, domain:str, trigger:str?, evidence:list[str] \| None?, source_run:str?, body:str?}` | 201 |
+| POST | `/api/qm/lessons/{lesson_id}/status` | 改一条教训的状态（采纳 / 驳回）；没有这条教训或状态值不认识时返回 4xx 并说明原因。 | `body {status:str}` | 200 |
+| GET | `/api/qm/llm` | 当前生效的模型端点（密钥只给指纹）。dashboard「设置」页与命令行 `quantman model show` 同一份。 | `—` | 200 |
+| POST | `/api/qm/llm` | 写入模型端点（落 config.yaml，0600）。写完要重启控制面才生效于已存在的会话。 | `body {provider:str \| None?, base_url:str \| None?, model:str \| None?, api_key:str \| None?}` | 200 |
+| POST | `/api/qm/llm/endpoints` | 新增或更新池里的一个端点（按 name）。没传 api_key 时，已有同名端点保留原密钥。 | `body {name:str, provider:str, base_url:str?, model:str, api_key:str \| None?, priority:int=100}` | 200 |
+| DELETE | `/api/qm/llm/endpoints/{name}` | 从池里删掉一个端点。删了之后至少还会剩下缺省端点（engines.loadn）或环境变量那个。 | `—` | 200 |
+| POST | `/api/qm/llm/endpoints/{name}/test` | 只测池里的某一个端点（真打一次：列模型 + 一条极短对话）。 | `—` | 200 |
+| GET | `/api/qm/llm/pool` | 端点池现状：每个端点是否可用、还要冷却多久、最近二十条冷却事件。密钥只给指纹。 | `—` | 200 |
+| POST | `/api/qm/llm/test` | 真打一次端点（列模型 + 一条极短对话）。失败时带可操作提示。 | `—` | 200 |
+| GET | `/api/qm/research` | 研究运行（命令行与网页下发的都在内）：结果、轮次、token；``gate=1`` 时带门禁结论。 | `limit:int=8；gate:int=0` | 200 |
+| GET | `/api/qm/research/{slug}/export` | 把研报导出成**自包含**的 HTML（图片内联、样式内嵌），发给同事直接双击就能看。 | `format:str='html'` | 200 |
+| GET | `/api/qm/research/{slug}/file` | 读研究工作区白名单内的一个文件；``render=html`` 把 Markdown 转成消毒过的自包含 HTML。 | `path:str；render:str=''` | 200 |
+| GET | `/api/qm/research/{slug}/files` | 研究工作区的产物清单（只读）：只看 ``artifacts/``、``notes/`` 与顶层 ``attestations.json``。 | `—` | 200 |
+| GET | `/api/qm/research/{slug}/series` | 把工作区里的一份 CSV 读成数值序列给 dashboard 画图（只读；只放行 artifacts/ notes/ work/ 下的 .csv）。 | `path:str` | 200 |
+| GET | `/api/qm/runs` | 研究运行（给 dashboard 的「研究任务 / 案例」视图）：任务标题、领域、头条结论、门禁结论、是否在跑。 | `limit:int=40` | 200 |
+| GET | `/api/qm/runs/compare` | 实验对比：2–6 次研究并排（基本信息 / 结论 / 门禁逐关 / 同名 CSV）。``slugs`` 逗号分隔。 | `slugs:str` | 200 |
+| DELETE | `/api/qm/runs/{slug}` | 删一次研究：**移进 ``research/.trash/`` 而不是真删**（可手工捞回），在跑的拒。 | `—` | 200 |
+| GET | `/api/qm/runs/{slug}` | 一次研究的过程时间线、声明与证据、各道门的结果、产物清单。slug 不合法或不存在返回 404。 | `—` | 200 |
+| GET | `/api/qm/runs/{slug}/context` | 这次研究的上下文构成：按轮次、按引擎轮统计工具结果 / 助手输出 / 思考的字节数与 token 用量。只有长度，没有内容。 | `—` | 200 |
+| POST | `/api/qm/runs/{slug}/reproduce` | 同一任务书、同一口径再跑一次，结果进「对比」：任务库里的研究重新下发；基准用例重跑该题； | `body:dict[str, Any] \| None=None` | 202 |
+| POST | `/api/qm/runs/{slug}/save-task` | 把一次研究沉淀成任务书模板（G5）：聊出一个好问题，应该能一键变成可复用的东西。 | `body:dict[str, Any] \| None=None` | 200 |
+| GET | `/api/qm/runs/{slug}/steer` | 这次研究的插话：全部、已消费、待消费。 | `—` | 200 |
+| POST | `/api/qm/runs/{slug}/steer` | 给正在跑的研究插一句话：引擎在下一轮调用模型前消费。只对控制面下发、此刻在跑的研究有效。 | `body {text:str}` | 200 |
+| POST | `/api/qm/runs/{slug}/verify` | 对照裁决时封存的哈希复核证据（改了 / 缺了 / 数据变过逐个点名）。 | `—` | 200 |
+| GET | `/api/qm/task-runs` | 下发记录：在跑的（带日志尾部）与最近结束的。 | `—` | 200 |
+| POST | `/api/qm/task-runs/{token}/cancel` | 取消一次在跑的下发：给整个进程组发终止信号，宽限期后还没退再强杀；返回这条下发的最新记录。没有这次下发返回 404。 | `—` | 200 |
+| GET | `/api/qm/tasks` | 任务库 + 哪些任务此刻有下发在跑。 | `—` | 200 |
+| POST | `/api/qm/tasks/{task_id}/run` | 下发任务库里的一个任务（独立进程组；日志落盘；同一任务同时只许一份）。 | `body {yolo:bool=False, max_turns:int \| None?, attempts:int \| None?, timeout_s:float=14400, resume:bool=False, note:str \| None?}` | 202 |
+| GET | `/api/qm/topics` | 按研究问题聚合：每个问题几次尝试、几次过门禁、最新结论。首回可能要算几秒（后台线程），``computing`` 为真时先回上一份。 | `—` | 200 |
+| GET | `/api/qm/topics/detail` | 一个问题的全部尝试：每次的门禁 / 结论 / 花费、逐轮血缘（指令摘要）、用到的数据。 | `key:str` | 200 |
+
+<!-- api:auto-end -->

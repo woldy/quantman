@@ -102,6 +102,19 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 
 回滚只认带版本号的标签或提交——`latest` 和 `main` 都会变。
 
+## 卸载
+
+卸载分两层：程序，和数据根。配置、密钥、研究记录都在数据根里，删了就没了——先确认里面没有要留的研报与导出包。
+
+| 装法 | 卸载 |
+|---|---|
+| 路一（一键脚本，预构建镜像） | 在 `~/quantman` 里 `docker compose down -v`（`-v` 连数据卷一起删），再删 `~/quantman` 目录；镜像用 `docker image ls \| grep quantman` 找到后 `docker rmi` |
+| 路二（PyPI / wheel） | `pip uninstall quantman`；引擎框架 HelmOPC 是独立安装的依赖，`pip uninstall helmopc` 才会一并卸掉——别的项目可能还在用它 |
+| 路三 / 路四（源码） | 删掉检出目录；路四另外 `pip uninstall quantman` |
+| 数据根（各条路都一样） | 删 `~/.quantman`，或你用 `QUANTMAN_HOME` 指定的目录 |
+
+用 systemd 起的服务先停掉再卸：`systemctl disable --now <服务名>`。
+
 ## 环境变量一览
 
 绝大多数设置在 `config.yaml` 里（`quantman init` 生成，所有子命令都读它）。下面这些是**环境变量**，设了就优先于配置文件；

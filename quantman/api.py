@@ -291,6 +291,7 @@ def list_task_runs() -> dict[str, Any]:
 
 @router.post("/task-runs/{token}/cancel")
 def cancel_task_run(token: str) -> dict[str, Any]:
+    """取消一次在跑的下发：给整个进程组发终止信号，宽限期后还没退再强杀；返回这条下发的最新记录。没有这次下发返回 404。"""
     from dataclasses import asdict
 
     from . import launcher
@@ -554,6 +555,7 @@ def _lesson_dict(it: Any) -> dict[str, Any]:
 
 @router.get("/lessons")
 def lessons(status: str | None = None, domain: str | None = None) -> dict[str, Any]:
+    """教训库：按状态 / 领域筛，附带各状态的条数。status 给了不认识的值返回 400。"""
     from . import lessons as L
 
     # status 不在 STATUSES 里时 list_lessons 抛 LessonError——此前没人接，一个查询参数就是 500
@@ -567,6 +569,7 @@ def lessons(status: str | None = None, domain: str | None = None) -> dict[str, A
 
 @router.post("/lessons", status_code=201)
 def lesson_add(body: LessonRequest) -> dict[str, Any]:
+    """往教训库加一条（一句话、触发条件、证据）；写不进去返回 400 并说明原因。"""
     from . import lessons as L
 
     try:
@@ -699,6 +702,7 @@ def bench_run(body: BenchRunRequest) -> dict[str, Any]:
 
 @router.post("/lessons/{lesson_id}/status")
 def lesson_status(lesson_id: str, body: LessonStatusRequest) -> dict[str, Any]:
+    """改一条教训的状态（采纳 / 驳回）；没有这条教训或状态值不认识时返回 4xx 并说明原因。"""
     from . import lessons as L
 
     try:

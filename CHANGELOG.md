@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### Added — 2026-12-21：文档补上规范点名的缺口
+
+- 新增五篇：[常见问题](docs/faq.md)（安装失败 / 权限 / 性能 / 兼容性 / 研究与模型）、[按现象排错](docs/troubleshooting.md)
+  （现象 → 原因 → 办法，附日志位置与诊断命令、从改名前版本过来的对照）、[配置参考](docs/configuration.md)
+  （`config.yaml` 每个键的类型 / 缺省 / 是否必填 / 说明）、[HTTP 接口参考](docs/api.md)（接口清单由
+  `scripts/gen_api_reference.py` 从路由对象生成，有用例核对）、[维护者指南](docs/maintainers.md)（发版步骤与回滚）。
+- 安装页补「卸载」；README 中英各加「求助与反馈」；议题模板新增「文档问题」；PR 模板加「用户可见的变化同步到文档」。
 ### Fixed — 2026-12-21：全面测试三轮打出的确定性缺陷（三个测试分支一并合入）
 
 - **坏参数不再变成 500 / Traceback**：
