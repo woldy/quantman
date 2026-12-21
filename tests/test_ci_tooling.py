@@ -1,7 +1,8 @@
 """持续集成自身的对赌用例：工作流与门禁脚本必须满足它们对外承诺的东西。
 
 这些不是「配置文件长得好看」：开源安全健康度里有四项直接读这些——动作有没有钉到提交哈希、有没有危险触发器、
-权限是不是最小、依赖更新机器人有没有开；镜像与发布两条流水线曾在同一个标签上双写（已修，这里守住）。
+权限是不是最小、依赖更新机器人有没有开；镜像与发布两条流水线曾在同一个标签上双写（已修，这里守住）；
+一键发版的作业之间曾断在「步骤交了、作业没转交」（已修，这里对着全部工作流守住）。
 """
 from __future__ import annotations
 
@@ -218,6 +219,28 @@ def test_no_step_reads_its_own_outputs():
                     assert f"steps.{sid}.outputs" not in str(step), f"{name}/{job}: 步骤 {sid} 读了自己的产出：{step.get('name')}"
 
 
+def test_cross_job_outputs_are_declared_by_the_producing_job():
+    """作业之间用 needs.<作业>.outputs.<名字> 传值时，交出的一方必须把这个名字登记在自己的 outputs 里，并指向本作业里带 id 的步骤。
+    步骤交了、作业没往外转交，后面读到的就是空字符串——第一次真发版（v0.1.4）就停在这里：ship 读到的 PR / VERSION / TAG_MESSAGE /
+    BRANCH 全是空的。四次演练都只走到开请求，这一段从没跑过；这里对全部工作流守住。"""
+    for name, path in sorted(WORKFLOWS.items()):
+        jobs = _yaml(path).get("jobs") or {}
+        for job, spec in jobs.items():
+            declared = spec.get("outputs") or {}
+            step_ids = {s.get("id") for s in (spec.get("steps") or []) if s.get("id")}
+            for key, expr in declared.items():
+                m = re.fullmatch(r"\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}", str(expr))
+                assert m, f"{name}/{job}: outputs.{key} 应写成 ${{{{ steps.<id>.outputs.<名字> }}}}，现在是 {expr}"
+                assert m.group(1) in step_ids, f"{name}/{job}: outputs.{key} 指向的步骤 {m.group(1)} 不在本作业里（要带 id）"
+            needs = spec.get("needs") or []
+            needs = [needs] if isinstance(needs, str) else list(needs)
+            for src, key in sorted(set(re.findall(r"needs\.([\w-]+)\.outputs\.([\w-]+)", str(spec)))):
+                assert src in needs, f"{name}/{job}: 读 needs.{src}.outputs.{key}，但 needs 里没有 {src}"
+                assert src in jobs, f"{name}/{job}: needs.{src} 不是这个工作流里的作业"
+                assert key in (jobs[src].get("outputs") or {}), \
+                    f"{name}/{job}: 读 needs.{src}.outputs.{key}，但 {src} 的 outputs 里没有登记 {key}（运行时读到空字符串）"
+
+
 def test_one_click_release_merges_only_after_the_required_checks_and_dispatches_only_after_tagging():
     """一键发版：只手动触发。开请求的作业拿不到派发发布的权限；合并打标签的作业要等必需检查全绿（scripts/release.py ship），
     并显式派发发布（工作流令牌推的标签不会自己触发）；演练时后面的作业不跑；发完核对只读。
@@ -232,7 +255,13 @@ def test_one_click_release_merges_only_after_the_required_checks_and_dispatches_
     assert jobs["ship"]["permissions"] == {"contents": "write", "pull-requests": "write", "actions": "write"}
     assert "permissions" not in jobs["verify"], "发完核对只读（沿用工作流级的 contents: read）"
     assert one["permissions"] == {"contents": "read"}
-    assert jobs["ship"]["needs"] == "prepare" and jobs["verify"]["needs"] == "ship"
+    assert jobs["ship"]["needs"] == "prepare" and jobs["verify"]["needs"] == ["prepare", "ship"], \
+        "发完核对要同时拿到 prepare 交出的版本号：只依赖 ship 时读不到 needs.prepare.outputs.version"
+    assert jobs["prepare"]["outputs"] == {"pr": "${{ steps.pr.outputs.pr }}", "version": "${{ steps.bump.outputs.version }}",
+                                          "tag_message": "${{ steps.bump.outputs.tag_message }}", "branch": "${{ steps.bump.outputs.branch }}"}, \
+        "prepare 交出去的四个值要一个不少：ship 的 PR / VERSION / TAG_MESSAGE / BRANCH 与 verify 的 VERSION 都从这里来"
+    # 这四个名字确实是那两步写进 $GITHUB_OUTPUT 的（scripts/release.py：bump 交出 version / previous / branch / title / tag_message，open-pr 交出 pr / head / url）
+    assert set(jobs["prepare"]["outputs"]) <= {"version", "branch", "tag_message", "pr"}
     assert "!inputs.rehearsal" in jobs["ship"]["if"] and "!inputs.rehearsal" in jobs["verify"]["if"], "演练不合并、不打标签"
     run = "\n".join(str(s.get("run", "")) for s in jobs["ship"]["steps"]).replace("\\\n", " ")
     assert re.search(r"release\.py ship .*--wait-minutes \d+ --dispatch --watch", run), \
