@@ -116,7 +116,7 @@ QuantMan 是一个会自己做量化研究的智能体。你给它一个任务�
 
 ## 快速开始 {#quickstart}
 
-当前版本 v0.1.2。需要一个大模型端点（智谱 / DeepSeek / 通义 / Moonshot / OpenAI / Ollama / vLLM 等，内置预设）；其余按你选的装法来。
+当前版本 v0.1.3。需要一个大模型端点（智谱 / DeepSeek / 通义 / Moonshot / OpenAI / Ollama / vLLM 等，内置预设）；其余按你选的装法来。
 
 **有 Docker**（最省事：预构建镜像自带 finhack，宿主上什么都不用装）：
 
@@ -125,12 +125,12 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 # 装完打开 http://127.0.0.1:8793；脚本会问你要模型端点
 ```
 
-**装进自己的 Python 环境**（3.11–3.12；不用源码，也不用 Node）——先从[发布页](https://github.com/woldy/quantman/releases/tag/v0.1.2)下载 wheel 与 `SHA256SUMS`，在下载目录里：
+**装进自己的 Python 环境**（3.11–3.12；不用源码，也不用 Node）——先从[发布页](https://github.com/woldy/quantman/releases/tag/v0.1.3)下载 wheel 与 `SHA256SUMS`，在下载目录里：
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing       # 核对下载的文件没被动过
 python3.12 -m venv .venv
-.venv/bin/pip install "./quantman-0.1.2-py3-none-any.whl[lab,lab-quantlib,open-data]"   # 界面与工具包都在 wheel 里
+.venv/bin/pip install "./quantman-0.1.3-py3-none-any.whl[lab,lab-quantlib,open-data]"   # 界面与工具包都在 wheel 里
 
 # 建数据根、配模型端点、体检、启动
 .venv/bin/quantman init                       # 没装 finhack 时会跳过建项目（⚠ 提示，退出码 0）；不想看到提示加 --skip-finhack

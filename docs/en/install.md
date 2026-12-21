@@ -30,7 +30,7 @@ Read it before running: [install.sh](https://github.com/woldy/quantman/blob/main
 (it points at the development version of that moment). For the latest formal release, name the version tag:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --image ghcr.io/woldy/quantman:0.1.2 --with-demo
+curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --image ghcr.io/woldy/quantman:0.1.3 --with-demo
 ```
 
 - Confirm: `docker compose -f ~/quantman/compose.yaml exec quantman quantman doctor` — the four required probes `llm`, `engine`,
@@ -41,14 +41,14 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 
 The dashboard and the tool packs are inside the wheel: after installing, `quantman init` does not report "packs/ not found"
 and the home page is not a placeholder. **The easiest way**: `pip install quantman` (on PyPI since 0.1.1). To verify checksums
-or install a pinned version, download `quantman-0.1.2-py3-none-any.whl` and `SHA256SUMS` from the
-[release page](https://github.com/woldy/quantman/releases/tag/v0.1.2) and, in the download directory:
+or install a pinned version, download `quantman-0.1.3-py3-none-any.whl` and `SHA256SUMS` from the
+[release page](https://github.com/woldy/quantman/releases/tag/v0.1.3) and, in the download directory:
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing                       # only the wheel was downloaded: the missing sdist is not an error. Verifying the signature: docs/deploy.md
 python3.12 -m venv .venv                                       # Python 3.11–3.12; see step 0 of the README quick start if the system has none
-.venv/bin/pip install "./quantman-0.1.2-py3-none-any.whl[lab,lab-quantlib,open-data]"   # numerical stack / QuantLib / open data; drop what you do not need from the brackets
-.venv/bin/quantman --version                                   # quantman 0.1.2
+.venv/bin/pip install "./quantman-0.1.3-py3-none-any.whl[lab,lab-quantlib,open-data]"   # numerical stack / QuantLib / open data; drop what you do not need from the brackets
+.venv/bin/quantman --version                                   # quantman 0.1.3
 .venv/bin/quantman init && .venv/bin/quantman demo seed
 .venv/bin/quantman model set --preset deepseek --api-key-stdin   # this line prompts for the key, then Enter (no echo); Enter on an empty line is an error, run it again; or feed it with echo 'sk-…' | …
 .venv/bin/quantman doctor                                      # a pip install without finhack: the finhack probe is ✗ (exit 1) by design; without a key in the previous step llm is ✗ too
@@ -166,7 +166,7 @@ A test guards this table (`tests/test_docs_consistency.py`): when the code or a 
 | macOS / Windows | the CLI and the process layer are adapted, **not verified on real machines**; Docker Desktop can run the image |
 | Python | 3.11–3.12 (QuantMan); finhack's environment is separate, 3.11.5–3.13 |
 | CPU architecture | images are published for amd64 only; on arm64 run `docker compose build` yourself |
-| Install channels | PyPI (`pip install quantman`, since 0.1.1), the wheel and the source archive on the release page, and the GHCR images (`0.1.2` / `slim-0.1.2` and other version tags) |
+| Install channels | PyPI (`pip install quantman`, since 0.1.1), the wheel and the source archive on the release page, and the GHCR images (`0.1.3` / `slim-0.1.3` and other version tags) |
 
 ## Troubleshoot by error message
 
@@ -208,7 +208,7 @@ defaults to `/mnt/market`). If the data root already existed before you mounted 
 `docker compose run --rm quantman quantman init --finhack-market /mnt/market`. 30 of the 33 built-in tasks do not need it.
 
 **`pip install quantman` says `No matching distribution found`**
-`pip install quantman` needs Python 3.11+ (on 3.10 it fails with `Could not find a version … (from versions: none)`); pin a version with `pip install quantman==0.1.2`.
+`pip install quantman` needs Python 3.11+ (on 3.10 it fails with `Could not find a version … (from versions: none)`); pin a version with `pip install quantman==0.1.3`.
 Take Route 2: install the wheel from the release page.
 
 **`pip install` complains about the Python version**
