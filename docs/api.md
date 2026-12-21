@@ -56,6 +56,23 @@ curl -s -X POST -H "Authorization: Bearer <访问令牌>" http://127.0.0.1:8793/
 | POST | `/api/qm/bench/run` | 后台起一轮基准（独立进程）。用的是你配的模型端点：七题 × 几十轮工具调用。 | `body {cases:list[str] \| None?, max_turns:int=40, timeout_s:float=1800}` | 202 |
 | GET | `/api/qm/capabilities` | QuantMan 会什么：工具矩阵、工作流与门禁、技能、数字员工、数据地图、运行环境（慢的两块首屏可能「加载中」）。 | `—` | 200 |
 | GET | `/api/qm/config` | 运行期非敏感配置（给 dashboard 用；不含任何密钥）。 | `—` | 200 |
+| GET | `/api/qm/data-jobs` | 全部下载任务：定义、是否在跑、下次到期、最近一次运行。 | `—` | 200 |
+| POST | `/api/qm/data-jobs` | 新建下载任务。字段白名单；令牌不进任务文件（tushare 的令牌放数据根 config.yaml 或环境变量）。 | `body {id:str \| None?, title:str \| None?, source:str \| None?, market:str \| None?, codes:list[str] \| str \| None?, exchanges:list[str] \| str \| None?, start:str \| None?, end:str \| None?, adjust:str \| None?, cadence:str \| None?, at:str \| None?, enabled:bool \| None?, notes:str \| None?}` | 200 |
+| DELETE | `/api/qm/data-jobs/{job_id}` | 删掉下载任务与它的运行记录（不动已下载的数据）；正在跑的不删。 | `—` | 200 |
+| PATCH | `/api/qm/data-jobs/{job_id}` | 修改下载任务（只改带了的字段；id 不动）。暂停 / 恢复就是改 enabled。 | `body {id:str \| None?, title:str \| None?, source:str \| None?, market:str \| None?, codes:list[str] \| str \| None?, exchanges:list[str] \| str \| None?, start:str \| None?, end:str \| None?, adjust:str \| None?, cadence:str \| None?, at:str \| None?, enabled:bool \| None?, notes:str \| None?}` | 200 |
+| GET | `/api/qm/data-jobs/{job_id}/history` | 一个下载任务最近的运行记录（新的在前）：结论、行数、逐代码的错误、触发方式。 | `limit:int=30` | 200 |
+| POST | `/api/qm/data-jobs/{job_id}/run` | 立即在后台跑一个下载任务（缺省增量）；同一个任务已在跑则 409。进度看 history。 | `body {full:bool=False}` | 200 |
+| GET | `/api/qm/datasets` | 数据集总目录：开源日线、期权行情、数据根里的用户文件（行数、列、时间范围、代码数、大小、更新时间、哪个代码掉队）， | `—` | 200 |
+| POST | `/api/qm/datasets/audit` | 对一个数据集做体检（重复入库 / 缺口 / 复权因子坏点 / 幸存者偏差）：要有时间列与代码列。 | `body {id:str}` | 200 |
+| GET | `/api/qm/datasets/detail` | 一个数据集：有哪些列、前几行、逐代码覆盖到哪一天、空值比例。`id` 取自总目录。 | `id:str；rows:int=20` | 200 |
+| POST | `/api/qm/datasets/remove` | 数据集移进回收站（能恢复，见 files/trash）。开源日线与期权只能整个数据集删；正被下载任务写着的不删。 | `body {id:str}` | 200 |
+| GET | `/api/qm/file` | 下载（或内联打开）白名单里的一个文件：`area` 取 research / sessions / data / tasks，`path` 取自 files。 | `area:str；path:str；download:int=0` | 200 |
+| GET | `/api/qm/files` | 全局文件检索：研究产物、会话文件、数据、任务书四个区域；按关键字、扩展名、工作区 / 会话、分组筛， | `area:str=''；q:str=''；ext:str=''；ws:str=''；group:str=''；limit:int=100；offset:int=0；sort:str='mtime'` | 200 |
+| POST | `/api/qm/files/delete` | 把一批文件移进回收站（能恢复）：`items` 是 [{area, path}]。在跑的研究、只读区域、系统文件逐条说原因不动。 | `body {items:list}` | 200 |
+| POST | `/api/qm/files/restore` | 把回收站里的一个条目恢复到原处（原处已有东西时不覆盖）。 | `body {id:str}` | 200 |
+| GET | `/api/qm/files/trash` | 回收站：从哪删的、什么时候、多大。旧式的研究回收站（整次研究）只列出来，不能在这里恢复。 | `—` | 200 |
+| POST | `/api/qm/files/upload` | 把一个文件放进数据区（data/uploads/）：CSV / parquet 会出现在数据集总目录里。不覆盖同名文件，上限 500 MB。 | `file:UploadFile` | 200 |
+| GET | `/api/qm/files/usage` | 各区域占多少磁盘、最大的几个工作区 / 会话、最大的几个文件。 | `top:int=10` | 200 |
 | GET | `/api/qm/finhack/{path:path}` | 只读反代 finhack 自带 HTTP 服务：/api/qm/finhack/vendors → finhack /api/vendors。 | `—` | 200 |
 | GET | `/api/qm/health` | QuantMan 面探活：身份、版本、依赖的 loadn 版本。无副作用。 | `—` | 200 |
 | GET | `/api/qm/lessons` | 教训库：按状态 / 领域筛，附带各状态的条数。status 给了不认识的值返回 400。 | `status:str \| None=None；domain:str \| None=None` | 200 |

@@ -292,7 +292,7 @@ def list_jobs(home: Path | str | None = None, *, now: datetime | None = None) ->
             out.append({"id": p.stem, "broken": str(e)})
             continue
         last = last_record(home, spec["id"])
-        out.append({**spec, "last": last, "running": spec["id"] in _HELD or lock_holder(home, spec["id"]) is not None,
+        out.append({**spec, "last": last, "running": is_running(home, spec["id"]),
                     "due": is_due(spec, last_attempt(home, spec["id"]), now),
                     "next_due": next_scheduled(spec, now)})
     return out
@@ -348,6 +348,11 @@ def last_attempt(home: Path | str | None, job_id: str) -> datetime | None:
         if rec.get("status") != "lost":
             return _local(rec.get("finished") or rec.get("started"))
     return None
+
+
+def is_running(home: Path | str | None, job_id: str) -> bool:
+    """这个任务此刻是否在跑：本进程里（_HELD）或别的进程里（锁文件里的进程号还活着）。"""
+    return job_id in _HELD or lock_holder(home, job_id) is not None
 
 
 def lock_holder(home: Path | str | None, job_id: str) -> dict[str, Any] | None:
