@@ -129,7 +129,7 @@ def test_bump_cli_writes_only_with_the_flag_and_hands_values_to_the_next_steps(t
     assert R.release_meta(NEW, OLD, f"release/v{NEW}", "\n  第一行\n")["title"] == f"release: v{NEW}——第一行"
 
 
-def test_open_pr_refuses_to_duplicate_and_marks_rehearsals_as_draft(tmp_path, capsys, monkeypatch):
+def test_open_pr_refuses_what_it_should_and_marks_rehearsals_as_draft(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("GITHUB_REPOSITORY", "woldy/quantman")
     monkeypatch.setenv("GH_TOKEN", "sekret")
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
@@ -137,26 +137,35 @@ def test_open_pr_refuses_to_duplicate_and_marks_rehearsals_as_draft(tmp_path, ca
     title.write_text(f"release: v{NEW}——这一版修了 X\n", encoding="utf-8")
     body.write_text("说明", encoding="utf-8")
     open_prs, posts = [[{"number": 9}]], []
+    reply = {"status": 201, "data": {"number": 11, "html_url": "https://github.com/woldy/quantman/pull/11",
+                                    "head": {"sha": "b" * 40}}}
 
     def answers(method, path, payload):
         if method == "GET":
             assert "state=open&head=woldy:release/v0.1.4" in path, path
             return 200, open_prs[0]
         posts.append(payload)
-        return 201, {"number": 11, "html_url": "https://github.com/woldy/quantman/pull/11", "head": {"sha": "b" * 40}}
+        return reply["status"], reply["data"]
 
     monkeypatch.setattr(R.GitHub, "from_env", lambda: Fake(answers))
     args = ["open-pr", "--branch", f"release/v{NEW}", "--title-file", str(title), "--body-file", str(body)]
+
     assert R.main(args) == 2
-    out = capsys.readouterr().out
-    assert "停：分支 release/v0.1.4 上已有未合并请求 #9" in out and posts == [], "同一分支上已有请求时不重复开"
+    assert "停：分支 release/v0.1.4 上已有未合并请求 #9" in capsys.readouterr().out and posts == [], "同一分支上已有请求时不重复开"
     open_prs[0] = []
     title.write_text("\n", encoding="utf-8")
     assert R.main(args) == 2 and posts == [], "标题是空的（上一步没交出来）不开请求"
     assert "是空的" in capsys.readouterr().out
     title.write_text(f"release: v{NEW}——这一版修了 X\n", encoding="utf-8")
+    reply.update(status=403, data={"message": "GitHub Actions is not permitted to create or approve pull requests"})
+    assert R.main(args) == 2
+    assert "Allow GitHub Actions to create and approve pull requests" in capsys.readouterr().out, \
+        "仓库没开「允许 Actions 创建合并请求」时要说清去哪开（第三次真演练停在这里）"
+    reply.update(status=201, data={"number": 11, "html_url": "https://github.com/woldy/quantman/pull/11", "head": {"sha": "b" * 40}})
+
     outputs = tmp_path / "output.txt"
     monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    posts.clear()                                  # 前面被拒的那几次也各发过一次请求
     assert R.main([*args, "--draft"]) == 0
     assert posts == [{"title": f"【演练】release: v{NEW}——这一版修了 X", "head": f"release/v{NEW}", "base": "main",
                       "body": "说明", "draft": True}], "演练开的请求是草稿，标题带【演练】"

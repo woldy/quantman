@@ -406,6 +406,9 @@ def cmd_open_pr(a: argparse.Namespace) -> int:
         raise Stop(f"分支 {branch} 上已有未合并请求 #{have[0]['number']}：先处理它（关掉或合并），不重复开")
     status, data = gh.call("POST", f"/repos/{gh.repo}/pulls",
                            {"title": title, "head": branch, "base": "main", "body": body, "draft": bool(a.draft)})
+    if status == 403 and "not permitted to create or approve pull requests" in _message(data):
+        raise Stop("仓库设置不允许 GitHub Actions 创建合并请求：到 Settings → Actions → General → Workflow permissions 勾上"
+                   "「Allow GitHub Actions to create and approve pull requests」（缺省令牌权限保持只读即可），再重跑")
     if status != 201 or not isinstance(data, dict) or not data.get("number"):
         raise Stop(f"开请求失败（{status}）：{_message(data)}")
     print(f"已开 #{data['number']} {data['html_url']}")
