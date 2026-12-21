@@ -309,7 +309,7 @@ def probe_llm(root: Path | None = None, *, online: bool = False) -> Probe:
     ``online=True`` 时再真打一次 ``GET /models``（短超时），把网络/密钥问题也查出来；
     缺省只查配置——doctor 要能离线跑。
     """
-    from .llm import mask_key, resolve, test_endpoint
+    from .llm import mask_key, mask_url, resolve, test_endpoint
 
     cfg = resolve(root)
     if not cfg.configured:
@@ -320,7 +320,7 @@ def probe_llm(root: Path | None = None, *, online: bool = False) -> Probe:
                      f"quantman model set --preset <预设> --api-key-stdin；或设 "
                      f"{var('BASE_URL')} / {var('API_KEY')} / {var('MODEL')}")
     where = "，".join(f"{k}←{v}" for k, v in cfg.sources.items() if v) or "config.yaml"
-    detail = f"{cfg.provider or '未指定'} {cfg.base_url} [{cfg.model or '未指定'}] key {mask_key(cfg.api_key) or '无'}"
+    detail = f"{cfg.provider or '未指定'} {mask_url(cfg.base_url)} [{cfg.model or '未指定'}] key {mask_key(cfg.api_key) or '无'}"
     if not cfg.model:
         return Probe("llm", "fail", True, detail, "quantman model set --model <模型名>")
     if not cfg.api_key:

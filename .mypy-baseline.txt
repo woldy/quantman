@@ -4,7 +4,7 @@ quantman/agent.py: error: Incompatible types in assignment (expression has type 
 quantman/api.py: error: Argument 1 to "render_html" has incompatible type "Path | None"; expected "Path"  [arg-type]
 quantman/api.py: error: Item "None" of "Any | dict[Any, Any] | None" has no attribute "get"  [union-attr]
 quantman/api.py: error: Item "None" of "Any | dict[Any, Any] | None" has no attribute "get"  [union-attr]
-quantman/archive.py: error: Name "_size_mb" already defined on line 35  [no-redef]
+quantman/archive.py: error: Name "_size_mb" already defined on line 37  [no-redef]
 quantman/bench/cases.py: error: Cannot call function of unknown type  [operator]
 quantman/bench/synth.py: error: All overload variants of "cumsum" of "ndarray" require at least one argument  [call-overload]
 quantman/cli.py: error: Assignment to variable "e" outside except: block  [misc]

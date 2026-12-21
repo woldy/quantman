@@ -124,7 +124,7 @@ class LLMConfig:
         return mask_key(self.api_key)
 
     def to_dict(self) -> dict:
-        return {"provider": self.provider, "base_url": self.base_url, "model": self.model,
+        return {"provider": self.provider, "base_url": mask_url(self.base_url), "model": self.model,
                 "api_key_set": bool(self.api_key), "api_key_masked": self.masked_key(),
                 "sources": dict(self.sources), "fallback": self.fallback,
                 "configured": self.configured, "usable": self.usable,
@@ -149,6 +149,29 @@ def mask_key(key: str) -> str:
     if len(k) <= 12:
         return "*" * 8
     return f"{k[:4]}…{k[-4:]}"
+
+
+_URL_USERINFO = re.compile(r"(?<=://)[^/@\s:]+:[^/@\s]+@")
+_URL_SECRET_PARAM = re.compile(r"(?i)([?&][^&=#\s]*(?:key|token|secret|passw|sig|auth)[^&=#\s]*=)([^&\s]+)")
+
+
+def mask_url(url: str) -> str:
+    """给人看的端点地址：地址里嵌的凭证只留指纹，主机 / 端口 / 路径 / 其余查询参数原样保留。
+
+    两种常见写法——``https://user:pass@host/v1``（网关的 basic auth）与 ``https://host/v1?api_key=…``（把密钥放进
+    查询参数的代理）。它们和 ``api_key`` 字段一样是密钥，但 ``mask_key`` 管不到：2026-12-21 金丝雀实测，地址里带
+    口令时，设置页接口、端点池、``model show`` / ``model test`` / ``doctor`` 都整段显示，旁边却写着「密钥只给指纹」。
+    路径段里的密钥（个别云厂商的写法）不在处理范围。真正发请求用的还是原地址，这里只管显示。
+    """
+    u = (url or "").strip()
+    if not u:
+        return ""
+
+    def _userinfo(m: re.Match[str]) -> str:
+        user, _, password = m.group(0).partition(":")
+        return f"{user}:{mask_key(password[:-1])}@"
+
+    return _URL_SECRET_PARAM.sub(lambda m: m.group(1) + mask_key(m.group(2)), _URL_USERINFO.sub(_userinfo, u))
 
 
 def _norm_provider(p: str | None) -> str:
@@ -412,6 +435,10 @@ def set_config(root: Path | None = None, *, provider: str | None = None, base_ur
     cfg_path = root / CONFIG_NAME
     if not cfg_path.is_file():
         raise FileNotFoundError(f"{cfg_path} 不存在——先跑 `quantman init` 建数据根")
+    text0 = cfg_path.read_text(encoding="utf-8")
+    if not _parseable(text0):
+        # 现有配置解析不了就不替用户「修」：此前会把预设缺省写进去并报成功（全面测试班 L3）。原文件一个字节不动。
+        raise ValueError(f"{cfg_path} 不是合法 YAML（语法有错；常见原因：引擎段要两空格缩进（收到的是别的缩进））——没有改动；修好再执行 model set")
     cur = resolve(root, environ={})
     # 兜底值（回落到 claude settings 的那部分）不能被当成「原值」写进配置文件
     prev = ({"provider": "", "base_url": "", "api_key": "", "model": ""} if cur.fallback
@@ -427,7 +454,7 @@ def set_config(root: Path | None = None, *, provider: str | None = None, base_ur
               "base_url": pick(base_url, "base_url"),
               "api_key": pick(api_key, "api_key"),
               "model": pick(model, "model")}
-    text = upsert_engine_section(cfg_path.read_text(encoding="utf-8"), **merged)
+    text = upsert_engine_section(text0, **merged)
     tmp = cfg_path.with_name(cfg_path.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)          # 0600：里面有密钥
@@ -656,10 +683,10 @@ def _empty_reply_note(payload: dict) -> str:
 
 
 def render(cfg: LLMConfig) -> str:
-    """``quantman model show`` 的文本渲染（不含明文密钥）。"""
+    """``quantman model show`` 的文本渲染（不含明文密钥；地址里嵌的凭证同样只留指纹）。"""
     lines = ["模型端点："]
     for label, key in (("provider", "provider"), ("base_url", "base_url"), ("model", "model")):
-        val = getattr(cfg, key) or "（未设置）"
+        val = (mask_url(getattr(cfg, key)) if key == "base_url" else getattr(cfg, key)) or "（未设置）"
         src = cfg.sources.get(key) or ""
         lines.append(f"  {label:<10} {val}" + (f"    ← {src}" if src else ""))
     key = cfg.masked_key() or "（未设置）"

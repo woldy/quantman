@@ -5,6 +5,25 @@
 
 ## [Unreleased]
 
+### Fixed — 2026-12-21：全面测试三轮打出的确定性缺陷（三个测试分支一并合入）
+
+- **坏参数不再变成 500 / Traceback**：
+  - 坏任务书的 `budget` / `needs` 字段拖垮任务库接口、`/lessons?status=` 给非法值、基准复现未知用例、超长的教训 id——
+    现在逐条判 4xx 并说清原因。
+  - 复现接口的 `max_turns: 1e999`：与 `budget` 的其他字段一样判 422（`TypeError` / `ValueError` / `OverflowError` 都接住）。
+  - `quantman model set` 遇到解析不了的 `config.yaml` 不再报成功并把预设缺省写进去：现在拒绝，原文件一个字节不动。
+  - 四处命令行路径不可用时不再吐 Traceback（`init --home /proc/…`、`research --workspace`、`archive export --out`、
+    超长的 `ctx` 参数）：一句话报错，退出码 2。
+  - `bs_price` 不校验输入（列表 / nan / inf / 负值会变成 `TypeError` 或返回 nan）：现在报参数错误；对比页超过上限不再悄悄截断。
+- **测试套件的数据根硬闸**：`HOME` 下有真实数据目录（`~/.quantman` 或 HelmOPC 平台的 `~/.helmopc-data`）、或环境里的
+  `QUANTMAN_HOME` / `HELMOPC_WEBUI_HOME` 不在临时目录时，`pytest` 拒绝开跑（退出码 4）；`CONTRIBUTING.md` 写明本机跑法。
+- **敏感信息不出现在「只给指纹」的面上**：端点地址里嵌的凭证（`https://user:口令@host/v1`、`?api_key=…`）此前在设置页
+  接口、端点池、`model show` / `model test` / `doctor` 里整段显示——现在只留指纹，主机 / 端口 / 路径不变，发请求仍用原地址。
+- **归档导出默认不带密钥文件**：`quantman archive export` 不再把各工作区的 `secrets.yaml` 打进包里（清单的 `excluded`
+  记下；清理前的核对同步跳过）；确实要带加 `--include-secrets`。
+- **令牌不进日志**：uvicorn 访问日志里 URL 携带的令牌（`?token=` 这类查询参数）只留指纹；`quantman serve` 首次启动
+  不再把访问令牌整串打到标准输出（令牌在 `<数据根>/var/server_token`，0600，面板要令牌时在本机看它）。
+
 ### Fixed — 2026-12-20：上一条测试卫生修复不完整（独立评审 F-1）
 
 - **`test_init_mounts_nothing_unless_told_to` 在 `/data` 下的检出里仍会红**：上一条只把摘要里的「前端目录」摘掉，而

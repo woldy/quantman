@@ -563,7 +563,10 @@ def compare(slugs: list[str], root: Path | None = None) -> dict:
     不猜指标：只搬各自研报里已有的「结论先行」与门禁，数字不二次加工。
     """
     base = Path(root) if root is not None else data_root()
-    slugs = [s for s in dict.fromkeys(slugs) if s][:COMPARE_MAX]
+    slugs = [s for s in dict.fromkeys(slugs) if s]
+    if len(slugs) > COMPARE_MAX:
+        # 超出上限此前被悄悄截掉（全面测试班 L2）：多出来的研究不该在对比里无声消失
+        raise ValueError(f"一次最多比较 {COMPARE_MAX} 次（给了 {len(slugs)}）")
     if len(slugs) < 2:
         raise ValueError(f"对比至少要 2 次研究（给了 {len(slugs)}）")
     out, files_by_slug, missing = [], {}, []

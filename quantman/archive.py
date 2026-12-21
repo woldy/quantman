@@ -19,6 +19,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 ARCHIVE_DIR = ".archive"
+# 导出包默认不带的文件（相对工作区根）：导出包会被拷走、发给别人，密钥文件不该跟着走
+SECRET_FILES = ("secrets.yaml",)
 
 
 @dataclass
@@ -158,16 +160,25 @@ def archived(research: Path) -> list[Path]:
     return sorted(p for p in root.glob("*/*") if p.is_dir())
 
 
-def export(ws: Path, out_dir: Path, *, when: str = "") -> dict:
-    """把一个（已归档的）工作区打成 tar.gz + 清单（每个文件的 sha256）。返回 {archive, manifest, files, size_mb}。"""
+def export(ws: Path, out_dir: Path, *, when: str = "", include_secrets: bool = False) -> dict:
+    """把一个（已归档的）工作区打成 tar.gz + 清单（每个文件的 sha256）。
+
+    缺省不带 ``SECRET_FILES``（工作区的 ``secrets.yaml``）：导出包会被拷走、发给别人。清单里 ``excluded`` 记下没带的，
+    :func:`purge_plan` 核对时同样跳过它们。返回 {archive, manifest, files, excluded, size_mb}。
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = when or time.strftime("%Y%m%d-%H%M%S")
     base = out_dir / f"{ws.name}-{stamp}"
+    excluded = [] if include_secrets else [x for x in SECRET_FILES if (ws / x).is_file() or (ws / x).is_symlink()]
     digest = dir_digest(ws)
+    for name in excluded:
+        digest.pop(name, None)
+    skip = {f"{ws.name}/{name}" for name in excluded}
     with tarfile.open(base.with_suffix(".tar.gz"), "w:gz") as tf:
-        tf.add(ws, arcname=ws.name, filter=lambda ti: None if ti.name.endswith(".lock") else ti)
+        tf.add(ws, arcname=ws.name,
+               filter=lambda ti: None if ti.name.endswith(".lock") or ti.name in skip else ti)
     manifest = {"slug": ws.name, "exported_at": stamp, "source": str(ws), "files": digest,
-                "archive": base.with_suffix(".tar.gz").name}
+                "excluded": excluded, "archive": base.with_suffix(".tar.gz").name}
     base.with_suffix(".manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     size = base.with_suffix(".tar.gz").stat().st_size
     with base.with_suffix(".tar.gz.sha256").open("w", encoding="utf-8") as fh:
@@ -177,13 +188,14 @@ def export(ws: Path, out_dir: Path, *, when: str = "") -> dict:
                 h.update(chunk)
         fh.write(f"{h.hexdigest()}  {base.with_suffix('.tar.gz').name}\n")
     return {"archive": str(base.with_suffix(".tar.gz")), "manifest": str(base.with_suffix(".manifest.json")),
-            "files": len(digest), "size_mb": round(size / 1048576, 2)}
+            "files": len(digest), "excluded": excluded, "size_mb": round(size / 1048576, 2)}
 
 
-def export_all(research: Path, out_dir: Path, *, only_archived: bool = True) -> list[dict]:
-    """导出全部已归档的工作区（``only_archived=False`` 连未归档的一起）。"""
+def export_all(research: Path, out_dir: Path, *, only_archived: bool = True,
+               include_secrets: bool = False) -> list[dict]:
+    """导出全部已归档的工作区（``only_archived=False`` 连未归档的一起）；缺省不带各工作区的 ``secrets.yaml``。"""
     items = archived(research) if only_archived else [p for p in research.iterdir() if p.is_dir() and not p.name.startswith(".")]
-    return [export(ws, out_dir) for ws in items]
+    return [export(ws, out_dir, include_secrets=include_secrets) for ws in items]
 
 
 def _exported_manifests(out_dir: Path) -> dict[str, list[dict]]:
@@ -211,7 +223,7 @@ def purge_plan(research: Path, out_dir: Path) -> list[dict]:
             tgz = out_dir / str(m.get("archive"))
             if not tgz.is_file():
                 row["why"] = "导出包不在了"
-            elif m.get("files") != dir_digest(ws):
+            elif m.get("files") != {k: v for k, v in dir_digest(ws).items() if k not in (m.get("excluded") or [])}:
                 row["why"] = "导出之后归档内容变过（或不完整）"
             else:
                 row.update(ok=True, why=f"导出包 {tgz.name}", export=str(tgz))

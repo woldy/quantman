@@ -19,11 +19,15 @@ dashboard 会话与命令行研究拿到的是同一套环境。2026-12-12 实�
 from __future__ import annotations
 
 import importlib
+import logging
 import os
+import re
+import stat
 from pathlib import Path
 
 from .agent import engine_env
 from .bootstrap import CONFIG_NAME
+from .llm import mask_key
 from .paths import data_root
 
 # 上游控制面（helmopc_webui.api.app）的 lifespan 里有段启动引导 opc_bootstrap.bootstrap()：把包内的岗位主
@@ -36,6 +40,59 @@ from .paths import data_root
 # 里：不进用户的全局环境 / shell 配置，也不写进引擎环境（引擎不读它，没必要跟着下发）。
 # 上游哪天把它改名或拆掉，tests/test_white_label.py 会红——那时改这里，别去改上游，也别在用例里把开关补上。
 OPC_SYNC_DISABLE_ENV = "HELMOPC_TEST_NO_OPC_SYNC"
+
+# 访问日志一条里「名字像密钥」的查询参数：token / api_key / key / access_token / secret / password / sig / auth
+_SECRET_IN_URL = re.compile(r"(?i)([?&][^&=#\s]*(?:token|key|secret|passw|sig|auth)[^&=#\s]*=)([^&\s\"]+)")
+
+
+class RedactAccessLog(logging.Filter):
+    """访问日志里 URL 携带的令牌只留指纹。
+
+    上游控制面留着 ``?token=`` 这条兼容通道（EventSource 这类带不了请求头的客户端用的老办法），uvicorn 的访问日志
+    会把整条 URL 原样记下来——2026-12-21 金丝雀实测：``GET /api/qm/health?token=<令牌> HTTP/1.1`` 一字不差进了日志，
+    而日志（journal、docker logs）能读的人比 0600 的令牌文件多。不关访问日志（运维要看），记的时候掩掉。
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        # 只改路径那一个参数，不动 args 的结构：uvicorn 的 AccessFormatter 按「地址、方法、整条路径、协议版本、状态码」
+        # 五元组拆 args——把 msg 换成整句、args 置空会让它拆包失败，那条访问日志就整条丢了（2026-12-21 实测踩到）。
+        args = record.args
+        if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str):
+            path = _SECRET_IN_URL.sub(lambda m: m.group(1) + mask_key(m.group(2)), args[2])
+            if path != args[2]:
+                record.args = (args[0], args[1], path, args[3], args[4])
+        return True
+
+
+def quiet_server_token(root: Path) -> bool:
+    """首次启动不把访问令牌打到标准输出；这次新建了令牌文件返回 True。
+
+    上游只在「第一次生成机生令牌」时把令牌整串打印一次，之后 stdout 去哪儿（journal、docker logs、nohup.out），
+    令牌就在哪儿。这里抢在它前面把 ``<数据根>/var/server_token`` 建好（同样是 ``secrets.token_urlsafe(32)``、0600）：
+    上游看到文件已存在就直接读、不再打印，宽限期照旧从文件修改时间起算 14 天。
+    已有令牌文件、或 ``config.yaml`` 里人配了 ``server.token``（上游对它不打印）时不做任何事。
+    """
+    import secrets
+
+    token_file = root / "var" / "server_token"
+    if token_file.exists():
+        return False
+    cfg = root / CONFIG_NAME
+    if cfg.is_file():
+        import yaml
+
+        try:
+            data = yaml.safe_load(cfg.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError:
+            data = {}
+        if isinstance(data.get("server"), dict) and str(data["server"].get("token") or "").strip():
+            return False
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = token_file.with_name(token_file.name + ".tmp")
+    tmp.write_text(secrets.token_urlsafe(32) + "\n", encoding="utf-8")
+    os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)          # 0600：与上游自己生成时一致
+    os.replace(tmp, token_file)
+    return True
 
 
 def serve_env(root: Path) -> dict[str, str]:
@@ -96,5 +153,9 @@ def serve(root: Path | None = None, *, host: str | None = None, port: int | None
     bind_host = host or CONFIG.server.host
     bind_port = port or CONFIG.server.port
     print(f"QuantMan → http://{bind_host}:{bind_port}（数据根 {root}）", flush=True)
+    token_is_new = quiet_server_token(root)
+    logging.getLogger("uvicorn.access").addFilter(RedactAccessLog())
+    if token_is_new:
+        print(f"访问令牌已生成：{root / 'var' / 'server_token'}（0600；面板要令牌时在本机看它，不在这里打印）", flush=True)
     uvicorn.run(app, host=bind_host, port=bind_port, log_level="info")
     return 0

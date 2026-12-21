@@ -116,14 +116,23 @@ def parse_task(text: str, source: str = "") -> Task:
     title = str(meta.get("title") or "").strip()
     gate = str(meta.get("gate") or "").strip()
     writes = str(meta.get("writes") or "").strip()
-    needs = [str(x).strip() for x in (meta.get("needs") or []) if str(x).strip()]
+    needs_raw = meta.get("needs") or []
+    if not isinstance(needs_raw, (list, tuple)):
+        raise TaskError(f"{source}：needs 须是列表（收到 {type(needs_raw).__name__}）")
+    needs = [str(x).strip() for x in needs_raw if str(x).strip()]
     domain = str(meta.get("domain") or "").strip()
     budget = meta.get("budget") if isinstance(meta.get("budget"), dict) else {}
-    max_turns = int(budget.get("max_turns") or 0)
-    max_backtests = int(budget.get("max_backtests") or 0)
-    max_tokens = int(budget.get("max_tokens") or 0)
-    max_resumes = int(budget.get("max_resumes") or 0)
-    task_timeout_s = int(budget.get("task_timeout_s") or 0)
+    try:
+        max_turns = int(budget.get("max_turns") or 0)
+        max_backtests = int(budget.get("max_backtests") or 0)
+        max_tokens = int(budget.get("max_tokens") or 0)
+        max_resumes = int(budget.get("max_resumes") or 0)
+        task_timeout_s = int(budget.get("task_timeout_s") or 0)
+    except (TypeError, ValueError, OverflowError) as e:
+        # 用户手改任务书：``max_turns: x`` / ``1e999`` / 列表——此前 int() 的 ValueError 直接冒出去，
+        # 而 scan_tasks 只接 TaskError，一份坏文件让整个任务库读不出来（2026-12-20 全面测试班实测）
+        raise TaskError(f"{source}：budget.max_turns / max_backtests / max_tokens / max_resumes / task_timeout_s "
+                        f"须是整数（{e}）") from e
     if min(max_turns, max_backtests, max_tokens, max_resumes, task_timeout_s) < 0:
         raise TaskError(f"{source}：budget.max_turns / max_backtests / max_tokens / max_resumes / "
                         "task_timeout_s 不能为负")
@@ -173,6 +182,10 @@ def scan_tasks(root: Path | None = None) -> tuple[list[Task], list[str]]:
                 raise TaskError(f"{f}：文件名与 id 不一致（{t.id}）")
         except TaskError as e:
             problems.append(str(e))
+            continue
+        except (ValueError, TypeError, OverflowError, AttributeError) as e:
+            # 兜底：parse_task 漏接的字段类型错误也不许拖垮整个任务库（契约见上）
+            problems.append(f"{f}：解析出错（{type(e).__name__}: {e}）")
             continue
         except (OSError, UnicodeDecodeError) as e:
             problems.append(f"{f}：读不出（{e}）")
