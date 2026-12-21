@@ -43,6 +43,9 @@ SKIP_DIRS = {"open", "options", "jobs"}          # data/ 下另有专门入口�
 CACHE_NAMES = {"panel.parquet"}
 CACHE_PREFIXES = ("adj_factor-",)
 MAX_CSV_SCAN_BYTES = 200 * 1024 * 1024            # 再大的 CSV 只列表头与大小，不数行
+# 数代码、算时间范围要把整表读进来，而目录每次都被界面轮询：再大的文件（以及缓存文件）只给 parquet 元数据里的行数与列。
+# 线上实测：数据区里 34 MB 的复权因子缓存（1900 万行）每次让总目录多花 4 秒。
+FILE_STATS_MAX_BYTES = 16 * 1024 * 1024
 STALE_DAYS = 7
 MARKET_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 STEM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
@@ -134,29 +137,34 @@ def _options_entry(p: Path) -> dict[str, Any]:
 
 def _file_entry(rel: str, p: Path) -> dict[str, Any]:
     kind = "cache" if p.name in CACHE_NAMES or p.name.startswith(CACHE_PREFIXES) else "file"
+    size = p.stat().st_size
+    deep = kind != "cache" and size <= FILE_STATS_MAX_BYTES
     entry: dict[str, Any] = {"id": f"file:{rel}", "kind": kind, "name": rel, "path": f"data/{rel}", "format": p.suffix.lstrip("."),
-                             "size": p.stat().st_size, "updated": _iso(p.stat().st_mtime), "deletable": True,
+                             "size": size, "updated": _iso(p.stat().st_mtime), "deletable": True,
                              "auditable": kind == "file"}
     if kind == "cache":
-        entry["note"] = "缓存（看行情时自动生成，删了会重建）"
+        entry["note"] = "缓存（看行情时自动生成，删了会重建）；只给行数与列，不做全表统计"
+    elif not deep:
+        entry["note"] = f"超过 {FILE_STATS_MAX_BYTES // 1024 // 1024} MB，只给行数与列，不数代码、不算时间范围"
     if p.suffix == ".parquet":
         pf = pq.ParquetFile(p)
         types = {f.name: str(f.type) for f in pf.schema_arrow}
         entry.update(rows=int(pf.metadata.num_rows), columns=list(types), types=types)
-        cols = [c for c in (_pick(list(types), TIME_COLS), _pick(list(types), CODE_COLS)) if c]
-        entry.update(_stats(pd.read_parquet(p, columns=cols), cols[0] if cols else None, cols[1] if len(cols) > 1 else None))
+        if deep:
+            cols = [c for c in (_pick(list(types), TIME_COLS), _pick(list(types), CODE_COLS)) if c]
+            entry.update(_stats(pd.read_parquet(p, columns=cols), cols[0] if cols else None, cols[1] if len(cols) > 1 else None))
     elif p.suffix in (".csv", ".tsv"):
         sep = "\t" if p.suffix == ".tsv" else ","
         head = pd.read_csv(p, nrows=500, sep=sep)
         entry["columns"] = [str(c) for c in head.columns]
         entry["types"] = {str(c): str(t) for c, t in head.dtypes.items()}
         time_col, code_col = _pick(entry["columns"], TIME_COLS), _pick(entry["columns"], CODE_COLS)
-        if p.stat().st_size <= MAX_CSV_SCAN_BYTES:
+        if size <= MAX_CSV_SCAN_BYTES:
             with open(p, "rb") as fh:
                 lines = sum(1 for _ in fh)
             entry["rows"] = max(0, lines - 1)
             use = [c for c in (time_col, code_col) if c]
-            if use:
+            if deep and use:
                 entry.update(_stats(pd.read_csv(p, usecols=use, sep=sep), use[0], use[1] if len(use) > 1 else None))
         else:
             entry["rows"] = None
@@ -429,12 +437,14 @@ def _hub_entries(errors: list[dict[str, str]]) -> list[dict[str, Any]]:
     signature = {name: {f: [m.get("years"), m["files"], m.get("rows"), m.get("size"), m.get("updated")]
                         for f, m in freqs.items()} for name, freqs in layout}
     sampled = _load_sampled(tag, signature)
+    known = len(sampled)
     deadline = time.monotonic() + HUB_SAMPLE_BUDGET_S
     entries = [_hub_market_entry(name, freqs, sampled, root, errors, deadline) for name, freqs in layout]
     tables = _hub_tables_entry()
     if tables is not None:
         entries.append(tables)
-    _save_sampled(tag, signature, sampled)
+    if len(sampled) != known:            # 这次真新读了（或新记住了一个坏分片）才写缓存；命中时不碰文件
+        _save_sampled(tag, signature, sampled)
     return entries
 
 

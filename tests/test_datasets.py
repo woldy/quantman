@@ -133,7 +133,15 @@ def test_catalog_lists_three_kinds_of_data_without_machine_paths(tmp_path, monke
     assert opt["rows"] == 2 and opt["range"] == ["2024-01-01", "2024-01-02"] and opt["codes"] == 2 and opt["by_exchange"] == {"SSE": 1, "SZSE": 1}
     csv = by_id["file:sub/my.csv"]
     assert csv["rows"] == 2 and csv["codes"] == 2 and csv["columns"] == ["time", "code", "close"] and csv["kind"] == "file"
-    assert by_id["file:panel.parquet"]["kind"] == "cache" and "缓存" in by_id["file:panel.parquet"]["note"]
+    panel = by_id["file:panel.parquet"]
+    assert panel["kind"] == "cache" and "缓存" in panel["note"] and "不做全表统计" in panel["note"]
+    assert panel["rows"] == 11 and panel["columns"][:2] == ["time", "code"], "缓存文件只给 parquet 元数据里的行数与列"
+    assert "range" not in panel and "codes" not in panel, "不数代码、不算时间范围：线上数据区里 34 MB 的复权因子缓存曾让总目录每次多花 4 秒"
+    # 普通文件超过阈值也一样只给行数与列（数代码、算时间范围要读整表，而目录每次都被界面轮询）
+    with monkeypatch.context() as m:
+        m.setattr(LD, "FILE_STATS_MAX_BYTES", 10)
+        big = {d["id"]: d for d in LD.catalog({}, tmp_path)["datasets"]}["file:sub/my.csv"]
+    assert big["rows"] == 2 and "range" not in big and "codes" not in big and "只给行数与列" in big["note"]
     assert [e["path"] for e in rec["errors"]] == ["data/broken.parquet"], "坏文件点名，不拖垮整张表"
     assert LD._scrub(f"读不了 {home}/data/x.csv（{home.resolve()}/data/x.csv）", home, "（数据根）") == "读不了 （数据根）/data/x.csv（（数据根）/data/x.csv）", \
         "报错原文里的数据根路径一律抹掉"
@@ -294,8 +302,10 @@ def test_hub_samples_are_cached_by_shard_signature_and_refreshed_when_data_chang
         return orig(d, years, name)
 
     monkeypatch.setattr(LD, "_sample_market", counted)
+    os.utime(cache, (1000000, 1000000))                       # 记下缓存文件的修改时间：命中时不该被重写
     again = {d["id"]: d for d in LD.catalog({}, tmp_path)["datasets"]}["hub:cn_index"]
     assert again["range"] == first["range"] and calls == [], "分片签名没变：不重读"
+    assert cache.stat().st_mtime == 1000000, "缓存命中时不碰缓存文件（线上每次轮询都重写一遍是白耗）"
     latest = market / "kline" / "codebased" / "cn_index" / "1d" / "2024.parquet"
     df = pd.read_parquet(latest)
     extra = df.tail(1).assign(time=pd.Timestamp("2024-01-10", tz="Asia/Shanghai"))
