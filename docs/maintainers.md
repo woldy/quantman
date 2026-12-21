@@ -14,6 +14,9 @@
 - **新版本号**：如 `0.1.4`（只递增补丁号；升次版本号走下面的手工步骤）。
 - **这一版含什么**：一段话。它原样写进变更记录的引言，第一行用作合并请求的标题与标签说明。
 
+前置：仓库的 Settings → Actions → General → Workflow permissions 里要勾着「Allow GitHub Actions to create and
+approve pull requests」（缺省令牌权限保持只读即可）——发版请求是由流程自己开的，没勾时停在开请求那一步并指路。
+
 点下去之后流程自己做：
 
 1. **改版本号**：`scripts/release.py bump` 把「当前版本」的写法按清单整体换成新版本号（逐文件报告出现次数），
