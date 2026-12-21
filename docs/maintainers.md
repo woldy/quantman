@@ -82,7 +82,7 @@
 | `site/docs/index.md`、`site/docs/en/index.md` | 当前版本、发布页链接、wheel 文件名 |
 | `docs/deploy.md` | 镜像标签示例、签名核对示例里的 `refs/tags/vX` |
 | `docs/compatibility.md`、`GOVERNANCE.md`、`SECURITY.md` | 版本行、支持窗口的「当前 vX」、最新正式版本 |
-| `site/docs/public/badges/release.svg` | `.venv/bin/python site/scripts/make_badges.py`（漏了它徽章用例会红） |
+| `site/docs/public/badges/release.svg` | `.venv/bin/python site/scripts/make_badges.py`（量字宽要用 DejaVu Sans：`apt install fonts-dejavu-core`，或加 `--font` 指一份；漏了它徽章用例会红） |
 
 `CHANGELOG.md`：把 `## [Unreleased]` 改成 `## [X.Y.Z] — <发版日期>`，顶上加一段引言说明这一版含什么，再留一个空的 `[Unreleased]`。
 

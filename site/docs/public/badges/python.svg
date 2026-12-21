@@ -1,14 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="121" height="20" role="img" aria-label="python: 3.11 | 3.12">
+<svg xmlns="http://www.w3.org/2000/svg" width="118" height="20" role="img" aria-label="python: 3.11 | 3.12">
   <title>python: 3.11 | 3.12</title>
-  <clipPath id="r-python"><rect width="121" height="20" rx="3" fill="#fff"/></clipPath>
+  <clipPath id="r-python"><rect width="118" height="20" rx="3" fill="#fff"/></clipPath>
   <g clip-path="url(#r-python)">
     <rect width="48" height="20" fill="#555"/>
-    <rect x="48" width="73" height="20" fill="#007ec6"/>
+    <rect x="48" width="70" height="20" fill="#007ec6"/>
   </g>
   <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="110">
     <text x="240" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="380">python</text>
     <text x="240" y="140" transform="scale(.1)" textLength="380">python</text>
-    <text x="840" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="630">3.11 | 3.12</text>
-    <text x="840" y="140" transform="scale(.1)" textLength="630">3.11 | 3.12</text>
+    <text x="830" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="600">3.11 | 3.12</text>
+    <text x="830" y="140" transform="scale(.1)" textLength="600">3.11 | 3.12</text>
   </g>
 </svg>
