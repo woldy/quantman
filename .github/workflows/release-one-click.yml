@@ -54,6 +54,14 @@ jobs:
     permissions:
       contents: write          # 推发版分支
       pull-requests: write     # 开请求
+    # 交给后面的作业（ship / verify 读 needs.prepare.outputs.*）。步骤交出的值要在这里转交，否则后面读到的是空字符串——
+    # 第一次真发版（v0.1.4）就停在这里：ship 拿到的 PR / VERSION / TAG_MESSAGE / BRANCH 全是空的；四次演练都只走到开请求，
+    # 这一段没跑过。tests/test_ci_tooling.py 对全部工作流守住「读谁的就登记在谁的 outputs 里」。
+    outputs:
+      pr: ${{ steps.pr.outputs.pr }}
+      version: ${{ steps.bump.outputs.version }}
+      tag_message: ${{ steps.bump.outputs.tag_message }}
+      branch: ${{ steps.bump.outputs.branch }}
     env:
       TZ: Asia/Shanghai        # 发版日期按维护者的时区算（运行机缺省是 UTC）
       VERSION: ${{ inputs.version }}
@@ -177,7 +185,9 @@ jobs:
 
   verify:
     name: 发完核对 · 发布页附件 / PyPI 文件摘要与项目说明 / 镜像标签
-    needs: ship
+    # 版本号是从 prepare 交出来的：只依赖 ship 时读不到 needs.prepare.outputs.version（不在 needs 里的作业，读了也是空字符串）。
+    # prepare 在 ship 开跑前就已经结束，这里多列一个依赖不改变先后。
+    needs: [prepare, ship]
     if: ${{ !inputs.rehearsal }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
