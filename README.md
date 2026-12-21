@@ -163,7 +163,7 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 
 | 能力 | 状态 |
 |---|---|
-| 命令行 23 个子命令（逐条见[命令行参考](docs/cli.md)）：环境 `doctor` / `init` / `serve`（`web` 为别名）/ `status`；模型 `model`（含端点池）；研究 `research` / `task` / `gate`（check / verify / seal）/ `sessions` / `cost` / `ctx` / `archive` / `lesson` / `bench`；数据与扩展 `data` / `lab` / `tools` / `mcp` / `demo` / `finhack --` / `helmopc --`（别名 `loadn --`） | 已实现 |
+| 命令行 24 个子命令（逐条见[命令行参考](docs/cli.md)）：环境 `doctor` / `init` / `serve`（`web` 为别名）/ `status`；模型 `model`（含端点池）；研究 `research` / `task` / `gate`（check / verify / seal）/ `sessions` / `cost` / `ctx` / `archive` / `lesson` / `bench`；数据与扩展 `data` / `files` / `lab` / `tools` / `mcp` / `demo` / `finhack --` / `helmopc --`（别名 `loadn --`） | 已实现 |
 | `lab`（定价 / 资产定价 / 组合 / 波动率 / 期权 / 多资产数据）与 `data`（期权行情采集 / 导入 / 现状）：数值栈各配方两套引擎互验（纯 Python 对 QuantLib 到 1e-9） | 已实现，合成数据与真实数据两套用例 |
 | dashboard：十个入口（研究：任务库 / 直接对话 / 研究记录 / 教训；能力：它能做什么 / 基准；系统：定时任务 / 成本 / 设置）；研究记录三种看法（全部记录 / 案例 / 按问题）；研究、对话、问题、对比共用一种详情页（结果 / 过程 / 证据 / 文件 / 上下文）；直接对话（新建 + 实时流 + 发消息 + **历史回看** + 任务清单 + **计划卡** + **审批卡** + 产物预览 + 文件上传）；会话改名 / 删除；定时任务；成本面板；设置页（含端点池）；内置引擎的原始记录（折叠在「它能做什么」页尾）；明暗主题 | 已实现 |
 | 内置任务用真实模型实跑：股票研究 13 个 + 多品种 11 个，全部过门禁（期权隐含波动率曲面、备兑与领口、期货 CTA、期货期限结构、协整配对、三因子、风险平价、基金风格、GARCH 目标波动、可转债双低、跨资产、收益率曲线） | 已实跑，见 [给它任务](docs/tasks.md#实跑记录2026-12-12) |

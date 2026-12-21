@@ -278,6 +278,41 @@ def build_parser() -> argparse.ArgumentParser:
     jh.add_argument("--home", help="数据根")
     jh.add_argument("--json", action="store_true", help="输出 JSON")
 
+    p = sub.add_parser("files", help="全局文件管理：跨研究运行、会话、数据区、任务书检索文件（list / usage），"
+                                   "下载以外的操作：删除进回收站（delete）、恢复（restore）、看回收站（trash）、"
+                                   "把文件放进数据区（import）")
+    fsub = p.add_subparsers(dest="fcmd")
+    fl = fsub.add_parser("list", help="检索：关键字、区域、工作区 / 会话、扩展名；按时间 / 大小 / 名字排")
+    fl.add_argument("--area", choices=["research", "sessions", "data", "tasks"], help="只看一个区域（缺省全部）")
+    fl.add_argument("--q", default="", help="路径里的关键字（不分大小写）")
+    fl.add_argument("--ws", default="", help="只看某个研究工作区 / 会话")
+    fl.add_argument("--ext", default="", help="扩展名，如 csv")
+    fl.add_argument("--limit", type=int, default=100, help="最多列多少条（缺省 %(default)s）")
+    fl.add_argument("--offset", type=int, default=0, help="跳过前面多少条（翻页用）")
+    fl.add_argument("--sort", choices=["mtime", "size", "name"], default="mtime")
+    fl.add_argument("--json", action="store_true", help="输出 JSON")
+    fl.add_argument("--home", help="数据根")
+    fu = fsub.add_parser("usage", help="各区域占多少、最大的几个工作区 / 会话与文件")
+    fu.add_argument("--top", type=int, default=10, help="最大的列几个（缺省 %(default)s）")
+    fu.add_argument("--json", action="store_true", help="输出 JSON")
+    fu.add_argument("--home", help="数据根")
+    fd = fsub.add_parser("delete", help="把文件移进回收站（能恢复）；在跑的研究、只读区域、系统文件不删")
+    fd.add_argument("--item", action="append", nargs=2, metavar=("AREA", "PATH"), required=True,
+                    help="要删的：区域 + 路径（quantman files list 里的 path），可以给多组")
+    fd.add_argument("--json", action="store_true", help="输出 JSON")
+    fd.add_argument("--home", help="数据根")
+    fr = fsub.add_parser("restore", help="从回收站恢复到原处（原处已有东西时不覆盖）")
+    fr.add_argument("id", help="回收站条目编号（quantman files trash 里的）")
+    fr.add_argument("--home", help="数据根")
+    ft = fsub.add_parser("trash", help="回收站：从哪删的、什么时候、多大")
+    ft.add_argument("--json", action="store_true", help="输出 JSON")
+    ft.add_argument("--home", help="数据根")
+    fi = fsub.add_parser("import", help="把一个文件放进数据区（data/uploads/）：CSV / parquet 会出现在数据集总目录里；不覆盖同名文件")
+    fi.add_argument("file", help="要放进去的文件")
+    fi.add_argument("--name", help="放进去以后叫什么（缺省沿用原文件名）")
+    fi.add_argument("--json", action="store_true", help="输出 JSON")
+    fi.add_argument("--home", help="数据根")
+
     p = sub.add_parser("archive", help="研究工作区的归档与清理：list 看现状 / prune 按规则归档（默认只预演）/ "
                                    "export 导出 / purge 删掉有导出且逐文件核对一致的归档")
     asub = p.add_subparsers(dest="acmd")
@@ -1140,6 +1175,82 @@ def _data_catalog_cmd(args: argparse.Namespace) -> int:
         return 2
 
 
+def _files_cmd(args: argparse.Namespace) -> int:
+    """quantman files：全局文件的检索、占用、删除（进回收站）、恢复、导入数据区。"""
+    from . import fileindex
+
+    home = _home(args) or data_root()
+
+    def emit(rec: object) -> None:
+        print(json.dumps(rec, ensure_ascii=False, indent=2, default=str))
+
+    try:
+        if args.fcmd == "list":
+            rec = fileindex.list_files(home, area=args.area, q=args.q, ext=args.ext, ws=args.ws, limit=args.limit,
+                                       offset=args.offset, sort=args.sort)
+            if args.json:
+                emit(rec)
+            else:
+                for e in rec["items"]:
+                    tag = "" if e["deletable"] else f"（不可删：{e['why']}）"
+                    print(f"[{fileindex.AREAS[e['area']]['label']}] {e['path']}  {_human(e['size'])}  "
+                          f"{e['mtime'][:16].replace('T', ' ')}{tag}")
+                tail = f"共 {rec['total']} 条，显示 {len(rec['items'])} 条（从第 {rec['offset'] + 1} 条起）"
+                if rec["truncated"]:
+                    tail += f"；这些区域文件太多没列全：{'、'.join(rec['truncated'])}"
+                print(tail)
+            return 0
+        if args.fcmd == "usage":
+            rec = fileindex.usage(home, top=args.top)
+            if args.json:
+                emit(rec)
+            else:
+                for a in rec["areas"].values():
+                    print(f"{a['label']:<6} {a['files']:>6} 个文件  {_human(a['bytes']):>10}" + ("（没列全）" if a["truncated"] else ""))
+                if rec["biggest_workspaces"]:
+                    print("最大的工作区 / 会话：" + "、".join(f"{w['ws'][:40]}（{_human(w['bytes'])}）" for w in rec["biggest_workspaces"][:5]))
+                if rec["biggest_files"]:
+                    print("最大的文件：" + "、".join(f"{f['path'][-60:]}（{_human(f['size'])}）" for f in rec["biggest_files"][:5]))
+            return 0
+        if args.fcmd == "delete":
+            rec = fileindex.delete(home, [{"area": a, "path": p} for a, p in args.item])
+            if args.json:
+                emit(rec)
+            else:
+                for m in rec["moved"]:
+                    print(f"已移进回收站：[{m['area']}] {m['path']}  恢复：quantman files restore {m['trash']}")
+                for r in rec["refused"]:
+                    print(f"没删：[{r['area']}] {r['path']} — {r['reason']}")
+            return 1 if rec["refused"] else 0
+        if args.fcmd == "restore":
+            print(f"已恢复到 {fileindex.restore(home, args.id)}")
+            return 0
+        if args.fcmd == "import":
+            src = Path(args.file).expanduser()
+            if not src.is_file():
+                print(f"quantman files：没有这个文件：{args.file}", file=sys.stderr)
+                return 2
+            rec = fileindex.upload(home, args.name or src.name, src.read_bytes())
+            if args.json:
+                emit(rec)
+            else:
+                print(f"已放进数据区：data/{rec['path']}（{_human(rec['size'])}）；数据集目录里会多一条 file:{rec['path']}")
+            return 0
+        rows = fileindex.trash_list(home)
+        if args.json:
+            emit(rows)
+        else:
+            for it in rows:
+                note = "（旧式：整次研究，要捞回就手工挪回 research/）" if it.get("legacy") else ""
+                print(f"{it['id']}  {it['original']}  {_human(it.get('size'))}  {it.get('deleted_at') or '—'}{note}")
+            if not rows:
+                print("回收站是空的")
+        return 0
+    except fileindex.FileError as e:
+        print(f"quantman files：{e}", file=sys.stderr)
+        return 2
+
+
 def _data_cmd(args: argparse.Namespace) -> int:
     """quantman data：期权行情采集 / 导入 / 现状（都经数值解释器执行）。"""
     home = _home(args) or data_root()
@@ -1892,6 +2003,8 @@ def _dispatch(argv: list[str] | None = None) -> int:
         return _lab_cmd(args)
     if args.cmd == "data":
         return _data_cmd(args)
+    if args.cmd == "files":
+        return _files_cmd(args)
     if args.cmd == "archive":
         return _archive_cmd(args)
     if args.cmd == "model":

@@ -32,7 +32,7 @@ HelmOPC 是上游，改它等于给自己造一个分叉，升级一次崩一次
 
 ```
 quantman/
-  cli.py            命令行入口（23 个子命令，逐条见 docs/cli.md）
+  cli.py            命令行入口（24 个子命令，逐条见 docs/cli.md）
   bootstrap.py      init：建数据根、写 config.yaml、装 packs、自建 finhack 项目
   agent.py          命令行研究：拼引擎环境、写任务书、跑引擎、落事件流
   llm.py            模型端点：解析 / 写入 / 验证 / 预设（CLI 与 dashboard 共用）
