@@ -9,7 +9,10 @@
 | 要改镜像里的东西，或需要 arm64 镜像 | 路三（从源码构建） |
 | 要改代码 | 路四（源码检出 + 可编辑安装） |
 
-**最省事的安装**：`pip install quantman`（Python 3.11+）。要改代码、要改镜像里的东西，用下面的路三 / 路四；别的渠道出现的同名包不是本项目发布的。
+**最省事的安装**：`pip install "quantman[lab,lab-quantlib,open-data]"`（Python 3.11+；方括号里是数值栈、QuantLib 与开源行情接口，不要的去掉）。
+只装核心（不带方括号）也能用——配好模型端点就能对话、能跑研究——但没有数值栈（算不了指标、跑不了 `lab` 配方）、拉不了开源行情、
+生成不了示例行情；缺的时候命令会按你的安装形态提示该装哪一组。要改代码、要改镜像里的东西，用下面的路三 / 路四；
+别的渠道出现的同名包不是本项目发布的。
 
 ## 路一：一键脚本（预构建镜像，最省事）
 
@@ -34,7 +37,7 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 ## 路二：pip 安装（PyPI；不用源码，也不用 Node）
 
 界面与工具包都打在 wheel 里：装完 `quantman init` 不会报「未找到 packs/」，首页不是占位页。
-**最省事**：`pip install quantman`（0.1.1 起已上 PyPI）。要核对校验和或装指定版本，从
+**最省事**：`pip install "quantman[lab,lab-quantlib,open-data]"`（0.1.1 起已上 PyPI）。要核对校验和或装指定版本，从
 [发布页](https://github.com/woldy/quantman/releases/tag/v0.1.4) 下载 `quantman-0.1.4-py3-none-any.whl` 与 `SHA256SUMS`，在下载目录里：
 
 ```bash
@@ -50,7 +53,8 @@ python3.12 -m venv .venv                                       # 要 Python 3.11
 
 两处容易让人以为装坏了、其实属预期：没装 finhack 时 `quantman init` 会跳过建 finhack 项目（打一行 ⚠ 提示，退出码 0；
 不想看到提示加 `--skip-finhack`）；`quantman serve` 启动时会把自动生成的访问令牌打到终端（文件是数据根下的 `var/server_token`，
-权限 0600）——本机回环访问在宽限期内不需要令牌，从别的机器访问时按页面提示输入它。
+权限 0600）——本机回环访问在宽限期内不需要令牌，从别的机器访问时按页面提示输入它（宽限期是令牌文件生成后的 14 天；
+结束后本机访问也要令牌：`cat ~/.quantman/var/server_token`）。
 
 Windows：`python3.12` → `py -3.12`，`.venv/bin/` → `.venv\Scripts\`。要独立裁判或港美股数据，安装时把 extras 加进同一个方括号
 （`lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf`）。
@@ -152,6 +156,7 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 
 | `QUANTMAN_UNIT` | 线上目录合并后自动重启时操作的服务单元（`deploy/restart-online.sh`） | `quantman.service` | 只在钩子脚本里读；怎么挂见[部署](deploy.md) |
 | `QUANTMAN_SERVER_TOKEN` | 自动重启后核对健康用的访问令牌文件 | `~/.quantman/var/server_token` | 只读文件、不打印；读不到就不重启（重启之后没法核对） |
+| `QUANTMAN_TRUST_PROXY` | 经反向代理访问时，按请求头 `X-Forwarded-For` 判定访问来源 | 不设：按连接的对端地址算 | 转发器在同一台机器上、会带这个头时才设（任何非空值）；不设时控制面只看得到代理的回环地址，分不出本机与外网 |
 
 标「内部变量」的三行不面向用户：两行由 `quantman init` 写进配置、启动引擎时再注入，一行由控制面下发任务时设——列在这里只为源码读到的每个变量都有出处，不用手设。
 这张表由用例守着（`tests/test_docs_consistency.py`）：源码或部署脚本里新读一个变量而没写进表，测试直接判红。
@@ -226,6 +231,7 @@ Ubuntu 22.04 自带的是 3.10，`python3.12` 找不到时先装：`sudo add-apt
 **远程访问要令牌**
 容器内服务监听 `0.0.0.0`，非回环地址强制要访问令牌：`docker compose exec quantman cat /data/var/server_token`；
 用域名或 IP 访问还要把它加进 `/data/config.yaml` 的 `server.extra_hosts`，改完重启容器。
+经 nginx / caddy 这类反向代理转发时，控制面只看得到代理的回环地址——要让它分得清外网，给服务设 `QUANTMAN_TRUST_PROXY=1`（转发器须带 `X-Forwarded-For`）；不设的话宽限期（14 天）内从外网访问也会被当成本机放行。过了宽限期一律要令牌。
 
 **想从自己的 IDE / agent 里用 QuantMan**
 `quantman mcp` 把它作为 MCP stdio 服务暴露出去（只读 + 下发任务）：在客户端的 MCP 配置里写

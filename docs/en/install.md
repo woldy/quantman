@@ -11,7 +11,11 @@ Four routes, easiest first. Each one says how to confirm it worked; if something
 | Want to change what is inside the image, or need an arm64 image | Route 3 (build from source) |
 | Want to change the code | Route 4 (source checkout + editable install) |
 
-**The easiest install**: `pip install quantman` (Python 3.11+). To change the code or the image, use routes 3 / 4 below; a package of that name on another channel is not published by this project.
+**The easiest install**: `pip install "quantman[lab,lab-quantlib,open-data]"` (Python 3.11+; the brackets add the numerical stack, QuantLib and the open-data interfaces — drop what you do not need).
+The bare `pip install quantman` also works — chat and research run once an endpoint is configured — but it has no numerical stack
+(no indicators, no `lab` recipes), cannot download open data and cannot generate the demo data; when something is missing, the command
+tells you which group to install for your install form. To change the code or the image, use routes 3 / 4 below; a package of that name on
+another channel is not published by this project.
 
 ## Route 1: one-line script (prebuilt image — the easiest)
 
@@ -40,7 +44,7 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 ## Route 2: pip install (PyPI; no source checkout, no Node)
 
 The dashboard and the tool packs are inside the wheel: after installing, `quantman init` does not report "packs/ not found"
-and the home page is not a placeholder. **The easiest way**: `pip install quantman` (on PyPI since 0.1.1). To verify checksums
+and the home page is not a placeholder. **The easiest way**: `pip install "quantman[lab,lab-quantlib,open-data]"` (on PyPI since 0.1.1). To verify checksums
 or install a pinned version, download `quantman-0.1.4-py3-none-any.whl` and `SHA256SUMS` from the
 [release page](https://github.com/woldy/quantman/releases/tag/v0.1.4) and, in the download directory:
 
@@ -58,7 +62,8 @@ python3.12 -m venv .venv                                       # Python 3.11–3
 Two things look like a broken install but are expected: without finhack, `quantman init` skips creating the finhack project
 (one ⚠ line, exit code 0; add `--skip-finhack` to silence it); `quantman serve` prints the auto-generated access token at
 startup (the file is `var/server_token` under the data root, mode 0600) — loopback access needs no token during the grace
-period; from another machine, enter it when the page asks.
+period; from another machine, enter it when the page asks. The grace period is the 14 days after the token file was created;
+once it ends, loopback access needs the token too (`cat ~/.quantman/var/server_token`).
 
 Windows: `python3.12` → `py -3.12`, `.venv/bin/` → `.venv\Scripts\`. For the independent referees or HK/US data, add the extras
 inside the same brackets (`lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf`).
@@ -243,6 +248,9 @@ When `8793` (dashboard) or `5000` (finhack service) is taken, set `QUANTMAN_PORT
 Inside the container the service listens on `0.0.0.0`; non-loopback addresses require an access token:
 `docker compose exec quantman cat /data/var/server_token`. To reach it by domain name or IP, also add that name to
 `server.extra_hosts` in `/data/config.yaml`, then restart the container.
+Behind a reverse proxy (nginx, caddy) the control plane only sees the proxy's loopback address — set `QUANTMAN_TRUST_PROXY=1` on the
+service (the proxy must send `X-Forwarded-For`) so it can tell external clients apart; without it, external requests are treated as
+loopback during the grace period (14 days). After the grace period a token is always required.
 
 **Using QuantMan from your own IDE / agent**
 `quantman mcp` exposes it as an MCP stdio server (read-only + launch tasks): put

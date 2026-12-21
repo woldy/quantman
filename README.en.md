@@ -77,7 +77,7 @@ finish only: no report and no gate verdict file) and
 `quantman task list` shows the built-in tasks. Containers configure the endpoint through
 `HELMOPC_PROVIDER / HELMOPC_BASE_URL / HELMOPC_API_KEY / HELMOPC_MODEL` (see `.env.example`).
 
-`pip install quantman` (Python 3.11+). The wheel and the source archive are also on the [release page](https://github.com/woldy/quantman/releases/latest).
+`pip install "quantman[lab,lab-quantlib,open-data]"` (Python 3.11+; drop the brackets for the bare core — chat and research work, but there is no numerical stack and no open-data download). The wheel and the source archive are also on the [release page](https://github.com/woldy/quantman/releases/latest).
 
 ### Install from source (developers)
 

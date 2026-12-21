@@ -79,7 +79,7 @@ sha256sum -c SHA256SUMS --ignore-missing            # 核对下载的文件没�
 `quantman task list` 看内置的量化投研任务。容器部署用环境变量配端点：
 `HELMOPC_PROVIDER / HELMOPC_BASE_URL / HELMOPC_API_KEY / HELMOPC_MODEL`（见 `.env.example`）。
 
-`pip install quantman`（Python 3.11+）。也可以从[发布页](https://github.com/woldy/quantman/releases/latest)下载 wheel 与源码包。
+`pip install "quantman[lab,lab-quantlib,open-data]"`（Python 3.11+；只装核心就去掉方括号——能对话与研究，但没有数值栈、拉不了开源行情）。也可以从[发布页](https://github.com/woldy/quantman/releases/latest)下载 wheel 与源码包。
 
 ### 从源码安装（开发者）
 

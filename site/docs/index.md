@@ -140,7 +140,7 @@ python3.12 -m venv .venv
 .venv/bin/quantman serve                     # http://127.0.0.1:8793；启动时会打印自动生成的访问令牌（数据根 var/server_token）
 ```
 
-`pip install quantman`（Python 3.11+）就能装。要改代码、要改镜像里的东西，见[安装](/docs/install)里的源码两条路；
+`pip install "quantman[lab,lab-quantlib,open-data]"`（Python 3.11+；方括号里是数值栈与开源行情接口）就能装。要改代码、要改镜像里的东西，见[安装](/docs/install)里的源码两条路；
 24 个命令的逐条说明见[命令行参考](/docs/cli)。完整步骤、排错、升级与云主机部署见 [安装](/docs/install) 与 [部署](/docs/deploy)。
 
 ## 三层结构

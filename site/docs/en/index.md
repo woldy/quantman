@@ -140,7 +140,7 @@ python3.12 -m venv .venv
 .venv/bin/quantman serve                     # http://127.0.0.1:8793; startup prints the auto-generated access token (var/server_token under the data root)
 ```
 
-`pip install quantman` (Python 3.11+) is all it takes. To change the code or what is inside the image, see the two
+`pip install "quantman[lab,lab-quantlib,open-data]"` (Python 3.11+; the brackets add the numerical stack and the open-data interfaces) is all it takes. To change the code or what is inside the image, see the two
 source routes in the install guide; every one of the 24 commands is described in the [CLI reference](/docs/cli) (Chinese).
 Full steps, troubleshooting and upgrades: [Install and troubleshoot](/en/install). Deployment docs are currently in Chinese: [部署](/docs/deploy).
 
