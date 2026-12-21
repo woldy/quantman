@@ -461,11 +461,12 @@ def wait_for_checks(gh: GitHub, pr: int, required: list[str], deadline: float,
         sha = info["head"]["sha"]
         runs = gh.get(f"/repos/{gh.repo}/commits/{sha}/check-runs?per_page=100").get("check_runs", [])
         state, why = verdict(runs, required)
-        statuses = sorted({r.get("status") for r in
-                          gh.get(f"/repos/{gh.repo}/actions/runs?head_sha={sha}&per_page=30").get("workflow_runs", [])
-                          if r.get("status") in ("action_required", "waiting", "requested", "pending")})
+        runs = gh.get(f"/repos/{gh.repo}/actions/runs?head_sha={sha}&per_page=30").get("workflow_runs", [])
+        # 等批准的运行在接口里是 status=completed、conclusion=action_required（真环境实测；status=action_required 的写法也留着）
+        awaiting = any(r.get("conclusion") == "action_required" or r.get("status") == "action_required" for r in runs)
+        statuses = sorted({str(r.get("status")) for r in runs if r.get("status") in ("waiting", "requested", "pending")})
         line = f"必需检查：{'全绿' if state == 'ok' else '；'.join(why)[:300]}"
-        if "action_required" in statuses:
+        if awaiting:
             line += "｜检查在等人批准：到请求页点「批准并运行」（Approve workflows to run）"
         elif statuses:
             line += f"｜运行状态：{'、'.join(statuses)}"

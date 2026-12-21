@@ -394,6 +394,21 @@ def test_ship_stops_before_the_next_irreversible_step(state, over, needle, absen
         assert not any(absent in p for p in done), done
 
 
+def test_wait_for_checks_says_so_when_the_runs_are_waiting_for_approval():
+    """真环境里等批准的运行是 status=completed、conclusion=action_required，头提交上还没有任何检查记录——
+    只看 status 会把它当成「什么都没在跑」，不说去哪点。"""
+    s = {"pr": _pr(), "check_runs": [], "runs": [{"name": "ci", "status": "completed", "conclusion": "action_required"}]}
+    logs: list[str] = []
+    with pytest.raises(R.Stop, match="等了太久"):
+        R.wait_for_checks(_world(s), 7, list("abcde"), deadline=0, sleep=lambda sec: None, clock=lambda: 1.0, log=logs.append)
+    assert any("等人批准" in ln for ln in logs), logs
+    s["runs"] = [{"name": "ci", "status": "waiting", "conclusion": None}]
+    logs.clear()
+    with pytest.raises(R.Stop):
+        R.wait_for_checks(_world(s), 7, list("abcde"), deadline=0, sleep=lambda sec: None, clock=lambda: 1.0, log=logs.append)
+    assert any("运行状态：waiting" in ln and "等人批准" not in ln for ln in logs), logs
+
+
 def test_ship_resumes_when_already_merged_or_tag_already_points_there():
     s = {"pr": _pr(merged=True, merge_commit_sha="m" * 40), "tag": (200, {"object": {"sha": "t" * 40, "type": "tag"}}),
          "tag_pointee": "m" * 40, "release_runs": []}
