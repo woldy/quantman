@@ -235,17 +235,56 @@ def _save(df: pd.DataFrame, market: str) -> list[str]:
     return written
 
 
-def _last_date(market: str, code: str) -> pd.Timestamp | None:
-    """库里这个代码的最后一天（按年分片里只读 time、code 两列）；没有这个代码就是 None。"""
+def _store_span(market: str, code: str) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+    """库里这个代码的最早一天与最后一天（按年分片里只读 time、code 两列）；没有这个代码就是 None。"""
     root = _open_root() / market / "1d"
+    first: pd.Timestamp | None = None
     last: pd.Timestamp | None = None
     for p in sorted(root.glob("*.parquet")) if root.is_dir() else []:
         df = pd.read_parquet(p, columns=["time", "code"])
         hit = df.loc[df["code"] == code, "time"]
         if len(hit):
-            newest = hit.max()
+            oldest, newest = hit.min(), hit.max()
+            first = oldest if first is None or oldest < first else first
             last = newest if last is None or newest > last else last
-    return last
+    return (first, last) if first is not None and last is not None else None
+
+
+BACKFILL_GAP_DAYS = 31          # 库里最早一天比任务起点晚这么多天以上，才当成「缺历史」去补
+BACKFILL_MEM = ".backfill.json"  # 补过历史、数据源却没有更早数据的代码记在这里：之后只看尾巴，不反复请求上游
+
+
+def _backfill_mem(market: str) -> dict[str, dict[str, str]]:
+    p = _open_root() / market / BACKFILL_MEM
+    try:
+        import json
+
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _note_backfill(market: str, code: str, attempted_from: str, first_after: str) -> None:
+    """补历史的结论落盘：从这个起点试过，库里最早一天仍是 first_after（数据源没有更早的）。"""
+    import json
+
+    mem = _backfill_mem(market)
+    mem[code] = {"attempted_from": attempted_from, "first": first_after, "at": time.strftime("%Y-%m-%d")}
+    p = _open_root() / market / BACKFILL_MEM
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(mem, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(p)
+
+
+def _synthetic_note(market: str, first: str, last: str, codes: int, years: list[str]) -> dict[str, Any]:
+    """示例 / 合成行情在「开源数据现状」里要说清（有标记看标记，没有就按 v0.1.4 示例行情的形状认）。"""
+    from .. import synthetic
+    from .paths import home
+
+    info = synthetic.read(home(), market)
+    return synthetic.describe(info, legacy=not info and synthetic.is_legacy_demo(first, last, codes, years))
 
 
 def _catalog() -> dict[str, Any]:
@@ -258,6 +297,8 @@ def _catalog() -> dict[str, Any]:
                 continue
             df = pd.concat([pd.read_parquet(f, columns=["time", "code"]) for f in files], ignore_index=True)
             markets.append({"name": mdir.name, "desc": MARKETS.get(mdir.name, ""), "rows": int(len(df)),
+                            **_synthetic_note(mdir.name, str(df["time"].min().date()), str(df["time"].max().date()),
+                                              int(df["code"].nunique()), [f.stem for f in files]),
                             "years": [files[0].stem, files[-1].stem], "codes": int(df["code"].nunique()),
                             "first": str(df["time"].min()), "last": str(df["time"].max())})
     return {"root": str(root), "markets": markets, "source": "akshare（公开数据接口，抓取时落盘；不是实时）"}
@@ -299,17 +340,37 @@ def run(params: dict, __: Path) -> dict:
         frames, per, errors, lanes = [], [], [], []
         incremental = bool(params.get("incremental"))
         t0 = time.time()
+        # 库里若是示例 / 合成行情（demo seed、研究基准），它不算「已有的数据」：增量按空库算，落盘前整库替换——
+        # 否则真实的尾巴会接在合成数据后面，两段口径不同的数据拼成一条序列（2026-12-22 净室审查时发现）
+        from .. import synthetic
+        from .paths import home
+
+        syn = synthetic.store(home(), market)
         for c in codes:
             start_c = start
-            if incremental:
-                # 增量：库里这个代码已有数据时，只拉它最后一天之后的日子（下载任务用；已有的日子不重拉）
-                last = _last_date(market, c)
-                if last is not None:
-                    start_c = max(start, (last + pd.Timedelta(days=1)).strftime("%Y-%m-%d"))
-                    if start_c > end:
-                        per.append({"code": c, "rows": 0, "up_to_date": True, "source": "store",
-                                    "range": [str(last.date()), str(last.date())], "from": start_c})
-                        continue
+            backfill = False
+            if incremental and syn is None:
+                # 增量：库里这个代码已有数据时，只拉它最后一天之后的日子（下载任务用；已有的日子不重拉）。
+                # 库里最早一天晚于任务起点时缺的不只是尾巴：任务起点到最早一天之间的历史也要补——整段重拉，
+                # 落盘按 (time, code) 去重（2026-12-22 净室实测：先拉过 2024 起的一小段，再建 2015 起的任务，
+                # 那个代码被当成「已是最新」，永远缺 2015–2023 的历史，运行记录却报成功）
+                span = _store_span(market, c)
+                if span is not None:
+                    first, last = span
+                    first_s = first.strftime("%Y-%m-%d")
+                    # 缺历史的判定：库里最早一天比任务起点晚一个月以上（晚几天多半只是起点那天没数据 / 新券上市，不算）。
+                    # 补过一次、数据源却没有更早数据的代码记在 .backfill.json 里：之后只看尾巴，不反复请求上游
+                    # （「已经到期的代码不再碰上游」是下载任务对上游的承诺）。
+                    mem = _backfill_mem(market).get(c)
+                    tried = bool(mem and mem.get("attempted_from", "") <= start and mem.get("first") == first_s)
+                    if first_s > (pd.Timestamp(start) + pd.Timedelta(days=BACKFILL_GAP_DAYS)).strftime("%Y-%m-%d") and not tried:
+                        backfill = True
+                    else:
+                        start_c = max(start, (last + pd.Timedelta(days=1)).strftime("%Y-%m-%d"))
+                        if start_c > end:
+                            per.append({"code": c, "rows": 0, "up_to_date": True, "source": "store",
+                                        "range": [str(last.date()), str(last.date())], "from": start_c})
+                            continue
             try:
                 raw_c, how = _download(market, c, start_c, end, adjust)
                 df = _normalize(raw_c, market, c) if raw_c is not None and len(raw_c) else pd.DataFrame()
@@ -324,9 +385,14 @@ def run(params: dict, __: Path) -> dict:
                 continue
             per.append({"code": c, "rows": int(len(df)), "from": start_c,
                         "range": [str(df["time"].min().date()), str(df["time"].max().date())] if len(df) else None,
+                        **({"backfill": True, "backfill_note": "库里最早一天晚于任务起点：这一段从头重拉，补齐缺的历史"} if backfill else {}),
                         **(lanes[-1] if lanes else {})})
             if len(df):
                 frames.append(df)
+            if backfill and len(df):
+                new_first = df["time"].min()
+                if new_first.strftime("%Y-%m-%d") > (pd.Timestamp(start) + pd.Timedelta(days=BACKFILL_GAP_DAYS)).strftime("%Y-%m-%d"):
+                    _note_backfill(market, c, start, new_first.strftime("%Y-%m-%d"))
         rec: dict = {"market": market, "source": SOURCES[market]["interface"], "adjust": adjust,
                      "adjust_note": "adjust 是请求值；每个代码实际走的路在 per_code[].source 里（新浪的 ETF / 指数 / 期货不复权）",
                      "requested": [start, end], "per_code": per, "errors": errors, "incremental": incremental,
@@ -335,6 +401,9 @@ def run(params: dict, __: Path) -> dict:
                      "seconds": round(time.time() - t0, 1)}
         if frames:
             allx = pd.concat(frames, ignore_index=True)
+            if syn is not None:
+                gone = synthetic.clear(home(), market)
+                rec["replaced_synthetic"] = {"files": len(gone), "note": "库里原是示例行情（合成数据），已被这次拉到的真实行情整库替换"}
             rec["written"] = _save(allx, market)
             rec["rows"] = int(len(allx))
             rec["store"] = str(_open_root() / market / "1d")

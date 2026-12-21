@@ -459,8 +459,14 @@ def kline(params: dict, cwd: Path) -> dict:
                  "sources": [sources[0], sources[-1]] if sources else [], "n_files": len(sources),
                  "source": used_source,
                  "columns": list(map(str, df.columns))}
+    if "open" in used_source:
+        # 开源日线那一半可能是示例 / 合成行情：结果里带 synthetic 与一句说明，研究员不会把它当真实行情
+        from .. import synthetic
+        from .paths import home
+
+        rec.update(synthetic.describe(synthetic.read(home(), market)))
     if used_source == "open":
-        rec["source_note"] = "开源数据（akshare 拉到 QuantMan 数据根 data/open/，复权与换月口径由数据源决定）"
+        rec["source_note"] = rec.get("note") or "开源数据（akshare 拉到 QuantMan 数据根 data/open/，复权与换月口径由数据源决定）"
     elif used_source == "hub+open":
         rec["source_note"] = "数据中枢 + 开源数据合并（重复的 (日期, 代码) 以开源数据为准）"
     if len(df):

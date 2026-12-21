@@ -14,6 +14,10 @@ from typing import Any
 from .bench import synth
 
 DEMO_STAMP = "20260101-000000"
+
+
+class DemoRefused(RuntimeError):
+    """示例行情没写：数据根里已经有真实行情（--force 也不覆盖）。"""
 DEMO_LESSONS = [
     ("rates", "econo_us_trycr 是 TIPS 实际利率曲线，不是名义收益率；名义曲线是 econo_us_tycr。开工先核对三个日期的 10 年期历史值。",
      "任务书要用美国国债收益率曲线、且表中文名写着「名义」时"),
@@ -61,6 +65,23 @@ def _study(ws: Path, idea: str, title_line: str, points: list[str], body: str, n
         encoding="utf-8")
 
 
+def _is_synthetic(root: Path) -> bool:
+    """库里的 cn_stock 是不是示例 / 合成行情（有标记，或形状像 v0.1.4 的示例行情）。"""
+    from . import synthetic
+
+    if synthetic.read(root, "cn_stock"):
+        return True
+    d = root / "data" / "open" / "cn_stock" / "1d"
+    files = sorted(d.glob("*.parquet")) if d.is_dir() else []
+    if not files:
+        return False
+    import pandas as pd
+
+    df = pd.concat([pd.read_parquet(f, columns=["time", "code"]) for f in files], ignore_index=True)
+    return synthetic.is_legacy_demo(str(df["time"].min().date()), str(df["time"].max().date()),
+                                    int(df["code"].nunique()), [f.stem for f in files])
+
+
 def seed(root: Path | None = None, *, force: bool = False) -> dict[str, Any]:
     """落示例数据与示例研究。幂等：示例工作区已存在就跳过（``force`` 重建）。"""
     from .paths import data_root
@@ -68,10 +89,17 @@ def seed(root: Path | None = None, *, force: bool = False) -> dict[str, Any]:
     root = Path(root) if root is not None else data_root()
     made: list[str] = []
     data_note = "已存在，未动"
-    if force or not (root / "data" / "open" / "cn_stock" / "1d").is_dir():
-        synth.build_momentum(root)
+    store = root / "data" / "open" / "cn_stock" / "1d"
+    if force and store.is_dir() and not _is_synthetic(root):
+        # 示例行情是合成的，只能写进空库或仍是示例行情的库：数据根里已经有真实行情时，--force 会把 2019–2023 这几年的
+        # 真实分片整个覆盖掉（2026-12-22 净室审查时发现）。不动，明说。
+        raise DemoRefused("数据根 data/open/cn_stock 里已经是真实行情，示例行情不会覆盖它。\n"
+                          "  想看示例：换一个空的数据根（quantman demo seed --home <新目录>），"
+                          "或先把真实行情挪走再 --force。")
+    if force or not store.is_dir():
+        synth.build_momentum(root, demo=True)
         synth.build_annualization(root)
-        data_note = "已生成示例行情（300 只、五年、确定性合成数据）"
+        data_note = "已生成示例行情（300 只、五年、确定性合成数据；总目录里标成「示例行情」，拉真实行情时会被整库替换）"
     tr = synth.truth_momentum(root)
     rows = synth.truth_duplicates(root)        # 示例行情没有重复：这里读的是行数与标的数
     ann = synth.truth_annualization(root)

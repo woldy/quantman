@@ -110,14 +110,22 @@ def _open_entry(mdir: Path) -> dict[str, Any] | None:
     df = pd.concat(frames, ignore_index=True)
     per = _per_code(df, "time", "code", cap=10**9)
     newest = max((r["last"] for r in per), default=None)
+    oldest = min((r["first"] for r in per), default=None)
     stale = [r["code"] for r in per if newest and r["last"] < str((pd.Timestamp(newest) - pd.Timedelta(days=STALE_DAYS)).date())]
-    return {"id": f"open:{mdir.name}", "kind": "open", "name": mdir.name, "market": mdir.name, "path": f"data/open/{mdir.name}",
-            "format": "parquet", "years": [files[0].stem, files[-1].stem], "rows": rows, "columns": list(types), "types": types,
-            "codes": len(per), "range": [min((r["first"] for r in per), default=None), newest],
-            "size": size, "updated": _iso(updated), "deletable": True, "auditable": True,
-            "note": "开源日线（akshare / yfinance 抓取时落盘，不是实时）",
-            "stale_codes": len(stale), "stale_examples": stale[:5],
-            "stale_rule": f"最后一天早于全表最后一天 {STALE_DAYS} 天以上的代码"}
+    entry = {"id": f"open:{mdir.name}", "kind": "open", "name": mdir.name, "market": mdir.name, "path": f"data/open/{mdir.name}",
+             "format": "parquet", "years": [files[0].stem, files[-1].stem], "rows": rows, "columns": list(types), "types": types,
+             "codes": len(per), "range": [oldest, newest],
+             "size": size, "updated": _iso(updated), "deletable": True, "auditable": True,
+             "note": "开源日线（akshare / yfinance 抌取时落盘，不是实时）",
+             "stale_codes": len(stale), "stale_examples": stale[:5],
+             "stale_rule": f"最后一天早于全表最后一天 {STALE_DAYS} 天以上的代码"}
+    # 示例 / 基准用的合成行情不是真实行情：目录里必须说清（有标记看标记；v0.1.4 的示例行情没有标记，按形状认）
+    from .. import synthetic
+
+    info = synthetic.read(mdir.parent.parent.parent.parent, mdir.name)
+    if info or synthetic.is_legacy_demo(oldest, newest, len(per), [f.stem for f in files]):
+        entry.update(synthetic.describe(info, legacy=not info))
+    return entry
 
 
 def _options_entry(p: Path) -> dict[str, Any]:

@@ -777,6 +777,13 @@ def _demo_cmd(args: argparse.Namespace) -> int:
         from . import demo
 
         res = demo.seed(_home(args) or data_root(), force=args.force)
+    except RuntimeError as e:
+        # demo.DemoRefused（数据根里已是真实行情，示例不覆盖）。不写 except demo.DemoRefused：上面那句 import 失败时
+        # 名字 demo 根本没绑上，异常匹配本身就会再抛一个 UnboundLocalError（第一版就这样，缺 numpy 的用例当场抓到）
+        if type(e).__name__ != "DemoRefused":
+            raise
+        print(str(e), file=sys.stderr)
+        return 2
     except ModuleNotFoundError as e:
         if e.name not in _DEMO_NEEDS:
             raise
@@ -1103,9 +1110,11 @@ def _human(n: object) -> str:
 KIND_NAMES = {"open": "开源日线", "options": "期权行情", "file": "用户文件", "cache": "缓存", "hub": "数据中枢（只读）"}
 
 
+
 def _dataset_line(d: dict) -> list[str]:
     rng = d.get("range")
-    lines = [f"{d['id']}  {KIND_NAMES.get(str(d.get('kind')), str(d.get('kind')))}"
+    kind_name = "示例行情（合成数据）" if d.get("synthetic") else KIND_NAMES.get(str(d.get('kind')), str(d.get('kind')))
+    lines = [f"{d['id']}  {kind_name}"
              f"  {str(d.get('rows') if d.get('rows') is not None else '—'):>10} 行"
              + (f"  {d.get('codes')} 个代码" if d.get("codes") is not None else "")
              + (f"  {rng[0]} ~ {rng[1]}" if rng else "")

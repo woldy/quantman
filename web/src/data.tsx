@@ -23,6 +23,7 @@ type Dataset = {
   size?: number
   updated?: string
   stale_codes?: number
+  synthetic?: boolean            // 示例 / 基准用的合成行情（不是真实行情）：徽标与说明都换
   stale_examples?: string[]
   by_exchange?: Record<string, number>
   years?: [string, string] | null
@@ -221,7 +222,7 @@ function DatasetsTab(props: { data: Catalog | null; loading: boolean; onError: (
               {data.datasets.map((d) => (
                 <tr key={d.id} data-testid="data-dataset-row">
                   <td className="wrap" style={{ maxWidth: 360 }}>
-                    <b>{d.name ?? d.id}</b> <span className="badge neutral">{KIND[d.kind] ?? d.kind}</span>
+                    <b>{d.name ?? d.id}</b> <span className="badge neutral">{d.synthetic ? '示例行情（合成）' : (KIND[d.kind] ?? d.kind)}</span>
                     <div className="muted small" title={d.id}>{d.id}</div>
                     {d.stale_codes ? (
                       <div className="small" style={{ color: 'var(--bad)', marginTop: 2 }}
