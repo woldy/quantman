@@ -22,6 +22,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from . import __version__
+from .bootstrap import ConfigLockBusy
 from .doctor import (
     DEFAULT_FINHACK_SERVER,
     exit_code,
@@ -592,6 +593,9 @@ def _model_cmd(args: argparse.Namespace) -> int:
         except ValueError as e:      # 配置不是标准形态、改写会写坏——没有改动（见 llm.upsert_engine_section）
             print(f"quantman model set：{e}", file=sys.stderr)
             return 2
+        except ConfigLockBusy as e:  # 别的操作正在改配置（或锁被占着），30 秒内没拿到——没有改动
+            print(f"quantman model set：{e}", file=sys.stderr)
+            return 2
         print(f"已写入 {cfg.config_path}（权限 0600）")
         print(render(cfg))
         print("\n下一步：quantman model test   # 真打一次端点确认能通")
@@ -660,18 +664,18 @@ def _model_pool_cmd(args: argparse.Namespace) -> int:
         if not vals["model"] or not vals["provider"]:
             print("quantman model endpoint-add：至少要有 --model 与 --provider（或用 --preset）", file=sys.stderr)
             return 2
-        # 先看一眼这个名字在不在，只为了决定要不要追问密钥；真正的「读出整池 → 换这一个 → 整池写回」在 upsert_endpoint 里整段上锁
+        # 锁外只看一眼这个名字在不在，为的是决定要不要追问密钥；密钥本身不在这里取——
+        # 取了就是锁外读到的旧值，并发轮换时会被写回去（独立评审 F1）。没给密钥就交空串，由 upsert_endpoint 在锁里保留原值
         old = next((x for x in pool_mod.endpoints(home) if x.source == "pool" and x.name == args.name), None)
         try:
             key = _read_key(args, prompt=old is None)        # 更新已有端点时不追问密钥：没给就保留原值
         except ValueError as e:
             print(f"quantman model endpoint-add：{e}", file=sys.stderr)
             return 2
-        item = {"name": args.name, **vals, "api_key": key if key is not None else (old.api_key if old else ""),
-                "priority": args.priority}
+        item = {"name": args.name, **vals, "api_key": key if key is not None else "", "priority": args.priority}
         try:
             _saved, existed = pool_mod.upsert_endpoint(home, item)
-        except (pool_mod.PoolError, FileNotFoundError) as e:
+        except (pool_mod.PoolError, FileNotFoundError, ConfigLockBusy) as e:
             print(f"quantman model endpoint-add：{e}", file=sys.stderr)
             return 2
         print(f"已{'更新' if existed else '新增'}端点 {args.name}（优先级 {args.priority}）——quantman model endpoints 看全池，quantman model endpoint-test --name {args.name} 真打一次")
@@ -679,7 +683,7 @@ def _model_pool_cmd(args: argparse.Namespace) -> int:
     if cmd == "endpoint-remove":
         try:
             _rest, removed = pool_mod.remove_endpoint(home, name)
-        except (pool_mod.PoolError, FileNotFoundError) as e:
+        except (pool_mod.PoolError, FileNotFoundError, ConfigLockBusy) as e:
             print(f"quantman model endpoint-remove：{e}", file=sys.stderr)
             return 2
         if not removed:

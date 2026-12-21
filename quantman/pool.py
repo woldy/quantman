@@ -313,6 +313,8 @@ def upsert_endpoints(text: str, items: list[dict]) -> str:
 
 
 _POOL_FIELDS = ("name", "provider", "base_url", "api_key", "model", "priority")
+# 端点名会进地址（/llm/endpoints/{name}）与配置文件：只认字母、数字、点、下划线、连字符
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 def pool_items(root: Path | None = None) -> list[Endpoint]:
@@ -357,6 +359,8 @@ def upsert_endpoint(root: Path | None, item: dict, *, keep_key: bool = True) -> 
     返回 (写入后的整池, 这个名字原来在不在)。"""
     root = _root_of(root)
     name = str(item.get("name") or "")
+    if not NAME_RE.match(name):
+        raise PoolError(f"端点名只能是英文字母、数字、点、下划线、连字符（字母或数字开头，最长 64 位）：{name!r}")
     with config_lock(root):
         cur = pool_items(root)
         old = next((x for x in cur if x.name == name), None)
