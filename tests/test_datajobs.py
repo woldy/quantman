@@ -320,11 +320,15 @@ def test_serve_starts_the_download_scheduler(tmp_path, monkeypatch):
     for name, mod in (("qm_fake_ui", ui), ("qm_fake_ui.api", api), ("qm_fake_ui.api.app", app_mod), ("qm_fake_ui.config", cfg)):
         monkeypatch.setitem(sys.modules, name, mod)
     monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=lambda *a, **k: calls.append(("uvicorn", k.get("host"), k.get("port")))))
-    saved = os.environ.pop(server.OPC_SYNC_DISABLE_ENV, None)
+    # serve 会往进程环境里写数据根相关的变量（apply_serve_env、白标开关）：这里只看调度线程有没有起来，
+    # 环境一个都不许留——留着的话后面的引擎类用例会去那个临时数据根里找引擎（2026-12-21 全量因此 8 条假红）。
+    monkeypatch.setattr(server, "apply_serve_env", lambda root: None)
+    before = dict(os.environ)
     try:
         assert server.serve(tmp_path) == 0
     finally:
-        if saved is not None:
-            os.environ[server.OPC_SYNC_DISABLE_ENV] = saved
+        os.environ.clear()
+        os.environ.update(before)
+    assert dict(os.environ).keys() == before.keys(), "serve 不许把临时数据根的变量留在进程环境里"
     assert [c[0] for c in calls] == ["scheduler", "uvicorn"], calls
     assert calls[0][1] == tmp_path and calls[1][1:] == ("127.0.0.1", 0)
