@@ -488,15 +488,18 @@ def set_config_key(text: str, section: str, key: str, value: str, *, quote: bool
 
 def _write_atomic(path: Path, text: str) -> None:
     """原子写：先写一个**只属于这次调用**的临时文件再 replace——两个调用同时写同一个文件时不会写进同一个临时文件里
-    （以前临时文件名是固定的 ``<名字>.tmp``，并发时两边的内容交织，replace 出去的文件就坏了）。"""
+    （以前临时文件名是固定的 ``<名字>.tmp``，并发时两边的内容交织，replace 出去的文件就坏了）。
+    临时文件一建出来就只有本人可读（0600）：config.yaml 里有模型密钥，不能有一瞬间是别人也能读的 0644。"""
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident():x}.tmp")
-    tmp.write_text(text, encoding="utf-8")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IRUSR | stat.S_IWUSR)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
     try:
         mode = stat.S_IMODE(path.stat().st_mode)
-    except OSError:                         # 还没有这个文件（或刚被别的调用换掉）：按调用方给的权限
+    except OSError:                         # 还没有这个文件（或刚被别的调用换掉）：保持 0600
         pass
     else:
-        # 已有文件的权限原样带过去：config.yaml 里有模型密钥，model set 写的是 0600，不能被重写放宽成 0644
+        # 已有文件的权限原样带过去：model set 写的是 0600，不能被重写放宽成 0644；用户特意放宽过的（0644）也不替他收紧
         os.chmod(tmp, mode)
     os.replace(tmp, path)
 

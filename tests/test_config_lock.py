@@ -142,6 +142,22 @@ def test_write_atomic_uses_a_private_temp_file_and_keeps_the_mode(tmp_path, monk
     bootstrap._write_atomic(target, "a: 2\n")
     assert target.read_text(encoding="utf-8") == "a: 2\n" and stat.S_IMODE(target.stat().st_mode) == 0o640
     assert [p.name for p in tmp_path.iterdir()] == ["x.yaml"], "临时文件用完即删"
+    # 临时文件一建出来就只有本人可读：config.yaml 里有模型密钥，不能有一瞬间是别人也能读的（哪怕 umask 很松）
+    seen: list[int] = []
+    real_replace = os.replace
+
+    def spy(src, dst):
+        seen.append(stat.S_IMODE(os.stat(src).st_mode))
+        real_replace(src, dst)
+
+    old_umask = os.umask(0o000)
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(os, "replace", spy)
+            bootstrap._write_atomic(tmp_path / "fresh.yaml", "api_key: s3cret\n")
+    finally:
+        os.umask(old_umask)
+    assert seen == [0o600] and stat.S_IMODE((tmp_path / "fresh.yaml").stat().st_mode) == 0o600
     monkeypatch.setattr(bootstrap, "_CONFIG_WRITE_LOCK", threading.Lock())
     with bootstrap.config_lock(tmp_path):
         assert (tmp_path / "var" / "config.lock").is_file()
