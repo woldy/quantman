@@ -35,7 +35,7 @@ features:
     details: A numerical stack for option and fixed-income pricing, asset pricing, portfolio optimisation, volatility and option-strategy backtests; integrates qlib, finhack and open-source libraries such as alphalens, empyrical, skfolio and TA-Lib, cross-checked against them in tests.
   - icon: 🌏
     title: Works on open data by default
-    details: No private data required — one command pulls A-share, index, ETF, futures and US/HK daily bars into your own data root. If a private data hub is present it is mounted read-only and labelled as such.
+    details: No private data required — one command pulls A-share, index, ETF, futures and US/HK daily bars into your own data root, and downloads can be saved as scheduled, incremental jobs. A dataset catalog shows what you have, up to which date and which codes are behind; every file is searchable, and deletions go to a recycle bin. If a private data hub is present it is mounted read-only and labelled as such.
   - icon: 📈
     title: Visible and steerable
     details: Every study shows its conclusion, process, evidence and files on one page; attempts at the same question sit side by side; seven benchmark cases with known ground truth watch whether conclusions are right. You can interject while it runs; it stops and asks when only you can decide.
