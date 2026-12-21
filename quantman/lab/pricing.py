@@ -62,7 +62,7 @@ def _years(params: dict) -> float:
 
 
 # ------------------------------------------------------------------ Black-Scholes-Merton
-def bs_price(S, K, T, r, q, sigma, kind: str) -> float:
+def _bs_price_raw(S, K, T, r, q, sigma, kind: str) -> float:
     """欧式期权（连续分红率 q）。T=0 或 sigma=0 时退化为按远期贴现的内在价值。"""
     call = kind == "call"
     if T <= 0 or sigma <= 0:
@@ -75,6 +75,35 @@ def bs_price(S, K, T, r, q, sigma, kind: str) -> float:
     if call:
         return S * math.exp(-q * T) * _ncdf(d1) - K * math.exp(-r * T) * _ncdf(d2)
     return K * math.exp(-r * T) * _ncdf(-d2) - S * math.exp(-q * T) * _ncdf(-d1)
+
+
+def _finite(name: str, x) -> float:
+    try:
+        v = float(x)
+    except (TypeError, ValueError, OverflowError) as e:
+        raise LabError(f"{name} 须是数（收到 {type(x).__name__}）") from e
+    if not math.isfinite(v):
+        raise LabError(f"{name} 须是有限数（收到 {v}）")
+    return v
+
+
+def bs_price(S, K, T, r, q, sigma, kind: str) -> float:
+    """欧式期权（连续分红率 q）。T=0 或 sigma=0 时退化为按远期贴现的内在价值。
+
+    参数不是数、非有限、标的 / 行权价非正、期限 / 波动率为负、或大到溢出——一律 LabError（说人话），
+    不把 TypeError / OverflowError / nan 原样交给调用方（全面测试班 L8 / L11）。
+    """
+    S, K, T, r, q, sigma = (_finite(n, x) for n, x in zip(("S", "K", "T", "r", "q", "sigma"), (S, K, T, r, q, sigma), strict=True))
+    if S <= 0:
+        raise LabError(f"S（标的价）须为正（收到 {S}）")
+    if K <= 0:
+        raise LabError(f"K（行权价）须为正（收到 {K}）")
+    if T < 0 or sigma < 0:
+        raise LabError(f"T（期限）与 sigma（波动率）不能为负（收到 T={T}, sigma={sigma}）")
+    try:
+        return _bs_price_raw(S, K, T, r, q, sigma, kind)
+    except (OverflowError, ValueError, ZeroDivisionError) as e:
+        raise LabError(f"这组参数定价算不出来（{e}）") from e
 
 
 def bs_greeks(S, K, T, r, q, sigma, kind: str) -> dict:

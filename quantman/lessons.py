@@ -204,6 +204,9 @@ def _file_for(lesson_id: str, root: Path | None) -> Path:
     """id → 文件路径。id 会拼进路径，先当文件名守一道（接线到 HTTP 面时 ``../`` 不能变成读别处）。"""
     if not lesson_id or lesson_id in (".", "..") or any(c in lesson_id for c in _UNSAFE_NAME):
         raise LessonError(f"教训 id 不合法：{lesson_id!r}")
+    # 文件名有上限（ext4 255 字节）：超长 id 拼成路径后 is_file()/open() 抛 OSError，HTTP 面 500、命令行 Traceback
+    if len(lesson_id.encode("utf-8")) > 200:
+        raise LessonError(f"教训 id 不合法（过长）：{lesson_id[:40]!r}…")
     # 解析后再核前缀：``..``、绝对路径、符号链接都现形；文件必须就在教训目录这一层
     base = os.path.realpath(lessons_dir(root))
     path = os.path.realpath(os.path.join(base, f"{lesson_id}.md"))
