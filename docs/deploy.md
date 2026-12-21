@@ -236,9 +236,9 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 ```
 
 `install.sh` 只写 `~/quantman` 一个目录（`compose.yaml` + `.env`，密钥 0600），问一次模型端点，起服务，跑一次 `doctor`。
-v0.1.0 起有预构建镜像：`ghcr.io/woldy/quantman:0.1.3`（版本标签，稳定版）、`:latest` 与 `:slim`、`:slim-0.1.3`，
+v0.1.0 起有预构建镜像：`ghcr.io/woldy/quantman:0.1.4`（版本标签，稳定版）、`:latest` 与 `:slim`、`:slim-0.1.4`，
 以及 `ghcr.io/woldy/quantman-finhack:latest`。**`latest` 不是「最新正式版本」**：每次往主分支推代码它都会被重写，指向当时的
-开发版；要稳定版就用带版本号的标签（`install.sh --image ghcr.io/woldy/quantman:0.1.3`）。想用源码的最新提交、或要改镜像里的东西，
+开发版；要稳定版就用带版本号的标签（`install.sh --image ghcr.io/woldy/quantman:0.1.4`）。想用源码的最新提交、或要改镜像里的东西，
 仍可 `docker compose up -d --build` 自己构建。
 
 ### 核对发布产物的签名
@@ -248,7 +248,7 @@ v0.1.0 起有预构建镜像：`ghcr.io/woldy/quantman:0.1.3`（版本标签，�
 
 ```bash
 cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-  --certificate-identity 'https://github.com/woldy/quantman/.github/workflows/release.yml@refs/tags/v0.1.3' \
+  --certificate-identity 'https://github.com/woldy/quantman/.github/workflows/release.yml@refs/tags/v0.1.4' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
 ```
 
