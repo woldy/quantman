@@ -321,7 +321,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 | 子命令 | 说明 |
 |---|---|
 | `audit` | 数据体检：重复入库 / 缺口 / 复权因子坏点 / 幸存者偏差（开工前先看这一眼） |
-| `catalog` | 数据集总目录：开源日线 / 期权 / 数据根 data 下的用户文件，外加下载任务与回收站 |
+| `catalog` | 数据集总目录：开源日线 / 期权 / 数据根 data 下的用户文件 / finhack 数据中枢（只读），外加下载任务与回收站 |
 | `fetch-open` | 用 akshare 拉开源日线到 QuantMan 数据根（不需要私有数据中枢） |
 | `fetch-options` | 从 tushare 增量采集期权日线与合约表到 QuantMan 数据根（不进共享行情目录） |
 | `import-options` | 导入 tushare 口径的期权 CSV / parquet 到 QuantMan 数据根 |
@@ -398,11 +398,11 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 | `--home <home>` | 数据根 |
 | `--start <start>` |  |
 | `--end <end>` |  |
-| `--dataset <dataset>` | 体检数据集总目录里的一个（quantman data catalog 的 id，如 open:cn_index），不用再给 --file |
+| `--dataset <dataset>` | 体检数据集总目录里的一个（quantman data catalog 的 id，如 open:cn_index、hub:cn_stock），不用再给 --file |
 
 #### `data catalog`
 
-数据集总目录：开源日线 / 期权 / 数据根 data 下的用户文件，外加下载任务与回收站
+数据集总目录：开源日线 / 期权 / 数据根 data 下的用户文件 / finhack 数据中枢（只读），外加下载任务与回收站
 
 | 选项 | 说明 |
 |---|---|

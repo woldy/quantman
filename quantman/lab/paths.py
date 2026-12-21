@@ -16,10 +16,38 @@ def home() -> Path:
     return data_root()
 
 
-def market_root() -> Path | None:
-    """数据中枢的行情目录：``QUANTMAN_MARKET`` > 数据根里 finhack 项目的挂接点（``quantman init`` 建的符号链接）。
+MARKET_READONLY_ENV = "QUANTMAN_MARKET_READONLY"      # 数据根 config.yaml 的 finhack_market_readonly，启动引擎时同值注入
 
-    都没有就返回 None——这台机器没有数据中枢，行情由调用方改读开源数据。这里不再回落到任何写死的示例位置：
+
+def _configured_market() -> Path | None:
+    """数据根配置里的行情目录（``config.yaml`` 的 ``finhack_market_readonly``，``quantman init --finhack-market`` 写的）。
+
+    挂接点建不出来时（Windows 没有符号链接权限、挂载点被占用）它就是唯一的登记——此前只写不读：配置里写着行情目录，
+    目录、行情工具却一律说「本机没有数据中枢」。读不了配置（文件坏了、不在数据根里）当作没配。
+    """
+    value = os.environ.get(MARKET_READONLY_ENV, "").strip()
+    if not value:
+        try:
+            from ..bootstrap import read_config
+
+            value = str(read_config(home()).get("finhack_market_readonly") or "").strip()
+        except Exception:  # noqa: BLE001 — 配置读不了就是没配，不让一次目录查询因它失败
+            value = ""
+    if not value:
+        return None
+    p = Path(value).expanduser()
+    return p if p.is_dir() else None
+
+
+def market_root() -> Path | None:
+    """数据中枢的行情目录。解析序（前面的说了算）：
+
+    1. ``QUANTMAN_MARKET``（显式指到别处时用）；
+    2. 数据根里 finhack 项目的挂接点（``quantman init --finhack-market`` 建的符号链接）——finhack 自己回测读的就是它，
+       两个都认它才不会「目录里是一份、回测跑的是另一份」；
+    3. 数据根 ``config.yaml`` 的 ``finhack_market_readonly``（引擎子进程里是同值注入的 ``QUANTMAN_MARKET_READONLY``）。
+
+    都没有就返回 None——这台机器没有数据中枢，行情由调用方改读开源数据。这里不回落到任何写死的示例位置：
     运行时悄悄用上真实数据中枢，「没有数据中枢的机器」这种情形在自己的机器上就永远测不到
     （要把本机数据遮掉才能复现新部署）。本机有数据中枢的人由 ``quantman init`` 在安装时显式挂接。
     """
@@ -27,7 +55,9 @@ def market_root() -> Path | None:
     if env:
         return Path(env).expanduser()
     c = home() / "finhack_project" / "data" / "market"
-    return c if c.is_dir() else None
+    if c.is_dir():
+        return c
+    return _configured_market()
 
 
 def hub_root() -> Path | None:

@@ -299,6 +299,29 @@ def test_cli_job_commands(tmp_path, capsys, monkeypatch):
     assert rc == 0 and J.list_jobs(tmp_path) == []
 
 
+# ───────── 数据源库随 finhack 的环境走（配置项穿透） ─────────
+def test_open_jobs_declare_their_data_source_lib_and_a_borrowed_interpreter_is_recorded(tmp_path, monkeypatch):
+    """开源日线任务把「要 akshare」交给数值运行时（自己的环境没有、finhack 的环境有就借用）；借了就记进运行记录。"""
+    from quantman import lab
+
+    seen: list[dict] = []
+
+    def fake(recipe, params, **kw):
+        seen.append({"recipe": recipe, **kw})
+        return types.SimpleNamespace(ok=True, output_tail="", data={"rows": 3, "errors": [], "per_code": [], "up_to_date": 0},
+                                     borrowed=recipe == "open-data")
+
+    monkeypatch.setattr(lab.runtime, "run", fake)
+    J.add(tmp_path, _spec())
+    J.add(tmp_path, {"id": "opt", "source": "options", "exchanges": ["SSE"], "start": "2015-02-09"})
+    rec = J.run(tmp_path, "idx")
+    assert seen[-1]["recipe"] == "open-data" and seen[-1]["needs"] == ("akshare",)
+    assert rec["status"] == "ok" and rec["interpreter"] == "finhack", "借的是 finhack 的解释器：运行记录里写着"
+    rec = J.run(tmp_path, "opt")
+    assert seen[-1]["recipe"] == "options" and seen[-1]["needs"] == (), "期权是裸 HTTP，不要 tushare 包"
+    assert rec["status"] == "ok" and "interpreter" not in rec, "没借就不写这一项"
+
+
 # ───────── 接进服务进程 ─────────
 def test_serve_starts_the_download_scheduler(tmp_path, monkeypatch):
     """serve 必须把到期检查挂起来——否则定了时的任务在只用面板的人那里永远不跑。控制面包与 uvicorn 换成桩：

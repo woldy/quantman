@@ -222,8 +222,9 @@ def build_parser() -> argparse.ArgumentParser:
     au.add_argument("--source", default="panel", help="panel（面板现取）| file（给 --file）")
     au.add_argument("--home", help="数据根")
     au.add_argument("--start"), au.add_argument("--end")
-    au.add_argument("--dataset", help="体检数据集总目录里的一个（quantman data catalog 的 id，如 open:cn_index），不用再给 --file")
-    dc = dsub.add_parser("catalog", help="数据集总目录：开源日线 / 期权 / 数据根 data 下的用户文件，外加下载任务与回收站")
+    au.add_argument("--dataset", help="体检数据集总目录里的一个（quantman data catalog 的 id，如 open:cn_index、hub:cn_stock），不用再给 --file")
+    dc = dsub.add_parser("catalog", help="数据集总目录：开源日线 / 期权 / 数据根 data 下的用户文件 / finhack 数据中枢（只读），"
+                                          "外加下载任务与回收站")
     dc.add_argument("--json", action="store_true", help="输出 JSON")
     dc.add_argument("--home", help="数据根")
     di = dsub.add_parser("inspect", help="一个数据集：有哪些列、前几行长什么样、逐代码覆盖到哪一天")
@@ -899,15 +900,20 @@ def _lab_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
-def _lab_via_cli(recipe: str, params: dict, home: Path) -> int:
-    """命令行里直接跑一个 lab 配方（数据管理用；与 quantman lab 同一条路）。"""
+def _lab_via_cli(recipe: str, params: dict, home: Path, *, needs: tuple[str, ...] = ()) -> int:
+    """命令行里直接跑一个 lab 配方（数据管理用；与 quantman lab 同一条路）。
+
+    ``needs``：配方在数值栈之外还要的库（开源日线的 akshare）——自己的环境没有、finhack 的环境有，就借用 finhack 的。
+    """
     from .lab import LabUnavailable, runtime
 
     try:
-        res = runtime.run(recipe, params, cwd=Path.cwd(), home=home, timeout=3600)
+        res = runtime.run(recipe, params, cwd=Path.cwd(), home=home, timeout=3600, needs=needs)
     except LabUnavailable as e:
         print(f"quantman data：{e}", file=sys.stderr)
         return 1
+    if getattr(res, "borrowed", False):
+        print("quantman data：本环境没有数据源库，这次借用 finhack 的解释器（配置里的 finhack_bin）", file=sys.stderr)
     print(json.dumps(res.data, ensure_ascii=False, indent=2, default=str))
     return 0 if res.ok else 1
 
@@ -1093,6 +1099,24 @@ def _dataset_line(d: dict) -> list[str]:
         lines.append(f"    掉队 {d['stale_codes']} 个代码（{d.get('stale_rule')}）：{'、'.join(d.get('stale_examples') or [])}")
     if d.get("by_exchange"):
         lines.append("    按交易所：" + "、".join(f"{k} {v}" for k, v in d["by_exchange"].items()))
+    parts = []
+    for freq, label in (("1d", "日线"), ("1m", "分钟线")):
+        m = (d.get("freqs") or {}).get(freq) or {}
+        years = m.get("years")
+        if not m:
+            continue
+        csv_years = m.get("per_code_csv_years")
+        parts.append(f"{label} {years[0]}–{years[1]}（{m.get('files')} 片）" if years
+                     else (f"{label} 按代码的目录 {m.get('per_code_csv')} 个（{csv_years[0]}–{csv_years[1]}）" if csv_years
+                           else f"{label} 没有分片"))
+    if parts:
+        lines.append("    " + "；".join(parts))
+    if d.get("tables") is not None:
+        lines.append(f"    {d['tables']} 张基础表（行数在 quantman data inspect hub:tables 时现数）")
+    if d.get("sample_note"):
+        lines.append(f"    {d['sample_note']}")
+    if d.get("audit_note"):
+        lines.append(f"    体检不了：{d['audit_note']}")
     if d.get("note"):
         lines.append(f"    {d['note']}")
     return lines
@@ -1141,18 +1165,28 @@ def _data_catalog_cmd(args: argparse.Namespace) -> int:
             else:
                 d = rec["dataset"]
                 print("\n".join(_dataset_line(d)))
-                print(f"列：{'、'.join(d.get('columns') or [])}")
+                if rec.get("note"):
+                    print(rec["note"])
+                if rec.get("tables") is not None:
+                    tables = rec["tables"]
+                    print(f"基础表 {len(tables)} 张（行数留空＝这次没数出来，不是 0 行）：")
+                    for t in tables:
+                        print(f"  {t['name']}  {t['rows'] if t.get('rows') is not None else '—'} 行  {t['cols']} 列  {t.get('desc') or ''}")
+                if d.get("columns"):
+                    print(f"列：{'、'.join(d.get('columns') or [])}")
                 nulls = rec.get("nulls") or {}
                 if nulls:
                     print("空值比例：" + "、".join(f"{k} {v:.0%}" for k, v in nulls.items()))
                 head = rec.get("head") or []
                 cols = [c for c in (head[0].keys() if head else [])][:10]
-                print(f"前 {len(head)} 行（最多显示 10 列）：")
-                for row in head:
-                    print("  " + " | ".join(str(row.get(c))[:18] for c in cols))
+                if head:
+                    print(f"前 {len(head)} 行（最多显示 10 列）：")
+                    for row in head:
+                        print("  " + " | ".join(str(row.get(c))[:18] for c in cols))
                 per = rec.get("per_code") or []
                 if per:
-                    print(f"逐代码覆盖（共 {len(per)} 个，掉队的在前，最多列 12 个）：")
+                    scope = "最新一年，掉队的在前，最多列 300 个" if d.get("kind") == "hub" else f"共 {len(per)} 个，掉队的在前，最多列 12 个"
+                    print(f"逐代码覆盖（{scope}）：")
                     for r in per[:12]:
                         print(f"  {r['code']}  {r['first']} ~ {r['last']}  {r['rows']} 行")
             return 0
@@ -1279,7 +1313,7 @@ def _data_cmd(args: argparse.Namespace) -> int:
             params_open["end"] = args.end
         if args.adjust:
             params_open["adjust"] = args.adjust
-        return _lab_via_cli("open-data", params_open, home)
+        return _lab_via_cli("open-data", params_open, home, needs=("akshare",))
     if args.dcmd == "audit":
         params_au: dict = {"action": "audit", "source": args.source or "panel"}
         if args.file:

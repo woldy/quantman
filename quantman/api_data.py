@@ -68,15 +68,20 @@ def _bad(e: Exception) -> HTTPException:
 @router.get("/datasets")
 def datasets_catalog() -> dict[str, Any]:
     """数据集总目录：开源日线、期权行情、数据根里的用户文件（行数、列、时间范围、代码数、大小、更新时间、哪个代码掉队），
-    外加下载任务与数据区回收站。没有数值解释器的机器上数据集那一段如实说明原因，后两段照常。"""
+    finhack 数据中枢逐市场一行（`hub:<市场>`，只读）外加基础表一行（`hub:tables`），还有下载任务与数据区回收站。
+    没有数值解释器的机器上数据集那一段如实说明原因，后两段照常。"""
     from . import datasets
 
+    # 这里带回的是「哪个数据集读不了、为什么」：我们自己的说明与读文件时的报错原文（数据根与数据中枢的路径已抹掉），
+    # 不含堆栈；只有登进控制面的用户看得到，而且就是要给他看——不点名哪个文件读不了，这一页就没法修。
+    # codeql[py/stack-trace-exposure]
     return datasets.catalog()
 
 
 @router.get("/datasets/detail")
 def datasets_detail(id: str, rows: int = 20) -> dict[str, Any]:
-    """一个数据集：有哪些列、前几行、逐代码覆盖到哪一天、空值比例。`id` 取自总目录。"""
+    """一个数据集：有哪些列、前几行、逐代码覆盖到哪一天、空值比例。`id` 取自总目录。
+    数据中枢的 `hub:<市场>` 取最新一年分片（`note` 里写明），`hub:tables` 给基础表清单与现数的行数（`tables`）。"""
     from . import datasets
 
     try:
@@ -87,7 +92,8 @@ def datasets_detail(id: str, rows: int = 20) -> dict[str, Any]:
 
 @router.post("/datasets/audit")
 def datasets_audit(body: IdBody) -> dict[str, Any]:
-    """对一个数据集做体检（重复入库 / 缺口 / 复权因子坏点 / 幸存者偏差）：要有时间列与代码列。"""
+    """对一个数据集做体检（重复入库 / 缺口 / 复权因子坏点 / 幸存者偏差）：要有时间列与代码列。
+    数据中枢的 `hub:<市场>` 只体检最新一年那一片日线（目录里 `auditable` 为真的才能体检）。"""
     from . import datasets
 
     try:
@@ -98,7 +104,8 @@ def datasets_audit(body: IdBody) -> dict[str, Any]:
 
 @router.post("/datasets/remove")
 def datasets_remove(body: IdBody) -> dict[str, Any]:
-    """数据集移进回收站（能恢复，见 files/trash）。开源日线与期权只能整个数据集删；正被下载任务写着的不删。"""
+    """数据集移进回收站（能恢复，见 files/trash）。开源日线与期权只能整个数据集删；正被下载任务写着的不删；
+    数据中枢的东西（`hub:…`）只读，一律 400。"""
     from . import datasets
 
     try:
@@ -113,6 +120,9 @@ def data_jobs_list() -> dict[str, Any]:
     """全部下载任务：定义、是否在跑、下次到期、最近一次运行。"""
     from . import datajobs
 
+    # 这里带回的是「哪份任务文件坏了、为什么」：任务文件解析错误的文本，不含堆栈；只有登进控制面的用户看得到，
+    # 而且就是要给他看——不点名文件与原因，写错的任务没法改。
+    # codeql[py/stack-trace-exposure]
     return {"jobs": datajobs.list_jobs()}
 
 
@@ -242,6 +252,9 @@ def files_delete(body: ItemsBody) -> dict[str, Any]:
     """把一批文件移进回收站（能恢复）：`items` 是 [{area, path}]。在跑的研究、只读区域、系统文件逐条说原因不动。"""
     from . import fileindex
 
+    # 这里带回的是逐条的「这个文件为什么不能删」：我们自己的说明（在跑的研究、只读区域、系统文件），不含堆栈；
+    # 只有登进控制面的用户看得到，而且就是要给他看。
+    # codeql[py/stack-trace-exposure]
     return fileindex.delete(None, body.items)
 
 

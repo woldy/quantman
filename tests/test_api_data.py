@@ -81,6 +81,21 @@ def test_dataset_remove_goes_to_the_trash_and_the_catalog_sees_it(client):
     assert r.status_code == 400
 
 
+def test_hub_datasets_can_be_viewed_and_audited_but_never_removed(client, monkeypatch):
+    """finhack 数据中枢经配置项直达：接口上能看、能体检，删除一律 400（只读）。"""
+    hub = {"id": "hub:cn_stock", "kind": "hub", "deletable": False, "readonly": True, "auditable": True}
+    calls = _fake_lab(monkeypatch, [hub])
+    got = client.get("/api/qm/datasets").json()
+    assert got["datasets"] == [hub] and got["jobs"] == []
+    got = client.get("/api/qm/datasets/detail", params={"id": "hub:cn_stock", "rows": 5}).json()
+    assert got["dataset"]["id"] == "hub:cn_stock" and got["head"] == [{"a": "1"}]
+    assert calls[-1] == {"action": "detail", "id": "hub:cn_stock", "rows": 5}
+    assert client.post("/api/qm/datasets/audit", json={"id": "hub:tables"}).json()["dataset"] == "hub:tables"
+    for bad in ("hub:cn_stock", "hub:tables", "hub:market"):
+        r = client.post("/api/qm/datasets/remove", json={"id": bad})
+        assert r.status_code == 400 and "只读" in r.json()["detail"], "数据中枢的东西接口上删不了"
+
+
 # ───────── 下载任务 ─────────
 def test_job_lifecycle_over_http(client, monkeypatch):
     seen: list = []

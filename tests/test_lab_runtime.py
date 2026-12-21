@@ -167,3 +167,78 @@ def test_unwritable_cwd_gives_a_plain_message(monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "mkdir", boom)
     with pytest.raises(LabUnavailable, match="当前目录不可写"):
         runtime.run("pricing", {}, cwd=tmp_path)
+
+
+# ───────── 数据源库：finhack 是一个配置项，环境穿透 ─────────
+def _fake_finhack(tmp_path: Path, lab_py: str) -> tuple[Path, Path]:
+    """一个假的 finhack 环境：bin/finhack 是个可执行文件，bin/python 是转调真实数值解释器的壳，
+    壳里往 PYTHONPATH 塞一个只在那儿能 import 的库（zz_source_dep）——代表随 finhack 环境装的数据源库。"""
+    libs = tmp_path / "finhack-libs"
+    libs.mkdir()
+    (libs / "zz_source_dep.py").write_text("__version__ = '0'\n", encoding="utf-8")
+    bin_dir = tmp_path / "fh" / "bin"
+    bin_dir.mkdir(parents=True)
+    finhack = bin_dir / "finhack"
+    finhack.write_text("#!/bin/sh\necho finhack 0.0\n", encoding="utf-8")
+    finhack.chmod(0o755)
+    shell = bin_dir / "python"
+    shell.write_text("#!/bin/sh\n" + f'PYTHONPATH={libs}:"${{PYTHONPATH:-}}" exec "{lab_py}" "$@"\n', encoding="utf-8")
+    shell.chmod(0o755)
+    return finhack, shell
+
+
+def test_needs_borrows_the_finhack_interpreter_when_the_own_one_lacks_the_lib(tmp_path, lab_py, monkeypatch):
+    """自己的环境没有数据源库、finhack 的环境有：借用 finhack 的解释器跑同一份配方，并如实标 borrowed。"""
+    finhack, shell = _fake_finhack(tmp_path, lab_py)
+    monkeypatch.setenv("QUANTMAN_FINHACK_BIN", str(finhack))
+    monkeypatch.delenv("QUANTMAN_LAB_PYTHON", raising=False)
+    monkeypatch.setattr(runtime, "lab_python", lambda explicit=None: lab_py)
+    runtime.has_libs.cache_clear()
+    runtime.has_modules.cache_clear()
+    assert runtime.finhack_python() == str(shell)
+    assert runtime.has_modules(lab_py, ("zz_source_dep",)) is False and runtime.has_modules(str(shell), ("zz_source_dep",)) is True
+    assert runtime.for_needs(lab_py, ("zz_source_dep",)) == str(shell), "自己没有、finhack 有：借 finhack 的"
+    assert runtime.for_needs(lab_py, ()) == lab_py, "不要额外库的配方照旧"
+    res = runtime.run("pricing", PAYOFF, cwd=tmp_path, needs=("zz_source_dep",))
+    assert res.ok and res.borrowed is True and res.python == str(shell) and res.data["breakevens"] == pytest.approx([2.57])
+    monkeypatch.setattr(runtime, "has_modules", lambda py, names: True)      # 自己也有：不借
+    res = runtime.run("pricing", PAYOFF, cwd=tmp_path, needs=("zz_source_dep",))
+    assert res.ok and res.borrowed is False and res.python == lab_py
+
+
+def test_needs_never_swaps_a_pinned_interpreter_and_says_what_is_missing(tmp_path, lab_py, monkeypatch):
+    """两边都没有、或解释器是显式指定的：如实说缺什么、怎么补——不悄悄换环境。"""
+    real_finhack_python = runtime.finhack_python
+    monkeypatch.delenv("QUANTMAN_LAB_PYTHON", raising=False)
+    monkeypatch.setattr(runtime, "lab_python", lambda explicit=None: explicit or lab_py)
+    monkeypatch.setattr(runtime, "has_modules", lambda py, names: False)
+    monkeypatch.setattr(runtime, "finhack_python", lambda: None)
+    with pytest.raises(LabUnavailable, match="zz_source_dep") as e:
+        runtime.run("pricing", PAYOFF, cwd=tmp_path, needs=("zz_source_dep",))
+    assert "配置 finhack" in str(e.value) and "[open-data]" not in str(e.value), "没配 finhack：指路配置它"
+    # 按库给人话的安装提示
+    with pytest.raises(LabUnavailable, match="open-data"):
+        runtime.run("pricing", PAYOFF, cwd=tmp_path, needs=("akshare",))
+    finhack, _shell = _fake_finhack(tmp_path, lab_py)
+    monkeypatch.setenv("QUANTMAN_FINHACK_BIN", str(finhack))
+    monkeypatch.setattr(runtime, "finhack_python", real_finhack_python)
+    # 配了 finhack 但它的环境里也没有：两边都点名
+    with pytest.raises(LabUnavailable, match="finhack 的解释器"):
+        runtime.run("pricing", PAYOFF, cwd=tmp_path, needs=("zz_source_dep",))
+    monkeypatch.setattr(runtime, "has_modules", lambda py, names: py != lab_py)
+    assert runtime.for_needs(lab_py, ("zz_source_dep",), pinned=True) is None, "显式指定的解释器不换人"
+    with pytest.raises(LabUnavailable, match="显式指定"):
+        runtime.run("pricing", PAYOFF, cwd=tmp_path, python=lab_py, needs=("zz_source_dep",))
+    monkeypatch.setenv("QUANTMAN_LAB_PYTHON", lab_py)
+    with pytest.raises(LabUnavailable, match="显式指定"):
+        runtime.run("pricing", PAYOFF, cwd=tmp_path, needs=("zz_source_dep",))
+    monkeypatch.delenv("QUANTMAN_LAB_PYTHON")
+    monkeypatch.setattr(runtime, "lab_python", lambda explicit=None: None)
+    monkeypatch.setattr(runtime, "finhack_python", lambda: None)
+    # 连数值栈都没有：也说上要的库
+    with pytest.raises(LabUnavailable, match="没有带 numpy / pandas 的解释器.*zz_source_dep"):
+        runtime.run("pricing", PAYOFF, cwd=tmp_path, needs=("zz_source_dep",))
+    monkeypatch.setattr(runtime, "finhack_python", real_finhack_python)
+    # 自己没有数值栈、finhack 的环境齐全：本来就是用 finhack 的解释器（不算「借用」）
+    res = runtime.run("pricing", PAYOFF, cwd=tmp_path, needs=("zz_source_dep",))
+    assert res.ok and res.python == str(_shell) and res.borrowed is True

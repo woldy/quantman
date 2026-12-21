@@ -65,7 +65,7 @@ curl -s -X POST -H "Authorization: Bearer <访问令牌>" http://127.0.0.1:8793/
 | GET | `/api/qm/datasets` | 数据集总目录：开源日线、期权行情、数据根里的用户文件（行数、列、时间范围、代码数、大小、更新时间、哪个代码掉队）， | `—` | 200 |
 | POST | `/api/qm/datasets/audit` | 对一个数据集做体检（重复入库 / 缺口 / 复权因子坏点 / 幸存者偏差）：要有时间列与代码列。 | `body {id:str}` | 200 |
 | GET | `/api/qm/datasets/detail` | 一个数据集：有哪些列、前几行、逐代码覆盖到哪一天、空值比例。`id` 取自总目录。 | `id:str；rows:int=20` | 200 |
-| POST | `/api/qm/datasets/remove` | 数据集移进回收站（能恢复，见 files/trash）。开源日线与期权只能整个数据集删；正被下载任务写着的不删。 | `body {id:str}` | 200 |
+| POST | `/api/qm/datasets/remove` | 数据集移进回收站（能恢复，见 files/trash）。开源日线与期权只能整个数据集删；正被下载任务写着的不删； | `body {id:str}` | 200 |
 | GET | `/api/qm/file` | 下载（或内联打开）白名单里的一个文件：`area` 取 research / sessions / data / tasks，`path` 取自 files。 | `area:str；path:str；download:int=0` | 200 |
 | GET | `/api/qm/files` | 全局文件检索：研究产物、会话文件、数据、任务书四个区域；按关键字、扩展名、工作区 / 会话、分组筛， | `area:str=''；q:str=''；ext:str=''；ws:str=''；group:str=''；limit:int=100；offset:int=0；sort:str='mtime'` | 200 |
 | POST | `/api/qm/files/delete` | 把一批文件移进回收站（能恢复）：`items` 是 [{area, path}]。在跑的研究、只读区域、系统文件逐条说原因不动。 | `body {items:list}` | 200 |

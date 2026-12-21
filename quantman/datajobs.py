@@ -8,7 +8,8 @@
 - 运行记录：`<数据根>/data/jobs/<id>.runs.jsonl`，一行一次：开始 / 结束 / 结论（ok / partial / failed / lost）/ 行数 /
   写了哪些文件 / 逐代码的错误 / 触发方式（manual 手动、schedule 到期、cli）。
 - 执行：经数值解释器（`quantman.lab.runtime`），与 `quantman data fetch-open` 是同一条路；开源日线按代码只拉库里没有的日子
-  （`incremental`），已有的日子不重拉。
+  （`incremental`），已有的日子不重拉。开源日线要 akshare：QuantMan 自己的环境没装、而配置的 finhack 环境里装了，
+  就直接借用 finhack 的解释器（配置项穿透，同一份配方代码）——运行记录里 `interpreter: finhack` 如实写着。
 - 到期：`cadence` 是 `manual`（只在手动时跑）/ `daily`（每天 `at` 点之后）/ `weekly`（每周一 `at` 点之后）。
   「最近一个应跑时刻 ≤ 现在，且那之后没跑过」才算到期——失败的那一次也算跑过，不会每分钟重试把上游打爆。
   `quantman serve` 运行时每分钟查一次到期任务（子进程里跑）；`quantman data job run --due` 给外部调度器用。
@@ -471,13 +472,19 @@ def lab_params(spec: dict[str, Any], *, full: bool = False) -> tuple[str, dict[s
     return "options", params
 
 
+def lab_needs(spec: dict[str, Any]) -> tuple[str, ...]:
+    """这个任务的数据源要的库（数值栈之外）：开源日线走 akshare；期权是裸 HTTP，不依赖 tushare 包。"""
+    return ("akshare",) if spec["source"] == "open" else ()
+
+
 def _lab_run(home: Path | str | None, spec: dict[str, Any], *, full: bool, timeout: float) -> Any:
     from .lab import runtime
 
     cwd = Path(home or data_root()).expanduser() / "var" / "data-jobs"     # 数值栈要在可写目录里落临时文件
     cwd.mkdir(parents=True, exist_ok=True)
     recipe, params = lab_params(spec, full=full)
-    return runtime.run(recipe, params, cwd=cwd, home=home, timeout=timeout, env_extra=options_env(home))
+    return runtime.run(recipe, params, cwd=cwd, home=home, timeout=timeout, env_extra=options_env(home),
+                       needs=lab_needs(spec))
 
 
 Runner = Callable[..., Any]
@@ -509,6 +516,8 @@ def run(home: Path | str | None, job_id: str, *, trigger: str = "manual", full: 
                     rec["error"] = f"全部失败：{errors[0].get('error', '')}"[:400]
             else:
                 rec["status"] = "ok"
+            if getattr(res, "borrowed", False):
+                rec["interpreter"] = "finhack"          # 借的是 finhack 的解释器（数据源库随 finhack 的环境装）
         except Exception as e:  # noqa: BLE001 — 任何没预料到的错（含数值栈不可用）都如实记成失败，不编结果
             rec["status"] = "failed"
             rec["error"] = f"{type(e).__name__}: {e}"[:400]

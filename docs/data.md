@@ -16,7 +16,14 @@ CSV / parquet（缓存也会列出来，标成「缓存」）。每个数据集�
 开源日线还会点名**掉队的代码**（最后一天早于全表最后一天一周以上）。一个文件坏了只点名它自己，别的照常列出。
 目录里不出现任何一台机器的绝对路径。
 
-有 finhack 数据中枢的机器，总目录末尾有一条只读的汇总（`hub:market`），明细用 `quantman lab market-data` 看。
+有 finhack 数据中枢的机器，总目录里**逐市场**列出它的行情（`hub:cn_stock`、`hub:cn_index`……）和基础表（`hub:tables`），
+同样给出行数、年份范围、到哪一天、代码数、大小、掉队的代码；能查看（前几行、逐代码覆盖）、能体检（只体检最新一年那一片日线）。
+这一段是**只读**的：没有删除按钮，命令行与接口也都拒绝——新数据由数据中枢自己生产，QuantMan 不采集、不同步。
+
+数据中枢不是一类要「同步」的数据源：finhack 在 QuantMan 里就是一个配置项。`quantman init --finhack-market <目录>` 把行情目录
+只读挂进自建的 finhack 项目并写进 `config.yaml` 的 `finhack_market_readonly`，之后回测、行情工具、这张总目录看到的都是同一份数据
+（找不到挂接点时就按配置项找）。逐市场读「最新一年分片」的结果按分片签名缓存在数据根 `var/cache/`，界面轮询目录时不会反复读；
+分钟线一年上亿行，目录里只给它的分片概况（年份、行数、大小），不加载数据。
 
 没有装数值栈（numpy / pandas）的机器上，数据集那一段会如实说看不了并给出原因；下载任务与回收站照常能看、能管。
 
@@ -44,6 +51,9 @@ quantman data job history cn-index
   `quantman serve` 运行时每分钟看一眼到期任务并执行；只用命令行的人用 cron 调 `quantman data job run --due`。
 - **同一个任务不并发**：上一次还没跑完就拒绝，并告诉你是什么时候开始的。
 - 期权任务：`--source options --exchanges SSE,SZSE --start 2015-02-09`，走它自己的增量采集。
+- **数据源库随 finhack 的环境走**：开源日线要 akshare。QuantMan 自己的环境没装、而你配置的 finhack 环境里装了，下载就直接
+  借用 finhack 的解释器跑同一份配方（配置项穿透），运行记录里写 `interpreter: finhack`；两边都没有就如实说缺什么、怎么装。
+  显式指定了解释器（`--lab-python` 或 `QUANTMAN_LAB_PYTHON`）时不替你换。
 
 其余命令：`job show`（定义 + 最近几次运行）、`job edit`（只改给了的项）、`job enable` / `disable`（停掉定时，还能手动跑）、
 `job remove`（删任务与运行记录，不动已下载的数据）。
@@ -90,12 +100,13 @@ quantman files purge research/20260101-120000-result.csv --yes   # 真的清掉�
 
 ## dashboard
 
-- **数据**页：「数据集」页签列总目录（查看列与前几行、逐代码覆盖、体检、删除进回收站、回收站恢复）；
-  「下载任务」页签建任务、立即运行、停 / 开定时、看运行记录、改、删。
+- **数据**页：「数据集」页签列总目录（查看列与前几行、逐代码覆盖、体检、删除进回收站、回收站恢复）；finhack 数据中枢逐市场列出，
+  只读（能看、能体检，没有删除）；「下载任务」页签建任务、立即运行、停 / 开定时、看运行记录、改、删。
 - **文件**页：四个区域的占用卡、关键字 / 区域 / 类型检索、打开与下载、删除进回收站、恢复、把文件放进数据区。
 
 ## 边界
 
-- 开源数据只覆盖日线，复权与换月口径由数据源决定；研报里要写明。akshare / yfinance 要另外装（`pip install -e ".[open-data]"` 或 `pip install akshare`）。
+- 开源数据只覆盖日线，复权与换月口径由数据源决定；研报里要写明。akshare / yfinance 要另外装（`pip install -e ".[open-data]"` 或 `pip install akshare`）；
+  配置了 finhack 且它的环境里有 akshare 时，开源日线下载直接借用 finhack 的解释器，不必往 QuantMan 的环境里再装一遍。
 - 定时下载依赖常驻的 `quantman serve`；服务没起的时候不会自己跑，起来之后到期的会补跑一次。
 - 这里不做实时行情订阅、不做数据清洗与在线编辑、不同步到别的机器。

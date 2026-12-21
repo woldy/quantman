@@ -2,6 +2,7 @@
 //
 // 此前数据各看各的（开源日线一个命令、期权一个命令、自己放进数据根的文件没人管），下载只有按次敲参数的命令。
 // 这一页把它们合成两个页签：数据集（看、体检、删进回收站）与下载任务（建、改、立即跑、定时、看历史）。
+// finhack 数据中枢不是一个要「同步」的数据源：它是一个配置项，行情经配置只读直达——逐市场一行，能看、能体检，不能删。
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, del, get, patch, post } from './api'
 import { fmtBytes } from './files'
@@ -14,7 +15,8 @@ type Dataset = {
   name?: string
   market?: string
   path?: string
-  rows: number | null
+  // 有些条目没有行数 / 代码数（数据中枢的基础表、只给元数据的分钟线市场）：一律按「没有」显示，不能因为缺字段整页报错
+  rows?: number | null
   codes?: number | null
   range?: [string, string] | null
   columns?: string[]
@@ -23,6 +25,14 @@ type Dataset = {
   stale_codes?: number
   stale_examples?: string[]
   by_exchange?: Record<string, number>
+  years?: [string, string] | null
+  freqs?: Record<string, { years?: [string, string] | null; files?: number; rows?: number | null; per_code_csv_years?: [string, string] }>
+  tables?: number | null
+  // 数据中枢（只读）：能不能体检、这次读没读到最新一年分片、读不了 / 体检不了的原因
+  auditable?: boolean
+  sampled?: boolean
+  sample_note?: string
+  audit_note?: string
   deletable: boolean
   note?: string
 }
@@ -55,8 +65,15 @@ type Catalog = {
   jobs: Job[]
   trash: { id: string; original: string; deleted_at?: string; size?: number }[]
 }
-type Detail = { dataset: Dataset; head: Record<string, string | null>[]; per_code?: { code: string; first: string; last: string; rows: number }[]; nulls: Record<string, number> }
-type Audit = { dataset: string; issues: { kind?: string; level?: string; detail?: string }[]; summary: Record<string, number | string>; range?: string[]; rows?: number; codes?: number }
+type Detail = {
+  dataset: Dataset
+  head: Record<string, string | null>[]
+  per_code?: { code: string; first: string; last: string; rows: number }[]
+  nulls?: Record<string, number>
+  note?: string
+  tables?: { name: string; rows: number | null; cols: number; desc?: string }[]
+}
+type Audit = { dataset: string; issues: { kind?: string; level?: string; detail?: string }[]; summary: Record<string, number | string>; range?: string[]; rows?: number; codes?: number; note?: string }
 
 const KIND: Record<string, string> = { open: '开源日线', options: '期权行情', file: '用户文件', cache: '缓存', hub: '数据中枢' }
 const MARKETS: [string, string][] = [['cn_index', 'A股指数'], ['cn_stock', 'A股个股'], ['cn_fund', '场内基金'], ['cn_future', '国内期货'], ['hk_stock', '港股'], ['us_stock', '美股']]
@@ -96,7 +113,7 @@ export function DataPage(): ReactNode {
     <div>
       <PageHead
         title="数据"
-        sub="数据根里有哪些数据、到哪一天、谁掉队了；要下的数据存成任务，到点自己拉。删数据集进回收站，能恢复。"
+        sub="数据根里有哪些数据、到哪一天、谁掉队了；finhack 数据中枢只读直达。要下的数据存成任务，到点自己拉。删数据集进回收站，能恢复。"
       />
       <ErrorNote error={error || cat.error} />
       {notice && (
@@ -181,6 +198,9 @@ function DatasetsTab(props: { data: Catalog | null; loading: boolean; onError: (
       {data.datasets.length === 0 ? (
         <Empty title="还没有数据">
           到「下载任务」页签建一个（比如沪深 300 的日线），或把 CSV / parquet 放到数据根的 data/ 下、或在「文件」页传进去。
+          <div className="muted small" style={{ marginTop: 8 }}>
+            有 finhack 数据中枢的机器（quantman init --finhack-market 挂接过）这里会逐市场列出来。
+          </div>
         </Empty>
       ) : (
         <div className="table-wrap" style={{ marginTop: 14 }}>
@@ -208,11 +228,23 @@ function DatasetsTab(props: { data: Catalog | null; loading: boolean; onError: (
                       </div>
                     ) : null}
                     {d.by_exchange ? <div className="muted small">{Object.entries(d.by_exchange).map(([k, v]) => `${k} ${v}`).join(' · ')}</div> : null}
+                    {d.freqs ? (
+                      <div className="muted small">
+                        {(['1d', '1m'] as const).filter((f) => d.freqs?.[f]).map((f) => {
+                          const m = d.freqs![f]
+                          const label = f === '1d' ? '日线' : '分钟线'
+                          if (!m.years) return m.per_code_csv_years ? `${label} 按代码 ${m.per_code_csv_years[0]}–${m.per_code_csv_years[1]}` : `${label}`
+                          return `${label} ${m.years[0]}–${m.years[1]}`
+                        }).join('；')}
+                      </div>
+                    ) : null}
+                    {d.tables !== undefined && d.tables !== null ? <div className="muted small">{d.tables} 张基础表</div> : null}
+                    {d.sample_note ? <div className="muted small">{d.sample_note}</div> : null}
                   </td>
-                  <td className="small" style={{ textAlign: 'right' }}>{d.rows === null ? '—' : d.rows.toLocaleString('zh-CN')}</td>
+                  <td className="small" style={{ textAlign: 'right' }}>{d.rows == null ? '—' : d.rows.toLocaleString('zh-CN')}</td>
                   <td className="small">
                     {d.range ? <span>{d.range[0]} ~ {d.range[1]}</span> : <span className="muted">—</span>}
-                    {d.codes ? <div className="muted">{d.codes} 个代码</div> : null}
+                    {d.codes ? <div className="muted">{d.codes.toLocaleString('zh-CN')} 个代码</div> : null}
                   </td>
                   <td className="small" style={{ textAlign: 'right' }}>{d.size === undefined ? '—' : fmtBytes(d.size)}</td>
                   <td className="small muted">{when(d.updated)}</td>
@@ -220,10 +252,12 @@ function DatasetsTab(props: { data: Catalog | null; loading: boolean; onError: (
                     <div className="row" style={{ gap: 6 }}>
                       <button type="button" className="ghost small" onClick={() => setOpenId(openId === d.id ? null : d.id)}
                         data-testid="data-dataset-view">查看</button>
-                      {(d.kind === 'open' || d.kind === 'options' || d.kind === 'file') && (
+                      {d.auditable ? (
                         <button type="button" className="ghost small" disabled={busy === d.id} onClick={() => void runAudit(d.id)}
                           data-testid="data-dataset-audit">体检</button>
-                      )}
+                      ) : d.audit_note ? (
+                        <span className="muted small" title={d.audit_note}>体检不了</span>
+                      ) : null}
                       {d.deletable ? (
                         <button type="button" className="ghost small" disabled={busy === d.id} onClick={() => void remove(d)}
                           data-testid="data-dataset-remove">删除</button>
@@ -244,24 +278,46 @@ function DatasetsTab(props: { data: Catalog | null; loading: boolean; onError: (
           <h2>{openId}</h2>
           {!detail ? <p className="muted small">读取中…</p> : (
             <>
-              <p className="small"><b>列</b>：{(detail.dataset.columns ?? []).join('、') || '—'}</p>
-              {Object.keys(detail.nulls).length > 0 && (
-                <p className="muted small">空值比例：{Object.entries(detail.nulls).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join('、')}</p>
+              {detail.note && <p className="muted small" data-testid="data-dataset-note">{detail.note}</p>}
+              {detail.tables ? (
+                <div className="table-wrap" style={{ maxHeight: 420, overflow: 'auto' }} data-testid="data-hub-tables">
+                  <table>
+                    <thead><tr><th>表</th><th style={{ textAlign: 'right' }}>行数</th><th style={{ textAlign: 'right' }}>列</th><th>说明</th></tr></thead>
+                    <tbody>
+                      {detail.tables.map((t) => (
+                        <tr key={t.name}>
+                          <td className="small">{t.name}</td>
+                          <td className="small" style={{ textAlign: 'right' }}>{t.rows === null || t.rows === undefined ? '—' : t.rows.toLocaleString('zh-CN')}</td>
+                          <td className="small" style={{ textAlign: 'right' }}>{t.cols}</td>
+                          <td className="small muted">{t.desc ?? ''}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+              {(detail.dataset.columns ?? []).length > 0 && (
+                <p className="small"><b>列</b>：{(detail.dataset.columns ?? []).join('、')}</p>
               )}
-              <div className="table-wrap">
-                <table>
-                  <thead><tr>{Object.keys(detail.head[0] ?? {}).slice(0, 10).map((c) => <th key={c}>{c}</th>)}</tr></thead>
-                  <tbody>
-                    {detail.head.map((row, i) => (
-                      <tr key={i}>{Object.keys(row).slice(0, 10).map((c) => <td key={c} className="small" title={row[c] ?? ''}>{(row[c] ?? '').slice(0, 24)}</td>)}</tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              {Object.keys(detail.nulls ?? {}).length > 0 && (
+                <p className="muted small">空值比例：{Object.entries(detail.nulls ?? {}).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join('、')}</p>
+              )}
+              {detail.head.length > 0 ? (
+                <div className="table-wrap">
+                  <table>
+                    <thead><tr>{Object.keys(detail.head[0] ?? {}).slice(0, 10).map((c) => <th key={c}>{c}</th>)}</tr></thead>
+                    <tbody>
+                      {detail.head.map((row, i) => (
+                        <tr key={i}>{Object.keys(row).slice(0, 10).map((c) => <td key={c} className="small" title={row[c] ?? ''}>{(row[c] ?? '').slice(0, 24)}</td>)}</tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
               {detail.per_code && detail.per_code.length > 0 && (
                 <p className="muted small" style={{ marginTop: 8 }}>
                   逐代码覆盖（掉队的在前）：{detail.per_code.slice(0, 10).map((r) => `${r.code} ${r.first}~${r.last}`).join('；')}
-                  {detail.per_code.length > 10 ? ` …共 ${detail.per_code.length} 个` : ''}
+                  {detail.per_code.length >= 300 ? ' …最多列 300 个' : detail.per_code.length > 10 ? ` …共 ${detail.per_code.length} 个` : ''}
                 </p>
               )}
             </>
@@ -269,6 +325,7 @@ function DatasetsTab(props: { data: Catalog | null; loading: boolean; onError: (
           {openId === audit?.dataset && (
             <div style={{ marginTop: 10 }} data-testid="data-audit-result">
               <b>体检</b>：{audit.rows ?? '—'} 行 · {audit.codes ?? '—'} 个代码 · 范围 {(audit.range ?? []).join(' ~ ')}
+              {audit.note ? <span className="muted">（{audit.note}）</span> : null}
               <div className="small" style={{ marginTop: 4 }}>
                 {audit.issues.length === 0 ? '没有发现问题。' : audit.issues.map((x, i) => <div key={i}>· {x.detail ?? JSON.stringify(x)}</div>)}
               </div>
