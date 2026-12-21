@@ -765,14 +765,30 @@ def _tools_custom_cmd(args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
+_DEMO_NEEDS = {"numpy", "pandas", "pyarrow"}     # 示例行情要用数值栈合成；只装核心的环境没有这几个
+
+
 def _demo_cmd(args: argparse.Namespace) -> int:
     """quantman demo seed：示例行情 + 示例研究 + 示例教训。"""
-    from . import demo
-
     if args.demo_cmd != "seed":
         print("用法：quantman demo seed [--force]", file=sys.stderr)
         return 2
-    res = demo.seed(_home(args) or data_root(), force=args.force)
+    try:
+        from . import demo
+
+        res = demo.seed(_home(args) or data_root(), force=args.force)
+    except ModuleNotFoundError as e:
+        if e.name not in _DEMO_NEEDS:
+            raise
+        # 2026-12-22 净室实测：安装页写着「最省事：pip install quantman」，照做的人在 demo seed 上吃到一段回溯。
+        # 说清缺什么、按安装形态给命令（源码检出是 pip install -e ".[lab]"，pip 安装是 pip install "quantman[lab]"）。
+        from .extras import install_hint
+
+        print(f"示例数据要数值栈（numpy / pandas / pyarrow），当前环境没有（缺 {e.name}）。\n"
+              f"  装上再试：{install_hint('lab')}\n"
+              "  只装核心也能用 QuantMan：先 quantman model set 配模型端点，再 quantman research \"你的问题\"；"
+              "开源行情另装可选组 open-data（见 docs/data.md）", file=sys.stderr)
+        return 2
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0

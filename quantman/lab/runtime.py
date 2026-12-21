@@ -46,10 +46,14 @@ class LabResult:
 
 
 # 数据源库装不上时给人话的提示（按库名）
-LIB_HINTS = {
-    "akshare": "pip install -e '.[open-data]'（发布页的 wheel：pip install akshare）",
-    "yfinance": "pip install -e '.[open-data-yf]'（或 pip install yfinance）",
-}
+def _lib_hints() -> dict[str, str]:
+    """数据源库怎么装（按安装形态给命令：源码检出 pip install -e ".[组]"，pip 安装 pip install "quantman[组]"）。"""
+    from ..extras import install_hint
+
+    return {
+        "akshare": f"{install_hint('open-data')}（或 pip install akshare）",
+        "yfinance": f"{install_hint('open-data-yf')}（或 pip install yfinance）",
+    }
 
 
 def _probe_env() -> dict[str, str]:
@@ -211,10 +215,12 @@ def _pkg_parent() -> str:
 def _missing_message(py: str | None, needs: tuple[str, ...], *, pinned: bool) -> str:
     """为什么跑不了、怎么补：缺数值栈、缺数据源库、显式指定的解释器不换人——分开说。"""
     libs = " / ".join(needs)
-    hints = "；".join(LIB_HINTS.get(n, f"pip install {n}") for n in needs)
+    hints = "；".join(_lib_hints().get(n, f"pip install {n}") for n in needs)
     if py is None:
+        from ..extras import install_hint
+
         return ("没有带 numpy / pandas 的解释器：给 QuantMan 的环境装上数值栈可选依赖"
-                "（源码检出：在仓库目录 pip install -e \".[lab]\"；发布页的 wheel：带上 [lab] 重新安装同一个 wheel），"
+                f"（{install_hint('lab')}），"
                 "或设 QUANTMAN_LAB_PYTHON 指向一个装了数值栈的解释器"
                 + (f"（这个配方还要 {libs}）" if needs else ""))
     why = (f"数值解释器 {py} 没有 {libs}：给 QuantMan 的环境装上（{hints}）")

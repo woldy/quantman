@@ -56,7 +56,9 @@ def _ak():
     try:
         import akshare as ak
     except ImportError as e:
-        raise LabError("本机未装 akshare：pip install -e '.[open-data]'（或 pip install akshare）") from e
+        from ..extras import install_hint
+
+        raise LabError(f"本机未装 akshare：{install_hint('open-data')}（或 pip install akshare）") from e
     return ak
 
 
@@ -64,7 +66,9 @@ def _yf():
     try:
         import yfinance as yf
     except ImportError as e:
-        raise LabError("本机未装 yfinance：pip install -e '.[open-data-yf]'") from e
+        from ..extras import install_hint
+
+        raise LabError(f"本机未装 yfinance：{install_hint('open-data-yf')}（或 pip install yfinance）") from e
     return yf
 
 
