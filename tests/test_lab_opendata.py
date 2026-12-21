@@ -211,3 +211,35 @@ def test_yfinance_lane_failures_are_reported_not_invented(tmp_path, monkeypatch)
     monkeypatch.setitem(sys.modules, "yfinance", None)
     src = O.run({"action": "sources"}, tmp_path)
     assert src["yfinance_installed"] is False
+
+
+def test_fetch_incremental_only_pulls_what_the_store_lacks(tmp_path, monkeypatch):
+    """下载任务走的是 incremental：库里已有的代码只拉它最后一天之后的日子，已经到期的代码不再碰上游；
+    库里没有的代码照常从头的日期拉。"""
+    _hub(tmp_path, monkeypatch)
+    calls: list = []
+    _fake_akshare(monkeypatch, calls)
+    _open(tmp_path, "cn_stock", "2024", [9.9, 10.1], dates=pd.bdate_range("2024-01-01", periods=2, tz="Asia/Shanghai"), code="600036.SH")
+    rec = O.run({"action": "fetch", "market": "cn_stock", "codes": ["600036.SH", "000001.SZ"], "start": "2024-01-01", "end": "2024-01-03",
+                 "incremental": True}, tmp_path)
+    by_code = {p["code"]: p for p in rec["per_code"]}
+    assert rec["incremental"] is True and rec["up_to_date"] == 0
+    assert by_code["600036.SH"]["from"] == "2024-01-03" and by_code["600036.SH"]["rows"] == 1, "库里到 01-02：只拉 01-03"
+    assert by_code["000001.SZ"]["from"] == "2024-01-01" and by_code["000001.SZ"]["rows"] == 2, "库里没有：从头拉"
+    sina = [kw for name, kw in calls if name == "stock_zh_a_hist_sina"]
+    assert {"symbol": "sz000001", "adjust": "qfq"} in sina and {"symbol": "sh600036", "adjust": "qfq"} in sina
+    df = pd.read_parquet(tmp_path / "home" / "data" / "open" / "cn_stock" / "1d" / "2024.parquet")
+    got = df[df["code"] == "600036.SH"].sort_values("time")
+    assert len(got) == 3 and str(got["time"].iloc[-1].date()) == "2024-01-03" and got["close"].tolist()[-1] == 10.3, "新的一天接在原来两天之后"
+    assert df["code"].nunique() == 2
+    # 已经到期的代码：不再请求上游，记一条「已是最新」
+    calls.clear()
+    rec = O.run({"action": "fetch", "market": "cn_stock", "codes": ["600036.SH", "000001.SZ"], "start": "2024-01-01", "end": "2024-01-03",
+                 "incremental": True}, tmp_path)
+    assert rec["up_to_date"] == 2 and rec["rows"] == 0 and not calls, "都到最新了：一次上游都不请求"
+    assert all(p["up_to_date"] and p["range"] == ["2024-01-03", "2024-01-03"] for p in rec["per_code"])
+    # 不给 incremental 就是原来的行为：整段重拉（落盘时按 (time, code) 去重）
+    rec = O.run({"action": "fetch", "market": "cn_stock", "codes": ["600036.SH"], "start": "2024-01-01", "end": "2024-01-03"}, tmp_path)
+    assert rec["incremental"] is False and calls and rec["up_to_date"] == 0
+    df = pd.read_parquet(tmp_path / "home" / "data" / "open" / "cn_stock" / "1d" / "2024.parquet")
+    assert len(df[df["code"] == "600036.SH"]) == 3, "重拉不产生重复行"

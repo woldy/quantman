@@ -188,7 +188,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--lab-python", help="数值解释器（缺省 QUANTMAN_LAB_PYTHON 或自动探测）")
 
     p = sub.add_parser("data", help="数据管理：期权行情的采集 / 导入 / 现状（fetch-options / import-options / options-status）、"
-                                   "开源日线（fetch-open / open-status）、数据体检（audit）；多资产 K 线与基础表用 quantman lab market-data")
+                                   "开源日线（fetch-open / open-status）、数据体检（audit）、下载任务（job：存成任务，能定时跑）；"
+                                   "多资产 K 线与基础表用 quantman lab market-data")
     dsub = p.add_subparsers(dest="dcmd")
     f = dsub.add_parser("fetch-options", help="从 tushare 增量采集期权日线与合约表到 QuantMan 数据根（不进共享行情目录）")
     f.add_argument("--exchanges", default="SSE", help="逗号分隔：SSE,SZSE,CFFEX,SHFE,DCE,CZCE,INE,GFEX（缺省 %(default)s）")
@@ -220,6 +221,43 @@ def build_parser() -> argparse.ArgumentParser:
     au.add_argument("--source", default="panel", help="panel（面板现取）| file（给 --file）")
     au.add_argument("--home", help="数据根")
     au.add_argument("--start"), au.add_argument("--end")
+
+    j = dsub.add_parser("job", help="数据下载任务：把要下的数据存成任务（数据根 data/jobs/<名字>.yaml），能改、能手动跑、"
+                                   "能定时跑、能看每次的结果（add / list / show / edit / enable / disable / remove / run / history）")
+    jsub = j.add_subparsers(dest="jcmd", required=True)
+    ja = jsub.add_parser("add", help="新建任务")
+    _job_flags(ja, new=True)
+    jl = jsub.add_parser("list", help="全部任务与最近一次运行")
+    jl.add_argument("--home", help="数据根")
+    jl.add_argument("--json", action="store_true", help="输出 JSON")
+    jsh = jsub.add_parser("show", help="一个任务的定义与最近几次运行")
+    jsh.add_argument("id")
+    jsh.add_argument("--home", help="数据根")
+    jsh.add_argument("--json", action="store_true", help="输出 JSON")
+    je = jsub.add_parser("edit", help="改任务（只改给了的项；--end today 表示每次跑到当天）")
+    je.add_argument("id")
+    _job_flags(je, new=False)
+    jen = jsub.add_parser("enable", help="打开定时")
+    jen.add_argument("id")
+    jen.add_argument("--home", help="数据根")
+    jdi = jsub.add_parser("disable", help="停掉定时（还能手动跑）")
+    jdi.add_argument("id")
+    jdi.add_argument("--home", help="数据根")
+    jrm = jsub.add_parser("remove", help="删掉任务与它的运行记录（不动已下载的数据）")
+    jrm.add_argument("id")
+    jrm.add_argument("--home", help="数据根")
+    jrun = jsub.add_parser("run", help="跑一个任务（缺省增量：库里已有的日子不重拉）；--due 跑所有到期的")
+    jrun.add_argument("id", nargs="?", help="任务名；与 --due 二选一")
+    jrun.add_argument("--due", action="store_true", help="跑所有到期的任务（给外部调度器用）")
+    jrun.add_argument("--full", action="store_true", help="从头重拉（不增量）")
+    jrun.add_argument("--json", action="store_true", help="输出 JSON")
+    jrun.add_argument("--timeout", type=float, default=6 * 3600.0, help="墙钟上限（秒），缺省 %(default)s")
+    jrun.add_argument("--home", help="数据根")
+    jh = jsub.add_parser("history", help="最近的运行记录（新的在前）")
+    jh.add_argument("id")
+    jh.add_argument("--limit", type=int, default=20, help="看最近多少次（缺省 %(default)s）")
+    jh.add_argument("--home", help="数据根")
+    jh.add_argument("--json", action="store_true", help="输出 JSON")
 
     p = sub.add_parser("archive", help="研究工作区的归档与清理：list 看现状 / prune 按规则归档（默认只预演）/ "
                                    "export 导出 / purge 删掉有导出且逐文件核对一致的归档")
@@ -816,9 +854,165 @@ def _lab_via_cli(recipe: str, params: dict, home: Path) -> int:
     return 0 if res.ok else 1
 
 
+def _job_flags(p: argparse.ArgumentParser, *, new: bool) -> None:
+    """quantman data job add / edit 的任务字段。edit 只改给了的项。"""
+    from . import datajobs
+
+    if new:
+        p.add_argument("--id", required=True, help="任务名：小写字母、数字、连字符（字母或数字开头），如 cn-index-daily")
+        p.add_argument("--source", required=True, choices=list(datajobs.SOURCES), help="open 开源日线 / options tushare 期权")
+        p.add_argument("--start", required=True, help="起始日期 YYYY-MM-DD")
+    else:
+        p.add_argument("--source", choices=list(datajobs.SOURCES), help="open 开源日线 / options tushare 期权")
+        p.add_argument("--start", help="起始日期 YYYY-MM-DD")
+    p.add_argument("--title", help="一句话说明")
+    p.add_argument("--market", choices=list(datajobs.MARKETS), help="开源日线必填：cn_stock / cn_index / cn_fund / cn_future / hk_stock / us_stock")
+    p.add_argument("--codes", help="开源日线必填：逗号分隔，如 000300.SH,000905.SH")
+    p.add_argument("--exchanges", help="期权必填：逗号分隔，如 SSE,SZSE")
+    p.add_argument("--end", help="YYYY-MM-DD 或 today（缺省 today：每次跑到当天）")
+    p.add_argument("--adjust", choices=list(datajobs.ADJUSTS), help="开源日线可选：qfq / hfq / none（不给按市场缺省）")
+    p.add_argument("--cadence", choices=list(datajobs.CADENCES), help="manual 只手动 / daily 每天 / weekly 每周一（缺省 manual）")
+    p.add_argument("--at", help="定时任务几点之后算到期（HH:MM，本地时区），如 18:30")
+    p.add_argument("--notes", help="备注")
+    p.add_argument("--disabled", dest="enabled", action="store_false", default=None,
+                   help="建出来就是停用的（或把定时停掉）")
+    p.add_argument("--home", help="数据根")
+    p.add_argument("--json", action="store_true", help="输出 JSON")
+
+
+def _job_changes(args: argparse.Namespace) -> dict[str, object]:
+    """命令行给了的任务字段（没给的不出现在结果里，edit 才知道哪些不改）。"""
+    out: dict[str, object] = {}
+    for key in ("title", "source", "market", "start", "end", "adjust", "cadence", "at", "notes"):
+        value = getattr(args, key, None)
+        if value is not None:
+            out[key] = value
+    for key in ("codes", "exchanges"):
+        value = getattr(args, key, None)
+        if value:
+            out[key] = [x.strip() for x in str(value).replace("，", ",").split(",") if x.strip()]
+    if getattr(args, "enabled", None) is not None:
+        out["enabled"] = bool(args.enabled)
+    return out
+
+
+def _job_summary(job: dict) -> str:
+    """一个任务的概况：下什么、下到哪、多久下一次、开着没有、最近一次怎么样。"""
+    what = (f"开源日线 {job.get('market')}：{'、'.join(job.get('codes') or [])}" if job.get("source") == "open"
+            else f"tushare 期权：{'、'.join(job.get('exchanges') or [])}")
+    when = "只在手动时跑" if job.get("cadence", "manual") == "manual" else f"{job['cadence']} {job['at']} 之后"
+    state = "开着" if job.get("enabled", True) else "停用"
+    lines = [f"{job['id']}  {job.get('title') or ''}".rstrip(),
+             f"  {what}  {job.get('start')} → {job.get('end', 'today')}  ｜ {when} ｜ {state}"]
+    if job.get("next_due"):
+        lines.append(f"  下次到期：{job['next_due']}")
+    last = job.get("last")
+    if last:
+        lines.append(f"  最近一次：{last.get('status')}  结束于 {last.get('finished')}  新增 {last.get('rows', 0)} 行"
+                     f"  已是最新 {last.get('up_to_date', 0)} 个  {last.get('trigger')}")
+        if last.get("error"):
+            lines.append(f"  原因：{str(last['error'])[:200]}")
+    else:
+        lines.append("  还没跑过")
+    return "\n".join(lines)
+
+
+def _run_line(rec: dict) -> str:
+    line = (f"{rec.get('finished', '?')}  {str(rec.get('status')):<8} {str(rec.get('trigger')):<9} "
+            f"新增 {rec.get('rows', 0):>7} 行  用时 {rec.get('seconds', 0)} 秒")
+    return line + (f"  {str(rec['error'])[:160]}" if rec.get("error") else "")
+
+
+def _data_job_cmd(args: argparse.Namespace) -> int:
+    """quantman data job：数据下载任务的增删改查与运行。任何定义上的问题都报原因、退出码 2，不动文件。"""
+    from . import datajobs
+
+    home = _home(args) or data_root()
+
+    def one(job_id: str) -> dict:
+        return next(j for j in datajobs.list_jobs(home) if j.get("id") == job_id)
+
+    def emit(rec: object) -> None:
+        print(json.dumps(rec, ensure_ascii=False, indent=2, default=str))
+
+    try:
+        if args.jcmd == "add":
+            job = datajobs.add(home, {"id": args.id, **_job_changes(args)})
+            if args.json:
+                emit(one(job["id"]))
+            else:
+                print(f"已建任务\n{_job_summary(one(job['id']))}")
+        elif args.jcmd == "list":
+            jobs = datajobs.list_jobs(home)
+            if args.json:
+                emit(jobs)
+            else:
+                print("\n\n".join(_job_summary(j) if not j.get("broken") else f"{j['id']}  任务文件坏了：{j['broken']}"
+                                  for j in jobs) or "还没有任务：quantman data job add …")
+        elif args.jcmd == "show":
+            job = next((j for j in datajobs.list_jobs(home) if j.get("id") == args.id), None)
+            if args.json:
+                emit({"job": job or datajobs.load(home, args.id), "history": datajobs.history(home, args.id, limit=10)})
+            else:
+                print(_job_summary(job or {**datajobs.load(home, args.id), "last": datajobs.last_record(home, args.id)}))
+                for rec in datajobs.history(home, args.id, limit=10):
+                    print("  " + _run_line(rec))
+        elif args.jcmd == "edit":
+            job = datajobs.edit(home, args.id, _job_changes(args))
+            print(f"已改\n{_job_summary(one(job['id']))}")
+        elif args.jcmd in ("enable", "disable"):
+            datajobs.edit(home, args.id, {"enabled": args.jcmd == "enable"})
+            print(f"{args.id}：定时已{'打开' if args.jcmd == 'enable' else '停掉（还能手动跑）'}")
+        elif args.jcmd == "remove":
+            datajobs.remove(home, args.id)
+            print(f"已删任务 {args.id}（已下载的数据没动）")
+        elif args.jcmd == "run":
+            if bool(args.due) == bool(args.id):
+                print("quantman data job run：给一个任务名，或用 --due 跑所有到期的（二选一）", file=sys.stderr)
+                return 2
+            if args.due and args.full:
+                print("quantman data job run：--full（从头重拉）只对一个任务有意义，不能和 --due 一起用", file=sys.stderr)
+                return 2
+            if args.due:
+                done = datajobs.run_due(home, trigger="cli", timeout=args.timeout)
+                if args.json:
+                    emit(done)
+                else:
+                    for rec in done:
+                        print(_run_line(rec))
+                    print(f"跑了 {len(done)} 个到期的任务")
+                return 1 if any(r["status"] == "failed" for r in done) else 0
+            rec = datajobs.run(home, str(args.id), trigger="manual", full=args.full, timeout=args.timeout)
+            if args.json:
+                emit(rec)
+            else:
+                print(f"{args.id}：{rec['status']}  新增 {rec.get('rows', 0)} 行  已是最新 {rec.get('up_to_date', 0)} 个  "
+                      f"用时 {rec.get('seconds')} 秒")
+                for err in rec.get("errors") or []:
+                    print(f"  {err.get('code', '?')}：{str(err.get('error'))[:200]}")
+                if rec.get("error"):
+                    print(f"  原因：{str(rec['error'])[:300]}")
+            return 1 if rec["status"] == "failed" else 0
+        else:  # history
+            rows = datajobs.history(home, args.id, limit=max(1, args.limit))
+            if args.json:
+                emit(rows)
+            else:
+                print("\n".join(_run_line(rec) for rec in rows) or "还没跑过")
+        return 0
+    except StopIteration:
+        print(f"quantman data job：没有任务 {getattr(args, 'id', '')}", file=sys.stderr)
+        return 2
+    except datajobs.JobError as e:
+        print(f"quantman data job：{e}", file=sys.stderr)
+        return 2
+
+
 def _data_cmd(args: argparse.Namespace) -> int:
     """quantman data：期权行情采集 / 导入 / 现状（都经数值解释器执行）。"""
     home = _home(args) or data_root()
+    if args.dcmd == "job":
+        return _data_job_cmd(args)
     if args.dcmd == "open-status":
         return _lab_via_cli("open-data", {"action": "catalog"}, home)
     if args.dcmd == "fetch-open":

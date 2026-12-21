@@ -231,6 +231,19 @@ def _save(df: pd.DataFrame, market: str) -> list[str]:
     return written
 
 
+def _last_date(market: str, code: str) -> pd.Timestamp | None:
+    """库里这个代码的最后一天（按年分片里只读 time、code 两列）；没有这个代码就是 None。"""
+    root = _open_root() / market / "1d"
+    last: pd.Timestamp | None = None
+    for p in sorted(root.glob("*.parquet")) if root.is_dir() else []:
+        df = pd.read_parquet(p, columns=["time", "code"])
+        hit = df.loc[df["code"] == code, "time"]
+        if len(hit):
+            newest = hit.max()
+            last = newest if last is None or newest > last else last
+    return last
+
+
 def _catalog() -> dict[str, Any]:
     root = _open_root()
     markets = []
@@ -280,10 +293,21 @@ def run(params: dict, __: Path) -> dict:
         if adjust not in ("qfq", "hfq", "none"):
             raise LabError("adjust 须是 qfq / hfq / none")
         frames, per, errors, lanes = [], [], [], []
+        incremental = bool(params.get("incremental"))
         t0 = time.time()
         for c in codes:
+            start_c = start
+            if incremental:
+                # 增量：库里这个代码已有数据时，只拉它最后一天之后的日子（下载任务用；已有的日子不重拉）
+                last = _last_date(market, c)
+                if last is not None:
+                    start_c = max(start, (last + pd.Timedelta(days=1)).strftime("%Y-%m-%d"))
+                    if start_c > end:
+                        per.append({"code": c, "rows": 0, "up_to_date": True, "source": "store",
+                                    "range": [str(last.date()), str(last.date())], "from": start_c})
+                        continue
             try:
-                raw_c, how = _download(market, c, start, end, adjust)
+                raw_c, how = _download(market, c, start_c, end, adjust)
                 df = _normalize(raw_c, market, c) if raw_c is not None and len(raw_c) else pd.DataFrame()
                 lanes.append({"code": c, "source": how})
             except LabError as e:  # 上游失败按代码记下；环境问题（没装 akshare 等）直接抛
@@ -294,14 +318,15 @@ def run(params: dict, __: Path) -> dict:
             except Exception as e:  # noqa: BLE001 — 上游网站变动 / 限流：如实报，不编数据
                 errors.append({"code": c, "error": f"{type(e).__name__}: {str(e)[:160]}"})
                 continue
-            per.append({"code": c, "rows": int(len(df)),
+            per.append({"code": c, "rows": int(len(df)), "from": start_c,
                         "range": [str(df["time"].min().date()), str(df["time"].max().date())] if len(df) else None,
                         **(lanes[-1] if lanes else {})})
             if len(df):
                 frames.append(df)
         rec: dict = {"market": market, "source": SOURCES[market]["interface"], "adjust": adjust,
                      "adjust_note": "adjust 是请求值；每个代码实际走的路在 per_code[].source 里（新浪的 ETF / 指数 / 期货不复权）",
-                     "requested": [start, end], "per_code": per, "errors": errors,
+                     "requested": [start, end], "per_code": per, "errors": errors, "incremental": incremental,
+                     "up_to_date": sum(1 for p in per if p.get("up_to_date")),
                      "conventions": {"time": "交易日 00:00（本地时区）", "adjust": adjust, "unit": "价格元 / 成交量手或股（随数据源）"},
                      "seconds": round(time.time() - t0, 1)}
         if frames:
