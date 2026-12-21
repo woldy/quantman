@@ -553,7 +553,7 @@ def ship(gh: GitHub, *, pr: int, version: str, tag_message: str, required: list[
             commit = merge(gh, pr, info["head"]["sha"], log)
     tag_commit(gh, commit, version, tag_message, log)
     if branch:
-        status, data = gh.call("DELETE", f"/repos/{gh.repo}/git/heads/{branch.replace('/', '%2F')}")
+        status, data = gh.call("DELETE", f"/repos/{gh.repo}/git/refs/heads/{branch.replace('/', '%2F')}")
         log(f"分支 {branch} 已删" if status == 204 else f"分支 {branch} 没删掉（{status}）：{_message(data)}")
     result: dict[str, Any] = {"commit": commit, "tag": f"v{version}"}
     if not dispatch:

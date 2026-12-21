@@ -119,6 +119,7 @@ jobs:
       - name: 开请求（演练开草稿）
         id: pr
         env:
+          GH_TOKEN: ${{ github.token }}
           ACTOR: ${{ github.actor }}
           TITLE: ${{ steps.bump.outputs.title }}
           DRAFT_FLAG: ${{ inputs.rehearsal == true && '--draft' || '' }}

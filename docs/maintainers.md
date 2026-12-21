@@ -115,8 +115,10 @@ curl -s "https://api.github.com/repos/woldy/quantman/actions/workflows/release.y
   | python3 -c "import json,sys; [print(r['id'], r['status'], r['conclusion'], r['head_branch']) for r in json.load(sys.stdin)['workflow_runs']]"
 ```
 
-标签已经在了、只想补跑发布（比如上传那一个作业之前因故没跑）：Actions 页 → release → Run workflow → 选这个标签。
-预检会先看一眼 PyPI——这个版本已经在 PyPI 上了就不重发；要补发布页或镜像，去原来那次运行里重跑失败的作业。
+某个作业之前因故没跑、要补：到**原来那次发布运行**里只重跑那个作业（Actions 页 → release → 那次运行 → Re-run failed jobs）。
+不要对着标签重新 Run workflow：一键发版上线之后打的标签上这样跑会先预检（已经在 PyPI 上的版本不重发）；
+更早的标签上跑的是那个提交里的旧版流程——不建发布页、不上传，但会用同一个提交重新构建并覆盖镜像标签
+（对着已发布的旧标签这样跑过一次，镜像被同源码的构建覆盖；发布页与 PyPI 没动）。
 
 ### 4. 发完核对
 
