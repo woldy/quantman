@@ -39,7 +39,7 @@
 
 <!-- 由 scripts/gen_cli_reference.py 从 quantman.cli.build_parser() 生成：不要手改这一段。 -->
 
-23 个子命令、69 个命令节点；其中 51 个接受 `--home <数据根>`。每个命令的帮助原文如下，选项只列名字与一句话说明。
+23 个子命令、74 个命令节点；其中 56 个接受 `--home <数据根>`。每个命令的帮助原文如下，选项只列名字与一句话说明。
 
 ### `doctor`
 
@@ -314,19 +314,24 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 
 ### `data`
 
-数据管理：期权行情的采集 / 导入 / 现状（fetch-options / import-options / options-status）、开源日线（fetch-open / open-status）、数据体检（audit）、下载任务（job：存成任务，能定时跑）；多资产 K 线与基础表用 quantman lab market-data
+数据管理：期权行情的采集 / 导入 / 现状（fetch-options / import-options / options-status）、开源日线（fetch-open / open-status）、数据体检（audit）、下载任务（job：存成任务，能定时跑）、数据集总目录（catalog / inspect / remove / restore / trash）；多资产 K 线与基础表用 quantman lab market-data
 
 子命令：
 
 | 子命令 | 说明 |
 |---|---|
 | `audit` | 数据体检：重复入库 / 缺口 / 复权因子坏点 / 幸存者偏差（开工前先看这一眼） |
+| `catalog` | 数据集总目录：开源日线 / 期权 / 数据根 data 下的用户文件，外加下载任务与回收站 |
 | `fetch-open` | 用 akshare 拉开源日线到 QuantMan 数据根（不需要私有数据中枢） |
 | `fetch-options` | 从 tushare 增量采集期权日线与合约表到 QuantMan 数据根（不进共享行情目录） |
 | `import-options` | 导入 tushare 口径的期权 CSV / parquet 到 QuantMan 数据根 |
+| `inspect` | 一个数据集：有哪些列、前几行长什么样、逐代码覆盖到哪一天 |
 | `job` | 数据下载任务：把要下的数据存成任务（数据根 data/jobs/<名字>.yaml），能改、能手动跑、能定时跑、能看每次的结果（add / list / show / edit / enable / disable / remove / run / history） |
 | `open-status` | 已拉到的开源数据：市场、代码、行数、年份 |
 | `options-status` | 已采集的期权行情：交易所、日期范围、合约数 |
+| `remove` | 数据集移进回收站（能恢复；正被下载任务写着的不删） |
+| `restore` | 从回收站恢复到原处（原处已有东西时不覆盖） |
+| `trash` | 数据区的回收站：从哪删的、什么时候、多大 |
 
 #### `data fetch-options`
 
@@ -393,6 +398,57 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 | `--home <home>` | 数据根 |
 | `--start <start>` |  |
 | `--end <end>` |  |
+| `--dataset <dataset>` | 体检数据集总目录里的一个（quantman data catalog 的 id，如 open:cn_index），不用再给 --file |
+
+#### `data catalog`
+
+数据集总目录：开源日线 / 期权 / 数据根 data 下的用户文件，外加下载任务与回收站
+
+| 选项 | 说明 |
+|---|---|
+| `--json` | 输出 JSON |
+| `--home <home>` | 数据根 |
+
+#### `data inspect`
+
+一个数据集：有哪些列、前几行长什么样、逐代码覆盖到哪一天
+
+位置参数：`<id>`（数据集 id（quantman data catalog 里的那一个））
+
+| 选项 | 说明 |
+|---|---|
+| `--rows <rows>` | 看前多少行（缺省 20） |
+| `--json` | 输出 JSON |
+| `--home <home>` | 数据根 |
+
+#### `data remove`
+
+数据集移进回收站（能恢复；正被下载任务写着的不删）
+
+位置参数：`<id>`（数据集 id）
+
+| 选项 | 说明 |
+|---|---|
+| `--home <home>` | 数据根 |
+
+#### `data restore`
+
+从回收站恢复到原处（原处已有东西时不覆盖）
+
+位置参数：`<id>`（回收站条目：quantman data trash 里的编号）
+
+| 选项 | 说明 |
+|---|---|
+| `--home <home>` | 数据根 |
+
+#### `data trash`
+
+数据区的回收站：从哪删的、什么时候、多大
+
+| 选项 | 说明 |
+|---|---|
+| `--json` | 输出 JSON |
+| `--home <home>` | 数据根 |
 
 #### `data job`
 

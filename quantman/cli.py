@@ -188,7 +188,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--lab-python", help="数值解释器（缺省 QUANTMAN_LAB_PYTHON 或自动探测）")
 
     p = sub.add_parser("data", help="数据管理：期权行情的采集 / 导入 / 现状（fetch-options / import-options / options-status）、"
-                                   "开源日线（fetch-open / open-status）、数据体检（audit）、下载任务（job：存成任务，能定时跑）；"
+                                   "开源日线（fetch-open / open-status）、数据体检（audit）、下载任务（job：存成任务，能定时跑）、"
+                                   "数据集总目录（catalog / inspect / remove / restore / trash）；"
                                    "多资产 K 线与基础表用 quantman lab market-data")
     dsub = p.add_subparsers(dest="dcmd")
     f = dsub.add_parser("fetch-options", help="从 tushare 增量采集期权日线与合约表到 QuantMan 数据根（不进共享行情目录）")
@@ -221,6 +222,24 @@ def build_parser() -> argparse.ArgumentParser:
     au.add_argument("--source", default="panel", help="panel（面板现取）| file（给 --file）")
     au.add_argument("--home", help="数据根")
     au.add_argument("--start"), au.add_argument("--end")
+    au.add_argument("--dataset", help="体检数据集总目录里的一个（quantman data catalog 的 id，如 open:cn_index），不用再给 --file")
+    dc = dsub.add_parser("catalog", help="数据集总目录：开源日线 / 期权 / 数据根 data 下的用户文件，外加下载任务与回收站")
+    dc.add_argument("--json", action="store_true", help="输出 JSON")
+    dc.add_argument("--home", help="数据根")
+    di = dsub.add_parser("inspect", help="一个数据集：有哪些列、前几行长什么样、逐代码覆盖到哪一天")
+    di.add_argument("id", help="数据集 id（quantman data catalog 里的那一个）")
+    di.add_argument("--rows", type=int, default=20, help="看前多少行（缺省 %(default)s）")
+    di.add_argument("--json", action="store_true", help="输出 JSON")
+    di.add_argument("--home", help="数据根")
+    drm = dsub.add_parser("remove", help="数据集移进回收站（能恢复；正被下载任务写着的不删）")
+    drm.add_argument("id", help="数据集 id")
+    drm.add_argument("--home", help="数据根")
+    drs = dsub.add_parser("restore", help="从回收站恢复到原处（原处已有东西时不覆盖）")
+    drs.add_argument("id", help="回收站条目：quantman data trash 里的编号")
+    drs.add_argument("--home", help="数据根")
+    dtr = dsub.add_parser("trash", help="数据区的回收站：从哪删的、什么时候、多大")
+    dtr.add_argument("--json", action="store_true", help="输出 JSON")
+    dtr.add_argument("--home", help="数据根")
 
     j = dsub.add_parser("job", help="数据下载任务：把要下的数据存成任务（数据根 data/jobs/<名字>.yaml），能改、能手动跑、"
                                    "能定时跑、能看每次的结果（add / list / show / edit / enable / disable / remove / run / history）")
@@ -1008,11 +1027,128 @@ def _data_job_cmd(args: argparse.Namespace) -> int:
         return 2
 
 
+def _human(n: object) -> str:
+    try:
+        size = float(n)            # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return "—"
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024 or unit == "TB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} TB"
+
+
+KIND_NAMES = {"open": "开源日线", "options": "期权行情", "file": "用户文件", "cache": "缓存", "hub": "数据中枢（只读）"}
+
+
+def _dataset_line(d: dict) -> list[str]:
+    rng = d.get("range")
+    lines = [f"{d['id']}  {KIND_NAMES.get(d.get('kind'), d.get('kind'))}"
+             f"  {str(d.get('rows') if d.get('rows') is not None else '—'):>10} 行"
+             + (f"  {d.get('codes')} 个代码" if d.get("codes") is not None else "")
+             + (f"  {rng[0]} ~ {rng[1]}" if rng else "")
+             + (f"  {_human(d.get('size'))}" if d.get("size") is not None else "")
+             + (f"  更新 {str(d.get('updated'))[:16].replace('T', ' ')}" if d.get("updated") else "")]
+    if d.get("stale_codes"):
+        lines.append(f"    掉队 {d['stale_codes']} 个代码（{d.get('stale_rule')}）：{'、'.join(d.get('stale_examples') or [])}")
+    if d.get("by_exchange"):
+        lines.append("    按交易所：" + "、".join(f"{k} {v}" for k, v in d["by_exchange"].items()))
+    if d.get("note"):
+        lines.append(f"    {d['note']}")
+    return lines
+
+
+def _data_catalog_cmd(args: argparse.Namespace) -> int:
+    """quantman data catalog / inspect / remove / restore / trash。"""
+    from . import datasets
+
+    home = _home(args) or data_root()
+
+    def emit(rec: object) -> None:
+        print(json.dumps(rec, ensure_ascii=False, indent=2, default=str))
+
+    try:
+        if args.dcmd == "catalog":
+            rec = datasets.catalog(home)
+            if args.json:
+                emit(rec)
+            else:
+                if not rec.get("available", True):
+                    print(f"数据集这一段看不了：{rec.get('reason')}")
+                ds = rec.get("datasets") or []
+                print(f"数据集 {len(ds)} 个（{rec.get('data_root', '')}）：")
+                for d in ds:
+                    print("\n".join(_dataset_line(d)))
+                if not ds:
+                    print("  （还没有数据：quantman data job add 建一个下载任务，或把 CSV / parquet 放进数据根的 data/）")
+                for err in rec.get("errors") or []:
+                    print(f"  读不了：{err.get('path')} — {err.get('error')}")
+                jobs = rec.get("jobs") or []
+                print(f"\n下载任务 {len(jobs)} 个：")
+                for j in jobs:
+                    print("  " + (f"{j['id']}  任务文件坏了：{j['broken']}" if j.get("broken") else _job_summary(j).replace("\n", "\n  ")))
+                if not jobs:
+                    print("  （还没有）")
+                items = rec.get("trash") or []
+                print(f"\n回收站 {len(items)} 条（quantman data trash 看）：")
+                for it in items[:5]:
+                    print(f"  {it['id']}  {it['original']}  {_human(it.get('size'))}  {it.get('deleted_at')}")
+            return 0
+        if args.dcmd == "inspect":
+            rec = datasets.detail(home, args.id, rows=args.rows)
+            if args.json:
+                emit(rec)
+            else:
+                d = rec["dataset"]
+                print("\n".join(_dataset_line(d)))
+                print(f"列：{'、'.join(d.get('columns') or [])}")
+                nulls = rec.get("nulls") or {}
+                if nulls:
+                    print("空值比例：" + "、".join(f"{k} {v:.0%}" for k, v in nulls.items()))
+                head = rec.get("head") or []
+                cols = [c for c in (head[0].keys() if head else [])][:10]
+                print(f"前 {len(head)} 行（最多显示 10 列）：")
+                for row in head:
+                    print("  " + " | ".join(str(row.get(c))[:18] for c in cols))
+                per = rec.get("per_code") or []
+                if per:
+                    print(f"逐代码覆盖（共 {len(per)} 个，掉队的在前，最多列 12 个）：")
+                    for r in per[:12]:
+                        print(f"  {r['code']}  {r['first']} ~ {r['last']}  {r['rows']} 行")
+            return 0
+        if args.dcmd == "remove":
+
+            rec = datasets.remove(home, args.id)
+            print(f"已把 {args.id} 移进回收站（{_human(rec.get('size'))}）。恢复：quantman data restore {rec['id']}")
+            return 0
+        if args.dcmd == "restore":
+            back = datasets.restore(home, args.id)
+            print(f"已恢复到 {back}")
+            return 0
+        items = datasets.trash_items(home)
+        if args.json:
+            emit(items)
+        else:
+            for it in items:
+                print(f"{it['id']}  {it['original']}  {_human(it.get('size'))}  {it.get('deleted_at')}")
+            if not items:
+                print("回收站是空的")
+        return 0
+    except datasets.DatasetError as e:
+        print(f"quantman data：{e}", file=sys.stderr)
+        return 2
+
+
 def _data_cmd(args: argparse.Namespace) -> int:
     """quantman data：期权行情采集 / 导入 / 现状（都经数值解释器执行）。"""
     home = _home(args) or data_root()
     if args.dcmd == "job":
         return _data_job_cmd(args)
+    if getattr(args, "dataset", None):
+        return _lab_via_cli("datasets", {"action": "audit", "id": args.dataset}, home)
+    if args.dcmd in ("catalog", "inspect", "remove", "restore", "trash"):
+        return _data_catalog_cmd(args)
     if args.dcmd == "open-status":
         return _lab_via_cli("open-data", {"action": "catalog"}, home)
     if args.dcmd == "fetch-open":
