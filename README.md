@@ -114,8 +114,8 @@ cd web && npm ci && npm run lint && npm run build && cd ..          # dashboard 
 - **开源数据缺省可用**：QuantMan 是开源项目，不假设你有私有数据——`quantman data fetch-open`（akshare：新浪优先、东方财富备用）
   把 A 股 / 指数 / ETF / 期货主力 / 港美股日线拉到 QuantMan 自己的数据根，与数据中枢同一种分片格式，同一套工具与任务书照常跑；
   本机有数据中枢时自动优先用它（只读挂接，界面标明是私有数据）。
-- **一眼能看懂的 dashboard**：侧栏只有十个入口，按你关心的对象分组——研究（任务库 / 直接对话 / 研究记录 / 教训）、
-  能力（它能做什么 / 基准）、系统（定时任务 / 成本 / 设置）。「研究记录」是同一批研究的三种看法：全部记录、案例（把每份研报的
+- **一眼能看懂的 dashboard**：侧栏只有十二个入口，按你关心的对象分组——研究（任务库 / 直接对话 / 研究记录 / 教训）、
+  数据与文件（数据 / 文件）、能力（它能做什么 / 基准）、系统（定时任务 / 成本 / 设置）。「研究记录」是同一批研究的三种看法：全部记录、案例（把每份研报的
   结论先行直接摆在卡片上）、按问题（同一问题的多次尝试）；研究 / 对话 / 问题 / 对比共用同一种详情页——返回、类型、标题、
   元信息总在同一个位置。一次研究的详情是 结果（研报全文）/ 过程（每一次工具调用的时间线）/ 证据（五道门的逐关结果、
   研究声明、登记的证据文件）/ 文件 / 上下文；「它能做什么」摆出工作流、门禁、17 个工具、技能、数字员工、数据地图与运行环境
@@ -163,9 +163,9 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 
 | 能力 | 状态 |
 |---|---|
-| 命令行 23 个子命令（逐条见[命令行参考](docs/cli.md)）：环境 `doctor` / `init` / `serve`（`web` 为别名）/ `status`；模型 `model`（含端点池）；研究 `research` / `task` / `gate`（check / verify / seal）/ `sessions` / `cost` / `ctx` / `archive` / `lesson` / `bench`；数据与扩展 `data` / `lab` / `tools` / `mcp` / `demo` / `finhack --` / `helmopc --`（别名 `loadn --`） | 已实现 |
+| 命令行 24 个子命令（逐条见[命令行参考](docs/cli.md)）：环境 `doctor` / `init` / `serve`（`web` 为别名）/ `status`；模型 `model`（含端点池）；研究 `research` / `task` / `gate`（check / verify / seal）/ `sessions` / `cost` / `ctx` / `archive` / `lesson` / `bench`；数据与扩展 `data` / `files` / `lab` / `tools` / `mcp` / `demo` / `finhack --` / `helmopc --`（别名 `loadn --`） | 已实现 |
 | `lab`（定价 / 资产定价 / 组合 / 波动率 / 期权 / 多资产数据）与 `data`（期权行情采集 / 导入 / 现状）：数值栈各配方两套引擎互验（纯 Python 对 QuantLib 到 1e-9） | 已实现，合成数据与真实数据两套用例 |
-| dashboard：十个入口（研究：任务库 / 直接对话 / 研究记录 / 教训；能力：它能做什么 / 基准；系统：定时任务 / 成本 / 设置）；研究记录三种看法（全部记录 / 案例 / 按问题）；研究、对话、问题、对比共用一种详情页（结果 / 过程 / 证据 / 文件 / 上下文）；直接对话（新建 + 实时流 + 发消息 + **历史回看** + 任务清单 + **计划卡** + **审批卡** + 产物预览 + 文件上传）；会话改名 / 删除；定时任务；成本面板；设置页（含端点池）；内置引擎的原始记录（折叠在「它能做什么」页尾）；明暗主题 | 已实现 |
+| dashboard：十二个入口（研究：任务库 / 直接对话 / 研究记录 / 教训；数据与文件：数据 / 文件；能力：它能做什么 / 基准；系统：定时任务 / 成本 / 设置）；研究记录三种看法（全部记录 / 案例 / 按问题）；研究、对话、问题、对比共用一种详情页（结果 / 过程 / 证据 / 文件 / 上下文）；直接对话（新建 + 实时流 + 发消息 + **历史回看** + 任务清单 + **计划卡** + **审批卡** + 产物预览 + 文件上传）；会话改名 / 删除；定时任务；成本面板；设置页（含端点池）；内置引擎的原始记录（折叠在「它能做什么」页尾）；明暗主题 | 已实现 |
 | 内置任务用真实模型实跑：股票研究 13 个 + 多品种 11 个，全部过门禁（期权隐含波动率曲面、备兑与领口、期货 CTA、期货期限结构、协整配对、三因子、风险平价、基金风格、GARCH 目标波动、可转债双低、跨资产、收益率曲线） | 已实跑，见 [给它任务](docs/tasks.md#实跑记录2026-12-12) |
 | **镜像自带 finhack**（缺省镜像，不需要宿主上的 finhack 环境）：首次启动自动建自建项目、数据体检、真实回测（命令行透传与研究工具两条路径）、finhack 服务与 dashboard 取数、compose 一条命令 | 已实测，一条命令 `deploy/finhack-image-smoke.sh`；另有可单独构建的 finhack 镜像（`docker build --target finhack`） |
 | 研究基准：七个合成用例（参考算法独立算出的真值；参考答卷全过、判分器的反向用例全拦）；真实模型首轮得分见 [基准](docs/bench.md) | 已实现；合成数据零 token 用例 + 真实模型实跑 |
@@ -181,7 +181,7 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 
 **版本**：[发布页](https://github.com/woldy/quantman/releases) · [变更记录](CHANGELOG.md) · [版本兼容矩阵](docs/compatibility.md)
 
-**深一层**：[研究基准](docs/bench.md) · [自定义工具](docs/custom-tools.md) · [MCP 服务](docs/mcp.md) · [配置参考](docs/configuration.md) · [HTTP 接口参考](docs/api.md) · [维护者指南](docs/maintainers.md)
+**深一层**：[研究基准](docs/bench.md) · [自定义工具](docs/custom-tools.md) · [MCP 服务](docs/mcp.md) · [配置参考](docs/configuration.md) · [HTTP 接口参考](docs/api.md) · [数据与文件管理](docs/data.md) · [维护者指南](docs/maintainers.md)
 
 **English**：上手三篇有英文版（命令与中文版一致）：[Install & troubleshoot](docs/en/install.md) · [Model endpoint](docs/en/llm.md) ·
 [Give it a task](docs/en/tasks.md)；其余文档目前只有中文。

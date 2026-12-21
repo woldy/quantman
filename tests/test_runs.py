@@ -90,6 +90,28 @@ def test_steps_keep_tool_calls_and_text_skip_token_stream_and_cap(tmp_path):
     assert rw.last_step(tmp_path / "none") == {}
 
 
+def test_last_step_skips_messages_whose_content_is_not_a_list(tmp_path):
+    """事件流末尾的消息里 content 可能是空的、纯文本，或者整条消息没有 content：这些行要跳过，
+    最新一步仍是往前最近的一次工具调用（不是列表的 content 一律当「没有工具调用」）。"""
+    ws = _ws(tmp_path)
+    lines = [
+        json.dumps({"type": "assistant", "message": {"id": "msg_1", "content": [
+            {"type": "tool_use", "id": "call_1", "name": "Bash", "input": {"command": "echo hi"}}]}}),
+        json.dumps({"type": "assistant", "message": {"content": None}}),
+        json.dumps({"type": "assistant", "message": {"content": "先看数据。"}}),
+        json.dumps({"type": "assistant", "message": {}}),
+        json.dumps({"type": "assistant", "message": None}),
+        json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "call_1", "content": "hi"}]}}),
+    ]
+    (ws / "work" / "stream.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    ls = rw.last_step(ws)
+    assert ls["name"] == "Bash" and ls["summary"] == "echo hi"
+    # 只有不是列表的 content：没有可报的最新一步
+    (ws / "work" / "stream.jsonl").write_text(lines[1] + "\n" + lines[2] + "\n", encoding="utf-8")
+    assert rw.last_step(ws) == {}
+
+
 def test_domain_comes_from_front_matter_then_falls_back_by_id():
     assert rw.domain_of(SimpleNamespace(id="x", domain="options")) == "options"
     assert rw.domain_of(SimpleNamespace(id="option-iv-surface", domain="")) == "options"

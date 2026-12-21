@@ -32,6 +32,7 @@ NAV = [
     ("cli.md", "命令行参考"),
     ("llm.md", "模型端点"),
     ("tasks.md", "任务书与预算"),
+    ("data.md", "数据与文件管理"),
     ("configuration.md", "配置参考"),
     ("api.md", "HTTP 接口参考"),
     ("deploy.md", "部署（Docker / 云主机）"),

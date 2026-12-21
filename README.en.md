@@ -114,8 +114,8 @@ Then continue with steps 2–4 above (`quantman init` picks up `web/dist`). To c
   data hub's futures, convertible bonds, funds, indices, FX, crypto and HK/US equities plus contract terms, NAV,
   financials and macro tables directly. CLI: `quantman lab`. See [Multi-asset quant](docs/multi-asset.md) and the
   runnable real-data tour under `examples/lab/`.
-- **A dashboard you can read at a glance.** Ten sidebar entries grouped by what you care about — Research (task library / direct chat /
-  research records / lessons), Capability (what it can do / benchmark), System (schedules / cost / settings). Research records is one list with
+- **A dashboard you can read at a glance.** Twelve sidebar entries grouped by what you care about — Research (task library / direct chat /
+  research records / lessons), Data & files (data / files), Capability (what it can do / benchmark), System (schedules / cost / settings). Research records is one list with
   three views of the same studies: all records, cases (each report's headline conclusions on the card) and by question (every attempt at one
   question). Studies, chats, questions and comparisons share one detail header — back, kind, title and meta are always in the same place.
   A study's detail is Result (full report) / Process (timeline of every tool call) / Evidence (per-gate verdicts, declarations, registered
@@ -173,8 +173,8 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 
 | Capability | State |
 |---|---|
-| CLI with 23 subcommands (each one in the [CLI reference](docs/cli.md), Chinese): environment `doctor` / `init` / `serve` / `status`; models `model` (incl. the endpoint pool); research `research` / `task` / `gate` (check / verify / seal) / `sessions` / `cost` / `ctx` / `archive` / `lesson` / `bench`; data & extensions `data` / `lab` / `tools` / `mcp` / `demo` / `finhack --` / `helmopc --` (alias `loadn --`) | implemented |
-| dashboard: ten sidebar entries (Research: task library / direct chat / research records / lessons; Capability: what it can do / benchmark; System: schedules / cost / settings); three views of research records (all / cases / by question); one detail page for studies, chats, questions and comparisons (result / process / evidence / files / context); direct chat (create + live stream + messages + **history** + todo list + **plan card** + **approval card** + artefact preview + file upload); rename / delete sessions; schedules; cost panel; settings with the endpoint pool; the built-in engine's raw records (folded away at the bottom of "what it can do") | implemented |
+| CLI with 24 subcommands (each one in the [CLI reference](docs/cli.md), Chinese): environment `doctor` / `init` / `serve` / `status`; models `model` (incl. the endpoint pool); research `research` / `task` / `gate` (check / verify / seal) / `sessions` / `cost` / `ctx` / `archive` / `lesson` / `bench`; data & extensions `data` / `files` / `lab` / `tools` / `mcp` / `demo` / `finhack --` / `helmopc --` (alias `loadn --`) | implemented |
+| dashboard: twelve sidebar entries (Research: task library / direct chat / research records / lessons; Data & files: data / files; Capability: what it can do / benchmark; System: schedules / cost / settings); three views of research records (all / cases / by question); one detail page for studies, chats, questions and comparisons (result / process / evidence / files / context); direct chat (create + live stream + messages + **history** + todo list + **plan card** + **approval card** + artefact preview + file upload); rename / delete sessions; schedules; cost panel; settings with the endpoint pool; the built-in engine's raw records (folded away at the bottom of "what it can do") | implemented |
 | built-in tasks run with a real model — 13 equity studies and 11 multi-asset studies (option IV surface, covered call & collar, futures CTA, term structure, cointegration pairs, FF3, risk parity, fund style, GARCH targeting, convertible double-low, cross-asset, yield curves), all through the gate | run for real — see [Give it a task](docs/en/tasks.md) |
 | **finhack inside the image** (the default image; no host finhack needed): first start creates the own project, data check, real backtests over both the CLI pass-through and the research-tool path, finhack service + dashboard data, one-command compose | verified — `deploy/finhack-image-smoke.sh`; a standalone finhack image is available too (`docker build --target finhack`) |
 | benchmark, steering, endpoint pool, evidence sealing, lessons, by-question view, context telemetry: CLI + API + dashboard | implemented, unit tests and real-browser smoke |
@@ -189,7 +189,7 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 [Give it a task](docs/en/tasks.md) — same commands as the Chinese originals
 
 **Getting started (中文)**: [安装与排错](docs/install.md) · [命令行参考](docs/cli.md) · [模型端点](docs/llm.md) · [给它任务](docs/tasks.md) ·
-[多品种量化](docs/multi-asset.md) · [部署](docs/deploy.md) · [研究基准](docs/bench.md)
+[多品种量化](docs/multi-asset.md) · [部署](docs/deploy.md) · [研究基准](docs/bench.md) · [数据与文件管理](docs/data.md)
 
 **Releases**: [release page](https://github.com/woldy/quantman/releases) · [changelog](CHANGELOG.md) · [compatibility matrix](docs/compatibility.md)
 

@@ -7,7 +7,7 @@
 // 占着一整组——用户看不懂它们是什么、该点哪个。
 //
 // 详情有四种，共用统一详情头（ui.tsx 的 DetailHead）：研究 #/runs/<slug>、对话 #/session/<sid>、问题 #/topics/<key>、
-// 对比 #/compare。返回按钮回来源页（文案就是来源页的名字）。旧的 #/backtests /#/factors /#/data 落到「它能做什么」页尾的
+// 对比 #/compare。返回按钮回来源页（文案就是来源页的名字）。旧的 #/backtests /#/factors /#/raw/data 落到「它能做什么」页尾的
 // 原始记录区——那是排错用的引擎内部状态，不再配一级入口。
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError, type Health, type Session, post, setToken, token, useUnauthorized } from './api'
@@ -21,6 +21,8 @@ import type { Launch } from './types'
 import { RunPage } from './runs'
 import { CostPage } from './cost'
 import { SchedulesPage } from './schedules'
+import { DataPage } from './data'
+import { FilesPage } from './files'
 import { LessonsPage } from './lessons'
 import { BenchPage } from './bench'
 import { TopicPage } from './topics'
@@ -163,6 +165,8 @@ const NAV: { to: string; label: string; icon: string; group?: string }[] = [
   { to: '/sessions', label: '直接对话', icon: 'chat' },
   { to: '/studies', label: '研究记录', icon: 'layers' },
   { to: '/lessons', label: '教训', icon: 'book' },
+  { to: '/data', label: '数据', icon: 'database', group: '数据与文件' },
+  { to: '/files', label: '文件', icon: 'file' },
   { to: '/capabilities', label: '它能做什么', icon: 'spark', group: '能力' },
   { to: '/bench', label: '基准', icon: 'sigma' },
   { to: '/schedules', label: '定时任务', icon: 'clock', group: '系统' },
@@ -170,8 +174,9 @@ const NAV: { to: string; label: string; icon: string; group?: string }[] = [
   { to: '/settings', label: '设置', icon: 'shield' },
 ]
 
-/** 旧地址 → 「它能做什么」页尾先展开的那一块原始记录（地址不变，刷新还在）。 */
-const LEGACY_RAW: Record<string, RawId> = { '/backtests': 'backtests', '/factors': 'factors', '/data': 'data' }
+/** 旧地址 → 「它能做什么」页尾先展开的那一块原始记录（地址不变，刷新还在）。
+ *  `#/data` 原来也指这里的引擎原始记录，2026-12-21 起让给了「数据」页；那一块挪到 `#/raw/data`。 */
+const LEGACY_RAW: Record<string, RawId> = { '/backtests': 'backtests', '/factors': 'factors', '/raw/data': 'data' }
 
 /** 返回按钮与侧栏高亮用的页名：入口页 + 研究记录的两种看法（它们不是侧栏入口，但是合法的来源页）。 */
 const LABELS: Record<string, string> = {
@@ -346,6 +351,10 @@ export default function App(): ReactNode {
           <SchedulesPage />
         ) : page === '/lessons' ? (
           <LessonsPage onOpen={openRun} />
+        ) : page === '/data' ? (
+          <DataPage />
+        ) : page === '/files' ? (
+          <FilesPage />
         ) : page === '/bench' ? (
           <BenchPage onOpen={openRun} />
         ) : page === '/settings' ? (

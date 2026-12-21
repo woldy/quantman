@@ -7,6 +7,7 @@ const DOCS = [
   { text: '按现象排错', link: '/docs/troubleshooting' },
   { text: '模型端点', link: '/docs/llm' },
   { text: '任务书与预算', link: '/docs/tasks' },
+  { text: '数据与文件管理', link: '/docs/data' },
   { text: '配置参考', link: '/docs/configuration' },
   { text: 'HTTP 接口参考', link: '/docs/api' },
   { text: '部署（Docker / 云主机）', link: '/docs/deploy' },

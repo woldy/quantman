@@ -316,7 +316,9 @@ def _last_step(p: Path) -> dict[str, str]:
         except ValueError:
             continue
         msg = e.get("message") if isinstance(e.get("message"), dict) else {}
-        items = msg.get("content") if isinstance(msg.get("content"), list) else []
+        # 先取出来再判类型：条件表达式里把同一个取值写两遍，类型检查器（mypy 2.5 起）不把前一半的判定用到后一半上
+        content = msg.get("content")
+        items = content if isinstance(content, list) else []
         for it in reversed(items):  # 一条消息里可能并排几个工具调用：最后一个才是最新的
             if isinstance(it, dict) and it.get("type") == "tool_use":
                 return {"name": str(it.get("name")), "summary": _tool_summary(str(it.get("name")), it.get("input")), "ts": _ts(msg)}

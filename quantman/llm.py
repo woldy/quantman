@@ -33,7 +33,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 
-from .bootstrap import CONFIG_NAME, read_config
+from .bootstrap import CONFIG_NAME, _write_atomic, config_lock, read_config
 from .paths import data_root
 
 # 引擎 provider_config 认的三种形态；openai / openai-compatible 是同义词
@@ -429,36 +429,36 @@ def set_config(root: Path | None = None, *, provider: str | None = None, base_ur
     """把端点写进 ``config.yaml``（原子写 + 0600）。没传的项（``None``）保留原值。
 
     传空串 ``""`` 表示显式清空——``None`` 与 ``""`` 语义不同。回落到 ``~/.claude/settings.json``
-    的那部分值不算「原值」，不会被写进 QuantMan 的配置文件。
+    的那部分值不算「原值」，不会被写进 QuantMan 的配置文件。读—改—写整段在 :func:`config_lock` 里
+    （界面可能正在改同一份文件里的端点池）。
     """
     root = Path(root) if root is not None else data_root()
     cfg_path = root / CONFIG_NAME
     if not cfg_path.is_file():
         raise FileNotFoundError(f"{cfg_path} 不存在——先跑 `quantman init` 建数据根")
-    text0 = cfg_path.read_text(encoding="utf-8")
-    if not _parseable(text0):
-        # 现有配置解析不了就不替用户「修」：此前会把预设缺省写进去并报成功（全面测试班 L3）。原文件一个字节不动。
-        raise ValueError(f"{cfg_path} 不是合法 YAML（语法有错；常见原因：引擎段要两空格缩进（收到的是别的缩进））——没有改动；修好再执行 model set")
-    cur = resolve(root, environ={})
-    # 兜底值（回落到 claude settings 的那部分）不能被当成「原值」写进配置文件
-    prev = ({"provider": "", "base_url": "", "api_key": "", "model": ""} if cur.fallback
-            else {"provider": cur.provider, "base_url": cur.base_url,
-                  "api_key": cur.api_key, "model": cur.model})
+    with config_lock(root):
+        text0 = cfg_path.read_text(encoding="utf-8")
+        if not _parseable(text0):
+            # 现有配置解析不了就不替用户「修」：此前会把预设缺省写进去并报成功（全面测试班 L3）。原文件一个字节不动。
+            raise ValueError(f"{cfg_path} 不是合法 YAML（语法有错；常见原因：引擎段要两空格缩进（收到的是别的缩进））——没有改动；修好再执行 model set")
+        cur = resolve(root, environ={})
+        # 兜底值（回落到 claude settings 的那部分）不能被当成「原值」写进配置文件
+        prev = ({"provider": "", "base_url": "", "api_key": "", "model": ""} if cur.fallback
+                else {"provider": cur.provider, "base_url": cur.base_url,
+                      "api_key": cur.api_key, "model": cur.model})
 
-    def pick(given: str | None, key: str) -> str:
-        if not keep_existing:
-            return (given or "").strip()
-        return (given if given is not None else prev[key]).strip()
+        def pick(given: str | None, key: str) -> str:
+            if not keep_existing:
+                return (given or "").strip()
+            return (given if given is not None else prev[key]).strip()
 
-    merged = {"provider": _norm_provider(pick(provider, "provider")),
-              "base_url": pick(base_url, "base_url"),
-              "api_key": pick(api_key, "api_key"),
-              "model": pick(model, "model")}
-    text = upsert_engine_section(text0, **merged)
-    tmp = cfg_path.with_name(cfg_path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)          # 0600：里面有密钥
-    os.replace(tmp, cfg_path)
+        merged = {"provider": _norm_provider(pick(provider, "provider")),
+                  "base_url": pick(base_url, "base_url"),
+                  "api_key": pick(api_key, "api_key"),
+                  "model": pick(model, "model")}
+        text = upsert_engine_section(text0, **merged)
+        _write_atomic(cfg_path, text)
+        os.chmod(cfg_path, stat.S_IRUSR | stat.S_IWUSR)      # 0600：里面有密钥
     return resolve(root, environ={})
 
 

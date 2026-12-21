@@ -39,7 +39,7 @@
 
 <!-- 由 scripts/gen_cli_reference.py 从 quantman.cli.build_parser() 生成：不要手改这一段。 -->
 
-23 个子命令、59 个命令节点；其中 42 个接受 `--home <数据根>`。每个命令的帮助原文如下，选项只列名字与一句话说明。
+24 个子命令、82 个命令节点；其中 63 个接受 `--home <数据根>`。每个命令的帮助原文如下，选项只列名字与一句话说明。
 
 ### `doctor`
 
@@ -314,18 +314,24 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 
 ### `data`
 
-数据管理：期权行情的采集 / 导入 / 现状（fetch-options / import-options / options-status）、开源日线（fetch-open / open-status）、数据体检（audit）；多资产 K 线与基础表用 quantman lab market-data
+数据管理：期权行情的采集 / 导入 / 现状（fetch-options / import-options / options-status）、开源日线（fetch-open / open-status）、数据体检（audit）、下载任务（job：存成任务，能定时跑）、数据集总目录（catalog / inspect / remove / restore / trash）；多资产 K 线与基础表用 quantman lab market-data
 
 子命令：
 
 | 子命令 | 说明 |
 |---|---|
 | `audit` | 数据体检：重复入库 / 缺口 / 复权因子坏点 / 幸存者偏差（开工前先看这一眼） |
+| `catalog` | 数据集总目录：开源日线 / 期权 / 数据根 data 下的用户文件 / finhack 数据中枢（只读），外加下载任务与回收站 |
 | `fetch-open` | 用 akshare 拉开源日线到 QuantMan 数据根（不需要私有数据中枢） |
 | `fetch-options` | 从 tushare 增量采集期权日线与合约表到 QuantMan 数据根（不进共享行情目录） |
 | `import-options` | 导入 tushare 口径的期权 CSV / parquet 到 QuantMan 数据根 |
+| `inspect` | 一个数据集：有哪些列、前几行长什么样、逐代码覆盖到哪一天 |
+| `job` | 数据下载任务：把要下的数据存成任务（数据根 data/jobs/<名字>.yaml），能改、能手动跑、能定时跑、能看每次的结果（add / list / show / edit / enable / disable / remove / run / history） |
 | `open-status` | 已拉到的开源数据：市场、代码、行数、年份 |
 | `options-status` | 已采集的期权行情：交易所、日期范围、合约数 |
+| `remove` | 数据集移进回收站（能恢复；正被下载任务写着的不删） |
+| `restore` | 从回收站恢复到原处（原处已有东西时不覆盖） |
+| `trash` | 数据区的回收站：从哪删的、什么时候、多大 |
 
 #### `data fetch-options`
 
@@ -392,6 +398,290 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 | `--home <home>` | 数据根 |
 | `--start <start>` |  |
 | `--end <end>` |  |
+| `--dataset <dataset>` | 体检数据集总目录里的一个（quantman data catalog 的 id，如 open:cn_index、hub:cn_stock），不用再给 --file |
+
+#### `data catalog`
+
+数据集总目录：开源日线 / 期权 / 数据根 data 下的用户文件 / finhack 数据中枢（只读），外加下载任务与回收站
+
+| 选项 | 说明 |
+|---|---|
+| `--json` | 输出 JSON |
+| `--home <home>` | 数据根 |
+
+#### `data inspect`
+
+一个数据集：有哪些列、前几行长什么样、逐代码覆盖到哪一天
+
+位置参数：`<id>`（数据集 id（quantman data catalog 里的那一个））
+
+| 选项 | 说明 |
+|---|---|
+| `--rows <rows>` | 看前多少行（缺省 20） |
+| `--json` | 输出 JSON |
+| `--home <home>` | 数据根 |
+
+#### `data remove`
+
+数据集移进回收站（能恢复；正被下载任务写着的不删）
+
+位置参数：`<id>`（数据集 id）
+
+| 选项 | 说明 |
+|---|---|
+| `--home <home>` | 数据根 |
+
+#### `data restore`
+
+从回收站恢复到原处（原处已有东西时不覆盖）
+
+位置参数：`<id>`（回收站条目：quantman data trash 里的编号）
+
+| 选项 | 说明 |
+|---|---|
+| `--home <home>` | 数据根 |
+
+#### `data trash`
+
+数据区的回收站：从哪删的、什么时候、多大
+
+| 选项 | 说明 |
+|---|---|
+| `--json` | 输出 JSON |
+| `--home <home>` | 数据根 |
+
+#### `data job`
+
+数据下载任务：把要下的数据存成任务（数据根 data/jobs/<名字>.yaml），能改、能手动跑、能定时跑、能看每次的结果（add / list / show / edit / enable / disable / remove / run / history）
+
+子命令：
+
+| 子命令 | 说明 |
+|---|---|
+| `add` | 新建任务 |
+| `disable` | 停掉定时（还能手动跑） |
+| `edit` | 改任务（只改给了的项；--end today 表示每次跑到当天） |
+| `enable` | 打开定时 |
+| `history` | 最近的运行记录（新的在前） |
+| `list` | 全部任务与最近一次运行 |
+| `remove` | 删掉任务与它的运行记录（不动已下载的数据） |
+| `run` | 跑一个任务（缺省增量：库里已有的日子不重拉）；--due 跑所有到期的 |
+| `show` | 一个任务的定义与最近几次运行 |
+
+#### `data job add`
+
+新建任务
+
+| 选项 | 说明 |
+|---|---|
+| `--id <id>` | 任务名：小写字母、数字、连字符（字母或数字开头），如 cn-index-daily |
+| `--source <source>` | open 开源日线 / options tushare 期权 |
+| `--start <start>` | 起始日期 YYYY-MM-DD |
+| `--title <title>` | 一句话说明 |
+| `--market <market>` | 开源日线必填：cn_stock / cn_index / cn_fund / cn_future / hk_stock / us_stock |
+| `--codes <codes>` | 开源日线必填：逗号分隔，如 000300.SH,000905.SH |
+| `--exchanges <exchanges>` | 期权必填：逗号分隔，如 SSE,SZSE |
+| `--end <end>` | YYYY-MM-DD 或 today（缺省 today：每次跑到当天） |
+| `--adjust <adjust>` | 开源日线可选：qfq / hfq / none（不给按市场缺省） |
+| `--cadence <cadence>` | manual 只手动 / daily 每天 / weekly 每周一（缺省 manual） |
+| `--at <at>` | 定时任务几点之后算到期（HH:MM，本地时区），如 18:30 |
+| `--notes <notes>` | 备注 |
+| `--disabled` | 建出来就是停用的（或把定时停掉） |
+| `--home <home>` | 数据根 |
+| `--json` | 输出 JSON |
+
+#### `data job list`
+
+全部任务与最近一次运行
+
+| 选项 | 说明 |
+|---|---|
+| `--home <home>` | 数据根 |
+| `--json` | 输出 JSON |
+
+#### `data job show`
+
+一个任务的定义与最近几次运行
+
+位置参数：`<id>`（）
+
+| 选项 | 说明 |
+|---|---|
+| `--home <home>` | 数据根 |
+| `--json` | 输出 JSON |
+
+#### `data job edit`
+
+改任务（只改给了的项；--end today 表示每次跑到当天）
+
+位置参数：`<id>`（）
+
+| 选项 | 说明 |
+|---|---|
+| `--source <source>` | open 开源日线 / options tushare 期权 |
+| `--start <start>` | 起始日期 YYYY-MM-DD |
+| `--title <title>` | 一句话说明 |
+| `--market <market>` | 开源日线必填：cn_stock / cn_index / cn_fund / cn_future / hk_stock / us_stock |
+| `--codes <codes>` | 开源日线必填：逗号分隔，如 000300.SH,000905.SH |
+| `--exchanges <exchanges>` | 期权必填：逗号分隔，如 SSE,SZSE |
+| `--end <end>` | YYYY-MM-DD 或 today（缺省 today：每次跑到当天） |
+| `--adjust <adjust>` | 开源日线可选：qfq / hfq / none（不给按市场缺省） |
+| `--cadence <cadence>` | manual 只手动 / daily 每天 / weekly 每周一（缺省 manual） |
+| `--at <at>` | 定时任务几点之后算到期（HH:MM，本地时区），如 18:30 |
+| `--notes <notes>` | 备注 |
+| `--disabled` | 建出来就是停用的（或把定时停掉） |
+| `--home <home>` | 数据根 |
+| `--json` | 输出 JSON |
+
+#### `data job enable`
+
+打开定时
+
+位置参数：`<id>`（）
+
+| 选项 | 说明 |
+|---|---|
+| `--home <home>` | 数据根 |
+
+#### `data job disable`
+
+停掉定时（还能手动跑）
+
+位置参数：`<id>`（）
+
+| 选项 | 说明 |
+|---|---|
+| `--home <home>` | 数据根 |
+
+#### `data job remove`
+
+删掉任务与它的运行记录（不动已下载的数据）
+
+位置参数：`<id>`（）
+
+| 选项 | 说明 |
+|---|---|
+| `--home <home>` | 数据根 |
+
+#### `data job run`
+
+跑一个任务（缺省增量：库里已有的日子不重拉）；--due 跑所有到期的
+
+位置参数：`<id>`（任务名；与 --due 二选一）
+
+| 选项 | 说明 |
+|---|---|
+| `--due` | 跑所有到期的任务（给外部调度器用） |
+| `--full` | 从头重拉（不增量） |
+| `--json` | 输出 JSON |
+| `--timeout <timeout>` | 墙钟上限（秒），缺省 21600.0 |
+| `--home <home>` | 数据根 |
+
+#### `data job history`
+
+最近的运行记录（新的在前）
+
+位置参数：`<id>`（）
+
+| 选项 | 说明 |
+|---|---|
+| `--limit <limit>` | 看最近多少次（缺省 20） |
+| `--home <home>` | 数据根 |
+| `--json` | 输出 JSON |
+
+### `files`
+
+全局文件管理：跨研究运行、会话、数据区、任务书检索文件（list / usage），下载以外的操作：删除进回收站（delete）、恢复（restore）、看回收站（trash）、真的清掉一个回收站条目（purge，要 --yes）、把文件放进数据区（import）
+
+子命令：
+
+| 子命令 | 说明 |
+|---|---|
+| `delete` | 把文件移进回收站（能恢复）；在跑的研究、只读区域、系统文件不删 |
+| `import` | 把一个文件放进数据区（data/uploads/）：CSV / parquet 会出现在数据集总目录里；不覆盖同名文件 |
+| `list` | 检索：关键字、区域、工作区 / 会话、扩展名；按时间 / 大小 / 名字排 |
+| `purge` | 真的删掉回收站里的一个条目（不可恢复）；只给命令行，界面里没有这个按钮 |
+| `restore` | 从回收站恢复到原处（原处已有东西时不覆盖） |
+| `trash` | 回收站：从哪删的、什么时候、多大 |
+| `usage` | 各区域占多少、最大的几个工作区 / 会话与文件 |
+
+#### `files list`
+
+检索：关键字、区域、工作区 / 会话、扩展名；按时间 / 大小 / 名字排
+
+| 选项 | 说明 |
+|---|---|
+| `--area <area>` | 只看一个区域（缺省全部） |
+| `--q <q>` | 路径里的关键字（不分大小写） |
+| `--ws <ws>` | 只看某个研究工作区 / 会话 |
+| `--ext <ext>` | 扩展名，如 csv |
+| `--limit <limit>` | 最多列多少条（缺省 100） |
+| `--offset <offset>` | 跳过前面多少条（翻页用） |
+| `--sort <sort>` |  |
+| `--json` | 输出 JSON |
+| `--home <home>` | 数据根 |
+
+#### `files usage`
+
+各区域占多少、最大的几个工作区 / 会话与文件
+
+| 选项 | 说明 |
+|---|---|
+| `--top <top>` | 最大的列几个（缺省 10） |
+| `--json` | 输出 JSON |
+| `--home <home>` | 数据根 |
+
+#### `files delete`
+
+把文件移进回收站（能恢复）；在跑的研究、只读区域、系统文件不删
+
+| 选项 | 说明 |
+|---|---|
+| `--item <item>` | 要删的：区域 + 路径（quantman files list 里的 path），可以给多组 |
+| `--json` | 输出 JSON |
+| `--home <home>` | 数据根 |
+
+#### `files restore`
+
+从回收站恢复到原处（原处已有东西时不覆盖）
+
+位置参数：`<id>`（回收站条目编号（quantman files trash 里的））
+
+| 选项 | 说明 |
+|---|---|
+| `--home <home>` | 数据根 |
+
+#### `files purge`
+
+真的删掉回收站里的一个条目（不可恢复）；只给命令行，界面里没有这个按钮
+
+位置参数：`<id>`（回收站条目编号（quantman files trash 里的））
+
+| 选项 | 说明 |
+|---|---|
+| `--yes` | 确认不可恢复（不带只预演） |
+| `--home <home>` | 数据根 |
+
+#### `files trash`
+
+回收站：从哪删的、什么时候、多大
+
+| 选项 | 说明 |
+|---|---|
+| `--json` | 输出 JSON |
+| `--home <home>` | 数据根 |
+
+#### `files import`
+
+把一个文件放进数据区（data/uploads/）：CSV / parquet 会出现在数据集总目录里；不覆盖同名文件
+
+位置参数：`<file>`（要放进去的文件）
+
+| 选项 | 说明 |
+|---|---|
+| `--name <name>` | 放进去以后叫什么（缺省沿用原文件名） |
+| `--json` | 输出 JSON |
+| `--home <home>` | 数据根 |
 
 ### `archive`
 

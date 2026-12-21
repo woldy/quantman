@@ -141,7 +141,7 @@ python3.12 -m venv .venv
 ```
 
 `pip install quantman` (Python 3.11+) is all it takes. To change the code or what is inside the image, see the two
-source routes in the install guide; every one of the 23 commands is described in the [CLI reference](/docs/cli) (Chinese).
+source routes in the install guide; every one of the 24 commands is described in the [CLI reference](/docs/cli) (Chinese).
 Full steps, troubleshooting and upgrades: [Install and troubleshoot](/en/install). Deployment docs are currently in Chinese: [部署](/docs/deploy).
 
 ## Three layers

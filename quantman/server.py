@@ -157,5 +157,9 @@ def serve(root: Path | None = None, *, host: str | None = None, port: int | None
     logging.getLogger("uvicorn.access").addFilter(RedactAccessLog())
     if token_is_new:
         print(f"访问令牌已生成：{root / 'var' / 'server_token'}（0600；面板要令牌时在本机看它，不在这里打印）", flush=True)
+    # 数据下载任务的到期检查：每分钟看一眼，到期的在数值解释器的子进程里跑（守护线程，进程退出即停）
+    from . import datajobs
+
+    datajobs.start_scheduler(root)
     uvicorn.run(app, host=bind_host, port=bind_port, log_level="info")
     return 0
