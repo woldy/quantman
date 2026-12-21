@@ -148,7 +148,9 @@ function DatasetsTab(props: { data: Catalog | null; loading: boolean; onError: (
   useEffect(() => {
     let alive = true
     setDetail(null)
-    setAudit(null)
+    // 只在换了数据集时清体检结果：runAudit 是先 setAudit 再 setOpenId，这里无条件清空会把刚拿到的结果抹掉
+    // （2026-12-22 净室实测：没先点过「查看」的行直接点「体检」，请求成功了、结果永远不显示）
+    setAudit((a) => (a && a.dataset === openId ? a : null))
     if (!openId) return
     get<Detail>(`/api/qm/datasets/detail?id=${encodeURIComponent(openId)}&rows=12`)
       .then((d) => alive && setDetail(d))
@@ -536,7 +538,7 @@ function JobForm(props: { job?: Job; onClose: () => void; onError: (e: string) =
       <form onSubmit={(e) => void submit(e)} className="form" data-testid="data-job-form">
         {!job && (
           <label>任务名<input value={id} onChange={(e) => setId(e.target.value.toLowerCase())} placeholder="cn-index-daily" required
-            pattern={'[a-z0-9][a-z0-9-]{0,47}'} data-testid="data-job-id" /></label>
+            pattern={'[a-z0-9][a-z0-9\\-]{0,47}'} data-testid="data-job-id" /></label>
         )}
         <label>一句话说明<input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="沪深 300 与中证 500 日线" /></label>
         <label>数据来源

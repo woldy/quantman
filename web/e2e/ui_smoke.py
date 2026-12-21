@@ -544,12 +544,25 @@ with sync_playwright() as p:
             "document.querySelector('[data-testid=data-dataset-row]') !== null"
             " || /还没有数据|看不了/.test(document.body.innerText)", timeout=30000)
         report["data_page_honest"] = True
+        # 直接点某一行的「体检」（没先点过「查看」）也要看得到结果：此前一换数据集就把刚拿到的体检结果清掉了
+        # （2026-12-22 净室实测：请求 200、结果永远不显示）
+        audit_btn = page.locator("[data-testid=data-dataset-audit]").last
+        report["data_audit_direct_click"] = True          # 这台机器看不了数据集（没有数值栈）时没有可体检的行：不适用
+        if audit_btn.count():
+            audit_btn.click()
+            page.wait_for_selector("[data-testid=data-audit-result]", timeout=60000)
+            report["data_audit_direct_click"] = "体检" in page.inner_text("[data-testid=data-audit-result]")
         page.click("[data-testid=data-tab-jobs]")
         page.wait_for_function(  # 有任务就有表，没任务就写「还没有下载任务」（两个引擎的选择器不能混在一个字符串里）
             "document.querySelector('[data-testid=data-jobs]') !== null"
             " || document.body.innerText.includes('还没有下载任务')", timeout=10000)
         page.click("[data-testid=data-job-new]")
         page.wait_for_selector("[data-testid=data-job-form]", timeout=10000)
+        # 任务名的校验要真的生效：浏览器把 pattern 按 v 标志编译，字符类里没转义的连字符是非法的——非法的正则整条被忽略、
+        # 控制台每次报一条 SyntaxError（2026-12-22 净室实测）。带下划线 / 大写的名字必须被判为不匹配。
+        page.fill("[data-testid=data-job-id]", "Bad_Id")
+        report["data_job_id_pattern"] = page.evaluate(
+            "document.querySelector('[data-testid=data-job-id]').validity.patternMismatch === true")
         page.fill("[data-testid=data-job-id]", "e2e-index")
         page.fill("[data-testid=data-job-codes]", "000300.SH")
         page.select_option("[data-testid=data-job-cadence]", "manual")
@@ -631,7 +644,7 @@ checks = [
     "run_drawer_result", "run_drawer_steps", "run_drawer_evidence", "research_artifacts_seen",
     "launch_running_card", "launch_log_button", "launch_finished",
     "wide_detail_two_columns", "narrow_detail_single_column", "wide_task_grid_columns", "narrow_task_sections_single_column", "cases_page",
-    "data_page_honest", "data_job_created", "data_job_run_recorded", "data_job_edit_and_toggle", "data_job_removed",
+    "data_page_honest", "data_audit_direct_click", "data_job_id_pattern", "data_job_created", "data_job_run_recorded", "data_job_edit_and_toggle", "data_job_removed",
     "files_page_hides_system_files", "files_upload_delete_restore",
 ]
 report["failed_checks"] = [c for c in checks if report.get(c) is not True]
