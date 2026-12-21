@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 AREA_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+# 回收站里实际会出现的区域 → 那个目录的名字。建目录只用这里的常量：区域名是从调用方传来的，只拿它查表，不拿它拼路径
+AREA_DIRS = {"data": "data", "research": "research", "sessions": "sessions"}
 PROTECTED = {"data", "research", "tasks", ".trash", "bench", "workspace", "engine_home", "var"}
 
 
@@ -64,6 +66,9 @@ def put(home: Path | str, area: str, target: Path, *, rel: str) -> dict[str, Any
     """
     if not AREA_RE.match(area):
         raise TrashError(f"区域名不对：{area!r}")
+    area_dir = AREA_DIRS.get(area)
+    if area_dir is None:
+        raise TrashError(f"区域 {area!r} 没有回收站目录（有的是：{'、'.join(sorted(AREA_DIRS))}）")
     home_abs = os.path.abspath(os.path.expanduser(str(home)))
     raw = os.path.abspath(os.path.expanduser(str(target)))
     if not raw.startswith(_under(home_abs)):
@@ -78,11 +83,12 @@ def put(home: Path | str, area: str, target: Path, *, rel: str) -> dict[str, Any
         raise TrashError(f"{rel} 是数据根的顶梁柱目录，不整个删：要清理请点到里面的具体文件")
     target = Path(real)
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    entry = Path(base) / ".trash" / area / f"{stamp}-{target.name}"
+    trash_dir = Path(base) / ".trash" / area_dir
+    entry = trash_dir / f"{stamp}-{target.name}"
     n = 0
     while entry.exists():
         n += 1
-        entry = root(home) / area / f"{stamp}-{target.name}-{n}"
+        entry = trash_dir / f"{stamp}-{target.name}-{n}"
     entry.mkdir(parents=True)
     size = size_of(target)
     manifest = {"id": f"{area}/{entry.name}", "area": area, "original": rel, "deleted_at": _now(),

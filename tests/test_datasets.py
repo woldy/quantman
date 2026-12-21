@@ -94,6 +94,9 @@ def test_trash_refuses_what_it_must_not_touch(tmp_path, monkeypatch):
     assert outside.exists() and link.is_symlink()
     with pytest.raises(T.TrashError, match="区域名"):
         T.put(home, "../x", home / "data" / "sub" / "my.csv", rel="data/sub/my.csv")
+    # 没有回收站目录的区域：建目录只用白名单里的常量，不拿调用方传来的区域名拼路径
+    with pytest.raises(T.TrashError, match="没有回收站目录"):
+        T.put(home, "tasks", home / "data" / "sub" / "my.csv", rel="data/sub/my.csv")
     with pytest.raises(T.TrashError, match="编号不对"):
         T.restore(home, "data/../../escape")
     with pytest.raises(T.TrashError, match="没有"):
