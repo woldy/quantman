@@ -24,6 +24,18 @@ from .paths import in_cwd, read_input
 from .portfolio import infer_periods_per_year, metrics
 
 
+def _parse_dates(idx: pd.Index) -> pd.DatetimeIndex:
+    """日期列按 ISO 8601 解析（``2019-01-31``、带时分秒或时区都认）；解析不了就报错让用户改写法。
+
+    不用 pandas 的「逐个猜格式」回退：同一个文件里两种写法会被猜成两个口径，而且 pandas 3 起每次都告警
+    （2026-12-22 全量测试里每次读净值文件都出一条 UserWarning）。
+    """
+    try:
+        return pd.to_datetime(idx, format="ISO8601")
+    except (ValueError, TypeError) as e:
+        raise LabError(f"日期列不是 ISO 8601 写法（如 2019-01-31、2019-01-31 00:00:00）：先改成这种写法再算（{e}）") from e
+
+
 # ------------------------------------------------------------------ 数据装载
 def load_returns(params: dict, cwd: Path) -> tuple[pd.DataFrame, int, float, dict]:
     """每期简单收益（date 索引 × 策略列）。``nav: true`` 表示输入是净值 / 价格水平，由本配方取 pct_change。"""
@@ -39,10 +51,7 @@ def load_returns(params: dict, cwd: Path) -> tuple[pd.DataFrame, int, float, dic
     if has_dates:
         if date_col is not None and pd.api.types.is_integer_dtype(df.index):
             raise LabError("日期列是整数而不是日期（如 0 / 1 / 2）：写成 YYYY-MM-DD，或去掉这一列并给 periods_per_year")
-        try:
-            df.index = pd.to_datetime(df.index)
-        except (ValueError, TypeError) as e:
-            raise LabError(f"日期列解析失败：{e}") from e
+        df.index = _parse_dates(df.index)
         df = df.sort_index()
     elif not params.get("periods_per_year"):
         raise LabError("文件没有日期列：请给 periods_per_year（年化因子）——没有它年化口径无从推断")

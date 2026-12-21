@@ -49,6 +49,25 @@ def _write(tmp_path, df: pd.DataFrame, name: str = "rets.csv") -> str:
     return str(p)
 
 
+def test_date_column_parses_as_iso8601_and_rejects_other_writings(tmp_path):
+    """日期列按 ISO 8601 一次解析，不走 pandas 的「逐个猜格式」回退（pandas 3 起每读一次净值文件告警一次；
+    同一列里两种写法还会被猜成两个口径）。不是 ISO 写法就明说怎么改。2026-12-22 全量测试里每次读文件都出 UserWarning。"""
+    import warnings
+
+    df = pd.DataFrame({"date": ["2024-01-02", "2024-01-03 00:00:00", "2024-01-04"], "a": [0.01, -0.02, 0.03]})
+    f = tmp_path / "iso.csv"
+    df.to_csv(f, index=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        warnings.simplefilter("error", FutureWarning)
+        out = P.run({"action": "stats", "file": str(f), "periods_per_year": 252}, tmp_path)
+    assert list(out["strategies"]) == ["a"]
+    bad = tmp_path / "bad.csv"
+    pd.DataFrame({"date": ["31/01/2019", "01/02/2019"], "a": [0.01, 0.02]}).to_csv(bad, index=False)
+    with pytest.raises(LabError, match="ISO 8601"):
+        P.load_returns({"file": str(bad), "periods_per_year": 252}, tmp_path)
+
+
 def test_cross_check_matches_empyrical_on_three_series(tmp_path):
     pytest.importorskip("empyrical")
     cols = {"mixed": _series(1), "all_up": pd.Series(np.abs(_series(2)) + 0.0005, index=_series(2).index),
@@ -108,7 +127,7 @@ def test_stats_reports_excess_against_a_benchmark_and_rejects_bad_input(tmp_path
         P.run({"action": "stats", "file": str(nodate)}, tmp_path)
     ok = P.run({"action": "stats", "file": str(nodate), "periods_per_year": 12, "cross_check": False}, tmp_path)
     assert ok["alignment"]["periods_per_year"] == 12 and ok["alignment"]["range"] is None
-    with pytest.raises(LabError, match="日期列解析失败"):
+    with pytest.raises(LabError, match="日期列不是 ISO 8601 写法"):
         bad_date = tmp_path / "bad_date.csv"
         pd.DataFrame({"date": ["x", "y", "z"], "r": [0.1, 0.2, 0.3]}).to_csv(bad_date, index=False)
         P.run({"action": "stats", "file": str(bad_date)}, tmp_path)
