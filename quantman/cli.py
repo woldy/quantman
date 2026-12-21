@@ -1989,9 +1989,22 @@ def _tools_cmd(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """命令行入口。用户给的路径 / 文件名不可用（目录建不出来、文件名过长、权限不足……）时一句话报错、退出码 2，
-    不吐 Traceback——这类 OSError 是输入的问题，不是程序缺陷（全面测试班 L4–L7）。其余异常照常冒出来。"""
+    不吐 Traceback——这类 OSError 是输入的问题，不是程序缺陷（全面测试班 L4–L7）。其余异常照常冒出来。
+
+    输出被下游提前关掉（``quantman task list | head``、``| grep -q``）不是错误：安静退出、退出码 0——
+    2026-12-22 净室实测，照文档把列表接 head 看前几行，末尾多一行「[错误] [Errno 32] Broken pipe」，像命令失败了。
+    """
     try:
-        return _dispatch(argv)
+        rc = _dispatch(argv)
+        sys.stdout.flush()         # 标准输出接管道时是块缓冲：管道往往在这次刷新时才断，断在这里才处理得到
+        return rc
+    except BrokenPipeError:
+        # 解释器退出时还会刷新标准输出的缓冲，那时再写一次已关闭的管道又会报一遍：先把标准输出指到空设备
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except OSError:
+            pass
+        return 0
     except OSError as e:
         print(f"[错误] {e}", file=sys.stderr)
         return 2
