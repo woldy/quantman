@@ -1,0 +1,191 @@
+name: 一键发版
+
+# 手动触发（Actions 页选「一键发版」→ Run workflow）：填新版本号与「这一版含什么」，其余自动——
+#   改版本号（scripts/release.py bump：按清单整体替换并核对）→ 徽章与站点文档副本重新生成
+#   → lint、文档口径用例、类型门 → 开合并请求 → 等主分支的必需检查全绿 → 压缩合并
+#   → 在合并提交上打附注标签 → 把发布流水线（release.yml）派发到这个标签上 → 等它跑完
+#   → 发完核对（发布页附件、PyPI 的文件摘要与项目说明、镜像标签）。
+#
+# 为什么要你多点一下：工作流自带的令牌开的请求，检查会停在「等待批准」——这是 GitHub 的规定（防工作流递归触发），
+# 自动化开的分支要有写权限的人看一眼才跑。所以流程停在那里，直到有人在请求页点「批准并运行」（Approve workflows to run）；
+# 之后合并、打标签、发布都不用再管。等不到（缺省 3 小时 20 分）就停，请求还开着，什么都没合并。
+#
+# 同一个令牌推的提交与标签不会再触发别的工作流，所以：发布流水线由这里显式派发到标签上（release.yml 以「在标签上」为正式发布）；
+# 合并后主分支也不会有由推送触发的持续集成与 latest 镜像构建——必需检查在请求头上跑过，带版本号的镜像由发布流水线产出。
+#
+# 「演练」只走到开请求：开一个草稿请求给人看，不合并不打标签；分支名带 dryrun，不占正式发版的分支名。
+# 发完还有两件事在那台机器之外：官网重发（deploy/site/deploy.sh）与线上实例升级（线上目录 git pull 会触发自动重启）。
+# 手工步骤（演练之外出问题时照着走）：docs/maintainers.md。
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "新版本号（如 0.1.4）。1.0 之前只递增补丁号。"
+        required: true
+        type: string
+      summary:
+        description: "这一版含什么（一段话：写进变更记录的引言、请求标题与标签说明）"
+        required: true
+        type: string
+      rehearsal:
+        description: "演练：只改版本号并开一个草稿请求，不合并不打标签"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# 同一时间只发一个版本
+concurrency:
+  group: release-one-click
+  cancel-in-progress: false
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  prepare:
+    name: 改版本号 · 核对 · 开请求
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write          # 推发版分支
+      pull-requests: write     # 开请求
+    env:
+      TZ: Asia/Shanghai        # 发版日期按维护者的时区算（运行机缺省是 UTC）
+      VERSION: ${{ inputs.version }}
+      SUMMARY: ${{ inputs.summary }}
+      REHEARSAL: ${{ inputs.rehearsal }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # actions/checkout v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # actions/setup-python v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: constraints.txt
+      - name: 安装（按 constraints.txt 钉版本；pillow 画徽章，pyyaml 读持续集成的作业名）
+        run: |
+          pip install --upgrade pip
+          pip install -c constraints.txt -e ".[dev,ci]" pillow pyyaml
+      - name: 定分支名，并确认这个版本号还没用过
+        run: |
+          case "$VERSION" in '' | *[!0-9.]*) echo "::error::版本号只能是数字和点（如 0.1.4）"; exit 1 ;; esac
+          prefix=release
+          if [ "$REHEARSAL" = "true" ]; then prefix=release-dryrun; fi
+          echo "BRANCH=$prefix/v$VERSION" >> "$GITHUB_ENV"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null 2>&1; then
+            echo "::error::标签 v$VERSION 已经存在：这个版本是不是发过了？"; exit 1
+          fi
+          if git ls-remote --exit-code --heads origin "refs/heads/$prefix/v$VERSION" > /dev/null 2>&1; then
+            echo "::error::远端已有分支 $prefix/v$VERSION：上一次没走完——先关掉它的请求、删掉分支"; exit 1
+          fi
+      - name: 改版本号与变更记录（先预演看要改什么，再落盘；徽章与站点文档副本重新生成）
+        id: bump
+        run: |
+          printf '%s\n' "$SUMMARY" > "$RUNNER_TEMP/summary.txt"
+          python scripts/release.py bump --version "$VERSION" --summary-file "$RUNNER_TEMP/summary.txt" --branch "$BRANCH" --tree .
+          python scripts/release.py bump --version "$VERSION" --summary-file "$RUNNER_TEMP/summary.txt" --branch "$BRANCH" --tree . --write
+          python site/scripts/make_badges.py
+          python site/scripts/sync-docs.py
+      - name: 核对（上一个版本号一处不剩；变更记录顶部结构对）
+        run: python scripts/release.py check --tree .
+      - name: ruff
+        run: ruff check .
+      - name: 类型门
+        run: python scripts/typecheck_gate.py
+      - name: 文档口径、打包、工作流与发版脚本的用例（全量测试与真浏览器由本请求的必需检查跑）
+        run: |
+          python -m pytest tests/test_docs_consistency.py tests/test_packaging.py tests/test_ci_tooling.py \
+            tests/test_release_tooling.py -p no:cacheprovider | tee "$RUNNER_TEMP/pytest.log"
+      - name: 提交并推分支（提交前核对这次只动了该动的文件）
+        env:
+          TITLE: ${{ steps.bump.outputs.title }}
+          PREVIOUS: ${{ steps.bump.outputs.previous }}
+        run: |
+          : "${TITLE:?请求标题是空的——上一步没有交出标题}"
+          : "${PREVIOUS:?上一个版本号是空的——上一步没有交出版本}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add -A
+          git diff --cached --name-only > "$RUNNER_TEMP/staged.txt"
+          python scripts/release.py check --tree . --staged-file "$RUNNER_TEMP/staged.txt"
+          git commit -s -m "$TITLE" -m "只改版本号（$PREVIOUS → $VERSION）与变更记录：[Unreleased] 收成 [$VERSION] 并加引言。要跟的位置由 scripts/release.py 按清单整体替换、文档口径用例逐条核对；徽章与站点文档副本重新生成。由一键发版流程生成。"
+          git push -u origin "$BRANCH"
+      - name: 开请求（演练开草稿）
+        id: pr
+        env:
+          ACTOR: ${{ github.actor }}
+          TITLE: ${{ steps.bump.outputs.title }}
+          DRAFT_FLAG: ${{ inputs.rehearsal == true && '--draft' || '' }}
+        run: |
+          line="$(grep -E '[0-9]+ passed' "$RUNNER_TEMP/pytest.log" | tail -n 1)"
+          python scripts/release.py pr-body --version "$VERSION" --summary-file "$RUNNER_TEMP/summary.txt" \
+            --actor "$ACTOR" --pytest-line "$line" --out "$RUNNER_TEMP/pr_body.md" $DRAFT_FLAG
+          printf '%s\n' "$TITLE" > "$RUNNER_TEMP/pr_title.txt"
+          python scripts/release.py open-pr --branch "$BRANCH" --title-file "$RUNNER_TEMP/pr_title.txt" \
+            --body-file "$RUNNER_TEMP/pr_body.md" $DRAFT_FLAG
+      - name: 演练到此为止
+        if: ${{ inputs.rehearsal }}
+        run: |
+          {
+            echo "## 演练：改版本号与开请求走通；没有合并、没有打标签"
+            echo ""
+            echo "- 草稿请求：${{ steps.pr.outputs.url }}"
+            echo "- 想看检查会不会跑：到请求页点「批准并运行」。看完关掉请求、删分支 $BRANCH 即可。"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  ship:
+    name: 等必需检查全绿 · 合并 · 打标签 · 派发发布
+    needs: prepare
+    if: ${{ !inputs.rehearsal }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 260
+    permissions:
+      contents: write          # 合并写主分支、建标签、删发版分支
+      pull-requests: write     # 合并请求
+      actions: write           # 把发布流水线派发到刚打的标签上
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # actions/checkout v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # actions/setup-python v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: constraints.txt
+      - name: 安装（只要读 ci.yml 作业名的 pyyaml）
+        run: pip install -c constraints.txt pyyaml
+      - name: 等必需检查（含等人批准）→ 合并 → 打标签 → 派发发布 → 等它跑完
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.prepare.outputs.pr }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG_MESSAGE: ${{ needs.prepare.outputs.tag_message }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
+        run: |
+          python scripts/release.py ship --pr "$PR" --version "$VERSION" --tag-message "$TAG_MESSAGE" \
+            --branch "$BRANCH" --wait-minutes 200 --dispatch --watch
+          {
+            echo "## v$VERSION：已合并、已打标签、发布流水线全绿"
+            echo ""
+            echo "- 还要手工做的两件事：官网重发（deploy/site/deploy.sh）；线上实例升级（线上目录 git pull，合并后钩子会自动重启并核对健康）。"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  verify:
+    name: 发完核对 · 发布页附件 / PyPI 文件摘要与项目说明 / 镜像标签
+    needs: ship
+    if: ${{ !inputs.rehearsal }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # actions/checkout v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # actions/setup-python v7.1.0
+        with:
+          python-version: "3.12"
+      - name: 核对（docs/maintainers.md「发完核对」里机器能做的那几条）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: python scripts/release.py verify --version "$VERSION"

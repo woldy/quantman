@@ -86,7 +86,7 @@ def test_only_the_release_workflow_writes_tag_images():
     assert any("标签版本必须等于 pyproject" in n for n in names), "标签版本与 pyproject 对不上时要失败"
     assert any("物料清单" in n for n in names) and any("校验和" in n for n in names), "发布要有物料清单与校验和"
     assert any("签名" in n for n in names), "校验和要签名"
-    assert set(release["jobs"]["release"]["needs"]) == {"package", "images"}, "发布页要等包与镜像都成"
+    assert set(release["jobs"]["release"]["needs"]) == {"preflight", "package", "images"}, "发布页要等预检、包与镜像都成"
 
 
 def test_ci_has_the_three_gates_and_the_browser_job():
@@ -162,13 +162,18 @@ def test_release_signing_matches_the_cosign_major_version_it_installs():
 
 
 def test_pypi_upload_uses_trusted_publishing_only_on_tags():
-    """PyPI 上传只用可信发布（不用令牌）、只在标签推送时跑、排在发布页之后、上传前核对过校验和。
+    """PyPI 上传只用可信发布（不用令牌）、只在标签上跑、排在发布页之后、上传前核对过校验和。
 
     PyPI 删掉一个版本后同一个版本号不能再上传，所以这一步必须是整条流水线的最后一步：前面任何一步失败都不占用版本号。
+    「在标签上」= 标签推送，或一键发版把本工作流派发到刚打的标签上；在分支上手工触发是预演，不上传。
     """
     release = _yaml(WORKFLOWS["release.yml"])
     job = release["jobs"]["pypi"]
-    assert job["needs"] == ["release"] and job["if"] == "github.event_name == 'push'", "上传排在发布页之后，预演不上传"
+    on_tag = "startsWith(github.ref, 'refs/tags/')"
+    assert job["needs"] == ["preflight", "release"], "上传排在预检与发布页之后"
+    assert job["if"] == ("needs.preflight.outputs.go == 'true' && (github.event_name == 'push' || "
+                         "(github.event_name == 'workflow_dispatch' && " + on_tag + "))"), \
+        "上传只在标签上：在分支上手工触发是预演，不上传"
     perms = job["permissions"]
     assert perms.get("id-token") == "write" and perms.get("contents") == "read", perms
     assert "packages" not in perms and perms.get("contents") != "write", "上传作业不需要写仓库与镜像仓库的权限"
@@ -180,6 +185,69 @@ def test_pypi_upload_uses_trusted_publishing_only_on_tags():
     assert any("sha256sum -c SHA256SUMS" in str(s.get("run", "")) for s in steps), "上传前要核对校验和"
     order = list(release["jobs"])
     assert order.index("pypi") == len(order) - 1, "上传是最后一步"
+
+
+def test_release_publishes_only_on_a_tag_and_never_twice():
+    """正式发布的判据是「在标签上」，不是「事件是推送」——一键发版用工作流自带的令牌打标签，那种标签推送不会再触发
+    工作流，只能把发布工作流派发到标签上。派发到标签上时先看 PyPI：同一个版本号不能重传；已经在 PyPI 上的不重发
+    （重发会用新构建的文件覆盖发布页上原本与 PyPI 对得上的那一批）。查不到 PyPI（既不是 200 也不是 404）就停——
+    判不了就不发。标签版本与 pyproject 对不上的，推送与派发一样在第一步就失败。
+    """
+    jobs = _yaml(WORKFLOWS["release.yml"])["jobs"]
+    on_tag = "startsWith(github.ref, 'refs/tags/')"
+    assert set(jobs["preflight"]["outputs"]) == {"go"}
+    for name in ("package", "images", "release", "pypi"):
+        assert "preflight" in jobs[name]["needs"] and "needs.preflight.outputs.go == 'true'" in jobs[name]["if"], name
+    assert jobs["release"]["if"] == f"needs.preflight.outputs.go == 'true' && {on_tag}", "在分支上手工触发不建发布页"
+    pre = "\n".join(str(s.get("run", "")) for s in jobs["preflight"]["steps"])
+    assert "pypi.org/pypi/" in pre and "exists=true" in pre and "exists=false" in pre and "go=false" in pre
+    assert re.search(r"\*\)[^\n]*判不了[^\n]*exit 1", pre), "查不到 PyPI 时要停，不能当成「没发过」"
+    check = next(s for s in jobs["preflight"]["steps"] if "标签版本必须等于 pyproject" in s.get("name", ""))
+    assert check["if"] == f"github.event_name == 'push' || {on_tag}"
+    assert 'test "refs/tags/v' in check["run"] and '" = "$GITHUB_REF"' in check["run"], "对不上要让这一步失败"
+
+
+def test_no_step_reads_its_own_outputs():
+    """同一步里读自己的产出，运行时拿到的是空字符串（表达式在步骤开始前求值）。预检作业的第一版把要打印的包名写成了
+    `steps.meta.outputs.name`，就在 `id: meta` 的那一步里，本机实跑才发现——这里对全部工作流守住。"""
+    for name, path in sorted(WORKFLOWS.items()):
+        for job, spec in (_yaml(path).get("jobs") or {}).items():
+            for step in spec.get("steps") or []:
+                sid = step.get("id")
+                if sid:
+                    assert f"steps.{sid}.outputs" not in str(step), f"{name}/{job}: 步骤 {sid} 读了自己的产出：{step.get('name')}"
+
+
+def test_one_click_release_merges_only_after_the_required_checks_and_dispatches_only_after_tagging():
+    """一键发版：只手动触发。开请求的作业拿不到派发发布的权限；合并打标签的作业要等必需检查全绿（scripts/release.py ship），
+    并显式派发发布（工作流令牌推的标签不会自己触发）；演练时后面的作业不跑；发完核对只读。
+    """
+    one = _yaml(WORKFLOWS["release-one-click.yml"])
+    assert set(_on(one)) == {"workflow_dispatch"}, "发版必须有人点"
+    assert set(_on(one)["workflow_dispatch"]["inputs"]) == {"version", "summary", "rehearsal"}
+    assert _on(one)["workflow_dispatch"]["inputs"]["rehearsal"]["default"] is False
+    jobs = one["jobs"]
+    assert list(jobs) == ["prepare", "ship", "verify"]
+    assert jobs["prepare"]["permissions"] == {"contents": "write", "pull-requests": "write"}, "开请求的作业不需要派发发布的权限"
+    assert jobs["ship"]["permissions"] == {"contents": "write", "pull-requests": "write", "actions": "write"}
+    assert "permissions" not in jobs["verify"], "发完核对只读（沿用工作流级的 contents: read）"
+    assert one["permissions"] == {"contents": "read"}
+    assert jobs["ship"]["needs"] == "prepare" and jobs["verify"]["needs"] == "ship"
+    assert "!inputs.rehearsal" in jobs["ship"]["if"] and "!inputs.rehearsal" in jobs["verify"]["if"], "演练不合并、不打标签"
+    run = "\n".join(str(s.get("run", "")) for s in jobs["ship"]["steps"]).replace("\\\n", " ")
+    assert re.search(r"release\.py ship .*--wait-minutes \d+ --dispatch --watch", run), \
+        "等检查、合并、打标签、派发、等结果都按这个顺序在 ship 一步里"
+    prep = "\n".join(str(s.get("run", "")) for s in jobs["prepare"]["steps"])
+    for need in ("release.py bump", "make_badges.py", "sync-docs.py", "release.py check", "ruff check .",
+                 "typecheck_gate.py", "pytest tests/", "git commit -s", "release.py open-pr"):
+        assert need in prep, f"改版本号的作业缺一步：{need}"
+    assert "--staged-file" in prep, "提交前要核对这次只动了该动的文件"
+    assert "ls-remote" in prep and "refs/tags/v$VERSION" in prep, "这个版本号用过（标签已在）就不往下走"
+    commit = next(s for s in jobs["prepare"]["steps"] if "git commit -s" in str(s.get("run", "")))
+    assert ': "${TITLE:?请求标题是空的' in commit["run"] and ': "${PREVIOUS:?' in commit["run"], \
+        "上一步没交出标题或版本时提交那步要停下——否则会做出一个没有标题的提交（本机预演时真做出来过）"
+    assert commit["env"]["TITLE"] == "${{ steps.bump.outputs.title }}" and \
+        commit["env"]["PREVIOUS"] == "${{ steps.bump.outputs.previous }}"
 
 
 def test_audit_ignore_list_is_reasoned():
