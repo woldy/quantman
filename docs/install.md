@@ -150,6 +150,9 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 | `HELMOPC_TASK_TIMEOUT_S` | 子代理的超时秒数 | 引擎缺省（3600） | 另有两个更高优先级的入口，见 [给它任务](tasks.md) |
 | `HELMOPC_PROVIDER` / `HELMOPC_BASE_URL` / `HELMOPC_API_KEY` / `HELMOPC_MODEL` | 模型端点 | 无 | 容器写在 `.env`；源码安装用 `quantman model set`，见 [模型端点配置](llm.md)。v0.1.0 的旧名 `LOADN_*` 在上游 v1.0 之前也认 |
 
+| `QUANTMAN_UNIT` | 线上目录合并后自动重启时操作的服务单元（`deploy/restart-online.sh`） | `quantman.service` | 只在钩子脚本里读；怎么挂见[部署](deploy.md) |
+| `QUANTMAN_SERVER_TOKEN` | 自动重启后核对健康用的访问令牌文件 | `~/.quantman/var/server_token` | 只读文件、不打印；读不到就不重启（重启之后没法核对） |
+
 标「内部变量」的三行不面向用户：两行由 `quantman init` 写进配置、启动引擎时再注入，一行由控制面下发任务时设——列在这里只为源码读到的每个变量都有出处，不用手设。
 这张表由用例守着（`tests/test_docs_consistency.py`）：源码或部署脚本里新读一个变量而没写进表，测试直接判红。
 

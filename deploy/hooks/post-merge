@@ -1,0 +1,9 @@
+#!/bin/sh
+# 线上目录：主分支每次合并（git pull、git merge，含快进）之后自动重启服务并核对健康。
+#
+# 安装（在线上目录执行一次；钩子本身不入库，脚本在仓库里，更新随代码走）：
+#   ln -s ../../deploy/hooks/post-merge .git/hooks/post-merge
+#
+# 这里只负责转交给 deploy/restart-online.sh：它只在「当前检出就是服务的运行目录、且在 main 上」时才动手，
+# 所以挂在共享的 .git/hooks 上，同一仓库的测试工作树里合并不会误触发。
+exec "$(git rev-parse --show-toplevel)/deploy/restart-online.sh"

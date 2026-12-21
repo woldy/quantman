@@ -150,6 +150,8 @@ each row says what happens when the variable is unset. Container deployments put
 | `HELMOPC_ENGINE_BIN` | engine executable | `helmopc` on `PATH` (the old command name `loadn` also works) | only when swapping the engine |
 | `HELMOPC_TASK_TIMEOUT_S` | sub-agent timeout in seconds | engine default (3600) | two higher-priority entry points exist; see docs/tasks.md (Chinese) |
 | `HELMOPC_PROVIDER` / `HELMOPC_BASE_URL` / `HELMOPC_API_KEY` / `HELMOPC_MODEL` | model endpoint | none | containers: `.env`; source install: `quantman model set`. The v0.1.0 names `LOADN_*` keep working until upstream v1.0 |
+| `QUANTMAN_UNIT` | service unit operated by the auto-restart after a merge into the online checkout (`deploy/restart-online.sh`) | `quantman.service` | read only by the hook script; see docs/deploy.md (Chinese) |
+| `QUANTMAN_SERVER_TOKEN` | access-token file used to check health after the auto-restart | `~/.quantman/var/server_token` | read-only, never printed; if unreadable the script does not restart |
 
 The rows marked **internal** are not for users: two are written to the config by `quantman init` and injected when the engine starts, one is set by the control plane when it dispatches a task — they are listed only so that every variable the code reads has a documented home; never set them by hand.
 A test guards this table (`tests/test_docs_consistency.py`): when the code or a deploy script starts reading a new variable that is missing here, the test fails.
