@@ -130,7 +130,7 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 | `QUANTMAN_FINHACK_MARKET` | 行情目录在容器里的位置（容器） | `/mnt/market` | 没挂这个目录就只告警 |
 | `QUANTMAN_FINHACK_BIN` | finhack 可执行文件 | 自动探测常见的 conda 位置 | 用 `quantman init --finhack-bin` / `doctor --finhack-bin` 指定，写进配置后由它带出 |
 | `QUANTMAN_FINHACK_SERVER` | finhack 自带 HTTP 服务的地址 | `http://127.0.0.1:5000` | 与配置里的 `finhack.server` 同义，环境变量优先 |
-| `QUANTMAN_MARKET` | 行情目录（只读） | 数据根里 `quantman init` 建的挂接点 | 指到不存在的路径＝「这台机器没有数据中枢」，行情改读开源数据 |
+| `QUANTMAN_MARKET` | 行情目录（只读） | 数据根里 `quantman init` 建的挂接点；没有挂接点时按配置里的 `finhack_market_readonly` | 指到不存在的路径＝「这台机器没有数据中枢」，行情改读开源数据 |
 | `QUANTMAN_DB` | 数据中枢的 sqlite（只读） | `<数据中枢>/db/tushare.sqlite` | 要单独指定一个库文件时用 |
 | `QUANTMAN_PANEL` | 面板目录（只读，私有数据） | 数据根里的挂接点 | 面板不属于开源发布；没有它，面板类任务跑不了 |
 | `QUANTMAN_OPTIONS_DIR` | 期权行情的落盘目录 | `<数据根>/data/options` | `quantman data` 的期权采集写到这里 |
@@ -140,7 +140,7 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 | `QUANTMAN_LAB_PYTHON` | 数值栈解释器 | QuantMan 自己的解释器 | 装了 `[lab]` 就不必设 |
 | `QUANTMAN_UNITRADER` | 交易网关（只读）的地址 | `http://127.0.0.1:8000` | 行情 / 持仓预览走它；QuantMan 不下单 |
 | `QUANTMAN_IMAGE_FINHACK` | 容器入口脚本用哪个 finhack 可执行文件（容器） | `/opt/fh/bin/finhack`（镜像自带） | 调试镜像里的 finhack 环境时才设 |
-| `QUANTMAN_MARKET_READONLY` | 行情只读挂接点 | 由配置里的行情挂接带出 | **内部变量**：`quantman init --finhack-market` 写配置，启动引擎时注入，不用手设 |
+| `QUANTMAN_MARKET_READONLY` | 行情目录（配置项带出） | 由配置里的 `finhack_market_readonly` 带出 | `quantman init --finhack-market` 写配置，启动引擎时注入；引擎子进程里按它找行情目录（挂接点不在时也能找到） |
 | `QUANTMAN_PRIVATE_DIRS` | 研究员不许读的私有目录清单 | 由配置里的 `private_dirs` 带出 | **内部变量**：`quantman init --private-dir` 写配置，启动引擎时注入，不用手设 |
 | `QUANTMAN_LAUNCH_REQUEST` | 下发端写的请求文件（JSON）的路径 | 无 | **内部变量**：控制面（网页 / MCP）下发任务时设；命令行用户用 `quantman task run --request <文件>` |
 | `TUSHARE_TOKEN` | tushare 令牌 | 无 | 不落盘、不打印 |

@@ -789,3 +789,9 @@ def research_file(slug: str, path: str, render: str = "") -> Response:
     except rf.FileError as e:
         raise HTTPException(status_code=e.status, detail=e.detail) from None
     return Response(data, media_type=rf.content_type(target.name), headers=_RAW_HEADERS)
+
+
+# 数据与文件的路由放在单独的模块里（同样轻：不在导入期读数据根），这里并进同一个 router 一起挂进控制面
+from . import api_data as _api_data  # noqa: E402
+
+_api_data.register(router)

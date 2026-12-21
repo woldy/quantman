@@ -6,7 +6,8 @@
   任务清单与产物 → 产物预览 → 刷新后历史回看仍在 → 审批卡（拒绝）→ 另开一个「先出计划」的会话 → 计划卡（改选项、
   批准执行）→ 任务库：任务书按领域分组、可读、预置研究在运行记录里 → 研究详情（统一详情头；结果 / 过程 / 证据 / 文件，
   研报可预览）→ 从页面下发一个只读任务并看到它结束 → 按问题（问题详情是路由，刷新还在）→ 案例看法 →
-  旧的 #/backtests 落到「它能做什么」页尾的原始记录。并检查各页可见文案不含上游品牌（只允许 powered by HelmOPC）。
+  旧的 #/backtests 落到「它能做什么」页尾的原始记录 → 数据（数据集总目录如实；下载任务：建、立即运行、看到失败的如实记录、
+  改、停 / 开定时、删）→ 文件（系统文件不出现；上传进数据区、检索、删除进回收站、恢复）。并检查各页可见文案不含上游品牌（只允许 powered by HelmOPC）。
 
 fake 引擎由控制文件驱动（HELMOPC_FAKE_DIR）：todos / tools / reply，脚本在流程中写入与删除。
 用法：python3 ui_smoke.py <base_url> <screenshot_path> [fake_dir data_root]
@@ -120,7 +121,7 @@ with sync_playwright() as p:
     nav_text = page.inner_text("nav.nav")
     report["nav_no_raw_engine_entries"] = ("finhack" not in nav_text.lower()) and ("原始数据" not in nav_text) and ("回测" not in nav_text)
     report["nav_single_studies_entry"] = (
-        page.locator("nav.nav a").count() == 10
+        page.locator("nav.nav a").count() == 12
         and page.locator("nav.nav a:has-text('研究记录')").count() == 1
         and page.locator("nav.nav a:has-text('案例')").count() == 0
         and page.locator("nav.nav a:has-text('问题')").count() == 0)
@@ -532,6 +533,87 @@ with sync_playwright() as p:
     except Exception as e:  # noqa: BLE001
         report["legacy_raw_routes"] = False
         report["legacy_raw_error"] = str(e)[:300]
+
+    # ---- 数据：数据集总目录（有数据就列、没有数值栈就如实说）→ 下载任务：建 → 立即运行 → 失败如实入账 → 改 → 停 / 开定时 → 删
+    page.on("dialog", lambda d: d.accept())
+    try:
+        page.click("nav a:has-text('数据')")
+        page.wait_for_selector("h1:has-text('数据')", timeout=10000)
+        page.wait_for_selector("[data-testid=data-datasets], [data-testid=data-tab-jobs]", timeout=30000)
+        page.wait_for_function(
+            "document.querySelector('[data-testid=data-dataset-row]') !== null"
+            " || /还没有数据|看不了/.test(document.body.innerText)", timeout=30000)
+        report["data_page_honest"] = True
+        page.click("[data-testid=data-tab-jobs]")
+        page.wait_for_function(  # 有任务就有表，没任务就写「还没有下载任务」（两个引擎的选择器不能混在一个字符串里）
+            "document.querySelector('[data-testid=data-jobs]') !== null"
+            " || document.body.innerText.includes('还没有下载任务')", timeout=10000)
+        page.click("[data-testid=data-job-new]")
+        page.wait_for_selector("[data-testid=data-job-form]", timeout=10000)
+        page.fill("[data-testid=data-job-id]", "e2e-index")
+        page.fill("[data-testid=data-job-codes]", "000300.SH")
+        page.select_option("[data-testid=data-job-cadence]", "manual")
+        page.click("[data-testid=data-job-submit]")
+        page.wait_for_selector("[data-testid=data-job-row]", timeout=10000)
+        report["data_job_created"] = "e2e-index" in page.inner_text("[data-testid=data-job-row]") and "还没跑过" in page.inner_text(
+            "[data-testid=data-job-row]")
+        page.click("[data-testid=data-job-run]")
+        page.wait_for_selector("text=已让「e2e-index」在后台跑", timeout=10000)
+        # 这台机器没装数据源（akshare）：跑一次会很快失败，运行记录里是如实的原因，不是假成功
+        page.wait_for_selector("[data-testid=data-job-row] >> text=失败", timeout=90000)
+        page.click("[data-testid=data-job-history]")
+        page.wait_for_selector("[data-testid=data-job-history-box] >> text=新增 0 行", timeout=10000)
+        report["data_job_run_recorded"] = (
+            "手动" in page.inner_text("[data-testid=data-job-history-box]")
+            and not page.locator("[data-testid=data-job-row] >> text=成功").count())
+        page.click("[data-testid=data-job-edit]")
+        page.wait_for_selector("[data-testid=data-job-form]", timeout=10000)
+        page.select_option("[data-testid=data-job-cadence]", "daily")
+        page.fill("[data-testid=data-job-at]", "18:30")
+        page.click("[data-testid=data-job-submit]")
+        page.wait_for_selector("[data-testid=data-job-row] >> text=定时开着", timeout=10000)
+        page.click("[data-testid=data-job-toggle]")
+        page.wait_for_selector("[data-testid=data-job-row] >> text=定时停了", timeout=10000)
+        report["data_job_edit_and_toggle"] = True
+        page.click("[data-testid=data-job-remove]")
+        page.wait_for_selector("text=还没有下载任务", timeout=10000)
+        report["data_job_removed"] = True
+    except Exception as e:  # noqa: BLE001
+        report["data_job_error"] = str(e)[:300]
+        for key in ("data_page_honest", "data_job_created", "data_job_run_recorded", "data_job_edit_and_toggle", "data_job_removed"):
+            report.setdefault(key, False)
+
+    # ---- 文件：系统文件不出现 → 上传进数据区 → 检索 → 删除进回收站 → 恢复
+    try:
+        page.click("nav a:has-text('文件')")
+        page.wait_for_selector("h1:has-text('文件')", timeout=10000)
+        page.wait_for_function(
+            "document.querySelector('[data-testid=files-table]') !== null"
+            " || document.body.innerText.includes('没有匹配的文件')", timeout=30000)
+        body = page.inner_text("body")
+        report["files_page_hides_system_files"] = ("config.yaml" not in body) and ("session.json" not in body) and (".env" not in body)
+        page.set_input_files("[data-testid=files-import]",
+                             {"name": "e2e-upload.csv", "mimeType": "text/csv", "buffer": b"time,code,close\n2024-01-01,A,1\n"})
+        page.click("button:has-text('放进去')")
+        page.wait_for_selector("text=已放进数据区", timeout=10000)
+        page.fill("[data-testid=files-q]", "e2e-upload")
+        page.click("button:has-text('搜索')")
+        page.wait_for_selector("[data-testid=files-row]", timeout=10000)
+        page.click("[data-testid=files-row-delete]")
+        page.wait_for_selector("text=已移进回收站", timeout=10000)
+        page.wait_for_selector("text=没有匹配的文件", timeout=10000)
+        page.click("[data-testid=files-trash] summary")
+        page.wait_for_selector("[data-testid=files-trash-restore]", timeout=10000)
+        page.click("[data-testid=files-trash-restore]")
+        page.wait_for_selector("[data-testid=files-row]", timeout=10000)
+        report["files_upload_delete_restore"] = page.locator("[data-testid=files-row]", has_text="e2e-upload.csv").count() == 1
+        # 再删一次留着：下一轮冒烟不该因为上一轮的残留而判错（上传不覆盖同名文件）
+        page.click("[data-testid=files-row-delete]")
+        page.wait_for_selector("text=已移进回收站", timeout=10000)
+    except Exception as e:  # noqa: BLE001
+        report["files_page_error"] = str(e)[:300]
+        for key in ("files_page_hides_system_files", "files_upload_delete_restore"):
+            report.setdefault(key, False)
     browser.close()
 
 report["seconds"] = round(time.time() - t0, 1)
@@ -549,6 +631,8 @@ checks = [
     "run_drawer_result", "run_drawer_steps", "run_drawer_evidence", "research_artifacts_seen",
     "launch_running_card", "launch_log_button", "launch_finished",
     "wide_detail_two_columns", "narrow_detail_single_column", "wide_task_grid_columns", "narrow_task_sections_single_column", "cases_page",
+    "data_page_honest", "data_job_created", "data_job_run_recorded", "data_job_edit_and_toggle", "data_job_removed",
+    "files_page_hides_system_files", "files_upload_delete_restore",
 ]
 report["failed_checks"] = [c for c in checks if report.get(c) is not True]
 report["PASS"] = bool(

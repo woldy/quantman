@@ -31,7 +31,7 @@
 | `security.sandbox` | 字符串 | `off` | 否 | 引擎执行命令的沙箱档。QuantMan 缺省关着，因为 finhack 跑在宿主环境；要隔离改成 `bwrap` 并给 finhack 目录配 `resource_bridges`（可选值见上游文档） |
 | `quantman.finhack_bin` | 路径 | `init` 时探测 | 否 | finhack 可执行文件。也可用环境变量 `QUANTMAN_FINHACK_BIN` |
 | `quantman.finhack_server` | 字符串 | `http://127.0.0.1:5000` | 否 | finhack 自带 HTTP 服务的地址（只读代理用它）。也可用 `QUANTMAN_FINHACK_SERVER` |
-| `quantman.finhack_market_readonly` | 路径 | 空 | 否 | 只读挂接的行情目录：禁止对它执行 `collector`、`kline cache` 这类会写的命令。也可用 `QUANTMAN_MARKET_READONLY` |
+| `quantman.finhack_market_readonly` | 路径 | 空 | 否 | finhack 数据中枢的行情目录（只读）：`quantman init --finhack-market` 写入并挂接。数据根里没有挂接点时，行情工具与数据集总目录就按它找；禁止对它执行 `collector`、`kline cache` 这类会写的命令。也可用 `QUANTMAN_MARKET_READONLY` |
 | `quantman.panel` | 路径 | 数据根下的 `data/panel.parquet` | 否 | A 股面板（只读），经数据根挂接；研究子进程通过 `QUANTMAN_PANEL` 拿到它 |
 | `quantman.private_dirs` | 字符串列表 | 空 | 否 | 别人的研究目录：agent 不读这里的脚本与笔记（`--yolo` 也不豁免） |
 

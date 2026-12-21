@@ -7,6 +7,11 @@
 数值解释器的解析序：显式参数 > ``QUANTMAN_LAB_PYTHON`` > QuantMan 自己的解释器（装了 ``[lab]`` 就是它）
 > finhack 的解释器（与回测同一套 pandas）。执行时只透传 ``QUANTMAN_`` 前缀的环境变量（与 loadn 起引擎的
 白名单同一个思路），外加 PATH / HOME / 语言环境。
+
+数据源库（akshare 这类）的穿透：finhack 在 QuantMan 里是一个配置项（``quantman.finhack_bin``），数据源库通常随
+finhack 的环境装。要额外库的配方（``run(..., needs=...)``）先看数值解释器有没有；没有、而 finhack 的解释器有，就直接
+借用 finhack 的解释器跑**同一份配方代码**（结果里 ``borrowed=True``）。显式指定的解释器（参数或 ``QUANTMAN_LAB_PYTHON``）
+不替调用方换人；两边都没有就如实报缺什么，不静默换算法。
 """
 from __future__ import annotations
 
@@ -25,7 +30,7 @@ _LIBS = ("numpy", "pandas")
 
 
 class LabUnavailable(RuntimeError):
-    """没有可用的数值解释器。"""
+    """没有可用的数值解释器（或它缺这个配方要的库）。"""
 
 
 @dataclass
@@ -37,6 +42,48 @@ class LabResult:
     data: dict
     output_tail: str
     python: str
+    borrowed: bool = False       # True：数值解释器缺库，这次借用的是 finhack 的解释器（配置项穿透）
+
+
+# 数据源库装不上时给人话的提示（按库名）
+LIB_HINTS = {
+    "akshare": "pip install -e '.[open-data]'（发布页的 wheel：pip install akshare）",
+    "yfinance": "pip install -e '.[open-data-yf]'（或 pip install yfinance）",
+}
+
+
+def _probe_env() -> dict[str, str]:
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL") if k in os.environ}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+@lru_cache(maxsize=64)
+def has_modules(python: str, names: tuple[str, ...]) -> bool:
+    """解释器能不能 import 这几个库（探测本身不写字节码）；一个都导不进就是 False。"""
+    if not names:
+        return True
+    code = ("import importlib, json\n"
+            "out = {}\n"
+            f"for name in {names!r}:\n"
+            "    try:\n"
+            "        importlib.import_module(name)\n"
+            "        out[name] = True\n"
+            "    except Exception:\n"
+            "        out[name] = False\n"
+            "print(json.dumps(out))\n")
+    try:
+        p = subprocess.run([python, "-c", code], capture_output=True, text=True, timeout=PROBE_TIMEOUT_S,
+                           check=False, env=_probe_env())
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if p.returncode != 0:
+        return False
+    try:
+        got = json.loads(p.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return False
+    return isinstance(got, dict) and all(got.get(n) for n in names)
 
 
 @lru_cache(maxsize=16)
@@ -51,8 +98,7 @@ def has_libs(python: str) -> dict[str, str] | None:
             "    except Exception:\n"
             "        out[name] = None\n"
             "print(json.dumps(out))\n")
-    env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL") if k in os.environ}
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env = _probe_env()
     try:
         p = subprocess.run([python, "-c", code], capture_output=True, text=True, timeout=PROBE_TIMEOUT_S,
                            check=False, env=env)
@@ -67,6 +113,37 @@ def has_libs(python: str) -> dict[str, str] | None:
     return versions if all(versions.get(n) for n in _LIBS) else None
 
 
+def finhack_python() -> str | None:
+    """finhack 自己的解释器：配置项 ``finhack_bin`` 的旁边那个 ``python``；没配 finhack 或没有它就是 None。"""
+    from ..doctor import resolve_finhack_bin
+
+    fb = resolve_finhack_bin()
+    if not fb:
+        return None
+    py = Path(fb).parent / "python"
+    return str(py) if os.access(py, os.X_OK) else None
+
+
+def for_needs(python: str | None, needs: tuple[str, ...], *, pinned: bool = False) -> str | None:
+    """要额外库的配方用哪个解释器；都不合适返回 None（原因由调用方按情形说）。
+
+    - ``needs`` 为空：原样返回；
+    - 数值解释器有 numpy / pandas 与要的库：就是它；
+    - ``pinned``（显式参数或 ``QUANTMAN_LAB_PYTHON`` 指定的）：不换人——换了就是悄悄换环境；
+    - 否则看 finhack 的解释器：有就用它（同一份配方代码，借用这件事记在 ``LabResult.borrowed``）。
+    """
+    if not needs:
+        return python
+    if python and has_libs(python) is not None and has_modules(python, needs):
+        return python
+    if pinned:
+        return None
+    fb = finhack_python()
+    if fb and fb != python and has_libs(fb) is not None and has_modules(fb, needs):
+        return fb
+    return None
+
+
 def lab_python(explicit: str | None = None) -> str | None:
     """数值解释器：显式 > ``QUANTMAN_LAB_PYTHON`` > QuantMan 自己的 > finhack 的；都没有返回 None。"""
     if explicit:
@@ -77,14 +154,8 @@ def lab_python(explicit: str | None = None) -> str | None:
     own = Path(sys.executable).with_name("python3")
     if own.exists() and has_libs(str(own)):
         return str(own)
-    from ..doctor import resolve_finhack_bin
-
-    fb = resolve_finhack_bin()
-    if fb:
-        py = Path(fb).parent / "python"
-        if os.access(py, os.X_OK) and has_libs(str(py)):
-            return str(py)
-    return None
+    fb = finhack_python()
+    return fb if fb and has_libs(fb) else None
 
 
 def resolved(explicit: str | None = None) -> tuple[bool, str]:
@@ -137,17 +208,39 @@ def _pkg_parent() -> str:
     return str(Path(quantman.__file__).resolve().parent.parent)
 
 
+def _missing_message(py: str | None, needs: tuple[str, ...], *, pinned: bool) -> str:
+    """为什么跑不了、怎么补：缺数值栈、缺数据源库、显式指定的解释器不换人——分开说。"""
+    libs = " / ".join(needs)
+    hints = "；".join(LIB_HINTS.get(n, f"pip install {n}") for n in needs)
+    if py is None:
+        return ("没有带 numpy / pandas 的解释器：给 QuantMan 的环境装上数值栈可选依赖"
+                "（源码检出：在仓库目录 pip install -e \".[lab]\"；发布页的 wheel：带上 [lab] 重新安装同一个 wheel），"
+                "或设 QUANTMAN_LAB_PYTHON 指向一个装了数值栈的解释器"
+                + (f"（这个配方还要 {libs}）" if needs else ""))
+    why = (f"数值解释器 {py} 没有 {libs}：给 QuantMan 的环境装上（{hints}）")
+    if pinned:
+        return why + "；解释器是显式指定的（参数或 QUANTMAN_LAB_PYTHON），不替你换成别的"
+    if finhack_python() is None:
+        return why + "；或者配置 finhack（quantman init --finhack-bin …）——finhack 的环境里装了这几个库就会被直接借用"
+    return why + "；finhack 的解释器（配置里的 finhack_bin）里也没有这几个库"
+
+
 def run(recipe: str, params: dict, *, cwd: Path | str, python: str | None = None,
         timeout: float = DEFAULT_TIMEOUT_S, home: Path | str | None = None,
-        env_extra: dict[str, str] | None = None) -> LabResult:
-    """在数值解释器里执行一个配方。参数经工作区里的临时文件传递（不走命令行，避免引号与长度问题）。"""
+        env_extra: dict[str, str] | None = None, needs: tuple[str, ...] = ()) -> LabResult:
+    """在数值解释器里执行一个配方。参数经工作区里的临时文件传递（不走命令行，避免引号与长度问题）。
+
+    ``needs``：这个配方除 numpy / pandas 外还要的库（数据源库，如 akshare）。数值解释器没有、finhack 的解释器有，
+    就借用 finhack 的（配置项穿透，见 :func:`for_needs`）；两边都没有就如实说缺什么。显式指定的解释器不换人。
+    """
     from ..doctor import NO_BYTECODE_ENV, safe_path_flags
 
-    py = lab_python(python)
+    pinned = bool(python) or bool(os.environ.get("QUANTMAN_LAB_PYTHON"))
+    resolved_py = lab_python(python)
+    py = for_needs(resolved_py, tuple(needs), pinned=pinned)
     if not py:
-        raise LabUnavailable("没有带 numpy / pandas 的解释器：给 QuantMan 的环境装上数值栈可选依赖"
-                             "（源码检出：在仓库目录 pip install -e \".[lab]\"；发布页的 wheel：带上 [lab] 重新安装同一个 wheel），"
-                             "或设 QUANTMAN_LAB_PYTHON 指向一个装了数值栈的解释器")
+        raise LabUnavailable(_missing_message(resolved_py, tuple(needs), pinned=pinned))
+    borrowed = bool(needs) and py != resolved_py
     cwd = Path(cwd)
     work = cwd / ".lab"
     try:
@@ -195,4 +288,4 @@ def run(recipe: str, params: dict, *, cwd: Path | str, python: str | None = None
     except OSError:
         pass
     return LabResult(recipe=recipe, ok="error" not in data, returncode=rc, duration_s=round(time.monotonic() - t0, 2),
-                     data=data, output_tail=tail, python=py)
+                     data=data, output_tail=tail, python=py, borrowed=borrowed)
