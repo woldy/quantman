@@ -87,6 +87,7 @@ def llm_config() -> dict[str, Any]:
 @router.post("/llm")
 def llm_set(body: LLMRequest) -> dict[str, Any]:
     """写入模型端点（落 config.yaml，0600）。写完要重启控制面才生效于已存在的会话。"""
+    from .bootstrap import ConfigLockBusy
     from .llm import set_config
 
     try:
@@ -94,6 +95,8 @@ def llm_set(body: LLMRequest) -> dict[str, Any]:
                          api_key=body.api_key, model=body.model)
     except FileNotFoundError as e:
         raise HTTPException(status_code=409, detail=str(e)) from None
+    except ConfigLockBusy as e:
+        raise HTTPException(status_code=503, detail=str(e)) from None
     return {**cfg.to_dict(), "saved": True,
             "note": "已写入 config.yaml；新起的研究会立即生效，正在跑的会话沿用旧值"}
 
@@ -143,36 +146,39 @@ def llm_pool() -> dict[str, Any]:
 
 @router.post("/llm/endpoints")
 def llm_endpoint_put(body: EndpointRequest) -> dict[str, Any]:
-    """新增或更新池里的一个端点（按 name）。没传 api_key 时，已有同名端点保留原密钥。"""
+    """新增或更新池里的一个端点（按 name）。没传 api_key 时，已有同名端点保留原密钥；只有空白的密钥拒掉（与命令行同口径）。
+    「读出整池 → 换这一个 → 整池写回」在 pool.upsert_endpoint 里整段上锁：并发新增不丢端点、不写坏 config.yaml。"""
     from . import pool as pool_mod
+    from .bootstrap import ConfigLockBusy
 
-    cur = {x.name: x for x in pool_mod.endpoints() if x.source == "pool"}
-    old = cur.get(body.name)
+    if body.api_key is not None and not body.api_key.strip():
+        raise HTTPException(status_code=400, detail="api_key 只有空白：要保留原密钥就不要传这个字段；文件没有改动")
     item = {"name": body.name, "provider": body.provider, "base_url": body.base_url, "model": body.model,
-            "api_key": body.api_key if body.api_key is not None else (old.api_key if old else ""),
-            "priority": body.priority}
-    items = [item] + [{k: getattr(x, k) for k in ("name", "provider", "base_url", "api_key", "model", "priority")}
-                      for x in pool_mod.endpoints() if x.source == "pool" and x.name != body.name]
+            "api_key": body.api_key if body.api_key is not None else "", "priority": body.priority}
     try:
-        pool_mod.save_endpoints(None, items)
+        pool_mod.upsert_endpoint(None, item, keep_key=body.api_key is None)
     except (pool_mod.PoolError, FileNotFoundError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
+    except ConfigLockBusy as e:
+        raise HTTPException(status_code=503, detail=str(e)) from None
     return {"ok": True, "saved": next((e.masked() for e in pool_mod.endpoints() if e.name == body.name), None),
             **_pool_view()}
 
 
 @router.delete("/llm/endpoints/{name}")
 def llm_endpoint_delete(name: str) -> dict[str, Any]:
-    """从池里删掉一个端点。删了之后至少还会剩下缺省端点（engines.loadn）或环境变量那个。"""
+    """从池里删掉一个端点（池里没有这个名字时 removed 为空，文件不动）。删了之后至少还会剩下缺省端点（engines.loadn）
+    或环境变量那个。"""
     from . import pool as pool_mod
+    from .bootstrap import ConfigLockBusy
 
-    rest = [x for x in pool_mod.endpoints() if x.source == "pool" and x.name != name]
     try:
-        pool_mod.save_endpoints(None, [{k: getattr(x, k) for k in
-                                        ("name", "provider", "base_url", "api_key", "model", "priority")} for x in rest])
+        _rest, removed = pool_mod.remove_endpoint(None, name)
     except (pool_mod.PoolError, FileNotFoundError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
-    return {"ok": True, "removed": name, **_pool_view()}
+    except ConfigLockBusy as e:
+        raise HTTPException(status_code=503, detail=str(e)) from None
+    return {"ok": True, "removed": name if removed else None, **_pool_view()}
 
 
 @router.post("/llm/endpoints/{name}/test")

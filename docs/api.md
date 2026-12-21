@@ -80,8 +80,8 @@ curl -s -X POST -H "Authorization: Bearer <访问令牌>" http://127.0.0.1:8793/
 | POST | `/api/qm/lessons/{lesson_id}/status` | 改一条教训的状态（采纳 / 驳回）；没有这条教训或状态值不认识时返回 4xx 并说明原因。 | `body {status:str}` | 200 |
 | GET | `/api/qm/llm` | 当前生效的模型端点（密钥只给指纹）。dashboard「设置」页与命令行 `quantman model show` 同一份。 | `—` | 200 |
 | POST | `/api/qm/llm` | 写入模型端点（落 config.yaml，0600）。写完要重启控制面才生效于已存在的会话。 | `body {provider:str \| None?, base_url:str \| None?, model:str \| None?, api_key:str \| None?}` | 200 |
-| POST | `/api/qm/llm/endpoints` | 新增或更新池里的一个端点（按 name）。没传 api_key 时，已有同名端点保留原密钥。 | `body {name:str, provider:str, base_url:str?, model:str, api_key:str \| None?, priority:int=100}` | 200 |
-| DELETE | `/api/qm/llm/endpoints/{name}` | 从池里删掉一个端点。删了之后至少还会剩下缺省端点（engines.loadn）或环境变量那个。 | `—` | 200 |
+| POST | `/api/qm/llm/endpoints` | 新增或更新池里的一个端点（按 name）。没传 api_key 时，已有同名端点保留原密钥；只有空白的密钥拒掉（与命令行同口径）。 | `body {name:str, provider:str, base_url:str?, model:str, api_key:str \| None?, priority:int=100}` | 200 |
+| DELETE | `/api/qm/llm/endpoints/{name}` | 从池里删掉一个端点（池里没有这个名字时 removed 为空，文件不动）。删了之后至少还会剩下缺省端点（engines.loadn） | `—` | 200 |
 | POST | `/api/qm/llm/endpoints/{name}/test` | 只测池里的某一个端点（真打一次：列模型 + 一条极短对话）。 | `—` | 200 |
 | GET | `/api/qm/llm/pool` | 端点池现状：每个端点是否可用、还要冷却多久、最近二十条冷却事件。密钥只给指纹。 | `—` | 200 |
 | POST | `/api/qm/llm/test` | 真打一次端点（列模型 + 一条极短对话）。失败时带可操作提示。 | `—` | 200 |

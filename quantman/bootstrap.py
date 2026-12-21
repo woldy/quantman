@@ -20,7 +20,10 @@ import os
 import re
 import shutil
 import stat
+import threading
+import time
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -485,12 +488,110 @@ def set_config_key(text: str, section: str, key: str, value: str, *, quote: bool
 
 
 def _write_atomic(path: Path, text: str) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    if path.exists():
-        # 已有文件的权限原样带过去：config.yaml 里有模型密钥，model set 写的是 0600，不能被重写放宽成 0644
-        os.chmod(tmp, stat.S_IMODE(path.stat().st_mode))
-    os.replace(tmp, path)
+    """原子写：先写一个**只属于这次调用**的临时文件再 replace——两个调用同时写同一个文件时不会写进同一个临时文件里
+    （以前临时文件名是固定的 ``<名字>.tmp``，并发时两边的内容交织，replace 出去的文件就坏了）。
+    临时文件一建出来就只有本人可读（0600）：config.yaml 里有模型密钥，不能有一瞬间是别人也能读的 0644。
+    没换成（替换失败、进程被打断）就把临时文件带走，不在数据根里留下带密钥的半成品。"""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident():x}.tmp")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IRUSR | stat.S_IWUSR)
+    except FileExistsError:
+        tmp.unlink(missing_ok=True)          # 上一次崩在半路留下的同名临时文件（进程号与线程号被复用才会撞上）
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IRUSR | stat.S_IWUSR)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        try:
+            mode = stat.S_IMODE(path.stat().st_mode)
+        except OSError:                     # 还没有这个文件（或刚被别的调用换掉）：保持 0600
+            pass
+        else:
+            # 已有文件的权限原样带过去：model set 写的是 0600，不能被重写放宽成 0644；用户特意放宽过的（0644）也不替他收紧
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+_CONFIG_WRITE_LOCK = threading.Lock()
+CONFIG_LOCK_TIMEOUT_S = 30.0           # 改配置是毫秒级的操作；等这么久还拿不到锁，就是别的操作卡住了或锁被人占着
+
+
+class ConfigLockBusy(RuntimeError):
+    """配置锁在时限内没拿到：别的操作正在改 ``config.yaml``，或锁文件被同机别的进程占着。文件没有改动。"""
+
+
+@contextmanager
+def config_lock(root: Path, *, timeout_s: float | None = None):
+    """改 ``config.yaml`` 的统一入口：谁要「读了再写」这份文件，整段都包在这里面。
+
+    两把锁：同一进程里的线程互斥（线程锁）；命令行与界面、两个命令行同时改时跨进程互斥（数据根
+    ``var/config.lock`` 上的排他文件锁，文件建成 0600——同机别的用户占不住它）。拿不到就等，最多等 ``timeout_s``
+    （缺省 30 秒），超时抛 :class:`ConfigLockBusy`，文件一个字节不动。没有 ``fcntl`` 的平台（Windows）只有线程锁——
+    跨进程并发改配置在这类平台上没有防护，如实写在这里。
+
+    为什么要它：端点池的新增 / 删除是「读出整池 → 换一个 → 整池写回」，两个请求同时到时都读到旧池、
+    各写各的（丢一个端点），再加上临时文件同名，20 路并发新增会把 config.yaml 写坏、端点全丢
+    （全面测试 H2，2026-12-20 实测）。锁必须包住「读—改—写」整段，只锁写入那一步没有用。
+    """
+    wait = CONFIG_LOCK_TIMEOUT_S if timeout_s is None else timeout_s
+    deadline = time.monotonic() + wait
+    try:
+        import fcntl
+    except ImportError:                    # pragma: no cover — Windows：没有文件锁，只有线程锁
+        if _wait_thread_lock(deadline):
+            try:
+                yield
+            finally:
+                _CONFIG_WRITE_LOCK.release()
+        else:
+            raise ConfigLockBusy(_lock_busy_message(wait, "(线程锁)")) from None
+        return
+    root = Path(root)
+    (root / "var").mkdir(parents=True, exist_ok=True)
+    lock_path = root / "var" / "config.lock"
+    if not _wait_thread_lock(deadline):    # 两把锁共用同一个截止时刻：同进程里排在前面的持有人卡住，也不会无限期等
+        raise ConfigLockBusy(_lock_busy_message(wait, str(lock_path)))
+    try:
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, stat.S_IRUSR | stat.S_IWUSR)
+        try:
+            if stat.S_IMODE(os.fstat(fd).st_mode) != 0o600:
+                os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)      # 早先建成的锁文件权限偏松：收到只有本人可读写
+        except OSError:                     # pragma: no cover — 不是自己的文件：不强行改
+            pass
+        fh = os.fdopen(fd, "a+", encoding="utf-8")
+        try:
+            while True:
+                try:
+                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise ConfigLockBusy(_lock_busy_message(wait, str(lock_path))) from None
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                fh.close()                # 关掉描述符就释放了文件锁
+        except BaseException:
+            fh.close()
+            raise
+    finally:
+        _CONFIG_WRITE_LOCK.release()
+
+
+def _wait_thread_lock(deadline: float) -> bool:
+    """拿线程锁，最多拿到截止时刻；拿到了返回 True。"""
+    while not _CONFIG_WRITE_LOCK.acquire(timeout=0.05):
+        if time.monotonic() >= deadline:
+            return False
+    return True
+
+
+def _lock_busy_message(wait: float, where: str) -> str:
+    return (f"等了 {wait:g} 秒没拿到配置锁（{where}）：别的操作正在改 config.yaml，或锁被同机别的进程占着"
+            "——文件没有改动，稍后再试")
 
 
 def ensure_config(root: Path, *, port: int = DEFAULT_PORT, finhack_bin: str | None = None,
@@ -504,30 +605,31 @@ def ensure_config(root: Path, *, port: int = DEFAULT_PORT, finhack_bin: str | No
       按 README「构建前端后重跑 init」做完了，配置仍指着占位页，而 init 还打印着新目录——打开还是占位页；
     - ``quantman.private_dirs``：这次显式给了且与现有不同 → 只换清单（模型端点等别的键原样保留）。
 
-    返回 (是否写入, 本次解析出的前端目录)。
+    返回 (是否写入, 本次解析出的前端目录)。读—改—写整段在 :func:`config_lock` 里（界面可能正在改端点池）。
     """
     cfg = root / CONFIG_NAME
     real = web_dist()
     dist = str(resolve_frontend_dist(root))
-    if cfg.exists() and not force:
-        edits: list[tuple[str, str, str, bool]] = []
-        cur_fe = str((((read_config(root, whole=True).get("server") or {}).get("frontend_dist"))) or "")
-        if real is not None and Path(cur_fe).name == "web_placeholder":
-            edits.append(("server", "frontend_dist", dist, True))
-        if private_dirs is not None and [str(d) for d in private_dirs] != private_dirs_of(root):
-            edits.append(("quantman", "private_dirs", repr([str(d) for d in private_dirs]), False))
-        if not edits:
-            return False, dist
-        text = cfg.read_text(encoding="utf-8")
-        for sec, key, val, quote in edits:
-            text, _ = set_config_key(text, sec, key, val, quote=quote)
+    with config_lock(root):
+        if cfg.exists() and not force:
+            edits: list[tuple[str, str, str, bool]] = []
+            cur_fe = str((((read_config(root, whole=True).get("server") or {}).get("frontend_dist"))) or "")
+            if real is not None and Path(cur_fe).name == "web_placeholder":
+                edits.append(("server", "frontend_dist", dist, True))
+            if private_dirs is not None and [str(d) for d in private_dirs] != private_dirs_of(root):
+                edits.append(("quantman", "private_dirs", repr([str(d) for d in private_dirs]), False))
+            if not edits:
+                return False, dist
+            text = cfg.read_text(encoding="utf-8")
+            for sec, key, val, quote in edits:
+                text, _ = set_config_key(text, sec, key, val, quote=quote)
+            _write_atomic(cfg, text)
+            return True, dist
+        text = _render_config(root, port=port, finhack_bin=finhack_bin, finhack_server=finhack_server,
+                              market_readonly=market_readonly, panel=panel,
+                              private_dirs=private_dirs or private_dirs_of(root))
         _write_atomic(cfg, text)
         return True, dist
-    text = _render_config(root, port=port, finhack_bin=finhack_bin, finhack_server=finhack_server,
-                          market_readonly=market_readonly, panel=panel,
-                          private_dirs=private_dirs or private_dirs_of(root))
-    _write_atomic(cfg, text)
-    return True, dist
 
 
 def mount_panel(root: Path, src: str | Path) -> str:
