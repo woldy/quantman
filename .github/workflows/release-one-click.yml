@@ -66,8 +66,9 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: constraints.txt
-      - name: 安装（按 constraints.txt 钉版本；pillow 画徽章，pyyaml 读持续集成的作业名）
+      - name: 安装（按 constraints.txt 钉版本；pillow 画徽章，pyyaml 读持续集成的作业名；徽章量字宽要用 DejaVu Sans）
         run: |
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends fonts-dejavu-core
           pip install --upgrade pip
           pip install -c constraints.txt -e ".[dev,ci]" pillow pyyaml
       - name: 定分支名，并确认这个版本号还没用过

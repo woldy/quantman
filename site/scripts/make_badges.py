@@ -5,7 +5,13 @@
 经常很慢或超时，徽章位置长时间空白，还拖住页面的 load 事件。静态 SVG 跟着站点一起发布，没有外部依赖。
 CI 徽章不写死「passing」——那是会变的状态，写死就是撒谎；徽章链到 GitHub Actions 页面看实时结果。
 
-用法: python3 site/scripts/make_badges.py        （改了徽章上的文字或颜色后重跑，产物入库）
+用法: python3 site/scripts/make_badges.py [--font <DejaVuSans.ttf 的路径>] [--out <目录>]
+     （改了徽章上的文字或颜色后重跑，产物入库）
+
+量字宽只用 DejaVu Sans，而且只认文件路径——不按字体族名找：按名字找在各台机器上结果不同（开发机装了 Verdana
+就用 Verdana，GitHub 的运行机两种都找不到），字宽一变五个徽章的 SVG 全部跟着变，发版时「这次提交只动了该动的文件」
+就会拦下。只认路径，谁跑出来都一样。没有这个字体文件就装一份（Debian / Ubuntu：apt install fonts-dejavu-core），
+或用 --font 指一份。
 """
 import os
 
@@ -13,7 +19,11 @@ from PIL import ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "docs", "public", "badges")
-FONT = "Verdana"  # shields.io 用的就是它；没有时退到 DejaVu Sans（多数 Linux 发行版自带）
+FONT_FILES = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",   # Debian / Ubuntu
+    "/usr/share/fonts/dejavu/DejaVuSans.ttf",            # Fedora
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",               # Arch
+)
 HEIGHT = 20
 PAD = 5
 LEFT_BG = "#555"
@@ -42,13 +52,13 @@ def badges():
     ]
 
 
-def font():
-    for name in (FONT, "DejaVu Sans"):
-        try:
-            return ImageFont.truetype(name, 11)
-        except OSError:
-            continue
-    raise SystemExit("找不到 Verdana / DejaVu Sans 字体，无法量字宽")
+def font(path=""):
+    """量字宽的字体：--font 指定的那一份，否则常见安装路径里的 DejaVu Sans。找不到就停，不换别的字体凑。"""
+    for candidate in ([path] if path else list(FONT_FILES)):
+        if os.path.isfile(candidate):
+            return ImageFont.truetype(candidate, 11)
+    raise SystemExit("找不到 DejaVu Sans（量徽章的字宽用）：apt install fonts-dejavu-core，"
+                     "或用 --font 指一份 DejaVuSans.ttf 的路径")
 
 
 def segment_width(f, text):
@@ -82,14 +92,23 @@ def svg(uid, left, right, right_bg, f):
 """
 
 
-def main():
-    os.makedirs(OUT, exist_ok=True)
-    f = font()
+def main(argv=None):
+    import argparse
+
+    p = argparse.ArgumentParser(description="生成首页用的静态徽章")
+    p.add_argument("--font", default="", help="量字宽用的 DejaVuSans.ttf（缺省在常见安装路径里找）")
+    p.add_argument("--out", default=OUT, help="输出目录（缺省 site/docs/public/badges）")
+    a = p.parse_args(argv)
+    os.makedirs(a.out, exist_ok=True)
+    f = font(a.font)
     for name, left, right, color in badges():
-        path = os.path.join(OUT, f"{name}.svg")
-        open(path, "w", encoding="utf-8").write(svg(name, left, right, color, f))
-        print(f"{os.path.relpath(path, os.path.join(HERE, '..', '..'))}  {left} | {right}")
+        path = os.path.join(a.out, f"{name}.svg")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(svg(name, left, right, color, f))
+        shown = os.path.relpath(path, os.path.join(HERE, "..", "..")) if a.out == OUT else path
+        print(f"{shown}  {left} | {right}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -159,6 +159,34 @@ def test_release_badge_shows_the_package_version():
         f"徽章上的版本与 pyproject 的 {version.group(1)} 不一致：重跑 python3 site/scripts/make_badges.py")
 
 
+def test_badges_reproduce_byte_for_byte_with_the_pinned_font(tmp_path):
+    """徽章 SVG 里的字宽是用 DejaVu Sans 量出来的：换一台装了同一份字体的机器重跑脚本，产物必须逐字节相同。
+
+    此前按字体族名找字体——开发机找到 Verdana、GitHub 的运行机两种都找不到（一键发版第一次演练卡在这里）；
+    即便找到了，两台机器用的字体不同，五个徽章就全变，发版时「这次提交只动了该动的文件」会被搅乱。
+    没装 Pillow 或没有这份字体的机器上跳过（持续集成的环境里不装它们；发版流程里是真跑的）。
+    """
+    import subprocess
+    import sys
+
+    import pytest
+
+    script = REPO / "site" / "scripts" / "make_badges.py"
+    fonts = ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+             "/usr/share/fonts/TTF/DejaVuSans.ttf")
+    if not any(Path(f).is_file() for f in fonts):
+        pytest.skip("这台机器上没有 DejaVu Sans（apt install fonts-dejavu-core）")
+    r = subprocess.run([sys.executable, str(script), "--out", str(tmp_path)], cwd=REPO, capture_output=True, text=True, timeout=120)
+    if "No module named" in r.stderr and "PIL" in r.stderr:
+        pytest.skip("没装 Pillow（发版流程里会装）")
+    assert r.returncode == 0, (r.stdout + r.stderr)[-400:]
+    made = sorted(p.name for p in tmp_path.glob("*.svg"))
+    assert len(made) == 5, made
+    for name in made:
+        assert (tmp_path / name).read_bytes() == (REPO / "site" / "docs" / "public" / "badges" / name).read_bytes(), (
+            f"{name} 重跑后与入库的那份不一样：改了徽章文字却没重新生成，或是换了字体")
+
+
 def _package_version() -> str:
     version = re.search(r'^version\s*=\s*"([^"]+)"', (REPO / "pyproject.toml").read_text(encoding="utf-8"), re.M)
     assert version, "pyproject.toml 里找不到 version"

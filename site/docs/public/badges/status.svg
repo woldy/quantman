@@ -1,14 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="107" height="20" role="img" aria-label="status: pre-alpha">
+<svg xmlns="http://www.w3.org/2000/svg" width="106" height="20" role="img" aria-label="status: pre-alpha">
   <title>status: pre-alpha</title>
-  <clipPath id="r-status"><rect width="107" height="20" rx="3" fill="#fff"/></clipPath>
+  <clipPath id="r-status"><rect width="106" height="20" rx="3" fill="#fff"/></clipPath>
   <g clip-path="url(#r-status)">
     <rect width="44" height="20" fill="#555"/>
-    <rect x="44" width="63" height="20" fill="#fe7d37"/>
+    <rect x="44" width="62" height="20" fill="#fe7d37"/>
   </g>
   <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="110">
     <text x="220" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="340">status</text>
     <text x="220" y="140" transform="scale(.1)" textLength="340">status</text>
-    <text x="750" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="530">pre-alpha</text>
-    <text x="750" y="140" transform="scale(.1)" textLength="530">pre-alpha</text>
+    <text x="750" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="520">pre-alpha</text>
+    <text x="750" y="140" transform="scale(.1)" textLength="520">pre-alpha</text>
   </g>
 </svg>
