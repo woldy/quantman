@@ -7,13 +7,14 @@
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Any
 
 from . import datajobs, trash
 from .paths import data_root
-from .trash import TrashError
+from .trash import TrashError, _under
 
 MARKET_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 STEM_RE = re.compile(r"^opt_[A-Za-z0-9._-]{0,100}$")
@@ -86,12 +87,16 @@ def locate(home: Path | str | None, dataset_id: str) -> Path:
         rel = Path("data").joinpath(*parts)
     else:
         raise DatasetError(f"数据集 id 不认识或不在 QuantMan 数据根里：{dataset_id!r}（hub:… 只读，不能动）")
-    p = home / rel
-    if not p.exists() or p.is_symlink():
-        raise DatasetError(f"数据集 {dataset_id} 在数据根里找不到（{rel.as_posix()}）")
-    if not p.resolve().is_relative_to((home / "data").resolve()):
+    # 位置核对全在碰文件系统之前：按白名单拼出的相对路径落到 data/ 下，取它的真实位置，与「data/ 的真实位置 + 同样的
+    # 相对路径」逐字对账——自己或途中的目录是符号链接、被指到别处的，都对不上账；对上了才再确认它确实在 data/ 之下。
+    data_abs = os.path.abspath(os.path.join(os.path.expanduser(str(home)), "data"))
+    base = os.path.realpath(data_abs)
+    real = os.path.realpath(os.path.join(data_abs, *rel.parts[1:]))
+    if real != os.path.join(base, *rel.parts[1:]) or not os.path.exists(real):
+        raise DatasetError(f"数据集 {dataset_id} 找不到：它不在数据根的 data/ 下，或隔着符号链接（{rel.as_posix()}）")
+    if not real.startswith(_under(base)):
         raise DatasetError(f"数据集 {dataset_id} 不在数据根的 data/ 下：不动它")
-    return p
+    return home / rel
 
 
 def remove(home: Path | str | None, dataset_id: str) -> dict[str, Any]:

@@ -32,6 +32,11 @@ def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
 
 
+def _under(root: str) -> str:
+    """``root`` 之下的路径共有的前缀：根目录本身加路径分隔符（根目录自己不算在其内）。"""
+    return root if root.endswith(os.sep) else root + os.sep
+
+
 def size_of(target: Path) -> int:
     if target.is_symlink():
         return 0
@@ -51,20 +56,29 @@ def size_of(target: Path) -> int:
 
 
 def put(home: Path | str, area: str, target: Path, *, rel: str) -> dict[str, Any]:
-    """把 target（数据根下的文件或目录）移进回收站。rel 是它相对数据根的路径（恢复时用）。"""
-    home = Path(home).expanduser()
+    """把 target（数据根下的文件或目录）移进回收站。rel 是它相对数据根的路径（恢复时用）。
+
+    路径核对分三步，全在碰文件系统之前：① 按字面看它在数据根之下；② 取真实位置，与「数据根的真实位置 + 同样的相对路径」
+    逐字对账——``..``、自己或途中的目录是符号链接、被指到别处的，都对不上账；③ 真实位置必须还在数据根的真实位置之下。
+    数据根本身带着符号链接没关系（两边都按它的真实位置比）。
+    """
     if not AREA_RE.match(area):
         raise TrashError(f"区域名不对：{area!r}")
-    base = home.resolve()
-    if not target.exists() or target.is_symlink():
-        raise TrashError(f"要删的东西不存在或是符号链接：{rel}")
-    resolved = target.resolve()
-    if not resolved.is_relative_to(base) or resolved == base:
+    home_abs = os.path.abspath(os.path.expanduser(str(home)))
+    raw = os.path.abspath(os.path.expanduser(str(target)))
+    if not raw.startswith(_under(home_abs)):
         raise TrashError(f"要删的东西不在数据根里：{rel}")
-    if target.parent.resolve() == base and target.name in PROTECTED:
+    base = os.path.realpath(home_abs)
+    real = os.path.realpath(raw)
+    if real != os.path.join(base, raw[len(home_abs) + len(os.sep):]) or not os.path.exists(real):
+        raise TrashError(f"要删的东西不存在，或是符号链接 / 隔着符号链接：{rel}")
+    if not real.startswith(_under(base)):
+        raise TrashError(f"要删的东西不在数据根里：{rel}")
+    if os.path.dirname(real) == base and os.path.basename(real) in PROTECTED:
         raise TrashError(f"{rel} 是数据根的顶梁柱目录，不整个删：要清理请点到里面的具体文件")
+    target = Path(real)
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    entry = root(home) / area / f"{stamp}-{target.name}"
+    entry = Path(base) / ".trash" / area / f"{stamp}-{target.name}"
     n = 0
     while entry.exists():
         n += 1
