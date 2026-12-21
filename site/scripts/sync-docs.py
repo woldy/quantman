@@ -27,9 +27,13 @@ PUBLIC = SITE / "docs" / "public" / "assets"
 # 「文档」区的顺序与标题（侧栏）；没列进来的文档也会被同步，但不上侧栏
 NAV = [
     ("install.md", "安装"),
+    ("faq.md", "常见问题"),
+    ("troubleshooting.md", "按现象排错"),
     ("cli.md", "命令行参考"),
     ("llm.md", "模型端点"),
     ("tasks.md", "任务书与预算"),
+    ("configuration.md", "配置参考"),
+    ("api.md", "HTTP 接口参考"),
     ("deploy.md", "部署（Docker / 云主机）"),
     ("libraries.md", "开源金融工具与许可证"),
     ("multi-asset.md", "多品种研究"),
@@ -39,6 +43,7 @@ NAV = [
     ("compatibility.md", "兼容性"),
     ("finhack-environment.md", "finhack 环境"),
     ("tool-integration.md", "工具接入约定"),
+    ("maintainers.md", "维护者指南"),
 ]
 # 英文文档区的顺序与标题：docs/en 下每一篇都要在这里（tests/test_docs_consistency.py 会核对两边一致）
 NAV_EN = [

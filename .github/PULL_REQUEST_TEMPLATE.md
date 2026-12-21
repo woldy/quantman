@@ -12,6 +12,7 @@
 - [ ] 涉及数值：附了对赌用例（手算真值，不是「跑通了」）
 - [ ] 涉及 UI：真浏览器确认过元素存在（build 通过 ≠ 按钮渲染了）
 - [ ] 改了行为：`CHANGELOG.md` 的 `[Unreleased]` 有对应条目
+- [ ] 用户可见的变化同步到了文档（README / `docs/`）；改了接口或命令就重新生成 `docs/api.md` / `docs/cli.md`
 - [ ] 文档里的数量（任务数、工具数…）与实际一致（`tests/test_docs_consistency.py` 会判红）
 
 ## 提交声明

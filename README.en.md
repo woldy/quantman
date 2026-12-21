@@ -199,6 +199,8 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 **Contributing**: [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Governance](GOVERNANCE.md) ·
 [Code of conduct](CODE_OF_CONDUCT.md) · [Roadmap](ROADMAP.md) · [Cite](CITATION.cff)
 
+**Support**: [FAQ](docs/faq.md) · [troubleshooting by symptom](docs/troubleshooting.md) · [configuration reference](docs/configuration.md) · [HTTP API reference](docs/api.md) (中文) — still stuck? [Open an issue](https://github.com/woldy/quantman/issues/new/choose); security issues go through [SECURITY.md](SECURITY.md).
+
 ## Disclaimer
 
 QuantMan is a **research tool**. The reports, backtests and metrics it produces are not investment advice, nor legal,
