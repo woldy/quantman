@@ -143,18 +143,14 @@ def llm_pool() -> dict[str, Any]:
 
 @router.post("/llm/endpoints")
 def llm_endpoint_put(body: EndpointRequest) -> dict[str, Any]:
-    """新增或更新池里的一个端点（按 name）。没传 api_key 时，已有同名端点保留原密钥。"""
+    """新增或更新池里的一个端点（按 name）。没传 api_key 时，已有同名端点保留原密钥。
+    「读出整池 → 换这一个 → 整池写回」在 pool.upsert_endpoint 里整段上锁：并发新增不丢端点、不写坏 config.yaml。"""
     from . import pool as pool_mod
 
-    cur = {x.name: x for x in pool_mod.endpoints() if x.source == "pool"}
-    old = cur.get(body.name)
     item = {"name": body.name, "provider": body.provider, "base_url": body.base_url, "model": body.model,
-            "api_key": body.api_key if body.api_key is not None else (old.api_key if old else ""),
-            "priority": body.priority}
-    items = [item] + [{k: getattr(x, k) for k in ("name", "provider", "base_url", "api_key", "model", "priority")}
-                      for x in pool_mod.endpoints() if x.source == "pool" and x.name != body.name]
+            "api_key": body.api_key if body.api_key is not None else "", "priority": body.priority}
     try:
-        pool_mod.save_endpoints(None, items)
+        pool_mod.upsert_endpoint(None, item, keep_key=body.api_key is None)
     except (pool_mod.PoolError, FileNotFoundError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
     return {"ok": True, "saved": next((e.masked() for e in pool_mod.endpoints() if e.name == body.name), None),
@@ -166,10 +162,8 @@ def llm_endpoint_delete(name: str) -> dict[str, Any]:
     """从池里删掉一个端点。删了之后至少还会剩下缺省端点（engines.loadn）或环境变量那个。"""
     from . import pool as pool_mod
 
-    rest = [x for x in pool_mod.endpoints() if x.source == "pool" and x.name != name]
     try:
-        pool_mod.save_endpoints(None, [{k: getattr(x, k) for k in
-                                        ("name", "provider", "base_url", "api_key", "model", "priority")} for x in rest])
+        pool_mod.remove_endpoint(None, name)
     except (pool_mod.PoolError, FileNotFoundError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
     return {"ok": True, "removed": name, **_pool_view()}

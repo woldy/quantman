@@ -30,7 +30,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .bootstrap import read_config
+from .bootstrap import CONFIG_NAME, _write_atomic, config_lock, read_config
 from .paths import data_root
 
 COOLDOWN_FILE = "var/endpoint_cooldown.json"
@@ -312,24 +312,67 @@ def upsert_endpoints(text: str, items: list[dict]) -> str:
     return ("\n".join(out) + "\n") if out else ""
 
 
-def save_endpoints(root: Path | None, items: list[dict]) -> list[Endpoint]:
-    """把端点池写进 ``config.yaml``（原子写 + 0600）。先整体校验（名字唯一、字段齐），有问题一个字都不写。"""
+_POOL_FIELDS = ("name", "provider", "base_url", "api_key", "model", "priority")
+
+
+def pool_items(root: Path | None = None) -> list[Endpoint]:
+    """池里的端点（``config.yaml`` 的 ``engines.endpoints``），不含缺省端点与环境变量端点。"""
+    return [x for x in endpoints(root) if x.source == "pool"]
+
+
+def _root_of(root: Path | None) -> Path:
+    root = Path(root) if root is not None else data_root()
+    if not (root / CONFIG_NAME).is_file():
+        raise FileNotFoundError(f"{root / CONFIG_NAME} 不存在——先跑 `quantman init` 建数据根")
+    return root
+
+
+def _save_locked(root: Path, items: list[dict]) -> list[Endpoint]:
+    """整池替换 ``engines.endpoints``（调用方必须已经拿着 :func:`config_lock`）：先整体校验，有问题一个字都不写；原子写 + 0600。"""
     import stat
 
-    root = Path(root) if root is not None else data_root()
-    cfg_path = root / "config.yaml"
-    if not cfg_path.is_file():
-        raise FileNotFoundError(f"{cfg_path} 不存在——先跑 `quantman init` 建数据根")
     checked = [_one(raw, f"第 {i + 1} 项") for i, raw in enumerate(items)]
     names = [x.name for x in checked]
     if len(names) != len(set(names)):
         dup = sorted({n for n in names if names.count(n) > 1})
         raise PoolError(f"端点名重复：{'、'.join(dup)}")
-    text = upsert_endpoints(cfg_path.read_text(encoding="utf-8"),
-                            [{**{k: getattr(x, k) for k in ("name", "provider", "base_url", "api_key", "model")},
-                              "priority": x.priority} for x in checked])
-    tmp = cfg_path.with_name(cfg_path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)          # 0600：里面有密钥
-    os.replace(tmp, cfg_path)
+    text = upsert_endpoints((root / CONFIG_NAME).read_text(encoding="utf-8"),
+                            [{**{k: getattr(x, k) for k in _POOL_FIELDS if k != "priority"}, "priority": x.priority}
+                             for x in checked])
+    _write_atomic(root / CONFIG_NAME, text)
+    os.chmod(root / CONFIG_NAME, stat.S_IRUSR | stat.S_IWUSR)      # 0600：里面有密钥
     return checked
+
+
+def save_endpoints(root: Path | None, items: list[dict]) -> list[Endpoint]:
+    """整池替换（调用方自己算好了整份清单）。要「读出整池改一个再写回」的用 :func:`upsert_endpoint` / :func:`remove_endpoint`。"""
+    root = _root_of(root)
+    with config_lock(root):
+        return _save_locked(root, items)
+
+
+def upsert_endpoint(root: Path | None, item: dict, *, keep_key: bool = True) -> tuple[list[Endpoint], bool]:
+    """新增或更新池里的一个端点（按 ``name``）。「读出整池 → 换这一个 → 整池写回」整段在 :func:`config_lock` 里：
+    并发新增不丢端点、不写坏文件。没给密钥（空串）且 ``keep_key`` 时，已有同名端点保留原密钥。
+    返回 (写入后的整池, 这个名字原来在不在)。"""
+    root = _root_of(root)
+    name = str(item.get("name") or "")
+    with config_lock(root):
+        cur = pool_items(root)
+        old = next((x for x in cur if x.name == name), None)
+        new = dict(item)
+        if keep_key and not str(new.get("api_key") or "").strip() and old is not None:
+            new["api_key"] = old.api_key
+        items = [new] + [{k: getattr(x, k) for k in _POOL_FIELDS} for x in cur if x.name != name]
+        return _save_locked(root, items), old is not None
+
+
+def remove_endpoint(root: Path | None, name: str) -> tuple[list[Endpoint], bool]:
+    """从池里删掉一个端点（整段在 :func:`config_lock` 里）。返回 (删之后的整池, 是不是真删了)。"""
+    root = _root_of(root)
+    with config_lock(root):
+        cur = pool_items(root)
+        rest = [x for x in cur if x.name != name]
+        if len(rest) == len(cur):
+            return cur, False
+        return _save_locked(root, [{k: getattr(x, k) for k in _POOL_FIELDS} for x in rest]), True

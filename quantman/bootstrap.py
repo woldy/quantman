@@ -20,7 +20,9 @@ import os
 import re
 import shutil
 import stat
+import threading
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -485,12 +487,50 @@ def set_config_key(text: str, section: str, key: str, value: str, *, quote: bool
 
 
 def _write_atomic(path: Path, text: str) -> None:
-    tmp = path.with_name(path.name + ".tmp")
+    """原子写：先写一个**只属于这次调用**的临时文件再 replace——两个调用同时写同一个文件时不会写进同一个临时文件里
+    （以前临时文件名是固定的 ``<名字>.tmp``，并发时两边的内容交织，replace 出去的文件就坏了）。"""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident():x}.tmp")
     tmp.write_text(text, encoding="utf-8")
-    if path.exists():
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+    except OSError:                         # 还没有这个文件（或刚被别的调用换掉）：按调用方给的权限
+        pass
+    else:
         # 已有文件的权限原样带过去：config.yaml 里有模型密钥，model set 写的是 0600，不能被重写放宽成 0644
-        os.chmod(tmp, stat.S_IMODE(path.stat().st_mode))
+        os.chmod(tmp, mode)
     os.replace(tmp, path)
+
+
+_CONFIG_WRITE_LOCK = threading.Lock()
+
+
+@contextmanager
+def config_lock(root: Path):
+    """改 ``config.yaml`` 的统一入口：谁要「读了再写」这份文件，整段都包在这里面。
+
+    两把锁：同一进程里的线程互斥（线程锁）；命令行与界面、两个命令行同时改时跨进程互斥（数据根
+    ``var/config.lock`` 上的排他文件锁）。改配置都是毫秒级的操作，拿不到就一直等。没有 ``fcntl`` 的平台
+    （Windows）只有线程锁——跨进程并发改配置在这类平台上没有防护，如实写在这里。
+
+    为什么要它：端点池的新增 / 删除是「读出整池 → 换一个 → 整池写回」，两个请求同时到时都读到旧池、
+    各写各的（丢一个端点），再加上临时文件同名，20 路并发新增会把 config.yaml 写坏、端点全丢
+    （全面测试 H2，2026-12-20 实测）。锁必须包住「读—改—写」整段，只锁写入那一步没有用。
+    """
+    try:
+        import fcntl
+    except ImportError:                    # pragma: no cover — Windows：没有文件锁，只有线程锁
+        with _CONFIG_WRITE_LOCK:
+            yield
+        return
+    root = Path(root)
+    (root / "var").mkdir(parents=True, exist_ok=True)
+    with _CONFIG_WRITE_LOCK:
+        fh = open(root / "var" / "config.lock", "a+", encoding="utf-8")
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            yield
+        finally:
+            fh.close()                    # 关掉描述符就释放了文件锁
 
 
 def ensure_config(root: Path, *, port: int = DEFAULT_PORT, finhack_bin: str | None = None,
@@ -504,30 +544,31 @@ def ensure_config(root: Path, *, port: int = DEFAULT_PORT, finhack_bin: str | No
       按 README「构建前端后重跑 init」做完了，配置仍指着占位页，而 init 还打印着新目录——打开还是占位页；
     - ``quantman.private_dirs``：这次显式给了且与现有不同 → 只换清单（模型端点等别的键原样保留）。
 
-    返回 (是否写入, 本次解析出的前端目录)。
+    返回 (是否写入, 本次解析出的前端目录)。读—改—写整段在 :func:`config_lock` 里（界面可能正在改端点池）。
     """
     cfg = root / CONFIG_NAME
     real = web_dist()
     dist = str(resolve_frontend_dist(root))
-    if cfg.exists() and not force:
-        edits: list[tuple[str, str, str, bool]] = []
-        cur_fe = str((((read_config(root, whole=True).get("server") or {}).get("frontend_dist"))) or "")
-        if real is not None and Path(cur_fe).name == "web_placeholder":
-            edits.append(("server", "frontend_dist", dist, True))
-        if private_dirs is not None and [str(d) for d in private_dirs] != private_dirs_of(root):
-            edits.append(("quantman", "private_dirs", repr([str(d) for d in private_dirs]), False))
-        if not edits:
-            return False, dist
-        text = cfg.read_text(encoding="utf-8")
-        for sec, key, val, quote in edits:
-            text, _ = set_config_key(text, sec, key, val, quote=quote)
+    with config_lock(root):
+        if cfg.exists() and not force:
+            edits: list[tuple[str, str, str, bool]] = []
+            cur_fe = str((((read_config(root, whole=True).get("server") or {}).get("frontend_dist"))) or "")
+            if real is not None and Path(cur_fe).name == "web_placeholder":
+                edits.append(("server", "frontend_dist", dist, True))
+            if private_dirs is not None and [str(d) for d in private_dirs] != private_dirs_of(root):
+                edits.append(("quantman", "private_dirs", repr([str(d) for d in private_dirs]), False))
+            if not edits:
+                return False, dist
+            text = cfg.read_text(encoding="utf-8")
+            for sec, key, val, quote in edits:
+                text, _ = set_config_key(text, sec, key, val, quote=quote)
+            _write_atomic(cfg, text)
+            return True, dist
+        text = _render_config(root, port=port, finhack_bin=finhack_bin, finhack_server=finhack_server,
+                              market_readonly=market_readonly, panel=panel,
+                              private_dirs=private_dirs or private_dirs_of(root))
         _write_atomic(cfg, text)
         return True, dist
-    text = _render_config(root, port=port, finhack_bin=finhack_bin, finhack_server=finhack_server,
-                          market_readonly=market_readonly, panel=panel,
-                          private_dirs=private_dirs or private_dirs_of(root))
-    _write_atomic(cfg, text)
-    return True, dist
 
 
 def mount_panel(root: Path, src: str | Path) -> str:

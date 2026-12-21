@@ -111,8 +111,9 @@ def _alive(pid: int) -> bool:
 
 
 def _write_atomic(p: Path, text: str) -> None:
+    """原子写；临时文件名带上进程号与线程号——两处同时改任务文件时不会写进同一个临时文件里把内容交织。"""
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".tmp")
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident():x}.tmp")
     tmp.write_text(text, encoding="utf-8")
     tmp.replace(p)
 

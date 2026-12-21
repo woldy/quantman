@@ -660,6 +660,7 @@ def _model_pool_cmd(args: argparse.Namespace) -> int:
         if not vals["model"] or not vals["provider"]:
             print("quantman model endpoint-add：至少要有 --model 与 --provider（或用 --preset）", file=sys.stderr)
             return 2
+        # 先看一眼这个名字在不在，只为了决定要不要追问密钥；真正的「读出整池 → 换这一个 → 整池写回」在 upsert_endpoint 里整段上锁
         old = next((x for x in pool_mod.endpoints(home) if x.source == "pool" and x.name == args.name), None)
         try:
             key = _read_key(args, prompt=old is None)        # 更新已有端点时不追问密钥：没给就保留原值
@@ -668,26 +669,21 @@ def _model_pool_cmd(args: argparse.Namespace) -> int:
             return 2
         item = {"name": args.name, **vals, "api_key": key if key is not None else (old.api_key if old else ""),
                 "priority": args.priority}
-        rest = [x for x in pool_mod.endpoints(home) if x.source == "pool" and x.name != args.name]
-        items = [item] + [{k: getattr(x, k) for k in ("name", "provider", "base_url", "api_key", "model", "priority")}
-                          for x in rest]
         try:
-            pool_mod.save_endpoints(home, items)
+            _saved, existed = pool_mod.upsert_endpoint(home, item)
         except (pool_mod.PoolError, FileNotFoundError) as e:
             print(f"quantman model endpoint-add：{e}", file=sys.stderr)
             return 2
-        print(f"已{'更新' if old else '新增'}端点 {args.name}（优先级 {args.priority}）——quantman model endpoints 看全池，quantman model endpoint-test --name {args.name} 真打一次")
+        print(f"已{'更新' if existed else '新增'}端点 {args.name}（优先级 {args.priority}）——quantman model endpoints 看全池，quantman model endpoint-test --name {args.name} 真打一次")
         return 0
     if cmd == "endpoint-remove":
-        if not any(x.source == "pool" and x.name == name for x in pool_mod.endpoints(home)):
-            print(f"quantman model endpoint-remove：池里没有端点 {name!r}", file=sys.stderr)
-            return 2
-        rest = [x for x in pool_mod.endpoints(home) if x.source == "pool" and x.name != name]
         try:
-            pool_mod.save_endpoints(home, [{k: getattr(x, k) for k in
-                                            ("name", "provider", "base_url", "api_key", "model", "priority")} for x in rest])
+            _rest, removed = pool_mod.remove_endpoint(home, name)
         except (pool_mod.PoolError, FileNotFoundError) as e:
             print(f"quantman model endpoint-remove：{e}", file=sys.stderr)
+            return 2
+        if not removed:
+            print(f"quantman model endpoint-remove：池里没有端点 {name!r}", file=sys.stderr)
             return 2
         print(f"已删除端点 {name}")
         return 0
