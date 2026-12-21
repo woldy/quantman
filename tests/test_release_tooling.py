@@ -351,7 +351,7 @@ def test_ship_merges_tags_dispatches_and_waits_in_that_order():
         ("PUT", "/repos/woldy/quantman/pulls/7/merge"),
         ("POST", "/repos/woldy/quantman/git/tags"),
         ("POST", "/repos/woldy/quantman/git/refs"),
-        ("DELETE", "/repos/woldy/quantman/git/heads/release%2Fv0.1.4"),
+        ("DELETE", "/repos/woldy/quantman/git/refs/heads/release%2Fv0.1.4"),
         ("POST", "/repos/woldy/quantman/actions/workflows/release.yml/dispatches"),
     ]
     bodies = {p: b for _m, p, b in fake.calls if b is not None}

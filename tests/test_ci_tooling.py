@@ -248,6 +248,11 @@ def test_one_click_release_merges_only_after_the_required_checks_and_dispatches_
         "上一步没交出标题或版本时提交那步要停下——否则会做出一个没有标题的提交（本机预演时真做出来过）"
     assert commit["env"]["TITLE"] == "${{ steps.bump.outputs.title }}" and \
         commit["env"]["PREVIOUS"] == "${{ steps.bump.outputs.previous }}"
+    for job in jobs.values():
+        for step in job.get("steps") or []:
+            if re.search(r"release\.py (open-pr|ship|verify)", str(step.get("run", ""))):
+                assert (step.get("env") or {}).get("GH_TOKEN") == "${{ github.token }}", \
+                    f"调 GitHub 接口的步骤要带 GH_TOKEN：{step.get('name')}（第二次真演练就漏在开请求这一步）"
 
 
 def test_audit_ignore_list_is_reasoned():
