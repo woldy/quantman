@@ -68,7 +68,10 @@ class Endpoint:
 
     def masked(self) -> dict:
         """给接口与页面看的：密钥只留指纹。"""
+        from .llm import mask_url
+
         d = asdict(self)
+        d["base_url"] = mask_url(d["base_url"])     # 地址里嵌的口令 / 查询参数里的密钥同样只留指纹
         k = self.api_key
         d["api_key"] = (k[:3] + "…" + k[-3:]) if len(k) > 10 else ("已设置" if k else "")
         return d

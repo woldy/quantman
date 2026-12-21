@@ -238,6 +238,7 @@ def build_parser() -> argparse.ArgumentParser:
     ae.add_argument("--home", help="数据根")
     ae.add_argument("--out", required=True, help="导出目录（放冷盘 / 备份盘上）")
     ae.add_argument("--all", action="store_true", help="连未归档的工作区一起导出（缺省只导已归档的）")
+    ae.add_argument("--include-secrets", action="store_true", help="连各工作区的 secrets.yaml 一起打包（缺省不带）")
     apu = asub.add_parser("purge", help="真的删掉「有导出且逐文件核对一致」的归档目录：产品里唯一会真删研究产物的操作")
     apu.add_argument("--home", help="数据根")
     apu.add_argument("--out", required=True, help="导出目录（与 export 的 --out 同一个）")
@@ -423,13 +424,15 @@ def _archive_cmd(args: argparse.Namespace) -> int:
     if args.acmd == "export":
         research = (Path(_home(args) or data_root())) / "research"
         out = Path(args.out).expanduser()
-        res = arch.export_all(research, out, only_archived=not args.all)
+        res = arch.export_all(research, out, only_archived=not args.all, include_secrets=args.include_secrets)
         if not res:
             print("没有可导出的已归档工作区（先 quantman archive prune --apply 归档，或 --all 连未归档的一起导）")
         else:
             for x in res:
                 print(f"导出 {Path(x['archive']).name}  {x['files']} 个文件  {x['size_mb']} MB")
             print(f"共 {len(res)} 个 → {out}（每个包配 .manifest.json 与 .sha256）")
+            if any(x.get("excluded") for x in res):
+                print("没打包各工作区的 secrets.yaml（密钥文件不随导出包走）；确实要带上加 --include-secrets")
         return 0
     if args.acmd == "purge":
         research = (Path(_home(args) or data_root())) / "research"
@@ -523,7 +526,7 @@ def _model_cmd(args: argparse.Namespace) -> int:
 def _model_pool_cmd(args: argparse.Namespace) -> int:
     """端点池：endpoints 看现状 / endpoint-add 增改 / endpoint-remove 删 / endpoint-test 单测。"""
     from . import pool as pool_mod
-    from .llm import PRESETS, LLMConfig, test_endpoint
+    from .llm import PRESETS, LLMConfig, mask_url, test_endpoint
 
     home = _home(args) or data_root()
     cmd, name = args.model_cmd, getattr(args, "name", "")
@@ -600,7 +603,7 @@ def _model_pool_cmd(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps({"endpoint": ep.masked(), **res.to_dict()}, ensure_ascii=False, indent=2))
     else:
-        print(f"{name}（{ep.provider} {ep.model} @ {ep.base_url}）")
+        print(f"{name}（{ep.provider} {ep.model} @ {mask_url(ep.base_url)}）")
         print(("✓ " if res.ok else "✗ ") + res.detail + (f"（{res.latency_ms} ms）" if res.latency_ms else ""))
         if res.hint:
             print(f"  提示：{res.hint}")

@@ -124,7 +124,7 @@ class LLMConfig:
         return mask_key(self.api_key)
 
     def to_dict(self) -> dict:
-        return {"provider": self.provider, "base_url": self.base_url, "model": self.model,
+        return {"provider": self.provider, "base_url": mask_url(self.base_url), "model": self.model,
                 "api_key_set": bool(self.api_key), "api_key_masked": self.masked_key(),
                 "sources": dict(self.sources), "fallback": self.fallback,
                 "configured": self.configured, "usable": self.usable,
@@ -149,6 +149,29 @@ def mask_key(key: str) -> str:
     if len(k) <= 12:
         return "*" * 8
     return f"{k[:4]}…{k[-4:]}"
+
+
+_URL_USERINFO = re.compile(r"(?<=://)[^/@\s:]+:[^/@\s]+@")
+_URL_SECRET_PARAM = re.compile(r"(?i)([?&][^&=#\s]*(?:key|token|secret|passw|sig|auth)[^&=#\s]*=)([^&\s]+)")
+
+
+def mask_url(url: str) -> str:
+    """给人看的端点地址：地址里嵌的凭证只留指纹，主机 / 端口 / 路径 / 其余查询参数原样保留。
+
+    两种常见写法——``https://user:pass@host/v1``（网关的 basic auth）与 ``https://host/v1?api_key=…``（把密钥放进
+    查询参数的代理）。它们和 ``api_key`` 字段一样是密钥，但 ``mask_key`` 管不到：2026-12-21 金丝雀实测，地址里带
+    口令时，设置页接口、端点池、``model show`` / ``model test`` / ``doctor`` 都整段显示，旁边却写着「密钥只给指纹」。
+    路径段里的密钥（个别云厂商的写法）不在处理范围。真正发请求用的还是原地址，这里只管显示。
+    """
+    u = (url or "").strip()
+    if not u:
+        return ""
+
+    def _userinfo(m: re.Match[str]) -> str:
+        user, _, password = m.group(0).partition(":")
+        return f"{user}:{mask_key(password[:-1])}@"
+
+    return _URL_SECRET_PARAM.sub(lambda m: m.group(1) + mask_key(m.group(2)), _URL_USERINFO.sub(_userinfo, u))
 
 
 def _norm_provider(p: str | None) -> str:
@@ -656,10 +679,10 @@ def _empty_reply_note(payload: dict) -> str:
 
 
 def render(cfg: LLMConfig) -> str:
-    """``quantman model show`` 的文本渲染（不含明文密钥）。"""
+    """``quantman model show`` 的文本渲染（不含明文密钥；地址里嵌的凭证同样只留指纹）。"""
     lines = ["模型端点："]
     for label, key in (("provider", "provider"), ("base_url", "base_url"), ("model", "model")):
-        val = getattr(cfg, key) or "（未设置）"
+        val = (mask_url(getattr(cfg, key)) if key == "base_url" else getattr(cfg, key)) or "（未设置）"
         src = cfg.sources.get(key) or ""
         lines.append(f"  {label:<10} {val}" + (f"    ← {src}" if src else ""))
     key = cfg.masked_key() or "（未设置）"

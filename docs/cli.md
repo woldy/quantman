@@ -436,6 +436,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 | `--home <home>` | 数据根 |
 | `--out <out>` | 导出目录（放冷盘 / 备份盘上） |
 | `--all` | 连未归档的工作区一起导出（缺省只导已归档的） |
+| `--include-secrets` | 连各工作区的 secrets.yaml 一起打包（缺省不带） |
 
 #### `archive purge`
 
