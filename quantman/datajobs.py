@@ -5,13 +5,16 @@
 
 - 任务文件：`<数据根>/data/jobs/<id>.yaml`。字段白名单；**令牌不进任务文件**（tushare 的令牌只从 config.yaml 或环境变量现取），
   所以任务文件可以给人看、可以备份、可以贴进议题。
-- 运行记录：`<数据根>/data/jobs/<id>.runs.jsonl`，一行一次：开始 / 结束 / 结论（ok / partial / failed / lost）/ 行数 /
-  写了哪些文件 / 逐代码的错误 / 触发方式（manual 手动、schedule 到期、cli）。
+- 运行记录：`<数据根>/data/jobs/<id>.runs.jsonl`，一行一次：开始 / 结束 / 结论（ok / partial / failed / lost）/ 行数
+  （`rows` 是落盘按 (time, code) 去重后库里**真实多出来**的行数，`fetched` 是这次拉到的行数；`--full` / 补历史这类整段重拉
+  另标 `refetch`）/ 写了哪些文件 / 逐代码的结果（补历史的标 `backfill`）/ 替换了示例行情（`replaced_synthetic`）/
+  逐代码的错误 / 触发方式（manual 手动、schedule 到期、cli）。
 - 执行：经数值解释器（`quantman.lab.runtime`），与 `quantman data fetch-open` 是同一条路；开源日线按代码只拉库里没有的日子
   （`incremental`），已有的日子不重拉。开源日线要 akshare：QuantMan 自己的环境没装、而配置的 finhack 环境里装了，
   就直接借用 finhack 的解释器（配置项穿透，同一份配方代码）——运行记录里 `interpreter: finhack` 如实写着。
 - 到期：`cadence` 是 `manual`（只在手动时跑）/ `daily`（每天 `at` 点之后）/ `weekly`（每周一 `at` 点之后）。
-  「最近一个应跑时刻 ≤ 现在，且那之后没跑过」才算到期——失败的那一次也算跑过，不会每分钟重试把上游打爆。
+  「最近一个应跑时刻 ≤ 现在、不早于任务的创建时间，且那之后没跑过」才算到期——失败的那一次也算跑过，不会每分钟重试
+  把上游打爆；新建的定时任务到它的第一个应跑时刻才跑（创建之前的那个应跑时刻不算它欠的）。
   `quantman serve` 运行时每分钟查一次到期任务（子进程里跑）；`quantman data job run --due` 给外部调度器用。
 - 不并发：同一个任务同时只跑一个（锁文件里记进程号；进程不在了就当作上一次没留下结果，记一条 lost 再跑）。
 """
@@ -47,6 +50,7 @@ EDITABLE = ("title", "source", "market", "codes", "exchanges", "start", "end", "
 DEFAULT_TIMEOUT_S = 6 * 3600.0
 KEPT_ERRORS = 5
 KEPT_CODES = 60
+KEPT_PER = ("code", "rows", "new_rows", "from", "range", "up_to_date", "backfill", "backfill_note")   # 逐代码的结果留哪些字段
 TICK_SECONDS = 60.0
 # 本进程里正在跑的任务（接口线程与调度线程可能同时触发同一个任务）；跨进程靠锁文件里的进程号
 _HELD: set[str] = set()
@@ -160,6 +164,24 @@ def _exchanges(value: Any) -> list[str]:
     return out
 
 
+def _date(value: Any, key: str, *, today: bool = False) -> str:
+    """起止日期：YYYY-MM-DD 且是真实存在的日期。`2024-13-40`、`2024-02-30` 这类写法此前能「已建任务」，到运行时才在
+    数值栈里炸（month must be in 1..12）——现在建 / 改任务时就拦住，说清是哪个参数、错在哪。`today` 只对 end 有意义。"""
+    if today and value == "today":
+        return "today"
+    if not isinstance(value, str) or not DATE.fullmatch(value):
+        raise JobError(f"{key} 要写成 YYYY-MM-DD{' 或 today（每次跑到当天）' if today else ''}")
+    year, month, day = (int(x) for x in value.split("-"))
+    if not 1 <= month <= 12:
+        raise JobError(f"{key} 要写成 YYYY-MM-DD 的真实日期：{value} 的月份不在 1..12")
+    try:
+        datetime(year, month, day)
+    except ValueError:
+        why = "这个月没有这一天" if 1 <= year <= 9999 else "年份不在 1..9999"
+        raise JobError(f"{key} 要写成 YYYY-MM-DD 的真实日期：{value} {why}") from None
+    return value
+
+
 def validate(spec: dict[str, Any]) -> dict[str, Any]:
     """把一份任务定义校验成规范形：字段白名单、取值范围、按数据源的必填项。任何一处不对就报错，不落盘。"""
     if not isinstance(spec, dict):
@@ -186,13 +208,14 @@ def validate(spec: dict[str, Any]) -> dict[str, Any]:
     start = spec.get("start")
     if not isinstance(start, str) or not DATE.match(start):
         raise JobError("start 要写成 YYYY-MM-DD")
-    out["start"] = start
+    out["start"] = _date(start, "start")
     end = spec.get("end") or "today"
     if end != "today" and not (isinstance(end, str) and DATE.match(end)):
         raise JobError("end 要写成 YYYY-MM-DD 或 today（每次跑到当天）")
-    if end != "today" and str(end) < start:
-        raise JobError("end 早于 start")
     if end != "today":
+        end = _date(end, "end", today=True)
+        if end < start:
+            raise JobError("end 早于 start")
         out["end"] = end
     if source == "open":
         market = spec.get("market")
@@ -254,6 +277,8 @@ def load(home: Path | str | None, job_id: str) -> dict[str, Any]:
         raw = yaml.safe_load(p.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as e:
         raise JobError(f"任务文件坏了（{p.name}）：{str(e)[:160]}") from e
+    except ValueError as e:      # 不加引号的 2024-13-40 被 YAML 当时刻去解析，在它自己那一层就抛：点名，不甩一段回溯
+        raise JobError(f"任务文件坏了（{p.name}）：{str(e)[:160]}——起止日期要是真实存在的日期（YYYY-MM-DD）") from e
     if isinstance(raw, dict) and "id" not in raw:
         raw = {**raw, "id": job_id}
     try:
@@ -433,12 +458,18 @@ def next_scheduled(spec: dict[str, Any], now: datetime) -> str | None:
 
 
 def is_due(spec: dict[str, Any], last: datetime | None, now: datetime) -> bool:
-    """该不该自动跑：开着、不是手动任务，且「最近一个应跑时刻」在那次运行之后（或从没跑过）。"""
+    """该不该自动跑：开着、不是手动任务，且「最近一个应跑时刻」不早于任务的创建时间、在那次运行之后（或从没跑过）。
+
+    创建时间这一条是给新建的定时任务的：周二凌晨建的 daily 23:59，「最近一个应跑时刻」是昨晚 23:59——任务还不存在，不算它欠的
+    一次，要到今晚 23:59 才第一次跑。此前只看「从没跑过」：`job show` 写着下次到期在今晚，`run --due` 与 serve 的调度当场就跑了。"""
     if not isinstance(spec, dict) or not spec.get("enabled", True) or spec.get("cadence", "manual") == "manual":
         return False
     if not spec.get("at"):
         return False
     sched = last_scheduled(spec["cadence"], spec["at"], now)
+    born = _local(spec.get("created"))
+    if born is not None and born >= (sched.astimezone() if sched.tzinfo is None else sched):
+        return False                 # 那个应跑时刻在任务创建之前（或恰好同一秒）：不算它欠的
     return last is None or last < sched
 
 
@@ -503,16 +534,24 @@ def run(home: Path | str | None, job_id: str, *, trigger: str = "manual", full: 
             data = getattr(res, "data", None) or {}
             per = [p for p in (data.get("per_code") or []) if isinstance(p, dict)]
             errors = [e for e in (data.get("errors") or []) if isinstance(e, dict)]
-            rows = int(data.get("rows") or 0)
-            rec.update(rows=rows, up_to_date=int(data.get("up_to_date") or 0), written=list(data.get("written") or [])[:20],
-                       per_code=[{k: p.get(k) for k in ("code", "rows", "from", "range", "up_to_date") if p.get(k) is not None}
-                                 for p in per][:KEPT_CODES],
+            fetched = int(data.get("rows") or 0)             # 这次拉到的行数
+            try:
+                rows = int(data["new_rows"])                 # 落盘按 (time, code) 去重后库里真实多出来的行数
+            except (KeyError, TypeError, ValueError):        # 数值栈没给（比如期权任务）：沿用原口径，拿拉到的行数当新增
+                rows = fetched
+            rec.update(rows=rows, fetched=fetched, up_to_date=int(data.get("up_to_date") or 0),
+                       written=list(data.get("written") or [])[:20],
+                       per_code=[{k: p.get(k) for k in KEPT_PER if p.get(k) is not None} for p in per][:KEPT_CODES],
                        errors=errors[:KEPT_ERRORS])
+            if full or data.get("refetch") or fetched > rows:
+                rec["refetch"] = True                        # 整段重拉（--full / 补历史 / 拉回来的有库里已有的日子）：新增 ≠ 拉到
+            if isinstance(data.get("replaced_synthetic"), dict):
+                rec["replaced_synthetic"] = data["replaced_synthetic"]     # 几个分片、一句说明
             if not getattr(res, "ok", True):
                 rec["status"] = "failed"
                 rec["error"] = str(data.get("error") or (getattr(res, "output_tail", "") or "")[-300:] or "数值栈返回了非零")
             elif errors:
-                rec["status"] = "partial" if (rows or rec["up_to_date"]) else "failed"
+                rec["status"] = "partial" if (fetched or rec["up_to_date"]) else "failed"
                 if rec["status"] == "failed":
                     rec["error"] = f"全部失败：{errors[0].get('error', '')}"[:400]
             else:

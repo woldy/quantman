@@ -218,11 +218,17 @@ def _normalize(raw: pd.DataFrame, market: str, code: str) -> pd.DataFrame:
     return out.dropna(subset=["close"])
 
 
-def _save(df: pd.DataFrame, market: str) -> list[str]:
-    """按年分片落盘（与数据中枢同格式）；已有分片合并后按 (time, code) 去重，新数据在后。"""
+def _save(df: pd.DataFrame, market: str) -> tuple[list[str], int, dict[str, int]]:
+    """按年分片落盘（与数据中枢同格式）；已有分片合并后按 (time, code) 去重，新数据在后。
+
+    回 (写了哪些分片, 库里真实多出来的行数, 逐代码多出来的行数)。行数是**合并去重之后减合并之前**：同一行被拉过两次
+    只算一次——运行记录的「新增行数」要的是这个，不是拉到的行数（2026-12-22 净室复查：`--full` 重拉报「新增 4353 行」，
+    库里一行没多）。
+    """
     root = _open_root() / market / "1d"
     root.mkdir(parents=True, exist_ok=True)
     written = []
+    by_code: dict[str, int] = {}
     for year, chunk in df.groupby(df["time"].dt.year):
         p = root / f"{year}.parquet"
         old = pd.read_parquet(p) if p.is_file() else None
@@ -232,7 +238,13 @@ def _save(df: pd.DataFrame, market: str) -> list[str]:
         allx.to_parquet(tmp, index=False)
         tmp.replace(p)
         written.append(p.name)
-    return written
+        # 这个代码在这个分片里多出来的 = 去重后的 (time, code) 对数 − 原先就有的（原先的分片里有重复也不记成负数）
+        after = allx.groupby("code").size()
+        before = old.groupby("code")["time"].nunique() if old is not None else pd.Series(dtype="int64")
+        for code, n in (after - before.reindex(after.index, fill_value=0)).clip(lower=0).items():
+            if n:
+                by_code[str(code)] = by_code.get(str(code), 0) + int(n)
+    return written, sum(by_code.values()), by_code
 
 
 def _store_span(market: str, code: str) -> tuple[pd.Timestamp, pd.Timestamp] | None:
@@ -266,10 +278,15 @@ def _backfill_mem(market: str) -> dict[str, dict[str, str]]:
 
 
 def _note_backfill(market: str, code: str, attempted_from: str, first_after: str) -> None:
-    """补历史的结论落盘：从这个起点试过，库里最早一天仍是 first_after（数据源没有更早的）。"""
+    """补历史的结论落盘：从这个起点试过，库里最早一天仍是 first_after（数据源没有更早的）。
+
+    同一个代码记过就留**最早**的那个起点：任务起点只会越试越早，晚的起点试过不代表早的试过。"""
     import json
 
     mem = _backfill_mem(market)
+    old = mem.get(code)
+    if isinstance(old, dict) and str(old.get("attempted_from") or "") < attempted_from:
+        attempted_from = str(old["attempted_from"])
     mem[code] = {"attempted_from": attempted_from, "first": first_after, "at": time.strftime("%Y-%m-%d")}
     p = _open_root() / market / BACKFILL_MEM
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -389,7 +406,10 @@ def run(params: dict, __: Path) -> dict:
                         **(lanes[-1] if lanes else {})})
             if len(df):
                 frames.append(df)
-            if backfill and len(df):
+            if len(df) and start_c == start:
+                # 从任务起点整段拉回（库里没有这个代码 / 合成库被替换 / 不增量）：最早一天仍比起点晚一个多月，说明数据源
+                # 没有更早的数据——这一次就把结论记下来，之后只看尾巴。此前只在「补历史」时记：库里没有的新代码要等到第二次
+                # 运行才写备忘录，而第二次把整段重拉一遍（库里一行没多）却报「新增」（2026-12-22 净室复查）。
                 new_first = df["time"].min()
                 if new_first.strftime("%Y-%m-%d") > (pd.Timestamp(start) + pd.Timedelta(days=BACKFILL_GAP_DAYS)).strftime("%Y-%m-%d"):
                     _note_backfill(market, c, start, new_first.strftime("%Y-%m-%d"))
@@ -404,11 +424,17 @@ def run(params: dict, __: Path) -> dict:
             if syn is not None:
                 gone = synthetic.clear(home(), market)
                 rec["replaced_synthetic"] = {"files": len(gone), "note": "库里原是示例行情（合成数据），已被这次拉到的真实行情整库替换"}
-            rec["written"] = _save(allx, market)
+            rec["written"], rec["new_rows"], by_code = _save(allx, market)
+            for p in per:
+                if not p.get("up_to_date"):
+                    p["new_rows"] = by_code.get(str(p["code"]), 0)       # 这个代码库里真实多出来的行数（已有的日子重拉到不算）
             rec["rows"] = int(len(allx))
+            rec["rows_note"] = "rows 是这次拉到的行数；new_rows 是落盘按 (time, code) 去重后库里真实多出来的行数"
             rec["store"] = str(_open_root() / market / "1d")
-        if not frames:
-            rec["rows"] = 0
+        else:
+            rec["rows"] = rec["new_rows"] = 0
+        if not incremental or any(p.get("backfill") for p in per):
+            rec["refetch"] = True                # 整段重拉（不增量 / 补历史）：拉到的行数不等于新增，看记录时要分清
         if errors and not frames:
             rec["error"] = f"全部失败：{errors[0]['error']}"
         return rec

@@ -8,7 +8,9 @@
 """
 from __future__ import annotations
 
+import json
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -17,6 +19,7 @@ import pytest
 
 pytest.importorskip("pyarrow")
 
+from quantman import datajobs as J  # noqa: E402
 from quantman import datasets as DS  # noqa: E402
 from quantman import demo  # noqa: E402
 from quantman import synthetic as SY  # noqa: E402
@@ -32,6 +35,18 @@ def _home(tmp_path: Path, monkeypatch) -> Path:
     monkeypatch.setenv("QUANTMAN_MARKET", str(tmp_path / "nohub"))
     monkeypatch.setenv("QUANTMAN_DB", str(tmp_path / "none.sqlite"))
     return home
+
+
+def _in_process(cwd: Path):
+    """下载任务的数值栈那一步换成进程内直接跑配方：运行记录的口径（新增行数、补历史、替换示例行情）要对着真实落盘来验。"""
+    def runner(home, spec, *, full, timeout):
+        return types.SimpleNamespace(ok=True, output_tail="", borrowed=False, data=O.run(J.lab_params(spec, full=full)[1], cwd))
+    return runner
+
+
+def _stored(home: Path, market: str = "cn_stock") -> int:
+    files = sorted((home / "data" / "open" / market / "1d").glob("*.parquet"))
+    return sum(len(pd.read_parquet(f, columns=["code"])) for f in files)
 
 
 def _fake_akshare(monkeypatch, calls: list) -> None:
@@ -143,6 +158,7 @@ def test_incremental_backfills_history_before_the_first_stored_day(tmp_path, mon
     rec = O.run({"action": "fetch", "market": "cn_stock", "codes": ["600036.SH"], "start": "2023-01-01", "end": "2024-12-31",
                  "incremental": True}, tmp_path)
     assert rec["per_code"][0]["backfill"] is True and rec["rows"] == 3, "库里最早一天（2024-01-01）晚于任务起点（2023）：整段重拉，补上 2023-12-29"
+    assert (rec["new_rows"], rec["per_code"][0]["new_rows"], rec["refetch"]) == (2, 2, True), "拉回 3 行，库里只多出 2 行（2024-01-02 已有）"
     df = pd.read_parquet(home / "data" / "open" / "cn_stock" / "1d" / "2023.parquet")
     assert df["code"].tolist() == ["600036.SH"] and str(df["time"].iloc[0].date()) == "2023-12-29"
     # 起点不早于库里最早一天：照旧只看尾巴，已是最新就不碰上游
@@ -151,6 +167,7 @@ def test_incremental_backfills_history_before_the_first_stored_day(tmp_path, mon
                    "incremental": True}, tmp_path)
     hit = next(p for p in again["per_code"] if p["code"] == "600036.SH")
     assert hit["up_to_date"] is True and hit.get("backfill") is None and calls == [], "已是最新：不碰上游"
+    assert again["new_rows"] == 0 and again["rows"] == 0 and "refetch" not in again
     # 数据源没有 2023-12-29 之前的数据（假源只有这三天）：补过一次就记下来，之后只看尾巴、不再为「缺历史」请求上游
     calls.clear()
     O.run({"action": "fetch", "market": "cn_stock", "codes": ["600036.SH"], "start": "2023-01-01", "end": "2024-01-03",
@@ -168,6 +185,67 @@ def test_incremental_backfills_history_before_the_first_stored_day(tmp_path, mon
                   "incremental": True}, tmp_path)
     one = next(p for p in late["per_code"] if p["code"] == "301999.SZ")
     assert one.get("backfill") is None and one["from"] == "2024-01-02", "起点只比库里最早一天早几天：不算缺历史，只拉尾巴"
+
+
+def test_a_code_missing_from_the_store_is_noted_on_the_first_pull(tmp_path, monkeypatch):
+    """库里没有的代码：第一次就从任务起点整段拉；数据源最早一天比起点晚一个多月，这一次就把结论记进 .backfill.json。
+    此前备忘录要等第二次运行才写——第二次把整段重拉一遍（库里一行没多），却报「新增 3626 行」。"""
+    home = _home(tmp_path, monkeypatch)
+    calls: list = []
+    _fake_akshare(monkeypatch, calls)           # 假源最早一天 2023-12-29：比任务起点 2016-01-01 晚得多
+    J.add(home, {"id": "new", "source": "open", "market": "cn_stock", "codes": ["688981.SH", "601318.SH"], "start": "2016-01-01",
+                 "end": "2024-01-03"})
+    first = J.run(home, "new", runner=_in_process(tmp_path))
+    assert first["status"] == "ok" and (first["rows"], first["fetched"]) == (6, 6) and "refetch" not in first, first
+    assert all(p.get("backfill") is None for p in first["per_code"]), "头一回拉不是「补历史」：不标"
+    mem = json.loads((home / "data" / "open" / "cn_stock" / O.BACKFILL_MEM).read_text(encoding="utf-8"))
+    assert mem == {"688981.SH": {"attempted_from": "2016-01-01", "first": "2023-12-29", "at": time.strftime("%Y-%m-%d")},
+                   "601318.SH": {"attempted_from": "2016-01-01", "first": "2023-12-29", "at": time.strftime("%Y-%m-%d")}}, mem
+    calls.clear()
+    second = J.run(home, "new", runner=_in_process(tmp_path))
+    assert calls == [] and (second["rows"], second["fetched"], second["up_to_date"]) == (0, 0, 2), "第二次只看尾巴：不整段重拉、不虚报新增"
+    assert _stored(home) == 6 and "refetch" not in second
+    # 数据源有起点附近的数据（只晚几天）：不算缺历史，也不写备忘录
+    J.add(home, {"id": "near", "source": "open", "market": "cn_stock", "codes": ["000001.SZ"], "start": "2023-12-20", "end": "2024-01-03"})
+    rec = J.run(home, "near", runner=_in_process(tmp_path))
+    assert rec["status"] == "ok" and rec["rows"] == 3
+    noted = json.loads((home / "data" / "open" / "cn_stock" / O.BACKFILL_MEM).read_text(encoding="utf-8"))
+    assert "000001.SZ" not in noted, "只晚几天不算缺历史：不写备忘录"
+
+
+def test_job_records_the_rows_that_actually_landed_not_what_was_fetched(tmp_path, monkeypatch):
+    """运行记录的「新增行数」是落盘按 (time, code) 去重后的真实增量；整段重拉（补历史 / --full）单独标「重拉 N 行，新增 M 行」。
+    此前记的是拉到的行数：--full 重拉报「新增 4353 行」而库里一行没多。"""
+    home = _home(tmp_path, monkeypatch)
+    _real(tmp_path)                                         # 库里已有 600036.SH 的 2024-01-01、01-02 两天
+    calls: list = []
+    _fake_akshare(monkeypatch, calls)
+    J.add(home, {"id": "bf", "source": "open", "market": "cn_stock", "codes": ["600036.SH"], "start": "2023-01-01", "end": "2024-01-03"})
+    rec = J.run(home, "bf", runner=_in_process(tmp_path))
+    assert rec["status"] == "ok" and rec["refetch"] is True and rec["per_code"][0]["backfill"] is True
+    assert (rec["fetched"], rec["rows"]) == (3, 2) and rec["per_code"][0]["new_rows"] == 2, "拉回 3 行，库里只多出 2 行（01-02 已有）"
+    assert _stored(home) == 4
+    full = J.run(home, "bf", full=True, runner=_in_process(tmp_path))
+    assert (full["status"], full["fetched"], full["rows"], full["refetch"]) == ("ok", 3, 0, True), "--full：重拉 3 行，新增 0 行"
+    assert _stored(home) == 4
+    # 同一行被另一个任务拉过不算又新增一次：第二个任务整段重拉，库里还是 4 行
+    J.add(home, {"id": "again", "source": "open", "market": "cn_stock", "codes": ["600036.SH"], "start": "2023-01-01", "end": "2024-01-03"})
+    other = J.run(home, "again", full=True, runner=_in_process(tmp_path))
+    assert (other["fetched"], other["rows"]) == (3, 0) and _stored(home) == 4
+    text = J.jobs_dir(home).joinpath("bf.runs.jsonl").read_text(encoding="utf-8")
+    assert '"refetch": true' in text and '"backfill": true' in text and '"new_rows": 2' in text
+
+
+def test_job_record_says_the_synthetic_store_was_replaced(tmp_path, monkeypatch):
+    """下载任务整库替换示例行情：运行记录里写明（几个分片、一句说明）——此前只有手动 fetch-open 的标准输出里有，文件里没有一个字。"""
+    home = _home(tmp_path, monkeypatch)
+    demo.seed(home)
+    _fake_akshare(monkeypatch, [])
+    J.add(home, {"id": "rep", "source": "open", "market": "cn_stock", "codes": ["600036.SH"], "start": "2023-12-01", "end": "2024-01-03"})
+    rec = J.run(home, "rep", runner=_in_process(tmp_path))
+    assert rec["status"] == "ok" and rec["replaced_synthetic"]["files"] == 5 and "整库替换" in rec["replaced_synthetic"]["note"], rec
+    assert (rec["rows"], rec["fetched"]) == (3, 3) and "refetch" not in rec, "合成库整个换掉：拉回的 3 行都是真实新增，不算整段重拉"
+    assert SY.read(home, "cn_stock") is None and _stored(home) == 3
 
 
 def test_legacy_demo_without_marker_is_recognised_by_shape(tmp_path, monkeypatch):
