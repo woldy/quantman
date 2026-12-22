@@ -408,20 +408,50 @@ def _ask_text(ws: Path) -> str:
 
 
 def _steer_pending(ws: Path) -> int:
-    """写了但还没被引擎消费的插话条数（按事件流文件的戳缓存：事件流十几 MB，列表页不能每次全读）。"""
+    """写了但还没被引擎消费的插话条数（已消费数按文件戳缓存：事件流十几 MB，列表页不能每次全读）。"""
     from . import steer as steer_mod
 
-    p = ws / steer_mod.STREAM
+    # 看的是插话文件在不在。此前看的是事件流：刚下发、引擎还没开始写 stream.jsonl 时，写了的插话也算成 0——
+    # 详情说「待消费 0 条」而插话接口说 1 条（2026-12-22 净室实测）
+    p = ws / steer_mod.FILE
     if not p.is_file():
         return 0
-    return len(steer_mod.items(ws)) - _cached(("steer", _stamp(p)), lambda: steer_mod.consumed(ws))
+    return len(steer_mod.items(ws)) - _cached(("steer", _stamp(p), _stamp(ws / steer_mod.STREAM)),
+                                               lambda: steer_mod.consumed(ws))
+
+
+def _task_slug(task_id: str) -> str:
+    from .agent import _slug
+
+    return _slug(task_id)
+
+
+def live_launch(slug: str, task_id: str, launches: list[Any]) -> Any | None:
+    """这次研究此刻的下发记录——「在跑」的判据只有这一处，列表 / 详情 / 插话 / 删除共用。
+
+    ① 工作区目录名与下发令牌同戳（``<YYYYMMDD-HHMMSS>-<任务 slug>`` 对 ``<YYYYMMDD-HHMMSS>-<任务id>-<随机>``），
+    且目录名里的任务段与这个下发的任务对得上：控制面新下发的研究——它的 ``work/session.json`` 要等这一轮结束才落盘，
+    此前详情只认会话记录，在跑的研究在详情里显示「不在跑」、待消费插话恒为 0，与插话接口自相矛盾（2026-12-22 净室实测）；
+    ② 同一任务有没收尾的下发：续跑沿用的是上一次的工作区，令牌是新戳、对不上目录名，只能按任务认。
+    ``task_id`` 给空串时只认 ①（插话 / 删除要的是「引擎正在往这个目录里写」）。
+    认不出的情形如实返回 None：命令行手起的研究、用 ``--workspace`` 指定了自定义目录的下发。
+    """
+    for x in launches:
+        token = str(getattr(x, "token", "") or "")
+        if not x.running or len(token) < 16:
+            continue
+        if slug[:15] == token[:15] and slug[16:].startswith(_task_slug(x.task_id)):
+            return x
+    if task_id:
+        return next((x for x in launches if x.task_id == task_id and not x.finished_at), None)
+    return None
 
 
 def enrich(r: RunInfo, tasks: dict[str, Any], launches: list[Any]) -> dict[str, Any]:
     task = _task_for(r, tasks)
     ws = r.workspace
     head = headline(ws)
-    rec = next((x for x in launches if x.task_id == r.name and not x.finished_at), None)
+    rec = live_launch(r.slug, r.name, launches)
     d = {
         "slug": r.slug, "task_id": r.name, "title": task.title if task else (r.idea[:60] or r.name),
         "domain": domain_of(task) if task else "ops",
@@ -505,12 +535,19 @@ def run_detail(slug: str, root: Path | None = None) -> dict | None:
 
     tasks = task_index(base)
     ls = list_launches(base)
-    d = enrich(rs[0], tasks, ls) if rs else {
-        "slug": slug, "task_id": slug.split("-", 2)[-1], "title": slug, "domain": "ops", "started_at": "", "finished_at": "",
-        "result": "", "rounds": 0, "turns": 0, "duration_s": 0, "input_tokens": 0, "output_tokens": 0,
-        "headline": headline(ws)["text"], "points": headline(ws)["points"], "invalidated": headline(ws)["invalidated"],
-        "has_report": headline(ws)["report"] is not None, "verdict": "", "verdict_at": "", "running": False,
-        "live_turns": None, "launch": None, "has_attestations": bool(_attestations(ws)), "workspace": str(ws)}
+    if rs:
+        d = enrich(rs[0], tasks, ls)
+    else:
+        # 还没有会话记录的工作区：控制面新下发、此刻在跑的研究也经 enrich 拼（在跑判据与列表 / 插话接口同一处）——
+        # 此前这里 running 写死 False，详情说「不在跑」而插话接口说「在跑」（2026-12-22 净室实测）
+        live = live_launch(slug, slug.split("-", 2)[-1], ls)
+        d = enrich(RunInfo(workspace=ws, slug=slug, tag=live.task_id if live else "", started_at=live.started_at if live else ""),
+                   tasks, ls) if live else {
+            "slug": slug, "task_id": slug.split("-", 2)[-1], "title": slug, "domain": "ops", "started_at": "", "finished_at": "",
+            "result": "", "rounds": 0, "turns": 0, "duration_s": 0, "input_tokens": 0, "output_tokens": 0,
+            "headline": headline(ws)["text"], "points": headline(ws)["points"], "invalidated": headline(ws)["invalidated"],
+            "has_report": headline(ws)["report"] is not None, "verdict": "", "verdict_at": "", "running": False,
+            "live_turns": None, "launch": None, "has_attestations": bool(_attestations(ws)), "workspace": str(ws)}
     task = _task_for(rs[0], tasks) if rs else None
     files = rf.list_files(ws)
     report = headline(ws)["report"]
