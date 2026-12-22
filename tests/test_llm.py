@@ -565,3 +565,31 @@ def test_explicit_api_key_is_stripped_and_accepted(tmp_path):
     root = _configured(tmp_path)
     assert main(["model", "set", "--home", str(root), "--api-key", "  sk-new-1234567890\t"]) == 0
     assert _engine_sec(root)["api_key"] == "sk-new-1234567890"
+
+
+def test_doctor_llm_treats_the_template_placeholder_as_not_a_key(tmp_path, monkeypatch):
+    """照安装页 ``cp .env.example .env`` 没改密钥：公网网关上 doctor 的 llm 是 ✗ 并指路，不再打 ✓ 让人以为全配好了
+    （2026-12-22 净室实测：九个 ✓，第一条研究任务才 401）。本机 / 内网的推理服务不校验密钥：占位着也只是提醒。"""
+    from quantman.doctor import exit_code, probe_llm
+
+    monkeypatch.setattr(llm, "CLAUDE_SETTINGS", tmp_path / "nope.json")
+    for key in ("REPLACE_ME", "replace-me", "your_api_key", "<YOUR_API_KEY>", "sk-xxx"):
+        assert llm.is_placeholder_key(key), key
+    for key in ("sk-1", "k", "REPLACE_ME_2", "sk-live-abcd"):
+        assert not llm.is_placeholder_key(key), key
+    monkeypatch.setenv("HELMOPC_PROVIDER", llm.OPENAI_COMPAT)
+    monkeypatch.setenv("HELMOPC_BASE_URL", "https://open.bigmodel.cn/api/paas/v4")
+    monkeypatch.setenv("HELMOPC_MODEL", "glm-4.6")
+    monkeypatch.setenv("HELMOPC_API_KEY", "REPLACE_ME")
+    p = probe_llm(tmp_path)
+    assert p.status == "fail" and p.required and "占位值" in p.detail and "REPLACE_ME" in p.detail and ".env" in p.hint
+    assert exit_code([p]) == 1
+    # 本机的推理服务：密钥随便填，占位也不拦
+    monkeypatch.setenv("HELMOPC_BASE_URL", "http://127.0.0.1:11434/v1")
+    assert probe_llm(tmp_path).status == "warn"
+    monkeypatch.setenv("HELMOPC_BASE_URL", "http://10.0.0.8:8000/v1")
+    assert probe_llm(tmp_path).status == "warn", "内网地址同理"
+    # 真密钥：照旧 ✓
+    monkeypatch.setenv("HELMOPC_BASE_URL", "https://open.bigmodel.cn/api/paas/v4")
+    monkeypatch.setenv("HELMOPC_API_KEY", "sk-live-abcd")
+    assert probe_llm(tmp_path).status == "ok"

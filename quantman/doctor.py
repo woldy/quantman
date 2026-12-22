@@ -309,7 +309,7 @@ def probe_llm(root: Path | None = None, *, online: bool = False) -> Probe:
     ``online=True`` 时再真打一次 ``GET /models``（短超时），把网络/密钥问题也查出来；
     缺省只查配置——doctor 要能离线跑。
     """
-    from .llm import mask_key, mask_url, resolve, test_endpoint
+    from .llm import is_private_endpoint, mask_key, mask_url, resolve, test_endpoint
 
     cfg = resolve(root)
     if not cfg.configured:
@@ -323,7 +323,13 @@ def probe_llm(root: Path | None = None, *, online: bool = False) -> Probe:
     detail = f"{cfg.provider or '未指定'} {mask_url(cfg.base_url)} [{cfg.model or '未指定'}] key {mask_key(cfg.api_key) or '无'}"
     if not cfg.model:
         return Probe("llm", "fail", True, detail, "quantman model set --model <模型名>")
-    if not cfg.api_key:
+    # 模板里的占位值不是密钥：公网网关上它是「没配」（照安装页 cp .env.example 没改的人，九个 ✓ 会让他以为全配好了）；
+    # 本机 / 内网的推理服务不校验密钥，占位着也不影响——照旧只是提醒
+    if cfg.key_is_placeholder and not is_private_endpoint(cfg.base_url):
+        return Probe("llm", "fail", True, f"{detail}；api_key 还是模板里的占位值（{cfg.api_key.strip()}），不是密钥",
+                     "把 .env 里的 HELMOPC_API_KEY 换成你自己的密钥，再 docker compose up -d；"
+                     "pip 安装用 quantman model set --preset <预设> --api-key-stdin")
+    if not cfg.api_key or cfg.key_is_placeholder:
         return Probe("llm", "warn", True, detail, "没有 api_key：公网网关都会 401；本地 Ollama/vLLM 可忽略")
     if not online:
         return Probe("llm", "ok", True, f"{detail}（{where}）")

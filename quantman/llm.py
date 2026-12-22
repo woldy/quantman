@@ -120,6 +120,15 @@ class LLMConfig:
         """能真打出去的最低条件：地址 + 密钥 + 模型（本地推理也建议填 key，哪怕占位）。"""
         return bool(self.base_url and self.model)
 
+    @property
+    def key_is_placeholder(self) -> bool:
+        """填的「密钥」是模板里的占位值（``REPLACE_ME`` 一类）：不算配了密钥。
+
+        2026-12-22 净室实测：照安装页 ``cp .env.example .env`` 没改密钥，``doctor`` 的 llm 一项照样打 ✓——九个 ✓ 让人以为全配好了，
+        第一条研究任务才 401。
+        """
+        return is_placeholder_key(self.api_key)
+
     def masked_key(self) -> str:
         return mask_key(self.api_key)
 
@@ -139,6 +148,34 @@ def api_model_name(model: str) -> str:
     """
     n = (model or "").split("[", 1)[0].strip()
     return n or model
+
+
+# 模板里的占位值：填了它不等于配了密钥（.env.example 用 REPLACE_ME；别人的模板里常见的写法一并认）
+PLACEHOLDER_KEYS = frozenset({"replace_me", "replace-me", "your_api_key", "your-api-key", "your_key", "your-key", "yourkey",
+                              "changeme", "change_me", "change-me", "xxx", "xxxx", "sk-xxx", "sk-your-key", "sk-xxxx",
+                              "填你的密钥", "在这里填密钥", "your token"})
+
+
+def is_placeholder_key(key: str) -> bool:
+    k = (key or "").strip().strip("<>").strip().strip("\"'").lower().replace(" ", "_")
+    if k in PLACEHOLDER_KEYS:
+        return True
+    # sk-xxx / sk-xxxx 一类（至少三个占位字符）；sk-x 这种测试里随手写的短密钥不算
+    return len(k) >= 6 and k.startswith("sk-") and set(k[3:]) <= {"x", ".", "…"}
+
+
+def is_private_endpoint(base_url: str) -> bool:
+    """本机或内网的推理服务（Ollama / vLLM …）：没有密钥、密钥是占位值都正常。"""
+    from urllib.parse import urlsplit
+
+    host = (urlsplit((base_url or "").strip()).hostname or "").lower()
+    if host in {"127.0.0.1", "localhost", "::1", "0.0.0.0", "host.docker.internal"} or host.endswith(".local"):
+        return True
+    parts = host.split(".")
+    if len(parts) == 4 and all(x.isdigit() for x in parts):
+        a, b = int(parts[0]), int(parts[1])
+        return a == 10 or (a == 172 and 16 <= b <= 31) or (a == 192 and b == 168)
+    return False
 
 
 def mask_key(key: str) -> str:
