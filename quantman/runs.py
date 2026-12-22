@@ -464,7 +464,9 @@ def enrich(r: RunInfo, tasks: dict[str, Any], launches: list[Any]) -> dict[str, 
         "running": bool(rec), "live_turns": _live_turns(ws) if rec else None,
         "last_step": last_step(ws) if rec else None,
         "waiting": None if rec else _ask_state(ws),
-        "steer_pending": _steer_pending(ws) if rec else 0,
+        # 待消费的插话条数：与插话接口（api.steer_items 的 pending）同一个算法，不在跑时也照实报——
+        # 研究停了、插话没被消费是常态（假模型一秒内跑完），此前这里直接写 0，详情说 0 条而插话接口说 1 条（2026-12-22 文档验证 D14-03）
+        "steer_pending": _steer_pending(ws),
         "degenerate": _degenerate(ws),
         "endpoint_error": endpoint_error(ws, r.turns),
         "launch": {"token": rec.token, "started_at": rec.started_at, "args": list(rec.args or [])} if rec else None,
@@ -563,7 +565,8 @@ def run_detail(slug: str, root: Path | None = None) -> dict | None:
     })
     rec = next((x for x in ls if x.task_id == d["task_id"] and (not x.finished_at or x.token == (d.get("launch") or {}).get("token"))), None)
     d.setdefault("waiting", None)
-    d.setdefault("steer_pending", 0)
+    # 没有会话记录、也不在跑的工作区（上面那支内联字典）此前在这里被补成 0——写了没被消费的插话照实报，与插话接口同一个数
+    d.setdefault("steer_pending", _steer_pending(ws))
     d.setdefault("degenerate", None)
     d.setdefault("endpoint_error", endpoint_error(ws, d.get("turns") or 0))
     d.update({

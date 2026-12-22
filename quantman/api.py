@@ -250,6 +250,22 @@ def _task_ids() -> list[str]:
     return [t.id for t in tk.load_tasks()]      # 写错的任务书不加载（原因见 /tasks 的 problems），不会整体抛错
 
 
+def _launch(**kw) -> Any:
+    """下发，把下发器的拒绝转成接口的回法：库里没有这个任务是「没有这个对象」的 404，其余（同一任务已有一份在跑、
+    参数不合规）才是 409。返回下发记录本身，怎么回由调用方定。
+
+    此前一律 409，`detail` 还把整库三十多个 id 列出来（2026-12-22 文档验证 D14-05）；现在下发器只点名最接近的几个。
+    """
+    from . import launcher
+
+    try:
+        return launcher.launch(**kw, source="web")
+    except launcher.UnknownTask as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except launcher.LaunchError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+
+
 def _declared(ws) -> bool:
     return (ws / "attestations.json").is_file() or (ws / "notes" / "attestations.json").is_file()
 
@@ -284,18 +300,14 @@ def list_tasks() -> dict[str, Any]:
 
 @router.post("/tasks/{task_id}/run", status_code=202)
 def run_task(task_id: str, body: RunRequest) -> dict[str, Any]:
-    """下发任务库里的一个任务（独立进程组；日志落盘；同一任务同时只许一份）。"""
+    """下发任务库里的一个任务（独立进程组；日志落盘；同一任务同时只许一份）。任务库里没有这个任务回 404
+    （`detail` 只点名最接近的两三个）；同一任务已有一份在跑才是 409。"""
     from dataclasses import asdict
 
-    from . import launcher
-
-    try:
-        rec = launcher.launch(task_id, yolo=body.yolo, max_turns=body.max_turns, attempts=body.attempts,
-                              allowed_ids=_task_ids(),
-                              timeout_s=min(float(body.timeout_s), 86400) if body.timeout_s else None,
-                              resume=bool(body.resume), note=(body.note or "").strip()[:4000] or None)
-    except launcher.LaunchError as e:
-        raise HTTPException(status_code=409, detail=str(e)) from None
+    rec = _launch(task_id=task_id, yolo=body.yolo, max_turns=body.max_turns, attempts=body.attempts,
+                  allowed_ids=_task_ids(),
+                  timeout_s=min(float(body.timeout_s), 86400) if body.timeout_s else None,
+                  resume=bool(body.resume), note=(body.note or "").strip()[:4000] or None)
     return asdict(rec) | {"running": rec.running}
 
 
@@ -376,7 +388,9 @@ def list_runs(limit: int = 40) -> dict[str, Any]:
 
 @router.get("/runs/compare")
 def compare_runs(slugs: str) -> dict[str, Any]:
-    """实验对比：2–6 次研究并排（基本信息 / 结论 / 门禁逐关 / 同名 CSV）。``slugs`` 逗号分隔。"""
+    """实验对比：2–6 次研究并排（基本信息 / 结论 / 门禁逐关 / 同名 CSV）。``slugs`` 逗号分隔。
+    条数不对（少于 2 次或多于 6 次）回 422 而 ``detail`` 是一句话字符串——这是「422 的 detail 是对象数组」约定的例外，按字符串读
+    （2026-12-22 文档验证 D14-02）。"""
     from .runs import compare
 
     try:
@@ -388,7 +402,8 @@ def compare_runs(slugs: str) -> dict[str, Any]:
 @router.get("/runs/{slug}")
 def run_detail(slug: str) -> dict[str, Any]:
     """一次研究的过程时间线、声明与证据、各道门的结果、产物清单。slug 不合法或不存在返回 404。
-    ``running`` / ``steer_pending`` 与 ``/runs/{slug}/steer`` 同一判据（控制面下发、此刻在跑的才算在跑）。"""
+    ``running`` / ``steer_pending`` 与 ``/runs/{slug}/steer`` 同一判据：在跑只认一处（控制面下发、此刻在跑的才算在跑）；
+    ``steer_pending`` 是写了还没被引擎消费的插话条数，与 ``/steer`` 的 ``pending`` 同一个算法——研究停了以后没消费的照样计（续跑时才消费）。"""
     from . import runs as rw
 
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", slug):
@@ -543,7 +558,7 @@ def steer_run(slug: str, body: SteerRequest) -> dict[str, Any]:
 
 @router.get("/runs/{slug}/steer")
 def steer_items(slug: str) -> dict[str, Any]:
-    """这次研究的插话：全部、已消费、待消费。"""
+    """这次研究的插话：全部、已消费、待消费（``pending`` 与 ``/runs/{slug}`` 详情的 ``steer_pending`` 同一个算法）。"""
     from . import steer as steer_mod
 
     ws = _ws_of(slug)
@@ -621,7 +636,7 @@ def run_reproduce(slug: str, body: dict[str, Any] | None = None) -> dict[str, An
     """同一任务书、同一口径再跑一次，结果进「对比」：任务库里的研究重新下发；基准用例重跑该题；
     其余的（命令行自由研究、``demo seed`` 的示例研究）没有可重放的任务书——回 409 如实拒绝，要复现先「存为任务」；
     同一任务已有一份下发在跑、或这一题已从基准里下线，也是 409。原研究用到的数据文件变过时带 ``data_changed`` 提示。"""
-    from . import evidence, launcher
+    from . import evidence
     from .bench import runner
     from .paths import data_root
 
@@ -655,12 +670,9 @@ def run_reproduce(slug: str, body: dict[str, Any] | None = None) -> dict[str, An
             raise HTTPException(status_code=409, detail=str(e)) from None
         return {"ok": True, "kind": "bench", "case": case, "state": st, "note": "已在后台重跑这一题；结果出现在「基准」页" + hint}
     if task_id in {t.id for t in tk.load_tasks()}:
-        try:
-            rec = launcher.launch(task_id, yolo=True, max_turns=int(body.get("max_turns") or 100), allowed_ids=_task_ids(),
-                                  timeout_s=3600, note=f"这是对研究 {slug} 的复现：请按同样的任务书与口径独立再做一遍，"
-                                                       "不要去翻那次研究的产物；做完在研报里写明你的口径。")
-        except launcher.LaunchError as e:
-            raise HTTPException(status_code=409, detail=str(e)) from None
+        rec = _launch(task_id=task_id, yolo=True, max_turns=int(body.get("max_turns") or 100), allowed_ids=_task_ids(),
+                      timeout_s=3600, note=f"这是对研究 {slug} 的复现：请按同样的任务书与口径独立再做一遍，"
+                                           "不要去翻那次研究的产物；做完在研报里写明你的口径。")
         _log_reproduce(data_root(), slug, rec.token)
         return {"ok": True, "kind": "task", "token": rec.token, "log": rec.log, "note": "已下发复现：几十秒后出现在研究记录的「进行中」" + hint}
     raise HTTPException(status_code=409, detail="命令行自由研究没有可重放的任务书——要复现，请把那次研究「存为任务」后再下发")
@@ -773,8 +785,9 @@ def research_series(slug: str, path: str) -> dict[str, Any]:
 
 @router.get("/research/{slug}/export")
 def research_export(slug: str, format: str = "html") -> Response:
-    """把研报导出成**自包含**的 HTML（图片内联、样式内嵌），发给同事直接双击就能看。``format`` 只支持 ``html``（缺省），
-    其它值回 400——不留一个看似可选、实际不生效的旋钮（此前 ``format=docx`` 照样回 HTML，2026-12-22 净室实测）。
+    """把研报导出成**自包含**的 HTML（图片内联、样式内嵌），发给同事直接双击就能看。``format`` 只认 ``html``（缺省，
+    不分大小写：``HTML`` 照样导出），其它值回 400——不留一个看似可选、实际不生效的旋钮（此前 ``format=docx`` 照样回 HTML，
+    2026-12-22 净室实测）。
 
     为什么不是「分享链接」：公开链接需要一个独立进程 + 反向代理（loadn 的 share server），
     那是部署决定；导出一个文件是任何部署形态都能用的。

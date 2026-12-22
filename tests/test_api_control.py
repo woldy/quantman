@@ -392,3 +392,69 @@ def test_research_when_is_a_full_timestamp_with_timezone(client, monkeypatch, tm
     row = client.get("/api/qm/research").json()["runs"][0]
     assert row["when"] == "2026-01-01T09:00:00+0800", "when 要与 started_at 同形：带年份与时区"
     assert dt.datetime.fromisoformat(row["when"]).utcoffset() == dt.timedelta(hours=8)
+
+
+# ------------------------------------------------------------------ 下发：没有这个任务 / 已在跑 / 来源
+def test_run_task_unknown_is_404_and_names_only_the_closest_ones(client):
+    """任务库里没有这个任务是「没有这个对象」的 404——此前 409，detail 还把整库三十多个 id 列出来
+    （2026-12-22 文档验证 D14-05）；要给候选只给最接近的几个。"""
+    r = client.post("/api/qm/tasks/no-such-task/run", json={"yolo": True})
+    assert r.status_code == 404 and r.json()["detail"] == "任务库里没有 'no-such-task'", r.text
+    r = client.post("/api/qm/tasks/seasonalityy/run", json={"yolo": True})
+    assert r.status_code == 404 and "任务库里没有 'seasonalityy'（名字最接近：" in r.json()["detail"]
+    assert "seasonality" in r.json()["detail"] and len(r.json()["detail"]) < 120, "不把整个任务库列进来"
+    r = client.post("/api/qm/tasks/Nope/run", json={"yolo": True})
+    assert r.status_code == 404 and "任务库里没有" in r.json()["detail"]
+
+
+def test_run_task_busy_is_still_409_and_the_launch_is_labelled_web(client, monkeypatch):
+    """同一任务已有一份在跑才是 409；网页下发要把自己标成 web（运行锁的拒绝文案据此说清是谁在跑，D10-09）。"""
+    from quantman import launcher
+
+    live = launcher.Launch(token="20260101-120000-seasonality-ab12cd", task_id="seasonality", pid=4242,
+                           started_at="2026-01-01T12:00:00+0800", log="/nowhere/x.log", args=[], running=True)
+    monkeypatch.setattr(launcher, "launches", lambda root=None: [live])
+    r = client.post("/api/qm/tasks/seasonality/run", json={"yolo": True})
+    assert r.status_code == 409 and f"已有一份下发在跑（pid {live.pid}）" in r.json()["detail"]
+    seen: dict = {}
+
+    def fake_launch(**kw):
+        seen.update(kw)
+        return launcher.Launch(token="t", task_id=kw["task_id"], pid= 1, started_at="2026-01-01T12:00:00+0800",
+                               log="x", args=[], running=True)
+
+    monkeypatch.setattr(launcher, "launches", lambda root=None: [])
+    monkeypatch.setattr(launcher, "launch", fake_launch)
+    r = client.post("/api/qm/tasks/seasonality/run", json={"yolo": True, "max_turns": 5})
+    assert r.status_code == 202 and seen["source"] == "web" and seen["max_turns"] == 5 and seen["yolo"] is True
+
+
+def test_run_detail_counts_unconsumed_steer_even_after_the_run_stops(client, tmp_path, monkeypatch):
+    """「研究已停、还有没被消费的插话」：详情的 steer_pending 照实报条数，与 /steer 的 pending 同一个数——
+    此前详情写死 0、插话接口说 1（2026-12-22 文档验证 D14-03）。"""
+    from quantman import launcher
+
+    _ws(tmp_path, "20260101-120000-demo")
+    monkeypatch.setattr(launcher, "launches", lambda root=None: [_live("20260101-120000-demo-ab12cd", "demo")])
+    assert client.post("/api/qm/runs/20260101-120000-demo/steer", json={"text": "注意用复权价"}).json()["pending"] == 1
+    monkeypatch.setattr(launcher, "launches", lambda root=None: [])          # 研究停了（假模型一秒内跑完就是这样）
+    g = client.get("/api/qm/runs/20260101-120000-demo/steer").json()
+    d = client.get("/api/qm/runs/20260101-120000-demo").json()
+    assert g["running"] is False and g["pending"] == 1 and d["running"] is False
+    assert d["steer_pending"] == g["pending"] == 1, "两处同一个数"
+    (tmp_path / "research" / "20260101-120000-demo" / "work" / "session.json").write_text("{\"session_id\": \"s\", \"started_at\": \"2026-01-01T12:00:00+0800\", \"finished_at\": \"2026-01-01T12:00:01+0800\", \"subtype\": \"success\"}", encoding="utf-8")      # 有了会话记录，这次研究才进 /runs 的列表
+    row = next(r for r in client.get("/api/qm/runs").json()["runs"] if r["slug"] == "20260101-120000-demo")
+    assert row["running"] is False and row["steer_pending"] == 1, "列表（/runs）那一行也是同一个数"
+    (tmp_path / "research" / "20260101-120000-demo" / "work" / "stream.jsonl").write_text(
+        '{"type": "steer", "text": "注意用复权价"}\n', encoding="utf-8")       # 续跑时消费掉
+    assert client.get("/api/qm/runs/20260101-120000-demo").json()["steer_pending"] == 0
+
+
+
+def test_compare_with_the_wrong_number_of_slugs_is_the_documented_422_exception(client):
+    """对比的条数不对：422 + 一句话字符串——「422 的 detail 是对象数组」约定的例外，接口参考里写明了，按字符串读
+    （2026-12-22 文档验证 D14-02；与其余业务规则的 400 不一致，要统一成 400 得连同钉着 422 的旧用例一起改）。"""
+    r = client.get("/api/qm/runs/compare?slugs=a")
+    assert r.status_code == 422 and r.json() == {"detail": "对比至少要 2 次研究（给了 1）"}, r.text
+    r = client.get("/api/qm/runs/compare?slugs=" + ",".join("abcdefg"))
+    assert r.status_code == 422 and r.json() == {"detail": "一次最多比较 6 次（给了 7）"}, r.text
