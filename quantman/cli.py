@@ -2311,7 +2311,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
                    force=args.force, skip_finhack=args.skip_finhack, panel=args.panel,
                    private_dirs=args.private_dir)
         print(rep.summary())
-        return 1 if (any("失败" in w for w in rep.warnings) or rep.config_broken) else 0
+        return 1 if (any("失败" in w for w in rep.warnings) or rep.config_broken or rep.finhack_refused) else 0
     if args.cmd in ("serve", "web"):
         from .server import serve
 

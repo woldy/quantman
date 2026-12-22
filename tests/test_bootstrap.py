@@ -24,6 +24,17 @@ def _read(root: Path, rel: str) -> str:
     return (root / rel).read_text(encoding="utf-8")
 
 
+def _finhack_runner(cmd, timeout=None, cwd=None):
+    """像 finhack 的可执行文件：``--version`` 回版本号，``project create -p <目录>`` 真建出 ``.proj``
+    （init 先核对前者——与 doctor 同一口径——才写配置、建项目）。"""
+    if cmd[1:] == ["--version"]:
+        return 0, "finhack 0.0.3.dev2"
+    proj = Path(cmd[4])
+    (proj / "data").mkdir(parents=True, exist_ok=True)
+    (proj / ".proj").write_text("", encoding="utf-8")
+    return 0, "ok"
+
+
 def test_init_writes_isolated_config_and_is_idempotent(tmp_path, monkeypatch):
     monkeypatch.setattr(bootstrap, "web_dist", lambda: None)   # 强制走占位页，落点可预期
     root = tmp_path / "home"
@@ -290,6 +301,8 @@ def test_init_calls_finhack_project_create_only_when_missing(tmp_path):
     calls: list[list[str]] = []
 
     def fake_runner(cmd, timeout=None, cwd=None):
+        if cmd[1:] == ["--version"]:
+            return 0, "finhack 0.0.3.dev2"      # init 先核对它是不是 finhack，这一条不算建项目
         calls.append(list(cmd))
         assert cmd[1:4] == ["project", "create", "-p"]
         proj = Path(cmd[4])
@@ -486,7 +499,7 @@ def test_init_leaves_no_foreign_market_path_when_source_is_missing(tmp_path, mon
     src.mkdir()
     monkeypatch.setattr(bootstrap, "resolve_finhack_bin", lambda explicit=None: "/fake/finhack")
     root2 = tmp_path / "home2"
-    init(root2, skip_finhack=True, market_src=src)
+    init(root2, skip_finhack=True, market_src=src, runner=_finhack_runner)
     assert str(src) in (root2 / CONFIG_NAME).read_text(encoding="utf-8")
 
 
@@ -646,8 +659,9 @@ def test_generated_config_header_says_which_keys_need_a_restart(tmp_path, monkey
 
 
 def test_init_does_not_report_a_project_the_binary_never_created(tmp_path):
-    """``--finhack-bin`` 指向不是 finhack 的可执行文件：它对 ``project create`` 也回退出码 0，但没建出 .proj——
-    init 此前照样回「finhack 项目 created」，随后透传却报「不是 finhack 项目：先执行 quantman init」（2026-12-22 文档验证 D13-N5）。"""
+    """``--finhack-bin`` 指向不是 finhack 的可执行文件：它的 ``--version`` 像版本号、对 ``project create`` 也回退出码 0，
+    但没建出 .proj——init 此前照样回「finhack 项目 created」并把这个路径写进配置，随后透传却报「不是 finhack 项目：先执行
+    quantman init」（2026-12-22 文档验证 D13-N5）。现在：如实报 failed、路径不落进配置、退出码 1。"""
     root = tmp_path / "home"
 
     def echo_bin(cmd, timeout=None, cwd=None):
@@ -656,8 +670,84 @@ def test_init_does_not_report_a_project_the_binary_never_created(tmp_path):
     rep = init(root, finhack_bin="/tmp/fake-finhack", runner=echo_bin)
     assert rep.finhack_project.startswith("failed") and ".proj" in rep.finhack_project, rep.finhack_project
     assert "不是 finhack" in rep.finhack_project and "docs/finhack-environment.md" in rep.finhack_project
+    assert "没写进配置" in rep.finhack_project
     assert "created" not in rep.finhack_project
     assert any(w.startswith("failed") for w in rep.warnings), rep.warnings
+    assert rep.finhack_refused is True, "init 以退出码 1 说明（见 test_init_exits_non_zero_when_the_finhack_bin_is_refused）"
+    assert bootstrap.load_config_strict(root)["quantman"]["finhack_bin"] == "", "建不出项目的路径不写进配置"
+    assert not (root / "finhack_project").exists(), "没有建出项目就别留下半成品目录"
+
+
+def _true_like(tmp_path: Path) -> Path:
+    """`/bin/true` 一类的可执行文件：退出码 0，打印的不是 finhack 的版本号。"""
+    fake = tmp_path / "true-like"
+    fake.write_text("#!/bin/sh\necho 'true (GNU coreutils) 9.7'\n", encoding="utf-8")
+    fake.chmod(0o755)
+    return fake
+
+
+def test_init_refuses_a_finhack_bin_that_is_not_finhack(tmp_path, monkeypatch):
+    """``--finhack-bin`` / 环境变量指向的不是 finhack：与 doctor 同一口径点明「--version 的输出不像 finhack 的版本号」，
+    路径不写进配置、不建项目；配置里留着同一条路径（修之前写进去的）不替用户删、但说清楚；这时给的行情目录也不写
+    （挂不进任何项目，2026-12-22 文档验证 D13-N5、D1-8 残留）。"""
+    from quantman import doctor
+
+    fake = _true_like(tmp_path)
+    seen: list[list[str]] = []
+
+    def runner(cmd, timeout=None, cwd=None):
+        seen.append(list(cmd))
+        return 0, "true (GNU coreutils) 9.7"
+
+    monkeypatch.setattr(bootstrap, "resolve_finhack_bin", lambda explicit=None: None)
+    root = tmp_path / "home"
+    init(root, skip_finhack=True)           # 先有一份配置（finhack_bin 留空）：显式参数对「已有的配置」走的是定点改写那一条路
+    assert bootstrap.load_config_strict(root)["quantman"]["finhack_bin"] == ""
+    rep = init(root, finhack_bin=str(fake), runner=runner)
+    assert rep.finhack_refused and rep.finhack_project.startswith("failed"), rep.finhack_project
+    assert f"{fake} --version 的输出不像 finhack 的版本号：true (GNU coreutils) 9.7" in rep.finhack_project
+    assert "docs/finhack-environment.md" in rep.finhack_project and "created" not in rep.finhack_project
+    assert bootstrap.load_config_strict(root)["quantman"]["finhack_bin"] == "", "被拒的显式参数不写进已有的配置"
+    assert seen == [[str(fake), "--version"]], "没有拿它去建项目"
+    assert not (root / "finhack_project").exists()
+    # 配置里已留着同一条路径：不替用户删，原样留着并在说明里点出来
+    cfg_file = root / CONFIG_NAME
+    cfg_file.write_text(cfg_file.read_text(encoding="utf-8").replace('finhack_bin: ""', f'finhack_bin: "{fake}"'),
+                        encoding="utf-8")
+    rep2 = init(root, finhack_bin=str(fake), runner=runner)
+    assert rep2.finhack_refused and "没替你删" in rep2.finhack_project, rep2.finhack_project
+    assert bootstrap.load_config_strict(root)["quantman"]["finhack_bin"] == str(fake)
+    # 环境变量指向它（没有显式参数）、同时给了行情目录：行情目录同样不写进配置
+    for key in ("QUANTMAN_MARKET", "QUANTMAN_PANEL", "QUANTMAN_HOME"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv(doctor.FINHACK_BIN_ENV, str(fake))
+    monkeypatch.setattr(bootstrap, "resolve_finhack_bin", doctor.resolve_finhack_bin)   # 真解析：环境变量最先被读到
+    src = tmp_path / "market_src"
+    (src / "cn_index" / "1d").mkdir(parents=True)
+    root2 = tmp_path / "home2"
+    rep3 = init(root2, market_src=src, runner=runner)
+    qm = bootstrap.load_config_strict(root2)["quantman"]
+    assert rep3.finhack_refused and qm["finhack_bin"] == "" and qm["finhack_market_readonly"] == "", qm
+    assert any("指向的不是 finhack" in w and "finhack_market_readonly" in w for w in rep3.warnings), rep3.warnings
+
+
+def test_init_exits_non_zero_when_the_finhack_bin_is_refused(tmp_path, capsys):
+    """命令行：被拒绝的 ``--finhack-bin`` 让 init 以退出码 1 结束（doctor 对同一情形判 ✗、退出码也是 1），
+    不再 rc=0 像没事一样；指向真 finhack 的照旧 rc=0、路径写进配置。"""
+    from quantman import cli
+
+    fake = _true_like(tmp_path)
+    home = tmp_path / "home"
+    assert cli.main(["init", "--home", str(home), "--finhack-bin", str(fake)]) == 1
+    out = capsys.readouterr().out
+    assert "不是可用的 finhack" in out and "--version 的输出不像 finhack 的版本号" in out, out
+    good = tmp_path / "finhack"
+    good.write_text('#!/bin/sh\ncase "$1" in --version) echo \'finhack 9.9.9\';; *) mkdir -p "$4"; touch "$4/.proj";; esac\n',
+                    encoding="utf-8")
+    good.chmod(0o755)
+    assert cli.main(["init", "--home", str(home), "--finhack-bin", str(good)]) == 0, capsys.readouterr().out
+    assert bootstrap.load_config_strict(home)["quantman"]["finhack_bin"] == str(good)
+    assert (home / "finhack_project" / ".proj").is_file()
 
 
 def test_init_without_finhack_does_not_write_the_market_dir_into_config(tmp_path, monkeypatch):
@@ -676,10 +766,10 @@ def test_init_without_finhack_does_not_write_the_market_dir_into_config(tmp_path
     assert any("finhack_market_readonly" in w and str(src) in w and "quantman init --finhack-market" in w
                for w in rep.warnings), rep.warnings
     assert not (root / "finhack_project").exists()
-    # 找得到 finhack（哪怕 --skip-finhack 不建项目）：照旧写进配置
+    # 找得到 finhack（哪怕 --skip-finhack 不建项目）：照旧写进配置（--version 过得了关才会写——见 _finhack_runner）
     root2 = tmp_path / "home2"
     monkeypatch.setattr(bootstrap, "resolve_finhack_bin", lambda explicit=None: "/fake/finhack")
-    init(root2, skip_finhack=True, market_src=src)
+    init(root2, skip_finhack=True, market_src=src, runner=_finhack_runner)
     assert str(src) in (root2 / CONFIG_NAME).read_text(encoding="utf-8")
     # 已 init 过的数据根、配置里留着上次的行情目录：这次没装 finhack，只说明没写，不替用户删已有的值
     monkeypatch.setattr(bootstrap, "resolve_finhack_bin", lambda explicit=None: None)
