@@ -383,3 +383,32 @@ def test_mypy_baseline_has_no_line_numbers_and_is_sorted():
     assert lines == sorted(lines)
     assert not any(re.match(r"^[^:]+:\d+: ", ln) for ln in lines), "基线带行号：代码挪位置就会被当成新增错误"
     assert all(ln.endswith("]") for ln in lines), "基线条目要带错误码"
+
+
+def _compose_environment(name: str) -> dict:
+    """quantman 服务的 environment：仓库的 compose.yaml，或 install.sh 写进 ~/quantman 的那份（heredoc 原文）。"""
+    if name == "install.sh":
+        text = (REPO / "install.sh").read_text(encoding="utf-8")
+        m = re.search(r"<<'YAML'\n(.*?)\nYAML\n", text, re.S)
+        assert m, "install.sh 里找不到写 compose.yaml 的 heredoc"
+        data = yaml.safe_load(m.group(1).replace("__IMAGE__", "img:tag"))
+    else:
+        data = _yaml(REPO / name)
+    return data["services"]["quantman"]["environment"]
+
+
+def test_both_compose_files_pass_the_entrypoint_every_variable_it_reads():
+    """入口脚本（deploy/entrypoint.sh）读的每个变量，仓库的 compose.yaml 与 install.sh 生成的那份都得传进容器，取值来自 .env。
+
+    QUANTMAN_FINHACK_AUTOSTART=0 在 Compose 部署下设了没用（2026-12-22 文档验证 D16-4）：入口脚本读它，两份 compose 的
+    environment 里都没有——.env 里写了也到不了容器，finhack 服务照样在后台起。这里守住整类问题，不只这一个变量。"""
+    entry = (REPO / "deploy" / "entrypoint.sh").read_text(encoding="utf-8")
+    reads = set(re.findall(r"\$\{(QUANTMAN_[A-Z_]+)", entry)) - {"QUANTMAN_IMAGE_FINHACK"}     # 后者是镜像内部用的开关
+    assert "QUANTMAN_FINHACK_AUTOSTART" in reads, reads
+    for name in ("compose.yaml", "install.sh"):
+        env = _compose_environment(name)
+        missing = sorted(reads - set(env))
+        assert not missing, f"{name} 的 environment 没有传入口脚本读的变量：{missing}"
+        for key in sorted(reads):
+            assert str(env[key]).startswith("${" + key + ":-") and str(env[key]).endswith("}"), \
+                f"{name}: {key} 应写成 ${{{key}:-<缺省值}}（取值来自 .env），现在是 {env[key]}"

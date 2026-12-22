@@ -70,6 +70,8 @@ services:
       HELMOPC_API_KEY: ${HELMOPC_API_KEY:-${LOADN_API_KEY:-}}
       HELMOPC_MODEL: ${HELMOPC_MODEL:-${LOADN_MODEL:-}}
       QUANTMAN_FINHACK_MARKET: ${QUANTMAN_FINHACK_MARKET:-/mnt/market}
+      QUANTMAN_INIT_FLAGS: ${QUANTMAN_INIT_FLAGS:-}
+      QUANTMAN_FINHACK_AUTOSTART: ${QUANTMAN_FINHACK_AUTOSTART:-1}
     volumes:
       - quantman-data:/data
       # 行情目录只读挂载（按需取消注释）
