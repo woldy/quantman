@@ -12,7 +12,8 @@
    不支持只告警（Task 子代理单次 300 秒即被挨、成果不回传）；
 3. ``finhack``（必需）——finhack 可执行文件与其解释器版本（显式指定 > 环境变量 > 数据根配置 > conda
    环境候选 > 镜像自带的 ``/opt/fh`` > ``PATH``）；
-4. ``finhack_server``（可选）——finhack 自带 HTTP 服务的探活，离线只告警；
+4. ``finhack_server``（可选）——finhack 自带 HTTP 服务的探活，离线只告警；地址按「命令行 > 环境变量 > 配置 > 缺省」解析，
+   配的缺省 5000 不通时顺手试 5555（源码 main 的缺省端口）；
 5. ``analysis_python``（可选）——带 pandas / pyarrow 的解释器（面板上的因子分析用），没有只告警；
 6. ``upstream_residue``（可选）——数据根里有没有上游产品的残留（旧版 ``serve`` 启动时写进来的角色文件、
    非 QuantMan 的技能、``registry.yaml`` 的 ``team`` 条目）；有则告警并给清理办法，**只报不删**。
@@ -48,6 +49,10 @@ FINHACK_BIN_CANDIDATES = (
 )
 DEFAULT_FINHACK_SERVER = "http://127.0.0.1:5000"
 FINHACK_BIN_ENV = "QUANTMAN_FINHACK_BIN"
+FINHACK_SERVER_ENV = "QUANTMAN_FINHACK_SERVER"
+# 按 docs/finhack-environment.md §2 `git clone` 装的 finhack（main）`server run` 缺省端口是 5555（finhack/core/cli_spec.py）；
+# 镜像钉住的 0.0.3.dev2 才是 5000。doctor 在 5000 不通时顺手试它，并把该改哪个地址说清楚。
+FINHACK_ALT_PORT = 5555
 # 路由入口点组的名字两代都认（helmopc.webui.routers 是正式名，loadn.webui.routers 是 v1.0 前仍读的旧组）
 SEAM_ROUTERS_MARKS = ('ROUTERS_ENTRYPOINT_GROUP = "helmopc.webui.routers"',
                        'ROUTERS_ENTRYPOINT_GROUP = "loadn.webui.routers"')
@@ -182,7 +187,7 @@ def probe_seams() -> Probe:
 
 
 def resolve_finhack_bin(explicit: str | None = None, root: Path | None = None) -> str | None:
-    """finhack 可执行文件：显式指定 > 环境变量 ``QUANTMAN_FINHACK_BIN`` > 数据根 ``config.yaml`` 的 ``finhack.bin``
+    """finhack 可执行文件：显式指定 > 环境变量 ``QUANTMAN_FINHACK_BIN`` > 数据根 ``config.yaml`` 的 ``quantman.finhack_bin``
     （``root`` 缺省是当前数据根）> 可执行候选 > PATH；都没有返回 None。
 
     读配置这一层是给容器准备的：``quantman init --finhack-bin`` 写进配置的路径，后续子命令不带参数也认得——
@@ -276,31 +281,107 @@ def _without_finhack_scope(root: Path | None) -> str:
 
 def probe_finhack(finhack_bin: str | None = None, root: Path | None = None) -> Probe:
     hint = ("安装 finhack（Python 3.11.5–3.13，从源码）：见 docs/finhack-environment.md；"
-            "或在 quantman 配置里指定 finhack.bin")
+            "或在数据根 config.yaml 的 quantman: 节写 finhack_bin（`quantman init --finhack-bin <路径>` 帮你写）")
     path = resolve_finhack_bin(finhack_bin, root)
     if not path:
         return Probe("finhack", "fail", True, "未找到 finhack 可执行文件", _without_finhack_scope(root) + hint)
     rc, out = _run([path, "--version"])
     if rc != 0:
         return Probe("finhack", "fail", True, f"{path} --version 退出码 {rc}：{out or '无输出'}", hint)
+    if not looks_like_finhack_version(out):
+        # 退出码 0 但打印的不是 finhack 的版本号：指向的是别的程序（QUANTMAN_FINHACK_BIN=/bin/true 此前照样 ✓）
+        return Probe("finhack", "fail", True,
+                     f"{path} --version 的输出不像 finhack 的版本号：{out or '无输出'}——指向的不是 finhack", hint)
     py_rc, py_out = _run([os.path.join(os.path.dirname(path), "python"), "--version"])
     py_info = py_out if py_rc == 0 else f"解释器版本未知（退出码 {py_rc}）"
     return Probe("finhack", "ok", True, f"{path} → {out}；{py_info}")
 
 
-def probe_finhack_server(url: str = DEFAULT_FINHACK_SERVER) -> Probe:
-    """探活 finhack 自带 HTTP 服务（GET /api/vendors，只读）。可选：离线只告警。"""
-    endpoint = url.rstrip("/") + "/api/vendors"
+def resolve_finhack_server(explicit: str | None = None, root: Path | None = None) -> tuple[str, str]:
+    """finhack HTTP 服务地址，``doctor`` 与 ``tools doctor`` 共用一个口径：命令行 > 环境变量 ``QUANTMAN_FINHACK_SERVER``
+    > 数据根 ``config.yaml`` 的 ``quantman.finhack_server`` > 缺省。返回 (地址, 来源)。
+
+    此前 doctor 只读 config.yaml、tools doctor 固定报 5000：环境变量指向通着的服务时两者都给「不可达」的假告警
+    （2026-12-22 实测）。服务本身（serve 进程里 ``config_overrides`` 导出的那个值）一直是环境变量优先，这里对齐它。
+    """
+    if explicit:
+        return explicit, "命令行"
+    env = os.environ.get(FINHACK_SERVER_ENV, "").strip()
+    if env:
+        return env, FINHACK_SERVER_ENV
+    from .bootstrap import read_config
+    from .paths import data_root
+
+    in_cfg = str(read_config(Path(root) if root is not None else data_root()).get("finhack_server") or "").strip()
+    if in_cfg:
+        return in_cfg, "config.yaml 的 quantman.finhack_server"
+    return DEFAULT_FINHACK_SERVER, "缺省"
+
+
+def _alt_port_url(url: str) -> str | None:
+    """配的是缺省的 5000 时，同一主机的 5555（源码 main 的 ``finhack server run`` 缺省端口）；别的主机 / 端口不猜。"""
+    from urllib.parse import urlsplit, urlunsplit
+
     try:
-        # 本机回环探活不走系统代理
-        with build_opener(ProxyHandler({})).open(endpoint, timeout=HTTP_TIMEOUT_S) as resp:
-            code = resp.status
+        parts = urlsplit(url)
+        is_default = parts.port == 5000
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.netloc or not is_default:
+        return None
+    netloc = re.sub(r":5000$", f":{FINHACK_ALT_PORT}", parts.netloc)
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+def _http_status(endpoint: str) -> int:
+    # 本机回环探活不走系统代理
+    with build_opener(ProxyHandler({})).open(endpoint, timeout=HTTP_TIMEOUT_S) as resp:
+        return resp.status
+
+
+def probe_finhack_server(url: str = DEFAULT_FINHACK_SERVER, *, source: str = "") -> Probe:
+    """探活 finhack 自带 HTTP 服务（GET /api/vendors，只读）。可选：离线只告警。
+
+    配的缺省 5000 不通时顺手试同一主机的 5555——按文档 ``git clone`` 装的 finhack（main）缺省就在那儿。
+    5555 通了不报 ✓（配置的地址是错的，反代照旧取不到数）：告警并写明该把地址改成什么。
+    """
+    endpoint = url.rstrip("/") + "/api/vendors"
+    where = f"（地址 ← {source}）" if source else ""
+    try:
+        code = _http_status(endpoint)
     except OSError as e:  # URLError 是 OSError 的子类；连接拒绝、超时都落这里
-        return Probe("finhack_server", "warn", False, f"{endpoint} 不可达：{e}",
-                     "在 finhack 项目目录执行 `finhack server run`（默认端口 5000）后重试")
+        alt = _alt_port_url(url)
+        if alt:
+            try:
+                _http_status(alt.rstrip("/") + "/api/vendors")
+            except OSError:
+                pass
+            else:
+                return Probe(
+                    "finhack_server", "warn", False,
+                    f"{endpoint} 不可达：{e}；但 {alt} 应答——finhack 服务起在另一个端口{where}",
+                    f"你装的 finhack 缺省端口可能是 5555（源码 main；镜像钉住的 0.0.3.dev2 是 5000）："
+                    f"用 QUANTMAN_FINHACK_SERVER={alt} 或把它写进配置的 quantman.finhack_server")
+        return Probe("finhack_server", "warn", False, f"{endpoint} 不可达：{e}{where}",
+                     "在 finhack 项目目录执行 `finhack server run` 后重试（缺省端口：源码 main 是 5555，"
+                     "镜像钉住的 0.0.3.dev2 是 5000；也可 `finhack server run port=5000` 指定）")
     if code == 200:
-        return Probe("finhack_server", "ok", False, f"{endpoint} → 200")
-    return Probe("finhack_server", "warn", False, f"{endpoint} → HTTP {code}")
+        return Probe("finhack_server", "ok", False, f"{endpoint} → 200{where}")
+    return Probe("finhack_server", "warn", False, f"{endpoint} → HTTP {code}{where}")
+
+
+# finhack `--version` 的输出形如 `finhack 0.0.3.dev2`；`true (GNU coreutils) 9.7`、`--version` 这类都不像
+_VERSION_LINE = re.compile(r"^\s*(?:finhack\s+)?v?\d+(?:\.\d+)+(?:[a-z]+\d*)?(?:\+[0-9a-z.]+)?\s*$", re.IGNORECASE)
+
+
+def looks_like_finhack_version(out: str) -> bool:
+    """``--version`` 的输出像不像 finhack 的版本行。退出码 0 不够：``/bin/true`` 也 0，打印的是 ``true (GNU coreutils) 9.7``。"""
+    for ln in out.splitlines():
+        if _VERSION_LINE.match(ln):
+            return True
+        if re.search(r"finhack", ln, re.IGNORECASE) and re.search(r"\d+\.\d+", ln):
+            return True
+    return False
 
 
 def probe_llm(root: Path | None = None, *, online: bool = False) -> Probe:
@@ -340,17 +421,19 @@ def probe_llm(root: Path | None = None, *, online: bool = False) -> Probe:
 
 
 def run_all(finhack_bin: str | None = None,
-            finhack_server: str = DEFAULT_FINHACK_SERVER, root: Path | None = None,
+            finhack_server: str | None = None, root: Path | None = None,
             *, online: bool = False) -> list[Probe]:
-    """跑全部探测，单项异常降级为 fail（探测本身不该炸）。``root`` 给了就从它的 config.yaml 取 finhack 路径。"""
+    """跑全部探测，单项异常降级为 fail（探测本身不该炸）。``root`` 给了就从它的 config.yaml 取 finhack 路径；
+    ``finhack_server`` 不给按「环境变量 > 配置 > 缺省」解析（与 serve 进程里同值）。"""
     probes: list[Probe] = []
+    url, source = resolve_finhack_server(finhack_server, root)
     calls = [
         ("engine", True, lambda: probe_engine()),
         ("engine_seams", True, lambda: probe_seams()),
         ("task_timeout", False, probe_task_timeout),
         ("llm", True, lambda: probe_llm(root, online=online)),
         ("finhack", True, lambda: probe_finhack(finhack_bin, root)),
-        ("finhack_server", False, lambda: probe_finhack_server(finhack_server)),
+        ("finhack_server", False, lambda: probe_finhack_server(url, source=source)),
         ("analysis_python", False, probe_analysis_python),
         ("licenses", False, probe_licenses),
         ("upstream_residue", False, lambda: probe_upstream_residue(root)),

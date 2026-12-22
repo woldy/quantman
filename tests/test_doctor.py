@@ -448,3 +448,85 @@ def test_residue_verdict_reads_only_the_quantman_package_list(tmp_path, monkeypa
     monkeypatch.setattr(builtins, "__import__", guarded)
     p = doctor.probe_upstream_residue(_residue_root(tmp_path, polluted=True))
     assert p.status == "warn" and "上游角色文件 2 个" in p.detail, p.detail
+
+
+def test_finhack_version_output_must_look_like_finhack(tmp_path):
+    """`QUANTMAN_FINHACK_BIN=/bin/true` 此前照样 ✓：退出码 0 但打印的不是 finhack 的版本号，判 ✗ 并说清指向的不是 finhack。"""
+    true = shutil.which("true")
+    if true:
+        p = doctor.probe_finhack(true)
+        assert p.status == "fail" and p.required and "指向的不是 finhack" in p.detail, p.detail
+    assert doctor.looks_like_finhack_version("finhack 0.0.3.dev2")
+    assert doctor.looks_like_finhack_version("0.1.0")
+    assert doctor.looks_like_finhack_version("FinHack version 0.2.0")
+    assert not doctor.looks_like_finhack_version("true (GNU coreutils) 9.7")
+    assert not doctor.looks_like_finhack_version("")
+    fake = tmp_path / "finhack"
+    fake.write_text("#!/bin/sh\necho 'finhack 9.9.9'\n", encoding="utf-8")
+    fake.chmod(0o755)
+    assert doctor.probe_finhack(str(fake)).status == "ok"
+
+
+def test_finhack_hint_names_the_real_config_key():
+    """提示文案里的键名要和 config.yaml 里真写的一致：quantman: 节下的 finhack_bin（此前写成 finhack.bin）。"""
+    hint = doctor.probe_finhack("/nonexistent/finhack").hint
+    assert "finhack_bin" in hint and "finhack.bin" not in hint, hint
+    assert "quantman.finhack_bin" in doctor.resolve_finhack_bin.__doc__
+
+
+def test_finhack_server_address_env_overrides_config(tmp_path, monkeypatch):
+    """环境变量指向通着的服务时 doctor 不该再报配置里那个地址「不可达」：命令行 > 环境变量 > 配置 > 缺省，来源写进详情。"""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "config.yaml").write_text('quantman:\n  finhack_server: "http://127.0.0.1:6001"\n', encoding="utf-8")
+    monkeypatch.delenv(doctor.FINHACK_SERVER_ENV, raising=False)
+    assert doctor.resolve_finhack_server(root=home) == ("http://127.0.0.1:6001", "config.yaml 的 quantman.finhack_server")
+    assert doctor.resolve_finhack_server(root=tmp_path / "none") == (doctor.DEFAULT_FINHACK_SERVER, "缺省")
+    monkeypatch.setenv(doctor.FINHACK_SERVER_ENV, "http://127.0.0.1:6002")
+    assert doctor.resolve_finhack_server(root=home) == ("http://127.0.0.1:6002", doctor.FINHACK_SERVER_ENV)
+    assert doctor.resolve_finhack_server("http://127.0.0.1:9", home)[0] == "http://127.0.0.1:9", "命令行仍最优先"
+    probes = {p.name: p for p in doctor.run_all(finhack_bin="/nonexistent/finhack", root=home)}
+    assert "6002" in probes["finhack_server"].detail and doctor.FINHACK_SERVER_ENV in probes["finhack_server"].detail
+
+
+def test_finhack_server_probe_tries_5555_when_the_default_port_is_down(monkeypatch):
+    """按文档源码装的 finhack（main）缺省在 5555：5000 不通时顺手试它，并写明该把地址改成什么；别的主机 / 端口不猜。"""
+    seen = []
+
+    def fake_status(endpoint):
+        seen.append(endpoint)
+        if endpoint.startswith("http://127.0.0.1:5555/"):
+            return 200
+        raise OSError("refused")
+
+    monkeypatch.setattr(doctor, "_http_status", fake_status)
+    p = doctor.probe_finhack_server("http://127.0.0.1:5000", source="缺省")
+    assert p.status == "warn" and "http://127.0.0.1:5555 应答" in p.detail, p.detail
+    assert "QUANTMAN_FINHACK_SERVER=http://127.0.0.1:5555" in p.hint and "quantman.finhack_server" in p.hint, p.hint
+    seen.clear()
+    p = doctor.probe_finhack_server("http://10.0.0.5:6001")
+    assert p.status == "warn" and "5555" not in p.detail and seen == ["http://10.0.0.5:6001/api/vendors"], "别的端口不猜"
+
+    def all_down(endpoint):
+        raise OSError("refused")
+
+    monkeypatch.setattr(doctor, "_http_status", all_down)
+    p = doctor.probe_finhack_server("http://127.0.0.1:5000/")
+    assert p.status == "warn" and "5555 应答" not in p.detail and "finhack server run" in p.hint, "两个端口都不通：照旧说不可达"
+
+
+def test_doctor_command_names_the_broken_config_line(tmp_path, capsys):
+    """config.yaml 语法坏了：doctor 点出哪一行坏了、退出码 1（此前只说「未配置模型端点」）；探测项照跑。"""
+    from quantman import cli
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "config.yaml").write_text("server:\n  host: 127.0.0.1\n  port: 8793\n  host: 127.0.0.1: extra\n", encoding="utf-8")
+    rc = cli.main(["doctor", "--home", str(home), "--finhack-bin", "/nonexistent/finhack",
+                   "--finhack-server", "http://127.0.0.1:9"])
+    out = capsys.readouterr().out
+    assert rc == 1 and out.startswith("[✗] config") and "第 4 行" in out, out
+    assert "[!] finhack_server" in out, "探测项照跑"
+    rc = cli.main(["doctor", "--home", str(home), "--json", "--finhack-bin", "/nonexistent/finhack",
+                   "--finhack-server", "http://127.0.0.1:9"])
+    assert rc == 1 and "第 4 行" in capsys.readouterr().err, "JSON 模式：坏配置的说明走 stderr，不弄脏 JSON"

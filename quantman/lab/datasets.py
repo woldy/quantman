@@ -240,6 +240,11 @@ def _hub_layout(root: Path, errors: list[dict[str, str]]) -> list[tuple[str, dic
     base = root / "kline" / "codebased"
     try:
         names = sorted(p.name for p in base.iterdir() if p.is_dir() and not p.name.startswith("."))
+    except FileNotFoundError:
+        # 配置里的行情目录在、但不是数据中枢的布局（没有 kline/codebased）——最常见的是 init --finhack-market 指了一个
+        # 目录而 finhack 还没装、挂接点没建。这是「没有数据」不是「读不了」：不进报错行（此前总目录多一行内部路径的
+        # FileNotFoundError），权限不够这类真读不了的错误照旧点名。
+        return []
     except OSError as e:
         errors.append({"path": f"{HUB_LABEL}kline/codebased", "error": f"{type(e).__name__}: {_scrub(str(e), root)}"})
         return []

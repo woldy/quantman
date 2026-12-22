@@ -521,3 +521,24 @@ def test_cli_audit_of_a_missing_dataset_is_a_sentence_with_exit_2(tmp_path, monk
     # 真能体检的照旧出 JSON
     assert cli.main(["data", "audit", "--dataset", "open:cn_index", "--home", str(home)]) == 0
     assert '"dataset": "open:cn_index"' in capsys.readouterr().out
+
+
+def test_hub_market_dir_without_the_hub_layout_is_no_data_not_an_error(tmp_path, monkeypatch):
+    """init --finhack-market 指了一个普通目录（finhack 没装、挂接点没建）：总目录把「没有 kline/codebased」当成没有数据，
+    不再多一行内部路径的 FileNotFoundError；权限不够这类真读不了的照旧点名。"""
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    monkeypatch.setenv("QUANTMAN_MARKET_READONLY", str(plain))
+    errors: list = []
+    assert LD._hub_entries(errors) == [] and errors == []
+    locked = tmp_path / "locked" / "kline" / "codebased"
+    locked.mkdir(parents=True)
+    monkeypatch.setenv("QUANTMAN_MARKET_READONLY", str(locked.parent.parent))
+    locked.chmod(0o000)
+    try:
+        errors = []
+        LD._hub_entries(errors)
+        if os.geteuid() != 0:               # root 不受权限位约束
+            assert errors and "PermissionError" in errors[0]["error"], errors
+    finally:
+        locked.chmod(0o755)

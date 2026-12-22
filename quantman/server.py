@@ -23,12 +23,20 @@ import logging
 import os
 import re
 import stat
+import sys
 from pathlib import Path
 
 from .agent import engine_env
-from .bootstrap import CONFIG_NAME
+from .bootstrap import (
+    CONFIG_NAME,
+    MISSING,
+    ConfigError,
+    ensure_required_keys,
+    load_config_strict,
+    missing_required_keys,
+)
 from .llm import mask_key
-from .paths import data_root
+from .paths import DEFAULT_PORT, data_root, web_dist
 
 # 上游控制面（helmopc_webui.api.app）的 lifespan 里有段启动引导 opc_bootstrap.bootstrap()：把包内的岗位主
 # Skill 同步进引擎数据根、补齐上游的组织与角色定义文件、往数据根 profiles/registry.yaml 追加 team: 任务类型。
@@ -128,12 +136,42 @@ def apply_serve_env(root: Path) -> None:
     os.environ.update(serve_env(root))
 
 
+def preflight_config(root: Path) -> tuple[dict, list[str]]:
+    """serve 的配置预检（必须在导入上游控制面**之前**：它在 import 期读这份文件，坏了自己不报）。返回 (整份配置, 要打印的说明)。
+
+    1. 语法坏了 → 抛 :class:`ConfigError`（带行列号）。此前 serve 一声不吭地按上游缺省起在 127.0.0.1:8792、端出上游界面，
+       而 doctor / model show 只说「未配置模型端点」（2026-12-22 实测）；
+    2. 缺 ``server.port`` / ``server.frontend_dist`` → 补上（端口用 QuantMan 的 8793，界面按当前安装形态），说明改了什么；
+    3. 前端目录指着一个不在的目录 → 回退到包内自带的界面；本机没有可回退的 → 抛 :class:`ConfigError`，
+       不带坏路径启动（上游会端出 api-only 的上游界面，/docs 标题也是上游名）。
+    """
+    data = load_config_strict(root)
+    notes: list[str] = []
+    missing = missing_required_keys(data, root)
+    if any(key == "frontend_dist" and why != MISSING for _, key, why in missing) and web_dist() is None:
+        fe = str((data.get("server") or {}).get("frontend_dist") or "")
+        raise ConfigError(
+            f"server.frontend_dist 指着 {fe}，里面没有界面文件（index.html），本机也没有可回退的 QuantMan 界面"
+            "（web/dist 或包内 static）——带着它启动会露出上游产品的界面，拒绝启动。"
+            "构建前端（cd web && npm ci && npm run build）后重跑 `quantman init`，或 `quantman init` 改回落占位页")
+    for sec, key, val in ensure_required_keys(root, port=DEFAULT_PORT):
+        notes.append(f"config.yaml 缺 QuantMan 必需的键，已按当前安装补上：{sec}.{key} = {val}")
+    return (load_config_strict(root) if notes else data), notes
+
+
 def serve(root: Path | None = None, *, host: str | None = None, port: int | None = None) -> int:
-    """启动服务（阻塞）。未 init 过则提示并返回 2。"""
+    """启动服务（阻塞）。没 init 过 / 配置读不了 / 缺的键补不上：一句话说清、退出码 2，不带坏配置去用上游缺省。"""
     root = Path(root) if root is not None else data_root()
     if not (root / CONFIG_NAME).exists():
         print(f"{root / CONFIG_NAME} 不存在：先执行 `quantman init`", flush=True)
         return 2
+    try:
+        data, notes = preflight_config(root)
+    except ConfigError as e:
+        print(f"quantman serve：{e}", file=sys.stderr)
+        return 2
+    for n in notes:
+        print(f"[QuantMan] {n}", flush=True)
     apply_serve_env(root)
     (root / "engine_home").mkdir(parents=True, exist_ok=True)
     # 关掉上游控制面的启动引导（白标）：必须在导入控制面包、跑 lifespan 之前设，原因见 OPC_SYNC_DISABLE_ENV
@@ -146,10 +184,16 @@ def serve(root: Path | None = None, *, host: str | None = None, port: int | None
     # 必须在设好环境变量之后再导入控制面包（它的配置在导入期读取）；用正式包名、不经兼容壳
     ui = webui()
     app = importlib.import_module(f"{ui.__name__}.api.app").app
+    # /docs 与 openapi.json 的标题是上游 FastAPI 应用自带的产品名：这里装配的是 QuantMan，改这个应用对象的标题
+    # （不动上游源码）；schema 按标题缓存，清掉让它按新标题重生成
+    if isinstance(getattr(app, "title", None), str) and app.title != "QuantMan":
+        app.title = "QuantMan"
+        app.openapi_schema = None
     config_mod = importlib.import_module(f"{ui.__name__}.config")
     CONFIG, ensure_dirs = config_mod.CONFIG, config_mod.ensure_dirs
 
     ensure_dirs()
+    # 端口：命令行 > 配置里的 server.port（预检保证这个键在；缺省是 QuantMan 的 8793，不是上游的 8792）
     bind_host = host or CONFIG.server.host
     bind_port = port or CONFIG.server.port
     print(f"QuantMan → http://{bind_host}:{bind_port}（数据根 {root}）", flush=True)
@@ -162,9 +206,15 @@ def serve(root: Path | None = None, *, host: str | None = None, port: int | None
 
     datajobs.start_scheduler(root)
     auth = _UpstreamAuth(app_module=importlib.import_module(f"{ui.__name__}.api.app"), ui=ui)
+    # 自己配了 server.token 时，令牌就是那一枚：不指向不会生成的 var/server_token，401 提示给真实路径而不是占位符
+    own_token = str(((data.get("server") or {}) if isinstance(data.get("server"), dict) else {}).get("token") or "").strip()
+    token_file = root / "var" / "server_token"
+    remote_hint = ("远程访问要带访问令牌：就是 config.yaml 里 server.token 配的那一枚" if own_token
+                   else f"远程访问要带访问令牌：在跑着 QuantMan 的那台机器上执行 cat {token_file}")
     if not _is_loopback(bind_host):
-        print(f"监听 {bind_host}：非回环地址访问要带访问令牌（本机看 {root / 'var' / 'server_token'}）", flush=True)
-    uvicorn.run(TokenForRemote(app, auth), host=bind_host, port=bind_port, log_level="info")
+        where = "用的是 config.yaml 里 server.token 配的那一枚" if own_token else f"本机看 {token_file}"
+        print(f"监听 {bind_host}：非回环地址访问要带访问令牌（{where}）", flush=True)
+    uvicorn.run(TokenForRemote(app, auth, hint=remote_hint), host=bind_host, port=bind_port, log_level="info")
     return 0
 
 
@@ -243,10 +293,13 @@ class _UpstreamAuth:
 
 
 class TokenForRemote:
-    """ASGI 外层：宽限期内，非回环来源访问受保护路径必须带有效令牌或登录会话。其余原样交给上游。"""
+    """ASGI 外层：宽限期内，非回环来源访问受保护路径必须带有效令牌或登录会话。其余原样交给上游。
 
-    def __init__(self, app, auth: _UpstreamAuth) -> None:
-        self.app, self.auth = app, auth
+    ``hint`` 是 401 里给用户的下一步：serve 按数据根拼真实路径（或说明用的是配置里的 server.token），缺省文案只给直接拿这层做用例的人。
+    """
+
+    def __init__(self, app, auth: _UpstreamAuth, *, hint: str = "远程访问要带访问令牌：在跑着 QuantMan 的那台机器上执行 cat <数据根>/var/server_token") -> None:
+        self.app, self.auth, self.hint = app, auth, hint
 
     async def __call__(self, scope, receive, send) -> None:
         if scope.get("type") == "http" and _protected_path(str(scope.get("path") or "")) \
@@ -254,9 +307,7 @@ class TokenForRemote:
                 and not self.auth.authenticated(scope):
             from starlette.responses import JSONResponse
 
-            res = JSONResponse({"error": "unauthorized",
-                                "hint": "远程访问要带访问令牌：在跑着 QuantMan 的那台机器上执行 cat <数据根>/var/server_token"},
-                               status_code=401)
+            res = JSONResponse({"error": "unauthorized", "hint": self.hint}, status_code=401)
             await res(scope, receive, send)
             return
         await self.app(scope, receive, send)

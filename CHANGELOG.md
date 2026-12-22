@@ -91,6 +91,33 @@
   依赖标记，`quantman task list --data open`、任务卡徽标与文档里的数字一致。另给 7 份只写数据中枢路径的任务书补上开源数据下的
   行情位置（`data/open/<市场>/1d/`），研究任务书模板也写明两种环境下行情各在哪——此前只有开源数据的机器上，研究员要先花十来轮找路径。
 
+### Fixed — 2026-12-22：服务启动、数据根配置、finhack 探测与进程收尾
+
+- **`config.yaml` 语法坏了 `quantman serve` 不报错**：上游控制面解析失败时静默按自己的缺省起在 `127.0.0.1:8792`、首页是上游产品的界面，
+  `doctor` / `model show` 只说「未配置模型端点」。现在 `serve` 在导入控制面之前严格解析配置，说清哪一行坏了、退出码 2；`doctor` 把坏配置
+  作为必需项点名并退出码 1；`init` 不往坏文件上叠、原样留着并说明。
+- **照文档手写的最小配置少了 `server.frontend_dist`，起服是上游界面**：`serve` / `init` 发现缺 QuantMan 必需的键（`server.frontend_dist`、
+  `server.port`）时按当前安装形态补上并打印改了什么，别的一个字不动；端口缺省在代码里也定死为 `quantman.paths.DEFAULT_PORT`（8793），
+  不再落到上游的 8792。
+- **前端目录指向不在的目录时露出上游品牌**：`serve` 回退到包内自带的界面，本机没有可回退的就明确报错、不起服；`/docs` 与 `openapi.json`
+  的标题改成 QuantMan（此前是上游产品名）。
+- **自己配了 `server.token` 仍提示去看不会生成的令牌文件、401 提示里是字面 `<数据根>`**：启动行与 401 提示改为「用的是 config.yaml 里
+  `server.token` 配的那一枚」；没配时提示给本机真实路径。
+- **`quantman init --finhack-bin …` 在数据根已有 `config.yaml` 时不写入**（「已存在，未改动」，`doctor` 照旧找不到 finhack）：显式给了
+  `--finhack-bin` / `--finhack-server` / `--finhack-market` / `--panel` 时写进已有配置并打印改了什么，其它键不动。`finhack_bin` 此前写进文件的
+  是空串，现在 init 探测到就写路径；面板挂接后写挂接点。
+- **`quantman doctor` 对不是 finhack 的可执行文件也打 ✓**（`QUANTMAN_FINHACK_BIN=/bin/true`）：`--version` 的输出不像 finhack 版本号就判 ✗
+  并说清指向的不是 finhack；提示文案里的键名改成 config.yaml 里真实的 `quantman.finhack_bin`（此前写成 `finhack.bin`）。
+- **`doctor` 只读 `config.yaml`、`tools doctor` 固定报 5000**：两处都按「命令行 > 环境变量 `QUANTMAN_FINHACK_SERVER` > 配置 > 缺省」解析同一个
+  地址，详情里写明来自哪一层。配的 `5000` 不通时顺手试 `5555`（源码 `main` 的 `finhack server run` 缺省端口；镜像钉住的 `0.0.3.dev2` 是 5000），
+  通了就提示该把地址改成什么。
+- **进程收尾两处**：`terminate_group()` 在组长先被 SIGTERM 杀掉后不再升级 SIGKILL，拦了 SIGTERM 的同组子进程残留——现在等完宽限期后对整个
+  进程组 SIGKILL；`alive()` 把僵尸进程当成还在、`wait_until_gone` 等满超时——僵尸现在不算在。
+- **数据集总目录多一行内部路径的报错**：`init --finhack-market` 指的目录没有数据中枢布局（finhack 没装、挂接点没建）时，
+  「行情目录不存在」当成没有数据，不再进「读不了」一栏（权限不够这类真读不了的照旧点名）。
+- **配置文档**：写清哪些键手改后立即生效、哪些要重启；键表标明哪些由 `init` 写入、哪些按需手写；缺省列改成真实写入值；示例改成一份
+  真能用的最小配置；`QUANTMAN_FINHACK_SERVER` 的说明在配置页与安装页同步。
+
 ## [0.1.4] — 2026-12-22
 
 > 数据与文件管理（下载任务、数据集总目录、全局文件管理、两个新页面）；总目录提速与配置并发写入的修复；依赖更新

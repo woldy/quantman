@@ -58,7 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--home", help="数据根（缺省 QUANTMAN_HOME 或 ~/.quantman）")
     p.add_argument("--port", type=int, default=DEFAULT_PORT, help="dashboard 端口（缺省 %(default)s）")
     p.add_argument("--finhack-bin", help="finhack 可执行文件路径（缺省自动探测）")
-    p.add_argument("--finhack-server", default=DEFAULT_FINHACK_SERVER)
+    p.add_argument("--finhack-server", default=None)
     p.add_argument("--finhack-market",
                    help="只读挂接的行情目录（不传就不挂；没有数据中枢时行情走开源数据 fetch-open）")
     p.add_argument("--force", action="store_true", help="重写 config.yaml")
@@ -2034,6 +2034,13 @@ def _tools_cmd(args: argparse.Namespace) -> int:
             print(f"{e['name']:15s} {e['type']:7s} {e.get('access', '?'):2s}  {e.get('description', '')}")
         return 0
     if args.tcmd == "doctor":
+        from .doctor import resolve_finhack_server
+
+        # finhack-server 这一条登记写死的是 5000：体检时按「环境变量 > 配置 > 缺省」换成实际地址，与 `quantman doctor` 同口径
+        url, _source = resolve_finhack_server()
+        for entry in entries:
+            if entry.get("type") == "http" and entry.get("name") == "finhack-server":
+                entry["url"] = url
         statuses = t.doctor(entries, finhack_bin=getattr(args, "finhack_bin", None))
         print(t.to_json(statuses) if args.json else t.render(statuses, show_version=True))
         return t.exit_code(statuses)
@@ -2070,18 +2077,28 @@ def _dispatch(argv: list[str] | None = None) -> int:
         build_parser().print_help()
         return 2
     if args.cmd == "doctor":
-        from .bootstrap import read_config
+        from .bootstrap import CONFIG_NAME, ConfigError, load_config_strict
 
         # 这里不要再写 `from .paths import data_root`：模块顶部已经导入过，函数内再导入一次会让 data_root 成为
         # 整个 main() 的局部名——没走到这个分支的命令（如 research）取到的是未赋值的局部变量，直接 Traceback
         # （2026-12-20 复核 N0：不带 --home 的 quantman research 一律 UnboundLocalError）
-        cfg = read_config(_home(args) or data_root())
-        server = (args.finhack_server or str(cfg.get("finhack_server") or "").strip()
-                  or DEFAULT_FINHACK_SERVER)
-        probes = run_all(finhack_bin=args.finhack_bin, finhack_server=server, root=_home(args),
+        # 配置语法坏了：上游自己解析失败时静默按缺省启动，这里必须点出哪一行坏了（探测项照跑，退出码 1）
+        broken = ""
+        if ((_home(args) or data_root()) / CONFIG_NAME).is_file():
+            try:
+                load_config_strict(_home(args) or data_root())
+            except ConfigError as e:
+                broken = str(e)
+        if broken and not args.json:
+            print(f"[✗] config          必需  {broken}")
+        elif broken:
+            print(f"quantman doctor：{broken}", file=sys.stderr)
+        # finhack 服务地址由 run_all 按「命令行 > 环境变量 > 配置 > 缺省」解析（与 serve 进程里同值；此前只读 config.yaml）——
+        # 这里不要再先解析一遍再传下去：传下去的地址会被当成「命令行给的」，来源就标错了
+        probes = run_all(finhack_bin=args.finhack_bin, finhack_server=args.finhack_server, root=_home(args),
                          online=getattr(args, "online", False))
         print(render_json(probes) if args.json else render_text(probes))
-        return exit_code(probes)
+        return 1 if broken else exit_code(probes)
     if args.cmd == "init":
         from .bootstrap import init
 
@@ -2090,7 +2107,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
                    force=args.force, skip_finhack=args.skip_finhack, panel=args.panel,
                    private_dirs=args.private_dir)
         print(rep.summary())
-        return 1 if any("失败" in w for w in rep.warnings) else 0
+        return 1 if (any("失败" in w for w in rep.warnings) or rep.config_broken) else 0
     if args.cmd in ("serve", "web"):
         from .server import serve
 
