@@ -125,6 +125,8 @@ def test_every_lab_command_in_the_docs_only_uses_params_its_action_reads():
                     params = json.loads(body)
                 except ValueError:  # 文档里的省略写法（…、<占位>）
                     continue
+                if recipe not in ENTRY.RECIPES:
+                    continue          # 文档里故意写错的配方名（quantman lab nope：让人看报错里列出的配方清单）
                 bad = ENTRY.unknown_params(importlib.import_module(ENTRY.RECIPES[recipe]), params)
                 assert not bad, f"{doc.name}：{recipe} {params} 里有这个 action 不读的参数 {bad}"
                 seen += 1
