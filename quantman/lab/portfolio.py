@@ -83,7 +83,10 @@ def metrics(rets, periods_per_year: int | None = None, rf: float = 0.0) -> dict:
     downside = r[ex < 0]
     sd_down = _sd(downside)
     sortino = float(ex.mean() * ppy / (sd_down * math.sqrt(ppy))) if sd_down > 0 else None
-    dd = nav / nav.cummax() - 1.0
+    # 回撤的历史峰值含起点净值 1.0（empyrical / quantstats 同口径）：cummax 不含起点时，序列开头的亏损不算回撤——
+    # 样本外首期 −30% 的回测此前报 −1%（2026-12-22 净室复查 D12-01；performance stats 先修了，这里下沉到 metrics，
+    # backtest / nested_cv / optimize 的 in_sample 与卡玛一起跟着对）
+    dd = nav / nav.cummax().clip(lower=1.0) - 1.0
     mdd = float(dd.min())
     var95 = float(-np.percentile(r, 5))
     # CVaR：95% 分位以外的平均损失。全为正收益时 5% 分位是正的、VaR 为负（= 该置信度下没有损失），
@@ -344,8 +347,9 @@ def _cdar_of(R: np.ndarray, w: np.ndarray, beta: float) -> float:
 
 
 def _max_drawdown_of(R: np.ndarray, w: np.ndarray) -> float:
+    """复利净值的最大回撤，历史峰值含起点净值 1.0（与 ``metrics`` 同口径）。"""
     nav = np.cumprod(1.0 + R @ w)
-    return float((nav / np.maximum.accumulate(nav) - 1.0).min())
+    return float((nav / np.maximum.accumulate(np.maximum(nav, 1.0)) - 1.0).min())
 
 
 def cvar_weights(R: np.ndarray, lb: float = 0.0, ub: float = 1.0, beta: float = 0.95) -> tuple[np.ndarray, str]:

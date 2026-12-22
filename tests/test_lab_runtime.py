@@ -292,8 +292,8 @@ def test_unknown_params_are_rejected_by_the_entry_not_ignored(tmp_path):
     assert rc == 1 and "action 须是" in data["error"], "action 本身不认识：交给配方报它认哪些 action"
     rc, data = run("pricing", PAYOFF)
     assert rc == 0 and data["breakevens"] == pytest.approx([2.57]), "登记过的参数照常通过"
-    # 没登记参数面的配方不查——不替别的配方猜它的参数面（signals 的 names 别名是产品取舍，见派单回复）
-    assert unknown_params(SG, {"action": "indicators", "file": "x.csv", "names": ["boll(20,2)"]}) == []
+    # 没手工登记参数面的配方按源码静态读出（D2b-11 第二轮）：signals 的 indicators 只读 indicators / specs，names 此前被静默忽略
+    assert unknown_params(SG, {"action": "indicators", "file": "x.csv", "names": ["boll(20,2)"]}) == ["names"]
     assert set(PR.KNOWN_PARAMS) == {"price", "implied_vol", "surface", "sabr", "bond", "curve", "payoff"}
     assert set(PF.KNOWN_PARAMS) == {"stats", "tearsheet"}
 

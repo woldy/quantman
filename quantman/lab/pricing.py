@@ -229,9 +229,12 @@ def implied_vol(price, S, K, T, r, q, kind: str, *, lo: float = 1e-6, hi: float 
         return float("nan"), f"价格 {price} 高于无套利上界 {upper:.6g}（检查标的价格、合约单位与分红假设）"
     f = lambda s: bs_price(S, K, T, r, q, s, kind) - price  # noqa: E731
     if price <= lower + tol_p or price >= upper - tol_p:
-        # 贴边的价格：只在端点有解，按数值稳定性给出区间端点并说明
-        return (lo, "价格贴近无套利边界，隐含波动率取数值下限") if price <= lower + tol_p else (
-            hi, "价格贴近无套利上界，隐含波动率取数值上限")
+        # 贴边的价格：只在端点有解，按数值稳定性给出区间端点并说明。容差写回输出——判「贴」的尺度是数值容差 1e-8×max(S,K)
+        # （S=K=100 时时间价值 ≤ 1e-6），不是报价的最小价位（那是 surface / chain 的 iv_vector 的口径）
+        return ((lo, f"价格贴近无套利边界：离下界 {price - lower:.3g}，不超过容差 {tol_p:.3g}（1e-8×max(S,K)），"
+                     f"隐含波动率取数值下限 {lo:g}") if price <= lower + tol_p else
+                (hi, f"价格贴近无套利上界：离上界 {upper - price:.3g}，不超过容差 {tol_p:.3g}（1e-8×max(S,K)），"
+                     f"隐含波动率取数值上限 {hi:g}"))
     a, b = lo, hi
     if f(a) > 0 or f(b) < 0:
         return float("nan"), f"波动率区间 [{lo}, {hi}] 内无解"

@@ -25,14 +25,27 @@ from alphalens.performance import (
 from alphalens.utils import get_clean_factor_and_forward_returns
 
 
+def _day(idx) -> pd.DatetimeIndex:
+    """日期键归一到交易日：去时区（留墙钟时间）、去时刻。
+
+    真实行情导出的日期常带收盘时刻（16:00:00）或 +08:00 时区：两边的日期键只要有一边是 YYYY-MM-DD，逐日 IC 就全部错位
+    （only_ours = only_ref = 全部日期、max_abs_diff 为 null），汇总数却对得上（2026-12-22 净室复查 D12-06）。
+    """
+    idx = pd.DatetimeIndex(idx)
+    if idx.tz is not None:
+        idx = idx.tz_localize(None)
+    return idx.normalize()
+
+
 def main() -> int:
     raw = sys.argv[1]
     spec = json.loads(raw) if raw.lstrip().startswith("{") else json.loads(open(raw, encoding="utf-8").read())  # 内联 JSON 或文件路径
     prices = pd.read_csv(spec["prices"], index_col=0, parse_dates=True)
+    prices.index = _day(prices.index)
     fd_in = pd.read_csv(spec["factor"])
     factor = pd.Series(
         fd_in["factor"].to_numpy(),
-        index=pd.MultiIndex.from_arrays([pd.to_datetime(fd_in["date"]), fd_in["code"].astype(str)],
+        index=pd.MultiIndex.from_arrays([_day(pd.to_datetime(fd_in["date"])), fd_in["code"].astype(str)],
                                         names=["date", "asset"]))
     shifted = prices.shift(-int(spec["lag"]))
     fd = get_clean_factor_and_forward_returns(factor, shifted, periods=tuple(spec["periods"]),
@@ -43,8 +56,9 @@ def main() -> int:
     daily = {}
     for col, mine in (spec.get("ours_ic") or {}).items():
         ours = pd.Series([np.nan if v is None else float(v) for v in mine["values"]],
-                         index=pd.to_datetime(mine["dates"]), dtype=float)
+                         index=_day(pd.to_datetime(mine["dates"])), dtype=float)
         theirs = ic[str(col) + "D"] if str(col) + "D" in ic.columns else pd.Series(dtype=float)
+        theirs.index = _day(theirs.index)
         both = pd.concat([ours.rename("ours"), theirs.rename("ref")], axis=1)
         d = (both["ours"] - both["ref"]).abs()
         daily[str(col) + "D"] = {"max_abs_diff": (float(d.max()) if d.notna().any() else None),

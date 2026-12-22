@@ -392,6 +392,10 @@ def greeks(params: dict, cwd: Path) -> dict:
     """给期权链逐行加 delta / gamma / vega / theta（BS，用链里的 iv）。"""
     from .pricing import bs_greeks
 
+    if not params.get("file"):
+        # 先校验再取值：不给 file 时 read_input 会去检查工作目录本身，报「输入文件不存在：<工作目录>」（净室复查 D2b-12）
+        raise LabError("greeks 需要 file：期权链行情 CSV / parquet（action=chain 的输出；至少要有 date、cp、strike、expiry、"
+                       "opt_close、underlying、T、iv）")
     p = read_input(str(params.get("file") or ""), cwd)
     df = pd.read_parquet(p) if str(p).endswith(".parquet") else pd.read_csv(p)
     need = {"date", "cp", "strike", "expiry", "opt_close", "underlying", "T", "iv"}
@@ -448,6 +452,9 @@ def strategy(params: dict, cwd: Path) -> dict:
     legs_tpl = [(k, q, m) for k, q, m in STRATEGIES[name]]
     for k, q, m in (params.get("legs") or []):  # 允许自定义腿：[[kind, qty, moneyness], …]
         legs_tpl.append((str(k), int(q), float(m)))
+    if not params.get("file"):
+        raise LabError("strategy 需要 file：期权链行情 CSV / parquet（action=chain 的输出；至少要有 date、cp、strike、expiry、"
+                       "opt_close、underlying）")
     p = read_input(str(params.get("file") or ""), cwd)
     df = pd.read_parquet(p) if str(p).endswith(".parquet") else pd.read_csv(p)
     need = {"date", "cp", "strike", "expiry", "opt_close", "underlying"}
