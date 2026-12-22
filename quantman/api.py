@@ -196,21 +196,35 @@ def llm_endpoint_test(name: str) -> dict[str, Any]:
             "hint": res.hint, "endpoint": ep.masked()}
 
 
+def _engine_not_configured() -> dict[str, Any]:
+    """没配内置回测引擎时反代接口的答复（200，不是 503）。"""
+    return {"unavailable": True,
+            "reason": "这台机器没有配置内置回测引擎（没找到 finhack 可执行文件）——没有可查的原始记录",
+            "hint": "pip 安装不带引擎，属预期：不影响研究记录与数据地图。要回测类任务见 docs/finhack-environment.md，或用带引擎的 Docker 镜像"}
+
+
 @router.get("/finhack/{path:path}")
 def finhack_proxy(path: str) -> Any:
     """只读反代 finhack 自带 HTTP 服务：/api/qm/finhack/vendors → finhack /api/vendors。
 
     只放行 GET 与只读端点（与 FinhackAPI 工具同一套白名单）；触发类与删除类一律 400，
     服务不可达 503 并带修复提示。
+    没配引擎（这台机器上找不到 finhack 可执行文件）不是请求失败：回 200 与 ``unavailable: true`` 的说明，
+    不去打必然失败的服务请求——pip 安装本就不带引擎，此前每次打开「原始记录」控制台都多一条 503（2026-12-22 净室实测）。
     """
     from . import finhack as fh
+    from .doctor import resolve_finhack_bin
 
     try:
-        return fh.api_get("/api/" + path.lstrip("/"),
-                          base_url=os.environ.get(_FINHACK_ENV, _FINHACK_DEFAULT))
+        target = fh.check_read_path("/api/" + path.lstrip("/"))
     except fh.FinhackError as e:
-        raise HTTPException(status_code=503 if "不可达" in str(e) else 400,
-                            detail=str(e)) from None
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    if resolve_finhack_bin() is None:
+        return _engine_not_configured()
+    try:
+        return fh.api_get(target, base_url=os.environ.get(_FINHACK_ENV, _FINHACK_DEFAULT))
+    except fh.FinhackError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from None
 
 
 # ---------------------------------------------------------------- 研究任务：任务库 / 下发 / 运行记录

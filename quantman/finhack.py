@@ -236,17 +236,26 @@ API_READ_PREFIXES = ("/api/markets", "/api/factors", "/api/factor_data", "/api/f
                      "/api/data_detail", "/api/check_report", "/api/vendors", "/api/task/")
 
 
-def api_get(path: str, *, base_url: str = "http://127.0.0.1:5000", timeout: float = HTTP_TIMEOUT_S) -> dict:
-    """调 finhack 自带 HTTP 接口的只读端点。只放行 GET 且只读前缀；写接口一律拒绝。"""
+def check_read_path(path: str) -> str:
+    """只读通道的路径规矩（只放行 GET 且只读前缀；写接口一律拒绝）：通过就回补了前导斜杠的路径。
+
+    反代接口在「这台机器配没配引擎」之前先查它——没配引擎时非只读路径仍应被拒，而不是被当成「不可用」放过去。
+    """
     if not path.startswith("/"):
         path = "/" + path
-    base = base_url.rstrip("/")
     if not path.startswith(API_READ_PREFIXES):
         raise FinhackError(f"只放行只读端点（{'、'.join(API_READ_PREFIXES[:4])} …），拒绝：{path}")
     # 纵深防御：白名单之外再拦一道触发/删除类路径（run/*、*delete*）
     bare = path.split("?", 1)[0].lower()
     if "/run/" in bare or "delete" in bare:
         raise FinhackError(f"只读通道不接受触发或删除类端点：{path}")
+    return path
+
+
+def api_get(path: str, *, base_url: str = "http://127.0.0.1:5000", timeout: float = HTTP_TIMEOUT_S) -> dict:
+    """调 finhack 自带 HTTP 接口的只读端点（路径规矩见 :func:`check_read_path`）。"""
+    path = check_read_path(path)
+    base = base_url.rstrip("/")
     try:
         # 本机服务不走系统代理
         with build_opener(ProxyHandler({})).open(base + path, timeout=timeout) as resp:

@@ -70,10 +70,25 @@ with TestClient(app, base_url="http://127.0.0.1:8793") as c:
     out["config"] = [r.status_code, r.json().get("trading")]
     r = c.get("/api/qm/finhack/run/backtest")
     out["proxy_write"] = r.status_code
-    r = c.get("/api/qm/finhack/vendors")
-    out["proxy_down"] = [r.status_code, "finhack server run" in r.text]
     r = c.get("/api/qm/finhack/backtest_pkl")
     out["proxy_delete"] = r.status_code
+    # 反代的三种状态（按「这台机器配没配引擎」分开，不靠跑测试的机器上有没有 finhack）：
+    #   没配 → 200 + unavailable: true（不是 503：pip 安装不带引擎是常态，页面不该每次展开都出一条报错）；非只读路径照样 400
+    #   配了、服务没起 → 503 并带修复提示
+    from unittest.mock import patch as _patch
+
+    from quantman import doctor
+
+    with _patch.object(doctor, "resolve_finhack_bin", lambda *a, **k: None):
+        r = c.get("/api/qm/finhack/vendors")
+        out["proxy_unconfigured"] = [r.status_code, r.json()]
+        r = c.get("/api/qm/finhack/data_coverage")
+        out["proxy_unconfigured2"] = r.status_code
+        r = c.get("/api/qm/finhack/run/backtest")
+        out["proxy_write_unconfigured"] = r.status_code
+    with _patch.object(doctor, "resolve_finhack_bin", lambda *a, **k: "/opt/fh/bin/finhack"):
+        r = c.get("/api/qm/finhack/vendors")
+        out["proxy_down"] = [r.status_code, "finhack server run" in r.text]
     # 建会话会渲染工作区宪法模板并解析角色档案：数据根必须自带这些行为类资产
     # （pip 安装的引擎不随包带 prompts/ 与 profiles/，缺了在这一步 500）
     r = c.post("/api/sessions", json={"title": "wiring probe", "first_message": "probe",
@@ -292,6 +307,13 @@ def test_finhack_proxy_is_read_only_and_gives_fix_hint(wired):
     assert wired["proxy_write"] == 400
     assert wired["proxy_delete"] == 400
     assert wired["proxy_down"] == [503, True]
+
+
+def test_finhack_proxy_says_not_configured_instead_of_503(wired):
+    """没配内置回测引擎（pip 安装的常态）：回 200 与一句说明，不去打必然失败的服务请求；非只读路径仍被拒。"""
+    status, body = wired["proxy_unconfigured"]
+    assert status == 200 and body.get("unavailable") is True and "没找到 finhack" in body["reason"] and "hint" in body
+    assert wired["proxy_unconfigured2"] == 200 and wired["proxy_write_unconfigured"] == 400
 
 
 def test_index_and_deeplink_serve_quantman_placeholder_never_upstream(wired):

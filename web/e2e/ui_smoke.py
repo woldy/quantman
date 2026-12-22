@@ -6,7 +6,7 @@
   任务清单与产物 → 产物预览 → 刷新后历史回看仍在 → 审批卡（拒绝）→ 另开一个「先出计划」的会话 → 计划卡（改选项、
   批准执行）→ 任务库：任务书按领域分组、可读、预置研究在运行记录里 → 研究详情（统一详情头；结果 / 过程 / 证据 / 文件，
   研报可预览）→ 从页面下发一个只读任务并看到它结束 → 按问题（问题详情是路由，刷新还在）→ 案例看法 →
-  旧的 #/backtests 落到「它能做什么」页尾的原始记录 → 数据（数据集总目录如实；下载任务：建、立即运行、看到失败的如实记录、
+  旧的 #/backtests 落到「它能做什么」页尾的原始记录（没配内置引擎时展开是一句说明、不是 503）→ 数据（数据集总目录如实；下载任务：建、立即运行、看到失败的如实记录、
   改、停 / 开定时、删）→ 文件（系统文件不出现；上传进数据区、检索、删除进回收站、恢复）。并检查各页可见文案不含上游品牌（只允许 powered by HelmOPC）。
 
 fake 引擎由控制文件驱动（HELMOPC_FAKE_DIR）：todos / tools / reply，脚本在流程中写入与删除。
@@ -530,8 +530,25 @@ with sync_playwright() as p:
         page.wait_for_selector("details[data-raw=factors]:not([open])", timeout=10000)
         page.wait_for_selector("nav.nav a.active:has-text('它能做什么')", timeout=10000)
         report["legacy_raw_routes"] = "原始数据" not in page.inner_text("nav.nav")
+        # 没配内置引擎（源码检出 / pip 安装就是这样）：展开「数据覆盖」是一句说明，接口不回 5xx
+        # （2026-12-22 净室实测：每次展开控制台一条 503）。配了引擎的机器上是一张表——两种都不该有 4xx / 5xx。
+        bad: list = []
+        page.on("response", lambda r: bad.append((r.status, r.url)) if "/api/qm/finhack/" in r.url and r.status >= 400 else None)
+        page.click("details[data-raw=data] summary")
+        # 等它取完：一句说明、一张表、或一条错误提示，三者之一出现（骨架屏还在就不算）
+        page.wait_for_function(
+            "() => { const d = document.querySelector('details[data-raw=data]'); if (!d || !d.open) return false;"
+            " if (d.querySelector('.skel')) return false;"
+            " return d.innerText.includes('没有配置内置回测引擎') || !!d.querySelector('table') || !!d.querySelector('.error'); }",
+            timeout=10000)
+        raw_txt = page.inner_text("details[data-raw=data]")
+        report["raw_records_no_503"] = (not bad) and ("没有配置内置回测引擎" in raw_txt
+                                                       or page.locator("details[data-raw=data] table").count() == 1)
+        if bad:
+            report["raw_records_bad_responses"] = bad[:3]
     except Exception as e:  # noqa: BLE001
         report["legacy_raw_routes"] = False
+        report.setdefault("raw_records_no_503", False)
         report["legacy_raw_error"] = str(e)[:300]
 
     # ---- 数据：数据集总目录（有数据就列、没有数值栈就如实说）→ 下载任务：建 → 立即运行 → 失败如实入账 → 改 → 停 / 开定时 → 删
@@ -639,7 +656,7 @@ checks = [
     "plan_card_seen", "plan_card_gone", "plan_exec_turn_done", "task_library_listed", "task_brief_readable", "task_brief_kind_badge",
     "tasks_page_has_no_runs_table", "tasks_open_data_badge",
     "studies_system_hidden", "studies_has_search", "studies_view_tabs", "nav_no_raw_engine_entries", "nav_single_studies_entry",
-    "session_detail_head", "run_detail_head", "topic_detail_route", "topic_detail_head", "cases_view_url", "legacy_raw_routes",
+    "session_detail_head", "run_detail_head", "topic_detail_route", "topic_detail_head", "cases_view_url", "legacy_raw_routes", "raw_records_no_503",
     "context_tab", "ask_banner", "endpoint_error_notice", "endpoint_error_badge", "lessons_page", "pool_section", "bench_page", "topics_page", "evidence_verify",
     "run_drawer_result", "run_drawer_steps", "run_drawer_evidence", "research_artifacts_seen",
     "launch_running_card", "launch_log_button", "launch_finished",

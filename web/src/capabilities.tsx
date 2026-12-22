@@ -21,18 +21,28 @@ const RAW: { id: RawId; title: string; what: string; path: string; hint: string 
     hint: '引擎眼里的数据覆盖。QuantMan 的数据地图（本页「数据」一节）才是给研究者看的那一份。' },
 ]
 
+// 接口在「没配引擎」时回 200 与 unavailable: true（不是 503）——那不是请求失败，是一句说明
+type MaybeUnavailable = { unavailable?: boolean; reason?: string; hint?: string }
+
 function RawTable({ path, hint }: { path: string; hint: string }): ReactNode {
-  const q = useApi<unknown>(path)
+  const q = useApi<MaybeUnavailable>(path)
+  const missing = q.data !== null && q.data.unavailable === true
   return (
     <div style={{ display: 'grid', gap: 8 }}>
       <p className="muted small" style={{ margin: 0 }}>{hint}</p>
       <ErrorNote error={q.error} />
+      {missing && (
+        <p className="muted small" style={{ margin: 0 }}>
+          没有配置内置回测引擎——这台机器上没有可查的原始记录（pip 安装不带引擎，属预期，不影响研究记录与数据地图）。
+          <code>quantman doctor</code> 的 finhack 一项写着怎么装。
+        </p>
+      )}
       {q.error && (
         <p className="muted small" style={{ margin: 0 }}>
           内置回测引擎的 HTTP 服务不可达——没装引擎，或引擎服务没起。这不影响看研究记录；<code>quantman doctor</code> 会说明具体缺什么。
         </p>
       )}
-      {q.data !== null && <DataTable data={q.data} />}
+      {q.data !== null && !missing && <DataTable data={q.data} />}
       {q.data === null && !q.error && <p className="skel" style={{ margin: 0 }}>读取中…</p>}
     </div>
   )
