@@ -205,12 +205,12 @@ def _engine_not_configured() -> dict[str, Any]:
 
 @router.get("/finhack/{path:path}")
 def finhack_proxy(path: str) -> Any:
-    """只读反代 finhack 自带 HTTP 服务：/api/qm/finhack/vendors → finhack /api/vendors。
+    """只读反代 finhack 自带 HTTP 服务：/api/qm/finhack/vendors → finhack /api/vendors。只放行只读前缀（/api/markets、
+    /api/factors、/api/backtests、/api/vendors 等，与 FinhackAPI 工具同一套白名单），触发类与删除类一律 400；配了引擎而服务
+    不可达才 503。没配内置引擎（pip 安装的常态：找不到 finhack 可执行文件）回 200 与 ``unavailable: true`` 的说明，不是 503。
 
-    只放行 GET 与只读端点（与 FinhackAPI 工具同一套白名单）；触发类与删除类一律 400，
-    服务不可达 503 并带修复提示。
-    没配引擎（这台机器上找不到 finhack 可执行文件）不是请求失败：回 200 与 ``unavailable: true`` 的说明，
-    不去打必然失败的服务请求——pip 安装本就不带引擎，此前每次打开「原始记录」控制台都多一条 503（2026-12-22 净室实测）。
+    为什么不是 503：这台机器上找不到 finhack 可执行文件时，每次打开「原始记录」控制台都多一条 503（2026-12-22 净室实测）；
+    pip 安装本就不带引擎，页面拿到说明就好，不去打必然失败的服务请求。
     """
     from . import finhack as fh
     from .doctor import resolve_finhack_bin
@@ -328,6 +328,7 @@ def cancel_task_run(token: str) -> dict[str, Any]:
 @router.get("/research")
 def research_runs(limit: int = 8, gate: int = 0) -> dict[str, Any]:
     """研究运行（命令行与网页下发的都在内）：结果、轮次、token；``gate=1`` 时带门禁结论。
+    ``when`` 是这次研究开始的时间，带时区的 ISO 8601（此前是 ``MM-DD HH:MM`` 这种不带年份与时区的短格式，与约定不符；dashboard 不读这个字段）。
 
     门禁核对要读回测结果文件（每个一两秒），页面轮询不带，需要时单独请求。
     """
@@ -341,7 +342,8 @@ def research_runs(limit: int = 8, gate: int = 0) -> dict[str, Any]:
     return {
         "total": len(load_runs()),
         "runs": [{
-            "name": r.name, "when": r.when, "finished_at": r.finished_at, "result": r.subtype or "-",
+            # when 给带时区的完整时间：RunInfo.when 是给命令行列表对齐列用的短格式（不带年份与时区），不符合接口约定
+            "name": r.name, "when": r.started_at, "finished_at": r.finished_at, "result": r.subtype or "-",
             "rounds": r.rounds, "turns": r.turns, "input_tokens": r.input_tokens, "output_tokens": r.output_tokens,
             "cache_read_tokens": r.cache_read_tokens, "duration_s": r.duration_s,
             "workspace": str(r.workspace), "slug": r.slug,
@@ -378,7 +380,8 @@ def compare_runs(slugs: str) -> dict[str, Any]:
 
 @router.get("/runs/{slug}")
 def run_detail(slug: str) -> dict[str, Any]:
-    """一次研究的过程时间线、声明与证据、各道门的结果、产物清单。slug 不合法或不存在返回 404。"""
+    """一次研究的过程时间线、声明与证据、各道门的结果、产物清单。slug 不合法或不存在返回 404。
+    ``running`` / ``steer_pending`` 与 ``/runs/{slug}/steer`` 同一判据（控制面下发、此刻在跑的才算在跑）。"""
     from . import runs as rw
 
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", slug):
@@ -391,7 +394,8 @@ def run_detail(slug: str) -> dict[str, Any]:
 
 @router.get("/capabilities")
 def capabilities() -> dict[str, Any]:
-    """QuantMan 会什么：工具矩阵、工作流与门禁、技能、数字员工、数据地图、运行环境（慢的两块首屏可能「加载中」）。"""
+    """QuantMan 会什么：工具矩阵、工作流与门禁、技能、数字员工、数据地图、运行环境。慢的两块（数据地图、运行环境）在后台算：
+    就绪前回 ``status: loading``，超过 60 秒算不出来回 ``status: error`` 与原因，不会永久「加载中」。"""
     from . import capabilities as cap
 
     return cap.capabilities()
@@ -430,7 +434,7 @@ def save_run_as_task(slug: str, body: dict[str, Any] | None = None) -> dict[str,
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / f"{tid}.md"
     if dest.exists() and not body_in.get("overwrite"):
-        raise HTTPException(status_code=409, detail=f"{dest} 已存在；要覆盖请带 overwrite=true")
+        raise HTTPException(status_code=409, detail=f"任务书 {tk.TASKS_DIR}/{dest.name} 已存在；要覆盖请带 overwrite=true")
     points = "\n".join(f"{i + 1}. {p}" for i, p in enumerate((d.get("points") or [])[:3]))
     brief = str(d.get("brief") or "").strip()
     body_md = (brief or "（这次研究没有留任务书，下面是它跑出来的结论，照着复现一遍）")
@@ -461,7 +465,7 @@ def save_run_as_task(slug: str, body: dict[str, Any] | None = None) -> dict[str,
 
 @router.delete("/runs/{slug}")
 def delete_run(slug: str) -> dict[str, Any]:
-    """删一次研究：**移进 ``research/.trash/`` 而不是真删**（可手工捞回），在跑的拒。
+    """删一次研究：**移进 ``research/.trash/`` 而不是真删**（可手工捞回）；控制面下发的任务还在跑时拒绝（409，先到「任务运行」里取消）。
 
     「任务多了怎么管」的第一条就是能删——但量化研究的产物是证据链，真删不可逆；
     进回收站既让列表干净，又留一条反悔的路。
@@ -469,15 +473,16 @@ def delete_run(slug: str) -> dict[str, Any]:
     import time as _time
 
     from . import research_files as rf
-    from .launcher import launches as list_launches
     from .paths import data_root
 
     base = data_root() / "research"
     ws = rf.workspace(base, slug)
     if ws is None:
         raise HTTPException(status_code=404, detail="没有这个研究工作区")
-    if any(x.running and Path(x.log).parent == base for x in list_launches()) and _ws_running(slug):
-        raise HTTPException(status_code=409, detail="这个研究还在跑，先取消再删")
+    # 在跑的判据与插话接口同一处（_ws_running）。此前这里还多了一个「下发日志落在研究目录下」的条件：日志在 var/task-runs/ 下，
+    # 恒不相等——守卫恒为假，在跑的研究照样被挪进回收站，引擎还在往被挪走的目录里写（2026-12-22 净室实测）
+    if _ws_running(slug):
+        raise HTTPException(status_code=409, detail="这个研究还在跑，先取消再删（控制面「任务运行」里取消，或等它结束）")
     trash = base / ".trash"
     trash.mkdir(parents=True, exist_ok=True)
     dest = trash / f"{slug}-{_time.strftime('%Y%m%d-%H%M%S')}"
@@ -486,21 +491,16 @@ def delete_run(slug: str) -> dict[str, Any]:
 
 
 def _ws_running(slug: str) -> bool:
-    """这次研究是否正由控制面下发着在跑：下发令牌是 ``<YYYYMMDD-HHMMSS>-<任务id>-<随机>``，工作区目录名是
-    ``<YYYYMMDD-HHMMSS>-<任务 slug>``，两者同戳（``quantman.runs._unfinished_workspaces`` 用的是同一个约定）。
+    """这次研究是否正由控制面下发着在跑：判据只有一处（``runs.live_launch``），插话、删除、列表、详情共用——
+    下发令牌 ``<YYYYMMDD-HHMMSS>-<任务id>-<随机>`` 与工作区目录名 ``<YYYYMMDD-HHMMSS>-<任务 slug>`` 同戳。
 
-    认不出的情形如实返回 False：命令行手起的研究、用 ``--workspace`` 指定了自定义目录的下发。
+    认不出的情形如实返回 False：命令行手起的研究、用 ``--workspace`` 指定了自定义目录的下发、续跑（沿用旧工作区，令牌是新戳）。
     （此前这里读的是下发记录上并不存在的 ``workspace`` 字段，恒为 False——在跑的研究其实拦不住删除。2026-12-14 修。）
     """
-    from .agent import _slug
     from .launcher import launches as list_launches
+    from .runs import live_launch
 
-    for x in list_launches():
-        if not x.running or len(x.token) < 16:
-            continue
-        if slug[:15] == x.token[:15] and slug[16:].startswith(_slug(x.task_id)):
-            return True
-    return False
+    return live_launch(slug, "", list_launches()) is not None
 
 
 # ---------------------------------------------------------------- 运行中干预：插话
@@ -589,7 +589,8 @@ def lessons(status: str | None = None, domain: str | None = None) -> dict[str, A
 
 @router.post("/lessons", status_code=201)
 def lesson_add(body: LessonRequest) -> dict[str, Any]:
-    """往教训库加一条（一句话、触发条件、证据）；写不进去返回 400 并说明原因。"""
+    """往教训库加一条（一句话、触发条件、证据）；写不进去返回 400 并说明原因。带 ``evidence`` 时每一项都要是 ``source_run``
+    工作区里真实存在的相对路径（如 ``artifacts/report.md``），那次研究也要存在，否则 400。"""
     from . import lessons as L
 
     try:
@@ -611,7 +612,8 @@ def run_verify(slug: str) -> dict[str, Any]:
 @router.post("/runs/{slug}/reproduce", status_code=202)
 def run_reproduce(slug: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
     """同一任务书、同一口径再跑一次，结果进「对比」：任务库里的研究重新下发；基准用例重跑该题；
-    命令行自由研究没有可重放的任务书——如实拒绝。原研究用到的数据文件变过时带 ``data_changed`` 提示。"""
+    其余的（命令行自由研究、``demo seed`` 的示例研究）没有可重放的任务书——回 409 如实拒绝，要复现先「存为任务」；
+    同一任务已有一份下发在跑、或这一题已从基准里下线，也是 409。原研究用到的数据文件变过时带 ``data_changed`` 提示。"""
     from . import evidence, launcher
     from .bench import runner
     from .paths import data_root
@@ -764,7 +766,8 @@ def research_series(slug: str, path: str) -> dict[str, Any]:
 
 @router.get("/research/{slug}/export")
 def research_export(slug: str, format: str = "html") -> Response:
-    """把研报导出成**自包含**的 HTML（图片内联、样式内嵌），发给同事直接双击就能看。
+    """把研报导出成**自包含**的 HTML（图片内联、样式内嵌），发给同事直接双击就能看。``format`` 只支持 ``html``（缺省），
+    其它值回 400——不留一个看似可选、实际不生效的旋钮（此前 ``format=docx`` 照样回 HTML，2026-12-22 净室实测）。
 
     为什么不是「分享链接」：公开链接需要一个独立进程 + 反向代理（loadn 的 share server），
     那是部署决定；导出一个文件是任何部署形态都能用的。
@@ -775,6 +778,8 @@ def research_export(slug: str, format: str = "html") -> Response:
     ws = rf.workspace(data_root() / "research", slug)
     if ws is None:
         raise HTTPException(status_code=404, detail="没有这个研究工作区")
+    if format.strip().lower() != "html":
+        raise HTTPException(status_code=400, detail="format 只支持 html（如 ?format=html）")
     from .runs import _main_report
     rep = _main_report(ws)
     if rep is None:

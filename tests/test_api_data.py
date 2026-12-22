@@ -170,3 +170,20 @@ def test_files_over_http(client):
     assert r.status_code == 400 and "不覆盖" in r.json()["detail"]
     r = client.post("/api/qm/files/upload", files={"file": ("x.exe", b"MZ", "application/octet-stream")})
     assert r.status_code == 400 and "只收这些格式" in r.json()["detail"]
+
+
+def test_file_over_half_a_megabyte_says_512_kb_not_0_mb(client):
+    (Path(os.environ["QUANTMAN_HOME"]) / "data" / "uploads" / "big.csv").write_bytes(b"a,b\n" * 140_000)   # 560 KB
+    r = client.get("/api/qm/file", params={"area": "data", "path": "uploads/big.csv"})
+    assert r.status_code == 413 and "512 KB" in r.json()["detail"] and "0 MB" not in r.json()["detail"]
+
+
+def test_job_body_is_required_and_id_is_mandatory(client):
+    """写接口的请求体必带（可以是 {}）：不带就 422，连处理函数都进不去；POST /data-jobs 的 id 在处理函数里必填。"""
+    r = client.post("/api/qm/data-jobs")
+    assert r.status_code == 422 and r.json()["detail"][0]["loc"] == ["body"], "不带请求体：框架层 422，detail 是对象数组"
+    assert client.post("/api/qm/tasks/no-such-task/run").status_code == 422
+    r = client.post("/api/qm/data-jobs", json={"source": "open", "market": "cn_index", "codes": ["000688.SH"]})
+    assert r.status_code == 400 and "id 必填" in r.json()["detail"]
+    r = client.post("/api/qm/data-jobs", json={**JOB, "id": "min"})
+    assert r.status_code == 200, "文档里给的最小可用示例要真能用（start 与 at 都是必给的）"

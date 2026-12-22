@@ -110,30 +110,53 @@ def agents() -> list[dict[str, str]]:
 _CACHE: dict[str, tuple[float, Any]] = {}
 _LOCK = threading.Lock()
 _RUNNING: set[str] = set()
+_STARTED: dict[str, float] = {}      # 后台线程起来的时刻：算太久就不再回「加载中」
+DEADLINE_S = 60.0                    # 慢的一块最多让人看 60 秒「加载中」，之后如实回 error 与原因
+
+
+def _error(why: str) -> dict[str, str]:
+    """算不出来的一块：``status: error`` 与原因。原因同时放三处——``reason`` 是接口说的名字，``note`` 给现有界面
+    （能力页的数据地图读它），``error`` 给旧界面；值相同，谁读都说得出为什么。"""
+    return {"status": "error", "reason": why, "note": why, "error": why}
 
 
 def _background(key: str, ttl: float, fn: Callable[[], Any], now: float | None = None) -> tuple[bool, Any]:
-    """(是否就绪, 值)。没缓存或过期就在后台线程里算（同一键不重复起线程），这次先回未就绪。"""
+    """(是否就绪, 值)。没缓存或过期就在后台线程里算（同一键不重复起线程），这次先回未就绪。
+
+    线程起了超过 ``DEADLINE_S`` 秒还没算完：回 ``{"status": "error", "reason": …}``，不再回「加载中」——
+    净室实测（2026-12-22）：pip 安装、没配引擎的机器上，data / env 两块起服 15 分钟、多次请求后仍是「加载中」，连 error 都没有。
+    后台真算完了，下一次请求照常给结果；后台抛异常也如实写 error 与原因（此前写成 ready 外挂一个 error 字段）。
+    """
     t = now or time.time()
     with _LOCK:
         hit = _CACHE.get(key)
         if hit and t - hit[0] < ttl:
             return True, hit[1]
         if key in _RUNNING:
-            return False, (hit[1] if hit else None)
+            if hit:
+                return False, hit[1]            # 过期重算期间：先回旧值
+            if t - _STARTED.get(key, t) > DEADLINE_S:
+                why = f"后台算了超过 {DEADLINE_S:.0f} 秒还没出结果（可能卡在子进程 / 网络探测上）——稍后再试"
+                return False, _error(why)
+            return False, None
         _RUNNING.add(key)
+        _STARTED[key] = t
 
     def work() -> None:
         try:
             val = fn()
-            with _LOCK:
-                _CACHE[key] = (time.time(), val)
-        except Exception as e:  # noqa: BLE001 — 展示用的缓存失败不该炸请求
-            with _LOCK:
-                _CACHE[key] = (time.time(), {"error": repr(e)[:200]})
+        except (Exception, SystemExit) as e:  # noqa: BLE001 — 展示用的缓存失败不该炸请求
+            # SystemExit 必须单独接：threading 会把它静默吞掉、except Exception 也接不住——旧代码里这条线程无声退掉，
+            # 缓存没写、占位没放，表现就是一直 loading、连 error 都没有（与净室现场同一种表现；现场本身没能复现确认）
+            why = (f"后台计算中途退出（SystemExit {e.code}）" if isinstance(e, SystemExit)
+                   else (str(e) or type(e).__name__))[:200]
+            val = _error(why)
         finally:
             with _LOCK:
                 _RUNNING.discard(key)
+                _STARTED.pop(key, None)
+        with _LOCK:
+            _CACHE[key] = (time.time(), val)
 
     threading.Thread(target=work, name=f"qm-cap-{key}", daemon=True).start()
     return False, (hit[1] if hit else None)
@@ -192,6 +215,16 @@ def _environment() -> dict[str, Any]:
             "loadn": engine_ver, "probes": probes}
 
 
+def _block(ready: bool, val: Any) -> dict[str, Any]:
+    """慢的一块：就绪就把值摊开（status 取值里的，没有就是 ready）；过期重算中先回「加载中」；
+    后台给了 error（超时 / 抛异常）原样回——绝不负责任地一直说「加载中」。"""
+    if ready:
+        return {"status": "ready", **val} if isinstance(val, dict) else {"status": "ready", "value": val}
+    if isinstance(val, dict) and val.get("status") == "error":
+        return dict(val)
+    return {"status": "loading"}
+
+
 def capabilities() -> dict[str, Any]:
     ready_env, env = _background("env", 300, _environment)
     ready_data, data = _background("data", 1800, _data_catalog)
@@ -204,6 +237,6 @@ def capabilities() -> dict[str, Any]:
         "gates": GATES,
         "skills": skills(),
         "agents": agents(),
-        "data": {"status": ("ready" if ready_data else "loading"), **(data if isinstance(data, dict) and ready_data else {})},
-        "env": {"status": ("ready" if ready_env else "loading"), **(env if isinstance(env, dict) and ready_env else {})},
+        "data": _block(ready_data, data),
+        "env": _block(ready_env, env),
     }

@@ -242,3 +242,153 @@ def test_verify_and_reproduce_endpoints(client, tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "start", fake_start)
     r = client.post("/api/qm/runs/20260101-000000-bench-momentum-effect/reproduce")
     assert r.status_code == 202 and r.json()["kind"] == "bench" and started["cases"] == ["momentum-effect"]
+
+
+# ------------------------------------------------------------------ 在跑判据：删除 / 详情与插话接口同一把尺
+def _live(token: str, task_id: str):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(running=True, token=token, task_id=task_id, finished_at="",
+                           started_at="2026-01-01T12:00:00+0800", log="/nowhere/var/task-runs/x.log", args=[])
+
+
+def test_delete_run_refuses_while_a_launch_is_running(client, tmp_path, monkeypatch):
+    """控制面下发的任务在跑时 DELETE 必须 409、工作区不动。
+
+    此前的守卫比对的是下发日志所在目录与研究目录（恒不相等），在跑的研究照样被挪进 research/.trash/——
+    引擎还在往被挪走的目录里写（2026-12-22 净室实测）。"""
+    from quantman import launcher
+
+    ws = _ws(tmp_path, "20260101-120000-demo")
+    (ws / "artifacts" / "report.md").write_text("# 研报", encoding="utf-8")
+    monkeypatch.setattr(launcher, "launches", lambda root=None: [_live("20260101-120000-demo-ab12cd", "demo")])
+    r = client.delete("/api/qm/runs/20260101-120000-demo")
+    assert r.status_code == 409 and "先取消" in r.json()["detail"]
+    assert ws.is_dir() and not (tmp_path / "research" / ".trash").exists(), "在跑的研究不得挪进回收站"
+    # 别的任务在同一秒下发的在跑，不拦这一次删除
+    monkeypatch.setattr(launcher, "launches", lambda root=None: [_live("20260101-120000-other-ab12cd", "other")])
+    assert client.delete("/api/qm/runs/20260101-120000-demo").status_code == 200
+    trash = list((tmp_path / "research" / ".trash").glob("20260101-120000-demo-*"))
+    assert len(trash) == 1 and not ws.exists()
+    assert client.delete("/api/qm/runs/20260101-120000-demo").status_code == 404
+
+
+def test_run_detail_running_and_steer_pending_match_the_steer_endpoint(client, tmp_path, monkeypatch):
+    """/runs/{slug} 的 running / steer_pending 要与 /runs/{slug}/steer 同一判据：在跑的研究在详情里也显示在跑、待消费条数对得上。"""
+    from quantman import launcher
+
+    _ws(tmp_path, "20260101-120000-demo")
+    monkeypatch.setattr(launcher, "launches", lambda root=None: [_live("20260101-120000-demo-ab12cd", "demo")])
+    assert client.get("/api/qm/runs/20260101-120000-demo/steer").json()["running"] is True
+    d = client.get("/api/qm/runs/20260101-120000-demo").json()
+    assert d["running"] is True and d["launch"]["token"] == "20260101-120000-demo-ab12cd", "详情的在跑判据要与插话接口同一把尺"
+    assert d["steer_pending"] == 0 and d["finished_at"] in ("", None)
+    assert client.post("/api/qm/runs/20260101-120000-demo/steer", json={"text": "注意用复权价"}).status_code == 200
+    assert client.get("/api/qm/runs/20260101-120000-demo/steer").json()["pending"] == 1
+    assert client.get("/api/qm/runs/20260101-120000-demo").json()["steer_pending"] == 1
+    row = client.get("/api/qm/runs").json()["runs"][0]
+    assert row["slug"] == "20260101-120000-demo" and row["running"] is True and row["steer_pending"] == 1
+    # 下发结束：详情与插话接口一起回到「不在跑」
+    monkeypatch.setattr(launcher, "launches", lambda root=None: [])
+    assert client.get("/api/qm/runs/20260101-120000-demo/steer").json()["running"] is False
+    assert client.get("/api/qm/runs/20260101-120000-demo").json()["running"] is False
+
+
+# ------------------------------------------------------------------ 导出 / 存为任务 / 能力页
+def test_export_only_supports_html(client, tmp_path):
+    ws = _ws(tmp_path, "20260101-000000-demo")
+    (ws / "artifacts" / "report.md").write_text("# 研报\n\n## 结论先行\n\n1. **年化 12.3%。**\n", encoding="utf-8")
+    r = client.get("/api/qm/research/20260101-000000-demo/export")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    r = client.get("/api/qm/research/20260101-000000-demo/export", params={"format": "docx"})
+    assert r.status_code == 400 and "html" in r.json()["detail"], "参数不生效比报错更糟：别留一个看似可选的旋钮"
+    assert client.get("/api/qm/research/20260101-000000-demo/export", params={"format": "HTML"}).status_code == 200
+
+
+def test_save_task_conflict_does_not_leak_server_paths(client, tmp_path):
+    _ws(tmp_path, "20260101-000000-demo")
+    url = "/api/qm/runs/20260101-000000-demo/save-task"
+    r = client.post(url, json={"id": "demo-task"})
+    assert r.status_code == 200 and r.json()["id"] == "demo-task" and (tmp_path / "tasks" / "demo-task.md").is_file()
+    r = client.post(url, json={"id": "demo-task"})
+    assert r.status_code == 409 and str(tmp_path) not in r.json()["detail"], "错误体不写服务器上的绝对路径"
+    assert "tasks/demo-task.md" in r.json()["detail"] and "overwrite" in r.json()["detail"]
+    assert client.post(url, json={"id": "demo-task", "overwrite": True}).status_code == 200
+
+
+def test_capabilities_block_that_never_finishes_reports_error_within_a_minute(client, monkeypatch):
+    """慢的两块在后台算：算得出来就给结果；60 秒还算不出来就回 status: error 与原因——绝不永久 loading。"""
+    import threading
+
+    from quantman import capabilities as cap
+
+    gate = threading.Event()
+    monkeypatch.setattr(cap, "_CACHE", {})
+    monkeypatch.setattr(cap, "_RUNNING", set())
+    monkeypatch.setattr(cap, "_STARTED", {})
+    monkeypatch.setattr(cap, "_environment", lambda: {"probes": [], "blocked": gate.wait(30)})
+
+    def boom():
+        raise RuntimeError("数值解释器起不来")
+
+    monkeypatch.setattr(cap, "_data_catalog", boom)
+    assert client.get("/api/qm/capabilities").json()["env"] == {"status": "loading"}
+    assert client.get("/api/qm/capabilities").json()["env"] == {"status": "loading"}, "60 秒内照旧加载中"
+    cap._STARTED["env"] -= 61
+    late = client.get("/api/qm/capabilities").json()["env"]
+    assert late["status"] == "error" and "60" in late["reason"], "算不出来要在 60 秒内给 error 与原因"
+    for _ in range(200):
+        if "data" in cap._CACHE:
+            break
+        time.sleep(0.05)
+    data = client.get("/api/qm/capabilities").json()["data"]
+    assert data["status"] == "error" and data["reason"] == "数值解释器起不来" and data["error"] == data["reason"], \
+        "后台抛异常：status 是 error，不是 ready 外挂一个 error 字段"
+    assert data["note"] == data["reason"], "现有界面读的是 note：要能看到真正的原因，不是「数值栈没装」那句缺省话"
+    gate.set()
+    for _ in range(200):
+        if "env" in cap._CACHE:
+            break
+        time.sleep(0.05)
+    env = client.get("/api/qm/capabilities").json()["env"]
+    assert env["status"] == "ready" and env["blocked"] is True, "后台算完了就给结果"
+
+
+def test_capabilities_background_thread_that_exits_is_reported_not_swallowed(monkeypatch):
+    """后台线程里抛 SystemExit：threading 会静默吞掉它、``except Exception`` 也接不住——不接住就是缓存不写、占位不放，
+    这块永远「加载中」且没有任何报错（与净室现场同一种表现）。要如实回 error，并在算完后放掉占位。"""
+    from quantman import capabilities as cap
+
+    monkeypatch.setattr(cap, "_CACHE", {})
+    monkeypatch.setattr(cap, "_RUNNING", set())
+    monkeypatch.setattr(cap, "_STARTED", {})
+
+    def bye():
+        raise SystemExit(2)
+
+    assert cap._background("k", 60, bye) == (False, None)
+    for _ in range(200):
+        if "k" in cap._CACHE:
+            break
+        time.sleep(0.05)
+    ready, val = cap._background("k", 60, bye)
+    assert ready and val["status"] == "error" and "SystemExit 2" in val["reason"], "线程中途退出要写成 error 与原因"
+    assert val["note"] == val["reason"] == val["error"], "reason（接口）/ note（现有界面）/ error（旧界面）三处同文"
+    assert "k" not in cap._RUNNING and "k" not in cap._STARTED, "算完了（哪怕是坏的）要放掉占位"
+
+
+# ------------------------------------------------------------------ 时间约定
+def test_research_when_is_a_full_timestamp_with_timezone(client, monkeypatch, tmp_path):
+    """/research 的 when 是带时区的 ISO 8601——此前是 "01-01 09:00" 这种不带年份与时区的短格式，与约定不符
+    （dashboard 不读这个字段：网页上的时间都是拿 started_at / finished_at 自己排的）。"""
+    import datetime as dt
+
+    from quantman import sessions
+
+    ws = tmp_path / "research" / "20260101-090000-demo"
+    ws.mkdir(parents=True)
+    monkeypatch.setattr(sessions, "load_runs", lambda limit=8: [sessions.RunInfo(
+        workspace=ws, slug="20260101-090000-demo", started_at="2026-01-01T09:00:00+0800", finished_at="2026-01-01T09:06:00+0800")])
+    row = client.get("/api/qm/research").json()["runs"][0]
+    assert row["when"] == "2026-01-01T09:00:00+0800", "when 要与 started_at 同形：带年份与时区"
+    assert dt.datetime.fromisoformat(row["when"]).utcoffset() == dt.timedelta(hours=8)
