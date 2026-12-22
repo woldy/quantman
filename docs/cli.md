@@ -15,6 +15,7 @@
 | 期权与开源行情、数据体检 | `quantman data …` | [多品种研究](multi-asset.md) |
 | 定价、资产定价、组合、波动率、期权 | `quantman lab …` | [多品种研究](multi-asset.md) |
 | 归档、导出、清理研究工作区 | `quantman archive …` | 下文命令树 |
+| 检索文件、看各区域占用、删除进回收站、恢复、清掉回收站条目、把文件放进数据区 | `quantman files list` / `usage` / `delete` / `restore` / `purge` / `trash` / `import` | [数据与文件管理](data.md) |
 | 教训库：看、采纳、驳回 | `quantman lesson …` | 下文命令树 |
 | 一次研究的上下文构成 | `quantman ctx` | 下文命令树 |
 | 接自己的命令行 / 脚本 / HTTP 接口 | `quantman tools list` / `doctor` / `custom` | [自定义工具](custom-tools.md)、[工具接入](tool-integration.md) |
@@ -27,11 +28,21 @@
 ## 通用约定
 
 - `--home <数据根>`：多数子命令都接受，缺省 `~/.quantman`（环境变量 `QUANTMAN_HOME`）。下文命令树顶部的统计写着有多少个命令接受它。
-- `--json`：带这个开关的命令输出 JSON，便于脚本处理。
+- `--json`：带这个开关的命令输出 JSON，便于脚本处理。例外：`quantman lab` 的 `--json` 是**参数**（配方参数的 JSON 对象，必须带值），
+  不是输出开关——`lab` 的输出本来就是 JSON；参数写在文件里用 `--params-file`。各配方认哪些参数见各自的文档，示例里的
+  `{"action":"price",…}` 只对 `pricing` 配方成立。
 - 密钥：模型密钥用 `--api-key-stdin` 或 `--api-key-env <变量名>` 给，不进 shell 历史；交互终端里什么都不给时会问一次（不回显）。带了 `--api-key-stdin` 而标准输入读到空行（或什么都没喂）会报错退出（`2`），配置不动；显式给了 `--api-key` 而只有空白同样报错退出。
-- 退出码：`0` 成功；`1` 体检有必需项不过，或门禁不通过；`2` 用法错误。`task run` 另有 `3`（停下来等你回答）、
-  `4`（端点都在冷却且指定了 `--no-wait-endpoints`）、`5`（token 预算用完）、`6`（同一任务已有一份在跑）、`124`（墙钟超时）——含义见[给它任务](tasks.md)。
-- `web` 是 `serve` 的别名。
+- 退出码：`0` 成功；`1` 没做成、但不是用法问题——体检有必需项不过、门禁不通过、研究没跑完、文件没删成、finhack 命令被守卫拒绝，
+  以及 `bench report` / `model show` 这类「还没有结果 / 还没配置」；`2` 用法错误、找不到对象（没有这个任务 / 数据集 / 工作区 / 回收站条目）、
+  环境没到位（没配模型端点、数据根不存在、没装 finhack）。`task run` 另有 `3`（停下来等你回答）、
+  `4`（端点都在冷却且指定了 `--no-wait-endpoints`）、`5`（token 预算用完）、`6`（同一任务已有一份在跑）、`124`（墙钟超时）——含义见[给它任务](tasks.md)；
+  `research` 的墙钟超时同样是 `124`、模型输出退化（乱码 / 空转收工）是 `6`。尚未并入口径的两处：`lesson` 找不到教训仍是 `1`，
+  `data job history` 对不存在的任务仍按「还没跑过」退出码 `0`。
+- `web` 只等于**不带参数**的 `serve`：它不认 `serve` 的 `--home` / `--host` / `--port`（带了会报 unrecognized arguments）。要传参数用 `quantman serve`。
+- `quantman research --resume <会话 id>`：续跑已有会话时想法仍要给（这一轮接着做什么），缺省会**另起一个工作区**（`research/<时间戳>-<新想法>`），
+  上一轮工作区里的产物不在里面；要回到原来的目录，加 `--workspace <原工作区>`。
+- `quantman task run --request <文件>`：请求文件是 JSON 对象，任务 id 的键名是 `task_id`（必填），不是 `id`；其余可选键见命令树里 `--request` 的说明。
+- `quantman task show <id>` 打印的是任务书本身；运行时按领域附进去的已采纳教训不在里面（`quantman lesson list` 看）。
 
 ## 命令树
 
@@ -92,7 +103,7 @@
 | `--model <model>` | 模型（可填档位别名 sonnet/opus/haiku） |
 | `--max-turns <max_turns>` | 最大轮次 |
 | `--session-id <session_id>` | 指定会话 id（缺省新建） |
-| `--resume <resume>` | 续跑已有会话 |
+| `--resume <resume>` | 续跑已有会话：<会话 id>。想法仍要给（这一轮接着做什么）；缺省另起一个工作区，要回到原来的目录加 --workspace <原工作区> |
 | `--workspace <workspace>` | 指定工作区目录（缺省 <数据根>/research/<时间戳-slug>） |
 | `--yolo` | 跳过引擎权限确认（没有平台策略层兜底，后果自负） |
 | `--no-grind` | 关闭引擎完工自检（缺省开：模型以纯文本收工前核对任务里提到的产物是否真的存在） |
@@ -109,7 +120,7 @@
 |---|---|
 | `list` | 列出任务库里的任务 |
 | `run` | 下发任务：以任务正文跑一次研究（旗标同 research） |
-| `show` | 打印任务正文（即下发给研究员的任务书） |
+| `show` | 打印任务正文（即任务书；不含运行时按领域附进去的已采纳教训——那些看 quantman lesson list） |
 
 #### `task list`
 
@@ -124,7 +135,7 @@
 
 #### `task show`
 
-打印任务正文（即下发给研究员的任务书）
+打印任务正文（即任务书；不含运行时按领域附进去的已采纳教训——那些看 quantman lesson list）
 
 位置参数：`<id>`（任务 id）
 
@@ -140,7 +151,7 @@
 
 | 选项 | 说明 |
 |---|---|
-| `--request <request>` | 下发端写的请求文件（JSON）：任务 id 与参数都在里面——网页 / MCP 下发时用。不带值时路径取自环境变量 QUANTMAN_LAUNCH_REQUEST；用户写的补充要求不进命令行参数 |
+| `--request <request>` | 下发端写的请求文件（JSON）：任务 id 与参数都在里面——网页 / MCP 下发时用。不带值时路径取自环境变量 QUANTMAN_LAUNCH_REQUEST；用户写的补充要求不进命令行参数。文件里的键：task_id（必填）、yolo / resume / max_turns / attempts / timeout / provider / note（可选） |
 | `--home <home>` | 数据根 |
 | `--provider <provider>` | HELMOPC_PROVIDER（测试用 fake；缺省沿用环境） |
 | `--model <model>` | 模型（可填档位别名 sonnet/opus/haiku） |
@@ -202,33 +213,33 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 
 检查一个研究工作区（退出码即裁决）
 
-位置参数：`<research_dir>`（）
+位置参数：`<research_dir>`（研究工作区目录（数据根 research/ 下的那个目录，或路径））
 
 | 选项 | 说明 |
 |---|---|
 | `--diagnostics` | 附上警告级诊断（非因果写法 / warm-up 敏感性 / 研究声明：尝试次数、模型、知识截止日）——不参与裁决，但把「已检查过什么」显出来 |
-| `--json` |  |
+| `--json` | 输出 JSON |
 | `--no-numbers` | 跳过数字溯源门 |
 
 #### `gate verify`
 
 对照裁决时封存的哈希复核证据：改了、缺了、数据变过逐个点名（退出码 0 = 一致）
 
-位置参数：`<research_dir>`（）
+位置参数：`<research_dir>`（研究工作区目录（数据根 research/ 下的那个目录，或路径））
 
 | 选项 | 说明 |
 |---|---|
-| `--json` |  |
+| `--json` | 输出 JSON |
 
 #### `gate seal`
 
 现在封存证据（哈希写进 work/verdict.json）；门禁通过时会自动封存，这是补封
 
-位置参数：`<research_dir>`（）
+位置参数：`<research_dir>`（研究工作区目录（数据根 research/ 下的那个目录，或路径；不存在退出码 2））
 
 | 选项 | 说明 |
 |---|---|
-| `--json` |  |
+| `--json` | 输出 JSON |
 
 ### `tools`
 
@@ -262,11 +273,11 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 | 选项 | 说明 |
 |---|---|
 | `--home <home>` | 数据根 |
-| `--json` |  |
+| `--json` | 输出 JSON |
 
 ### `web`
 
-`serve` 的别名
+不带参数的 serve：不认 serve 的 --home / --host / --port，要传参数用 quantman serve
 
 ### `sessions`
 
@@ -295,7 +306,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 | `--home <home>` | 数据根 |
 | `--limit <limit>` | 列最近几次（缺省 5） |
 | `--finhack-bin <finhack_bin>` | finhack 可执行文件路径（缺省自动探测） |
-| `--finhack-server <finhack_server>` |  |
+| `--finhack-server <finhack_server>` | finhack HTTP 服务地址（缺省 http://127.0.0.1:5000；体检只探测，不发请求以外的任何东西） |
 
 ### `lab`
 
@@ -305,7 +316,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 
 | 选项 | 说明 |
 |---|---|
-| `--json <params_json>` | 参数 JSON 对象，如 '{"action":"price","kind":"call","S":2.6,"K":2.7,"T":0.25,"r":0.02,"q":0,"sigma":0.2}' |
+| `--json <params_json>` | 参数 JSON 对象（这是参数，不是输出开关；lab 的输出本来就是 JSON）——各配方的参数不同，如 pricing 配方的 '{"action":"price","kind":"call","S":2.6,"K":2.7,"T":0.25,"r":0.02,"q":0,"sigma":0.2}' |
 | `--params-file <params_file>` | 参数 JSON 文件（与 --json 二选一） |
 | `--cwd <cwd>` | 工作目录（配方的 out / file 相对它；缺省当前目录） |
 | `--home <home>` | 数据根 |
@@ -396,8 +407,8 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 | `--file <file>` | 长表 CSV / parquet（含 time、code 两列，可选 close / adj_factor） |
 | `--source <source>` | panel（面板现取）\| file（给 --file） |
 | `--home <home>` | 数据根 |
-| `--start <start>` |  |
-| `--end <end>` |  |
+| `--start <start>` | 体检区间的起点（YYYY-MM-DD；不给就整段） |
+| `--end <end>` | 体检区间的终点（YYYY-MM-DD；不给就到数据最后一天） |
 | `--dataset <dataset>` | 体检数据集总目录里的一个（quantman data catalog 的 id，如 open:cn_index、hub:cn_stock），不用再给 --file |
 
 #### `data catalog`
@@ -613,11 +624,11 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 |---|---|
 | `--area <area>` | 只看一个区域（缺省全部） |
 | `--q <q>` | 路径里的关键字（不分大小写） |
-| `--ws <ws>` | 只看某个研究工作区 / 会话 |
+| `--ws <ws>` | 只看某个研究工作区 / 会话（给 research/ 或 workspace/ 下的完整目录名，不支持前缀） |
 | `--ext <ext>` | 扩展名，如 csv |
-| `--limit <limit>` | 最多列多少条（缺省 100） |
+| `--limit <limit>` | 最多列多少条（缺省 100；须为正整数） |
 | `--offset <offset>` | 跳过前面多少条（翻页用） |
-| `--sort <sort>` |  |
+| `--sort <sort>` | 排序：mtime 按修改时间（新的在前）/ size 按大小（大的在前）/ name 按文件名（A→Z） |
 | `--json` | 输出 JSON |
 | `--home <home>` | 数据根 |
 

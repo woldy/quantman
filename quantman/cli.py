@@ -184,8 +184,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("lab", help="数值栈配方：market-data / pricing / asset-pricing / portfolio / volatility / options"
                                    "（数字员工与脚本走这个入口；研究员侧是同名 Quant* 工具）")
     p.add_argument("recipe", help="配方名")
-    p.add_argument("--json", dest="params_json", help='参数 JSON 对象，如 \'{"action":"price","kind":"call","S":2.6,"K":2.7,'
-                                                   '"T":0.25,"r":0.02,"q":0,"sigma":0.2}\'')
+    p.add_argument("--json", dest="params_json", help='参数 JSON 对象（这是参数，不是输出开关；lab 的输出本来就是 JSON）——'
+                                                   '各配方的参数不同，如 pricing 配方的 \'{"action":"price","kind":"call",'
+                                                   '"S":2.6,"K":2.7,"T":0.25,"r":0.02,"q":0,"sigma":0.2}\'')
     p.add_argument("--params-file", help="参数 JSON 文件（与 --json 二选一）")
     p.add_argument("--cwd", help="工作目录（配方的 out / file 相对它；缺省当前目录）")
     p.add_argument("--home", help="数据根")

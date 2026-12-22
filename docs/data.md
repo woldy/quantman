@@ -5,6 +5,10 @@
 
 ## 先看一眼有什么
 
+下面以拉过 `cn_index` 日线的数据根为例（`quantman data fetch-open --market cn_index --codes 000300.SH`）。
+刚 `quantman demo seed` 的库里只有示例行情 `cn_stock`：把 `open:cn_index` 换成 `open:cn_stock` 即可；没采过期的库里同样没有
+`options:opt_daily`。数据根里没有的数据集，命令会以「没有数据集」、退出码 2 如实相告——先 `quantman data catalog` 看有什么。
+
 ```bash
 quantman data catalog          # 数据集总目录 + 下载任务 + 回收站
 quantman data inspect open:cn_index        # 一个数据集：有哪些列、前几行、逐代码覆盖到哪一天
@@ -96,7 +100,7 @@ quantman files list --q 净值 --ext csv        # 跨研究运行、会话、数
 quantman files list --area research --ws 20260101-010101-demo
 quantman files usage                           # 各区域占多少、最大的工作区与文件
 quantman files delete --item research 20260101-010101-demo/work/result.csv
-quantman files import my_data.csv              # 放进数据区（data/uploads/），会出现在数据集总目录里
+quantman files import my_data.csv              # 放进数据区（data/uploads/）：CSV / TSV / parquet 会出现在数据集总目录里，别的格式只落在数据区
 quantman files trash
 quantman files restore research/20260101-120000-result.csv
 quantman files purge research/20260101-120000-result.csv --yes   # 真的清掉（不可恢复）
