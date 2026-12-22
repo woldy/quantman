@@ -390,7 +390,14 @@ def probe_llm(root: Path | None = None, *, online: bool = False) -> Probe:
     ``online=True`` 时再真打一次 ``GET /models``（短超时），把网络/密钥问题也查出来；
     缺省只查配置——doctor 要能离线跑。
     """
-    from .llm import is_private_endpoint, mask_key, mask_url, resolve, test_endpoint
+    from .llm import (
+        is_private_endpoint,
+        mask_key,
+        mask_url,
+        provider_problem,
+        resolve,
+        test_endpoint,
+    )
 
     cfg = resolve(root)
     if not cfg.configured:
@@ -402,6 +409,13 @@ def probe_llm(root: Path | None = None, *, online: bool = False) -> Probe:
                      f"{var('BASE_URL')} / {var('API_KEY')} / {var('MODEL')}")
     where = "，".join(f"{k}←{v}" for k, v in cfg.sources.items() if v) or "config.yaml"
     detail = f"{cfg.provider or '未指定'} {mask_url(cfg.base_url)} [{cfg.model or '未指定'}] key {mask_key(cfg.api_key) or '无'}"
+    bad = provider_problem(cfg.provider)
+    if bad:
+        # provider 是表外取值：引擎不认，研究任务起不来——与「没配端点」同样是打不出去，判必需项失败。
+        # 此前原样显示 not_a_protocol 并打 ✓、退出码 0（2026-12-22 文档验证 D8-08）。
+        return Probe("llm", "fail", True, f"{detail}；{bad}",
+                     "quantman model set --provider openai_compat | anthropic"
+                     "（或把 config.yaml 里 engines.helmopc 的 provider 改成二者之一）")
     if not cfg.model:
         return Probe("llm", "fail", True, detail, "quantman model set --model <模型名>")
     # 模板里的占位值不是密钥：公网网关上它是「没配」（照安装页 cp .env.example 没改的人，九个 ✓ 会让他以为全配好了）；

@@ -353,8 +353,9 @@ def build_parser() -> argparse.ArgumentParser:
     mp.add_argument("--json", action="store_true", help="输出 JSON")
     mset = msub.add_parser("set", help="写入模型端点（落 config.yaml 的 engines.helmopc，0600）")
     mset.add_argument("--home", help="数据根")
-    mset.add_argument("--preset", help=f"预设名（见 quantman model presets），缺省 {DEFAULT_PRESET}")
-    mset.add_argument("--provider", help="openai_compat（多数网关）| anthropic")
+    mset.add_argument("--preset", help=f"预设名（见 quantman model presets）：带了它，没给的三项取预设的值；不带时没给的项保留"
+                                        f"配置里现有的值，配置里一项都没有才用缺省预设 {DEFAULT_PRESET}（输出里会说明）")
+    mset.add_argument("--provider", help="openai_compat（多数网关）| anthropic；别的值报错退出")
     mset.add_argument("--base-url", help="端点地址，OpenAI 兼容一般以 /v1 结尾")
     mset.add_argument("--model", help="模型名，如 glm-4.6 / deepseek-chat")
     _key_flags(mset)
@@ -367,14 +368,15 @@ def build_parser() -> argparse.ArgumentParser:
     me = msub.add_parser("endpoints", help="端点池：多个模型端点按优先级排队，被限流的冷却、换下一个续跑")
     me.add_argument("--home", help="数据根")
     me.add_argument("--json", action="store_true", help="输出 JSON")
-    mea = msub.add_parser("endpoint-add", help="往池里新增或更新一个端点（按 name；没给密钥就保留原值）")
+    mea = msub.add_parser("endpoint-add", help="往池里新增或更新一个端点（按 name；没给密钥或 --priority 就保留原值）")
     mea.add_argument("--home", help="数据根")
     mea.add_argument("--name", required=True, help="端点名（英文、数字、连字符）")
     mea.add_argument("--preset", help="用预设的 provider / base_url / model（见 quantman model presets）")
     mea.add_argument("--provider", help="openai_compat | anthropic")
     mea.add_argument("--base-url", help="端点地址")
     mea.add_argument("--model", help="模型名")
-    mea.add_argument("--priority", type=int, default=100, help="数字小的先用（缺省 %(default)s；缺省端点是 1000）")
+    mea.add_argument("--priority", type=int, default=None,
+                     help="数字小的先用（新增的端点缺省 100；更新已有端点而没给时保留原值；缺省端点是 1000）")
     _key_flags(mea)
     mer = msub.add_parser("endpoint-remove", help="从池里删掉一个端点")
     mer.add_argument("--home", help="数据根")
@@ -546,9 +548,40 @@ def _archive_cmd(args: argparse.Namespace) -> int:
     return 2
 
 
+def _config_problem(home: Path) -> str:
+    """config.yaml 语法坏了时的一句说明（点名文件与哪一行）；没坏、或还没有这个文件时返回空串。
+
+    与 ``serve`` / ``doctor`` 同一个口径（``bootstrap.load_config_strict``）。``model show`` 只经 ``llm.resolve`` 读配置，
+    而那里「坏了当没配」——此前只说「✗ 未配置模型端点」，把人引去重配端点，其实是配置文件被手改坏了
+    （2026-12-22 文档验证 D8-03）。
+    """
+    from .bootstrap import CONFIG_NAME, ConfigError, load_config_strict
+
+    if not (home / CONFIG_NAME).is_file():
+        return ""
+    try:
+        load_config_strict(home)
+    except ConfigError as e:
+        return str(e)
+    return ""
+
+
+def _pad(s: str, width: int) -> str:
+    """按终端显示宽度补空格（汉字与全角标点占两格）：``width`` 为正在右侧补（左对齐），为负在左侧补（右对齐）。
+
+    f-string 的 ``:<14`` / ``:>6`` 数的是字符数：「端点」「协议」这类表头比同列的数据窄、``优先级`` 右对齐又少补三个空格；
+    ``openai_compat`` 正好 13 个字符、一个空格都不补——「协议」与「模型」两列粘在一起（2026-12-22 文档验证 D3-5）。
+    """
+    import unicodedata
+
+    shown = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
+    gap = " " * max(0, abs(width) - shown)
+    return s + gap if width >= 0 else gap + s
+
+
 def _model_cmd(args: argparse.Namespace) -> int:
     """quantman model <show|set|test|presets|endpoints|endpoint-add|endpoint-remove|endpoint-test>：模型端点与端点池的查看 / 写入 / 验证。"""
-    from .llm import PRESETS, render, resolve, set_config, test_endpoint
+    from .llm import PRESETS, plan_set, provider_problem, render, resolve, set_config, test_endpoint
 
     home = _home(args) or data_root()
     if args.model_cmd == "presets":
@@ -562,6 +595,10 @@ def _model_cmd(args: argparse.Namespace) -> int:
                     print(f"  {'':<12} └ {p.note}")
         return 0
     if args.model_cmd == "show":
+        broken = _config_problem(home)
+        if broken:
+            print(f"quantman model show：{broken}", file=sys.stderr)
+            return 2
         cfg = resolve(home)
         # 打印的是密钥指纹（首尾各 4 位，见 mask_key），不是明文——让人认得出配的是哪把钥匙，
         # 又不至于把钥匙抄进终端记录。（注记必须独占一行、紧贴落点的上一行才生效。）
@@ -569,16 +606,21 @@ def _model_cmd(args: argparse.Namespace) -> int:
         print(json.dumps(cfg.to_dict(), ensure_ascii=False, indent=2) if args.json else render(cfg))
         return 0 if cfg.configured else 1
     if args.model_cmd == "set":
-        preset = PRESETS.get((args.preset or DEFAULT_PRESET).strip().lower())
+        # 带了 --preset 是明确要换网关（没给的三项取预设的值）；不带时没给的项保留配置里现有的值（见 llm.plan_set）
+        preset = PRESETS.get(args.preset.strip().lower()) if args.preset else None
         if args.preset and preset is None:
             print(f"quantman model set：没有预设 {args.preset!r}（`quantman model presets` 看清单）",
                   file=sys.stderr)
             return 2
-        vals = dict(provider=args.provider, base_url=args.base_url, model=args.model)
-        if preset is not None:
-            for k, v in vals.items():
-                if not (v or "").strip():
-                    vals[k] = getattr(preset, k)
+        # 「配置里现有的」只看 config.yaml：环境变量里的值不是配置文件里的东西，set_config 写的也只是文件
+        vals, filled = plan_set(resolve(home, environ={}), preset=preset, provider=args.provider,
+                                base_url=args.base_url, model=args.model)
+        bad = provider_problem(vals["provider"]) if args.provider else ""     # 预设里的 provider 一定是合法值
+        if bad:
+            # 显式给了 --provider：先于读密钥拦下——交互终端里不然已经让人粘了一次密钥才报错。
+            # 没给时配置里原有的表外取值由 set_config 拦（文件形态的问题那里会先报）
+            print(f"quantman model set：{bad}——配置没有改动", file=sys.stderr)
+            return 2
         try:
             key = _read_key(args)
         except ValueError as e:
@@ -597,6 +639,10 @@ def _model_cmd(args: argparse.Namespace) -> int:
             print(f"quantman model set：{e}", file=sys.stderr)
             return 2
         print(f"已写入 {cfg.config_path}（权限 0600）")
+        if filled:
+            # 这几项既没给、配置里也没有原值：是拿缺省预设补的，必须说出来——不然用户以为地址还是自己那个
+            print(f"  {'、'.join(filled)} 没给、配置里也没有：按缺省预设 {DEFAULT_PRESET} 补的"
+                  "（要换网关：--preset <预设名>，见 quantman model presets）")
         print(render(cfg))
         print("\n下一步：quantman model test   # 真打一次端点确认能通")
         return 0
@@ -610,6 +656,7 @@ def _model_cmd(args: argparse.Namespace) -> int:
         else:
             print(render(cfg))
             print()
+            # 成功行的耗时只在这里拼一处（detail 里不再写「对话 N ms」）；带对话与不带对话是同一个格式
             print(("✓ " if res.ok else "✗ ") + res.detail + (f"（{res.latency_ms} ms）" if res.latency_ms else ""))
             if res.models:
                 shown = ", ".join(res.models[:8]) + (" …" if len(res.models) > 8 else "")
@@ -641,14 +688,18 @@ def _model_pool_cmd(args: argparse.Namespace) -> int:
         if not st:
             print("端点池是空的，也没有可用的缺省端点——先 quantman model set 配一个")
             return 1
-        print(f"{'端点':<14}{'来源':<9}{'优先级':>6}  {'状态':<12}{'协议':<13}模型")
+        # 列宽按「终端显示宽度」算（汉字占两格，见 _pad）：端点 16（▶ / 空格两格 + 名字 14）、来源 9、状态 14、协议 15。
+        # 此前按字符数补：表头「端点」「协议」比数据行窄，openai_compat 又正好填满 13 格——协议与模型两列粘在一起。
+        print(f"{_pad('端点', 16)}{_pad('来源', 9)}{_pad('优先级', -6)}  {_pad('状态', 14)}{_pad('协议', 15)}模型")
         for x in st:
             mark = "▶ " if active and x["name"] == active.name else "  "
             state = f"冷却 {max(1, x['cooldown_left_s'] // 60)} 分钟" if x["cooling"] else "可用"
-            print(f"{mark}{x['name']:<12}{x['source']:<9}{x['priority']:>6}  {state:<12}{x['provider']:<13}{x['model']}")
-            # 端点池给的是 masked()（首尾各 3 位），不是明文。
+            ep_name = x["name"] if len(x["name"]) <= 14 else x["name"][:13] + "…"
+            print(f"{mark}{_pad(ep_name, 14)}{_pad(x['source'], 9)}{x['priority']:>6}  "
+                  f"{_pad(state, 14)}{_pad(x['provider'], 15)}{x['model']}")
+            # 端点池给的密钥是 mask_key 的指纹（与 model show 同一个：首尾各 4 位，过短的全遮），不是明文。
             # codeql[py/clear-text-logging-sensitive-data]
-            print(f"  {'':<12}{x['base_url']}  密钥 {x['api_key'] or '（无）'}")
+            print(f"  {' ' * 14}{x['base_url']}  密钥 {x['api_key'] or '（无）'}")
         if len(st) == 1:
             print("\n只有一个端点：被网关限流时只能等它冷却。加一个备用——quantman model endpoint-add --name spare --preset <预设> --model <模型> --api-key-stdin")
         return 0
@@ -665,7 +716,8 @@ def _model_pool_cmd(args: argparse.Namespace) -> int:
             print("quantman model endpoint-add：至少要有 --model 与 --provider（或用 --preset）", file=sys.stderr)
             return 2
         # 锁外只看一眼这个名字在不在，为的是决定要不要追问密钥；密钥本身不在这里取——
-        # 取了就是锁外读到的旧值，并发轮换时会被写回去（独立评审 F1）。没给密钥就交空串，由 upsert_endpoint 在锁里保留原值
+        # 取了就是锁外读到的旧值，并发轮换时会被写回去（独立评审 F1）。没给密钥就交空串，由 upsert_endpoint 在锁里保留原值。
+        # --priority 同理：没给就交 None，由它在锁里决定「更新保留原值、新增 100」。
         old = next((x for x in pool_mod.endpoints(home) if x.source == "pool" and x.name == args.name), None)
         try:
             key = _read_key(args, prompt=old is None)        # 更新已有端点时不追问密钥：没给就保留原值
@@ -674,11 +726,14 @@ def _model_pool_cmd(args: argparse.Namespace) -> int:
             return 2
         item = {"name": args.name, **vals, "api_key": key if key is not None else "", "priority": args.priority}
         try:
-            _saved, existed = pool_mod.upsert_endpoint(home, item)
+            saved, existed = pool_mod.upsert_endpoint(home, item)
         except (pool_mod.PoolError, FileNotFoundError, ConfigLockBusy) as e:
             print(f"quantman model endpoint-add：{e}", file=sys.stderr)
             return 2
-        print(f"已{'更新' if existed else '新增'}端点 {args.name}（优先级 {args.priority}）——quantman model endpoints 看全池，quantman model endpoint-test --name {args.name} 真打一次")
+        prio = next(x.priority for x in saved if x.name == args.name)
+        kept = "，没给 --priority：保留原值" if existed and args.priority is None else ""
+        print(f"已{'更新' if existed else '新增'}端点 {args.name}（优先级 {prio}{kept}）——quantman model endpoints 看全池，"
+              f"quantman model endpoint-test --name {args.name} 真打一次")
         return 0
     if cmd == "endpoint-remove":
         try:

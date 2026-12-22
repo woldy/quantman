@@ -374,6 +374,7 @@ def test_anthropic_thinking_only_reply_is_explained(fake_gateway):
                     config_path="/dev/null")
     res = endpoint_test(cfg, timeout=5)
     assert res.ok and "回复为空：模型先输出思考" in res.detail and "不是端点故障" in res.detail
+    assert f"探测只给 {llm.PROBE_MAX_TOKENS} 个 token" in res.detail and "探测用的 4 个" not in res.detail
 
 
 def test_unconfigured_fails_with_command_hint(tmp_path, monkeypatch):
@@ -593,3 +594,262 @@ def test_doctor_llm_treats_the_template_placeholder_as_not_a_key(tmp_path, monke
     monkeypatch.setenv("HELMOPC_BASE_URL", "https://open.bigmodel.cn/api/paas/v4")
     monkeypatch.setenv("HELMOPC_API_KEY", "sk-live-abcd")
     assert probe_llm(tmp_path).status == "ok"
+
+
+# ---------------------------------------------------------------- 2026-12-22 文档逐项验证：模型端点这一簇
+def test_model_set_without_preset_keeps_the_configured_address(tmp_path, monkeypatch, capsys):
+    """不带 --preset 只改模型：协议 / 地址 / 密钥都是原来的。此前没给的三项一律拿缺省预设 zhipu 填满——
+    DeepSeek 的密钥配着智谱的地址，下一次研究必 401（2026-12-22 文档验证 D3-1 / D8-09）。"""
+    root = _init_home(tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO("dummy-dp-222222\n"))
+    assert main(["model", "set", "--home", str(root), "--preset", "deepseek", "--api-key-stdin"]) == 0
+    capsys.readouterr()
+    assert main(["model", "set", "--home", str(root), "--model", "deepseek-reasoner"]) == 0
+    sec = _engine_sec(root)
+    assert (sec["provider"], sec["base_url"], sec["api_key"], sec["model"]) == (
+        OPENAI_COMPAT, "https://api.deepseek.com/v1", "dummy-dp-222222", "deepseek-reasoner")
+    out = capsys.readouterr().out
+    assert "bigmodel" not in out and "缺省预设" not in out, "没有拿缺省预设补东西，就别提它"
+    # 只给地址：协议与模型保留
+    assert main(["model", "set", "--home", str(root), "--base-url", "http://127.0.0.1:18080/v1"]) == 0
+    sec = _engine_sec(root)
+    assert (sec["provider"], sec["base_url"], sec["model"]) == (OPENAI_COMPAT, "http://127.0.0.1:18080/v1", "deepseek-reasoner")
+    # 什么都不给：整体不变
+    before = (root / "config.yaml").read_text(encoding="utf-8")
+    assert main(["model", "set", "--home", str(root)]) == 0
+    assert _engine_sec(root) == sec and (root / "config.yaml").read_text(encoding="utf-8") == before
+    # 带 --preset 才是换网关：没给的三项取预设的值，密钥照旧保留
+    assert main(["model", "set", "--home", str(root), "--preset", "zhipu"]) == 0
+    sec = _engine_sec(root)
+    assert (sec["base_url"], sec["model"], sec["api_key"]) == (PRESETS["zhipu"].base_url, "glm-4.6", "dummy-dp-222222")
+
+
+def test_model_set_on_a_fresh_config_falls_back_to_the_default_preset_and_says_so(tmp_path, monkeypatch, capsys):
+    """配置里一项端点都没有：才按缺省预设 zhipu 补齐，并在输出里说明补了哪几项（全新数据根上一条命令配好照旧成立）。"""
+    root = _init_home(tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO("dummy-key-1234567890\n"))
+    assert main(["model", "set", "--home", str(root), "--api-key-stdin"]) == 0
+    out = capsys.readouterr().out
+    assert _engine_sec(root)["base_url"] == PRESETS["zhipu"].base_url
+    assert "provider、base_url、model 没给、配置里也没有：按缺省预设 zhipu 补的" in out
+    # 配置里只有一半（地址与模型，没有协议）：不给 --preset 也不拿 zhipu 的协议去补——补了就是替用户猜；
+    # 缺什么 model show 会标「（未设置）」，要补就显式给 --provider
+    half = tmp_path / "half"
+    half.mkdir()
+    _init_home(half)
+    set_config(half, base_url="http://127.0.0.1:18080/v1", model="local-model", api_key="dummy-key-1234567890")
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert main(["model", "set", "--home", str(half), "--model", "local-model-2"]) == 0
+    sec = _engine_sec(half)
+    assert (sec["provider"], sec["base_url"], sec["model"]) == ("", "http://127.0.0.1:18080/v1", "local-model-2")
+    assert "缺省预设" not in capsys.readouterr().out and "bigmodel" not in (half / "config.yaml").read_text(encoding="utf-8")
+
+
+def test_resolve_infers_anthropic_protocol_from_anthropic_env_alone(tmp_path, monkeypatch, fake_gateway):
+    """只设 claude CLI 的 ANTHROPIC_*、没写 provider：按 anthropic 协议解析（打 /v1/messages、带 x-api-key）。
+    此前 provider 留空，探活按 openai_compat 打 {base_url}/models 带 Bearer——真打 Anthropic 端点必 401（2026-12-22 文档验证 D3-4）。"""
+    base, handler = fake_gateway
+    root = _init_home(tmp_path)
+    monkeypatch.setattr(llm, "CLAUDE_SETTINGS", tmp_path / "nope.json")
+    env = {"ANTHROPIC_BASE_URL": base, "ANTHROPIC_AUTH_TOKEN": "sk-anthropic-1234", "ANTHROPIC_MODEL": "claude-x"}
+    cfg = resolve(root, environ=env)
+    assert cfg.provider == ANTHROPIC and cfg.configured and cfg.sources["api_key"] == "ANTHROPIC_AUTH_TOKEN"
+    assert "ANTHROPIC_BASE_URL" in cfg.sources["provider"] and "推断" in cfg.sources["provider"]
+    assert "ANTHROPIC_" in llm.render(cfg) and "推断" in llm.render(cfg)      # model show 的来源标注写清
+    res = endpoint_test(cfg, timeout=5)
+    assert res.ok and ("POST", "/v1/messages") in handler.calls and handler.get_auth[0] == "x-api-key"
+    # 写了 provider（环境变量或配置）的不推断——那是明确设置
+    cfg = resolve(root, environ={**env, "HELMOPC_PROVIDER": OPENAI_COMPAT})
+    assert cfg.provider == OPENAI_COMPAT and cfg.sources["provider"] == "HELMOPC_PROVIDER"
+    set_config(root, provider=OPENAI_COMPAT, base_url="https://cfg/v1", api_key="sk-cfg-1234", model="m")
+    cfg = resolve(root, environ=env)
+    assert cfg.provider == OPENAI_COMPAT and cfg.sources["provider"] == "config.yaml"
+
+
+def _client(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from quantman import api
+
+    monkeypatch.setenv("QUANTMAN_HOME", str(tmp_path))
+    app = FastAPI()
+    app.include_router(api.router)
+    return TestClient(app, base_url="http://127.0.0.1:8793")
+
+
+def test_settings_api_rejects_a_blank_api_key_without_wiping_the_key(tmp_path, monkeypatch):
+    """POST /api/qm/llm 收到只有空白的 api_key：400、文件不动。此前 200 + saved: true 并把原密钥清空——
+    同一输入命令行退出码 2、端点池接口 400（2026-12-22 文档验证 D3-3）。"""
+    root = _configured(tmp_path)
+    before = (root / "config.yaml").read_text(encoding="utf-8")
+    with _client(tmp_path, monkeypatch) as c:
+        r = c.post("/api/qm/llm", json={"api_key": "   "})
+        assert r.status_code == 400 and "保留原密钥" in r.json()["detail"]
+        assert c.post("/api/qm/llm", json={"api_key": ""}).status_code == 400
+        assert (root / "config.yaml").read_text(encoding="utf-8") == before
+        # 不传 = 保留；非空白才覆盖
+        r = c.post("/api/qm/llm", json={"model": "m9"})
+        assert r.status_code == 200 and r.json()["saved"] and r.json()["api_key_masked"] == "sk-o…7890"
+        r = c.post("/api/qm/llm", json={"api_key": "  sk-new-1234567890 "})
+        assert r.status_code == 200 and r.json()["api_key_masked"] == "sk-n…7890"
+        assert _engine_sec(root)["api_key"] == "sk-new-1234567890"
+
+
+def test_pool_api_keeps_the_priority_when_it_is_omitted_on_update(tmp_path, monkeypatch):
+    """接口同一个口径：不传 priority，更新已有端点保留原优先级，新端点才是 100（2026-12-22 文档验证 D6-06）。"""
+    _init_home(tmp_path)
+    ep = {"name": "main", "provider": "openai_compat", "base_url": "https://a.example/v1", "model": "m",
+          "api_key": "sk-live-1234567890", "priority": 5}  # gitleaks:allow 测试用假密钥
+    with _client(tmp_path, monkeypatch) as c:
+        assert c.post("/api/qm/llm/endpoints", json=ep).status_code == 200
+        r = c.post("/api/qm/llm/endpoints", json={**ep, "api_key": None, "model": "m2", "priority": None})
+        saved = next(x for x in r.json()["endpoints"] if x["name"] == "main")
+        assert saved["priority"] == 5 and saved["model"] == "m2"
+        body = {k: v for k, v in {**ep, "name": "later"}.items() if k != "priority"}
+        r = c.post("/api/qm/llm/endpoints", json=body)
+        assert next(x for x in r.json()["endpoints"] if x["name"] == "later")["priority"] == 100
+
+
+def test_model_set_rejects_an_unknown_provider_and_doctor_fails_on_one(tmp_path, monkeypatch, capsys):
+    """provider 只认两个值（别名与冒烟用的 fake 除外）：model set 退出码 2、文件不动；手改进配置的表外值 doctor 判必需项失败。
+    此前原样写入 / 显示，doctor 照样 ✓（2026-12-22 文档验证 D8-08）。"""
+    from quantman.doctor import exit_code, probe_llm
+
+    root = _configured(tmp_path)
+    before = (root / "config.yaml").read_text(encoding="utf-8")
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "")
+    assert main(["model", "set", "--home", str(root), "--provider", "not_a_protocol", "--model", "m2"]) == 2
+    err = capsys.readouterr().err
+    assert "not_a_protocol" in err and "openai_compat" in err and "anthropic" in err and "配置没有改动" in err
+    assert (root / "config.yaml").read_text(encoding="utf-8") == before
+    for alias in ("openai", "openai-compatible", "OpenAI_Compat"):
+        assert main(["model", "set", "--home", str(root), "--provider", alias]) == 0, alias
+    assert _engine_sec(root)["provider"] == OPENAI_COMPAT
+    # 配置里的表外值（没经 model set 写进去的）：doctor 必需项失败并点名
+    monkeypatch.setattr(llm, "CLAUDE_SETTINGS", tmp_path / "nope.json")
+    for var in ("HELMOPC_PROVIDER", "LOADN_PROVIDER"):
+        monkeypatch.delenv(var)
+    (root / "config.yaml").write_text(BASE.replace(
+        f"  default: {KEY}\n", f"  default: {KEY}\n  {KEY}:\n    provider: not_a_protocol\n    base_url: https://x/v1\n"
+                               "    api_key: sk-live-abcd\n    model: m\n"), encoding="utf-8")
+    p = probe_llm(root)
+    assert p.status == "fail" and p.required and "not_a_protocol" in p.detail and "openai_compat" in p.hint
+    assert exit_code([p]) == 1
+    # 冒烟用的 fake（测试与零 token 冒烟）照旧不是错误
+    monkeypatch.setenv("HELMOPC_PROVIDER", "fake")
+    assert probe_llm(root).status == "ok"
+
+
+def test_model_show_names_the_broken_config_file_and_line(tmp_path, capsys):
+    """config.yaml 语法坏了：model show 点名文件与哪一行、退出码 2——与 serve / doctor 同一个口径。
+    此前只说「✗ 未配置模型端点」，把人引去重配端点（2026-12-22 文档验证 D8-03 的另一半）。"""
+    root = _configured(tmp_path)
+    with (root / "config.yaml").open("a", encoding="utf-8") as fh:
+        fh.write("  endpoints:\n    - {name: x}\n    task_timeout_s: 123\n")
+    assert main(["model", "show", "--home", str(root)]) == 2
+    err = capsys.readouterr().err
+    assert "config.yaml" in err and "不是合法的 YAML" in err and "行" in err and "未配置模型端点" not in err
+
+
+def test_model_test_success_line_prints_the_latency_once_in_both_modes(tmp_path, monkeypatch, capsys, fake_gateway):
+    """成功行只打一处耗时，带对话 / 不带对话同一个格式。此前带对话时 detail 里已有「对话 672 ms」，命令行与设置页
+    再拼一处「（672 ms）」——同一行打两遍；不带对话又是另一种写法（2026-12-22 文档验证 D3-6）。"""
+    base, _handler = fake_gateway
+    root = _init_home(tmp_path)
+    set_config(root, provider=OPENAI_COMPAT, base_url=base, api_key="sk-x", model="m1")
+    monkeypatch.setattr(llm, "CLAUDE_SETTINGS", tmp_path / "nope.json")
+    lines: dict[bool, str] = {}
+    for flag in ([], ["--no-chat"]):
+        capsys.readouterr()
+        assert main(["model", "test", "--home", str(root), *flag]) == 0
+        ok = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("✓ ")]
+        assert len(ok) == 1
+        lines[bool(flag)] = ok[0]
+        assert ok[0].count(" ms") == 1 and ok[0].endswith("ms）"), ok[0]
+    assert lines[True].startswith("✓ 端点可达，列出 2 个模型（"), lines[True]
+    assert lines[False].startswith("✓ 端点可达，列出 2 个模型；对话回复 'pong'（"), lines[False]
+    # 接口 / 设置页拿到的 detail 里不再自带耗时（它们自己拼 latency_ms）
+    res = endpoint_test(resolve(root, environ={}), timeout=5)
+    assert res.ok and "pong" in res.detail and "ms" not in res.detail
+
+
+def test_probe_chat_leaves_room_for_a_short_answer(fake_gateway, monkeypatch):
+    """「极短对话」的输出上限不能再是 4：思考型模型先写思考，4 个 token 轮不到正文，回复恒为空（2026-12-22 文档验证 D3-9）。"""
+    base, _handler = fake_gateway
+    seen: list[dict] = []
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        seen.append(json.loads(self.rfile.read(n) or b"{}"))
+        body = json.dumps({"choices": [{"message": {"content": "pong"}}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    monkeypatch.setattr(_Handler, "do_POST", do_POST)
+    cfg = LLMConfig(provider=OPENAI_COMPAT, base_url=base, api_key="sk-x", model="m1", config_path="/dev/null")
+    assert endpoint_test(cfg, timeout=5).ok
+    assert seen[0]["max_tokens"] == llm.PROBE_MAX_TOKENS and 32 <= llm.PROBE_MAX_TOKENS <= 64
+
+
+def test_dns_failure_names_the_host_and_gives_a_hint(monkeypatch):
+    """域名解析不到：说清是哪个域名解析不了，提示给下一步——不再只回显 ``<urlopen error [Errno -2] …>``、
+    提示还是同一句原文（2026-12-22 文档验证 D3-7）。"""
+    import socket
+    from urllib.error import URLError
+
+    class _Opener:
+        def open(self, *a, **k):
+            raise URLError(socket.gaierror(-2, "Name or service not known"))
+
+    monkeypatch.setattr(llm, "build_opener", lambda: _Opener())
+    cfg = LLMConfig(provider=OPENAI_COMPAT, base_url="https://my-gw.internal/v1", api_key="k", model="m",
+                    config_path="/dev/null")
+    res = endpoint_test(cfg, timeout=3)
+    assert not res.ok
+    assert "连接失败：域名解析不到 my-gw.internal" in res.detail and "<urlopen error" not in res.detail
+    assert res.hint == llm._HINT_DNS and "HTTPS_PROXY" in res.hint and res.hint not in res.detail
+    # 只有报错文本时（研究 stderr 里的一行）也是同一句提示；被 <urlopen error …> 包着的原文同样认得出
+    assert llm.hint_for_text("urlopen error [Errno -2] Name or service not known") == llm._HINT_DNS
+    assert llm._reason_text(Exception("<urlopen error [Errno -2] Name or service not known>")) == "[Errno -2] Name or service not known"
+
+
+def test_unknown_connection_error_does_not_repeat_the_raw_reason_in_the_hint(monkeypatch):
+    """认不出的连接错误：原文明细只在「连接失败：…」那一行，提示给下一步——此前提示是「无法连接：<同一句原文>」。"""
+    from urllib.error import URLError
+
+    class _Opener:
+        def open(self, *a, **k):
+            raise URLError("some odd transport error")
+
+    monkeypatch.setattr(llm, "build_opener", lambda: _Opener())
+    cfg = LLMConfig(provider=OPENAI_COMPAT, base_url="https://x.example/v1", api_key="k", model="m", config_path="/dev/null")
+    res = endpoint_test(cfg, timeout=3)
+    assert res.detail == "连接失败：some odd transport error" and res.hint == llm._HINT_UNREACHABLE
+
+
+def test_pool_fingerprint_is_the_same_mask_everywhere(tmp_path, monkeypatch, capsys):
+    """密钥指纹只有一套：model show、设置接口、端点池的命令行与接口都是 mask_key（首尾各 4 位，过短的全遮）。
+    此前池里是首尾各 3 位、短密钥「已设置」——同一把钥匙三种样子（2026-12-22 文档验证 D3-8）。"""
+    from quantman import pool as pool_mod
+
+    for key, shown in (("dummy-pool-123123", "dumm…3123"), ("k1", "********"), ("", "")):
+        ep = pool_mod.Endpoint(name="x", provider=OPENAI_COMPAT, base_url="https://x/v1", api_key=key, model="m")
+        assert ep.masked()["api_key"] == shown == mask_key(key), key
+    root = _init_home(tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO("dummy-pool-123123\n"))
+    assert main(["model", "endpoint-add", "--home", str(root), "--name", "spare", "--preset", "deepseek",
+                 "--priority", "20", "--api-key-stdin"]) == 0
+    set_config(root, api_key="dummy-pool-123123")
+    assert resolve(root, environ={}).masked_key() == "dumm…3123"
+    capsys.readouterr()
+    assert main(["model", "endpoints", "--home", str(root), "--json"]) == 0
+    eps = json.loads(capsys.readouterr().out)["endpoints"]
+    assert [x["api_key"] for x in eps if x["name"] == "spare"] == ["dumm…3123"]
+    assert main(["model", "endpoints", "--home", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "密钥 dumm…3123" in out and "已设置" not in out and "dum…123" not in out
