@@ -178,13 +178,15 @@ def _read_keys(node, name: str, globs: dict, base_module: str, seen: set, includ
     parents = {id(c): p for p in ast.walk(node) for c in ast.iter_child_nodes(p)}
 
     def literal(it) -> frozenset[str] | None:
-        if isinstance(it, ast.Tuple | ast.List | ast.Set) and it.elts:
-            if all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in it.elts):
-                return frozenset(e.value for e in it.elts)
-            if all(isinstance(e, ast.Tuple) and e.elts and isinstance(e.elts[0], ast.Constant) for e in it.elts):
-                first = [e.elts[0].value for e in it.elts]  # (("v0", 缺省), ("kappa", 缺省))：首元素是键
-                if all(isinstance(v, str) for v in first):
-                    return frozenset(first)
+        if not isinstance(it, ast.Tuple | ast.List | ast.Set) or not it.elts:
+            return None
+        consts = [e for e in it.elts if isinstance(e, ast.Constant)]
+        if len(consts) == len(it.elts) and all(isinstance(e.value, str) for e in consts):
+            return frozenset(str(e.value) for e in consts)
+        heads = [e.elts[0] for e in it.elts if isinstance(e, ast.Tuple) and e.elts]  # (("v0", 缺省), …)：首元素是键
+        firsts = [h for h in heads if isinstance(h, ast.Constant)]
+        if len(heads) == len(it.elts) and len(firsts) == len(heads) and all(isinstance(h.value, str) for h in firsts):
+            return frozenset(str(h.value) for h in firsts)
         return None
 
     def bound(target, it, name: str) -> frozenset[str] | None:
@@ -203,7 +205,8 @@ def _read_keys(node, name: str, globs: dict, base_module: str, seen: set, includ
         if isinstance(x, ast.Constant) and isinstance(x.value, str):
             return frozenset([x.value])
         if isinstance(x, ast.Name):
-            child, n = x, x
+            child: ast.AST = x  # 往上走的那个孩子节点（先是 x 自己）
+            n: ast.AST = x
             while id(n) in parents:
                 p = parents[id(n)]
                 if isinstance(p, ast.For) and child is not p.iter and child is not p.target and binds(p.target, x.id):
@@ -219,7 +222,7 @@ def _read_keys(node, name: str, globs: dict, base_module: str, seen: set, includ
                         return vals
                 elif isinstance(p, ast.DictComp | ast.ListComp | ast.SetComp | ast.GeneratorExp):
                     # 从生成器里升上来（用在它的 iter / target 里）：只看它前面的生成器；用在值里：看全部
-                    upto = p.generators.index(child) if child in p.generators else len(p.generators)
+                    upto = next((i for i, g in enumerate(p.generators) if g is child), len(p.generators))
                     for g in reversed(p.generators[:upto]):
                         if binds(g.target, x.id):
                             vals = bound(g.target, g.iter, x.id)

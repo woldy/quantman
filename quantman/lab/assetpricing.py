@@ -261,7 +261,8 @@ def factors_build(params: dict, cwd: Path) -> dict:
     all_dates = df["date"].unique()
     forms = [d for d in _formation_dates(all_dates, rebalance) if d < all_dates.max()]
     chars = [char_of[sp] for sp in specs if sp in char_of]
-    rows, leg_counts, built = [], [], {}
+    rows, leg_counts = [], []
+    built: dict[str, int] = {}
 
     def weights_of(sub: pd.DataFrame) -> np.ndarray:
         w = sub["mv"].to_numpy(dtype=float) if weight == "vw" else np.ones(len(sub))
