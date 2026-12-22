@@ -953,7 +953,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 
 | 选项 | 说明 |
 |---|---|
-| `--home <home>` | 数据根 |
+| `--home <home>` | 数据根（缺省 QUANTMAN_HOME 或 ~/.quantman） |
 
 ### `bench`
 

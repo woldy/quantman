@@ -3,13 +3,16 @@
 - 一次只允许同一个任务有一份下发在跑（同一个 finhack 项目与工作区命名经不起并发写）；
 - 进程用独立会话（``start_new_session``）拉起，控制面重启不连带杀掉它；stdout/stderr 落
   ``<root>/var/task-runs/<token>.log``（``PYTHONUNBUFFERED=1``，日志实时可见）；
-- 下发记录 ``<token>.json``：pid、任务、参数、起止时间；进程不在了就算结束；
+- 下发记录 ``<token>.json``：pid、任务、参数、起止时间；进程不在了就算结束。退出码与结束时间由**子进程自己在退出时写回**
+  （起子进程时套一层 :func:`run_wrapped`）——此前只有下发器自己的进程收尸才记退出码，记录被别的读取先补了结束时间的
+  就一直没有，MCP 会话里下发的多半如此，``started_at → finished_at`` 也因此不能当运行时长用（2026-12-22 文档验证 D14-04）；
 - 取消 = 给整个进程组发 SIGTERM，超时未退再 SIGKILL（引擎可能带着回测或分析子进程）。
 
 只能下发**任务库里的**任务（id 必须在库里）：不接受任意提示词——网页端不给「任意指令 + 跳过权限」的入口。
 """
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
@@ -18,11 +21,22 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 from ._proc import HAS_PROCESS_GROUP, spawn_kwargs, terminate_group
 from .paths import data_root
+
+# 下发来源（web / mcp）：经环境变量交给子进程，它拿运行锁时据此标注「谁下发的一份」——拒绝文案才说得对
+from .tasklock import LAUNCH_SOURCE_ENV, SOURCES
+
+try:
+    import fcntl  # type: ignore[import-not-found]
+except ImportError:                                   # Windows
+    fcntl = None                                      # type: ignore[assignment]
 
 LAUNCH_DIR = "var/task-runs"
 KILL_GRACE_S = 8.0
@@ -36,7 +50,11 @@ NOTE_MAX = 4000
 
 
 class LaunchError(RuntimeError):
-    """下发被拒（任务不在库里、同一任务已在跑、取消不了）。"""
+    """下发被拒（同一任务已在跑、取消不了、参数不合规）。"""
+
+
+class UnknownTask(LaunchError):
+    """任务库里没有这个任务：调用方按「没有这个对象」回 404，不是「状态不允许」的 409（2026-12-22 文档验证 D14-05）。"""
 
 
 @dataclass
@@ -84,13 +102,47 @@ def launch_dir(root: Path | None = None) -> Path:
     return (Path(root) if root is not None else data_root()) / LAUNCH_DIR
 
 
-def _record(rec: Launch, root: Path) -> None:
+def _settled(path: Path) -> dict[str, Any]:
+    """盘上已经记下的退出码 / 结束时间（没有就是空）。"""
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(old, dict):
+        return {}
+    return {k: old[k] for k in ("exit_code", "finished_at") if old.get(k) not in (None, "")}
+
+
+@contextmanager
+def _locked(d: Path) -> Iterator[None]:
+    """下发记录读—改—写的互斥：控制面的读时补写、取消、子进程自己的收尾可能同时改同一份记录。"""
+    fh = open(d / ".lock", "a+", encoding="utf-8")       # noqa: SIM115  要一直开到 with 结束
+    try:
+        if fcntl is not None:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        if fcntl is not None:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        fh.close()
+
+
+def _record(rec: Launch, root: Path, *, keep_settled: bool = True) -> None:
+    """原子写下发记录。盘上已有的退出码 / 结束时间默认**不被冲掉**：几方各拿一份旧内存里的记录先后写回时，
+    后写的不能把自己那份里的空值（或事后补的时间）盖到子进程刚写回的真实值上。
+    ``keep_settled=False`` 只给子进程自己的收尾用（:func:`finalize`）——它手里的就是真实值，以它为准。"""
     d = launch_dir(root)
     d.mkdir(parents=True, exist_ok=True)
     tmp = d / f"{rec.token}.json.tmp"
     data = {k: v for k, v in asdict(rec).items() if k != "running"}
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, d / f"{rec.token}.json")
+    with _locked(d):
+        if keep_settled:
+            data.update(_settled(d / f"{rec.token}.json"))
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, d / f"{rec.token}.json")
 
 
 def launches(root: Path | None = None) -> list[Launch]:
@@ -129,19 +181,23 @@ def launches(root: Path | None = None) -> list[Launch]:
 def launch(task_id: str, *, yolo: bool, root: Path | None = None, max_turns: int | None = None,
            attempts: int | None = None, provider: str | None = None, allowed_ids: list[str] | None = None,
            timeout_s: float | None = None, runner=subprocess.Popen, resume: bool = False,
-           note: str | None = None) -> Launch:
-    """下发任务库里的一个任务。``allowed_ids`` 给了就核对（网页端只许下发库内任务）。
+           note: str | None = None, source: str = "web") -> Launch:
+    """下发任务库里的一个任务。``allowed_ids`` 给了就核对（网页端只许下发库内任务）——库里没有抛 :class:`UnknownTask`。
+
+    ``source``：下发来源（``web`` / ``mcp``），经环境变量交给子进程，运行锁据此标注是谁下发的一份。
 
     ``resume=True``：接着这个任务最近一次的工作区与会话继续（``task run --resume``）；
     ``note``：用户给研究员的补充要求——续跑时就是这一轮的任务，首次下发时追加在任务书后面（``--note``）。
     """
     root = Path(root) if root is not None else data_root()
     if not _TASK_ID.fullmatch(task_id or ""):
-        raise LaunchError(f"任务 id 只能是小写字母、数字与连字符（首位是字母或数字，最长 41 个）：{task_id!r}")
+        raise UnknownTask(f"任务库里没有 {task_id!r}：任务 id 只能是小写字母、数字与连字符（首位是字母或数字，最长 41 个）")
     if provider and not _PROVIDER.fullmatch(provider):
         raise LaunchError(f"provider 只能是字母、数字、下划线、点与连字符：{provider!r}")
+    if source not in SOURCES:
+        raise LaunchError(f"source 只能是 {' / '.join(SOURCES)}：{source!r}")
     if allowed_ids is not None and task_id not in allowed_ids:
-        raise LaunchError(f"任务库里有：{'、'.join(allowed_ids)}——没有 {task_id!r}")
+        raise UnknownTask(_unknown_task(task_id, allowed_ids))
     running = [x for x in launches(root) if x.task_id == task_id and x.running]
     if running:
         raise LaunchError(f"任务 {task_id!r} 已有一份下发在跑（pid {running[0].pid}），等它结束或先取消")
@@ -188,8 +244,11 @@ def launch(task_id: str, *, yolo: bool, root: Path | None = None, max_turns: int
     # 知道要读它，路径经环境变量给——命令行里只有我们自己认得的开关与数据根。同机其他人 ``ps`` 看不到研究文本，
     # 以连字符开头的值也到不了参数解析那一步。
     _write_request(request, spec)
-    cmd = [sys.executable, "-m", "quantman.cli", "task", "run", "--request", "--home", str(root)]
-    env = {**os.environ, "PYTHONUNBUFFERED": "1", LAUNCH_REQUEST_ENV: str(request)}
+    # 子进程外面套一层收尾包装：跑完把退出码与真实结束时间写回这份记录（见 run_wrapped）。进程组不变——
+    # 包装是组长，整组取消照样连着真正的 task run 与它拉起的一切
+    cmd = [sys.executable, "-m", "quantman.launcher", "--record", str(ldir / f"{token}.json"), "--",
+           sys.executable, "-m", "quantman.cli", "task", "run", "--request", "--home", str(root)]
+    env = {**os.environ, "PYTHONUNBUFFERED": "1", LAUNCH_REQUEST_ENV: str(request), LAUNCH_SOURCE_ENV: source}
     with open(log, "ab") as fh:
         try:
             p = runner(cmd, cwd=str(root), stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
@@ -201,6 +260,12 @@ def launch(task_id: str, *, yolo: bool, root: Path | None = None, max_turns: int
     _procs[token] = p
     _record(rec, root)
     return rec
+
+
+def _unknown_task(task_id: str, ids: list[str]) -> str:
+    """「没有这个任务」的一句话：只点名最接近的两三个，不把整库列出来（三十多个任务灌进一条报错里，读的人找不到重点）。"""
+    near = difflib.get_close_matches(task_id, ids, n=3, cutoff=0.6)
+    return f"任务库里没有 {task_id!r}" + (f"（名字最接近：{'、'.join(near)}）" if near else "")
 
 
 def _write_request(path: Path, spec: dict) -> None:
@@ -253,6 +318,50 @@ def cancel(token: str, *, root: Path | None = None) -> Launch:
     return rec
 
 
+def finalize(record: Path, rc: int) -> None:
+    """子进程自己收尾：把退出码与**真实的**结束时间写回下发记录。
+
+    此前只有下发器自己的进程收尸（``launches`` 里的 ``poll``）才记退出码；记录只要被别的读取先补了结束时间，
+    退出码就一直没人写，结束时间也是「下一次有人读」的时刻而不是进程退出的时刻。
+    盘上已经记了结束信息的也以这里为准——这是这个进程退出的第一手值，先到的只能是别的读取事后补的估计。
+    读不出 / 记录已不在（数据根被清）就放弃——没有可写回的东西，也不该挡住子进程退出。
+    """
+    try:
+        data = json.loads(record.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    try:
+        rec = Launch(**{k: v for k, v in data.items() if k in Launch.__dataclass_fields__})
+    except TypeError:
+        return
+    root = record.parents[2] if len(record.parents) > 2 else None      # <数据根>/var/task-runs/<token>.json
+    if root is None or launch_dir(root) != record.parent:
+        return
+    rec.exit_code, rec.finished_at, rec.running = rc, time.strftime("%Y-%m-%dT%H:%M:%S%z"), False
+    try:
+        _record(rec, root, keep_settled=False)
+    except OSError:
+        pass
+
+
+def run_wrapped(argv: list[str]) -> int:
+    """``python -m quantman.launcher --record <下发记录.json> -- <命令…>``：下发子进程的收尾包装。
+
+    命令原样跑（标准输入输出、进程组都沿用），退出后把退出码与真实结束时间写回记录再退——谁都不必来收尸。
+    被信号终止（取消时整组 SIGTERM / SIGKILL）就原样转达：下发器那边看到的仍是「死于哪个信号」。
+    """
+    if len(argv) < 4 or argv[0] != "--record" or argv[2] != "--":
+        print("用法：python -m quantman.launcher --record <下发记录.json> -- <命令…>", file=sys.stderr)
+        return 2
+    p = subprocess.Popen(argv[3:])
+    rc = p.wait()
+    finalize(Path(argv[1]), rc)
+    if rc < 0:
+        signal.signal(-rc, signal.SIG_DFL)
+        os.kill(os.getpid(), -rc)
+    return rc
+
+
 def _skip_partial_char(data: bytes) -> bytes:
     """从文件中间截起的一段字节：丢掉开头那半个多字节字符的后续字节——剩下的部分解码出来才是整份文件的尾巴。"""
     i = 0
@@ -291,3 +400,7 @@ def tail(path: str, n: int = 6000) -> str:
         if len(text) >= n or want >= size:
             return text.replace("\r\n", "\n").replace("\r", "\n")[-n:]
         want = min(size, want * 8)   # 非法字节多的文件：解码出的字符数不够，往前多读
+
+
+if __name__ == "__main__":     # python -m quantman.launcher --record <记录> -- <命令…>（下发子进程的收尾包装）
+    sys.exit(run_wrapped(sys.argv[1:]))

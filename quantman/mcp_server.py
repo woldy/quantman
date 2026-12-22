@@ -191,7 +191,7 @@ def call_tool(name: str, arguments: dict, *, root: Path | None = None) -> tuple[
             if tid not in ids:
                 return f"任务库里没有 {tid!r}。可用：{'、'.join(ids[:30])}", True
             rec = launcher.launch(tid, yolo=yolo, root=r, max_turns=max_turns, allowed_ids=ids,
-                                  note=(str(args.get("note") or "").strip()[:4000] or None))
+                                  note=(str(args.get("note") or "").strip()[:4000] or None), source="mcp")
             return json.dumps({"token": rec.token, "log": rec.log, "started_at": rec.started_at, "yolo": yolo,
                                "hint": "几十秒后用 quantman_list_runs 看它；在等你回答时用 dashboard 回答"}, ensure_ascii=False), False
         return f"没有这个工具：{name}", True

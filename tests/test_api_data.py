@@ -188,3 +188,15 @@ def test_job_body_is_required_and_id_is_mandatory(client):
     assert r.status_code == 400 and "id 必填" in r.json()["detail"]
     r = client.post("/api/qm/data-jobs", json={**JOB, "id": "min"})
     assert r.status_code == 200, "文档里给的最小可用示例要真能用（start 与 at 都是必给的）"
+
+
+def test_history_of_an_unknown_data_job_is_404_not_an_empty_list(client):
+    """没有这个下载任务 → 404；有这个任务但没跑过 → 200 + 空列表。此前两者都是 200 + 空列表，客户端分不出任务在不在
+    （2026-12-22 文档验证 D14-06）。"""
+    assert client.post("/api/qm/data-jobs", json=JOB).status_code == 200
+    assert client.get("/api/qm/data-jobs/idx/history").json() == {"history": []}, "有这个任务、没跑过：空列表"
+    r = client.get("/api/qm/data-jobs/no-such-job/history")
+    assert r.status_code == 404 and "没有" in r.json()["detail"], r.text
+    # 任务文件在、但写坏了：运行记录照给（这个任务还能不能跑是另一回事）——404 只说「没有这个任务」
+    (Path(os.environ["QUANTMAN_HOME"]) / "data" / "jobs" / "idx.yaml").write_text("{not yaml", encoding="utf-8")
+    assert client.get("/api/qm/data-jobs/idx/history").json() == {"history": []}

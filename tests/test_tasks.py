@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -421,3 +423,100 @@ def test_builtin_library_reports_how_many_run_on_open_data():
             and t.open_data_ready} == {"factor-ic-decay", "portfolio-cvar-vs-variance", "ma-signal-warmup"}, \
         "三个新任务只要开源行情就能跑"
     assert all(t.needs_finhack or t.open_data_ready or set(t.needs) - tk.OPEN_DATA_NEEDS for t in ts)
+
+
+# ------------------------------------------------------------------ needs 词表、生效的上限落盘
+def test_needs_outside_the_vocabulary_is_rejected_like_a_bad_gate(tmp_path, monkeypatch, capsys):
+    """needs 写了词表外的值点名拒绝加载（与 gate / writes 写错同一口径）——此前任务照常加载，只是悄悄掉出
+    `--data open` 清单，没有任何提示（2026-12-22 文档验证 D10-06）。词表内的全量都认。"""
+    d = tmp_path / "tasks"
+    d.mkdir()
+    (d / "typo.md").write_text(
+        "---\nid: typo\ntitle: 笔误\ngate: none\nwrites: read-only\nneeds: [market, analysis-pyton]\n---\n正文\n", encoding="utf-8")
+    ts, problems = tk.scan_tasks(tmp_path)
+    assert ts == [] and len(problems) == 1
+    assert "typo.md" in problems[0] and "needs 里有词表外的值：analysis-pyton" in problems[0], problems
+    assert "analysis-python" in problems[0], "词表一并给出，笔误一眼看得出"
+    all_needs = ", ".join(sorted(tk.NEEDS))
+    assert tk.parse_task(f"---\nid: all\ntitle: 全\ngate: none\nwrites: read-only\nneeds: [{all_needs}]\n---\n正文\n").needs == sorted(tk.NEEDS)
+    assert tk.NEEDS == tk.OPEN_DATA_NEEDS | tk.NEED_DESC.keys(), "词表 = 开源可跑的两项 ∪ NEED_DESC 的键，没有第三处清单"
+    monkeypatch.setenv("QUANTMAN_HOME", str(tmp_path))
+    assert main(["task", "list", "--home", str(tmp_path)]) == 1
+    err = capsys.readouterr().err
+    assert "typo.md" in err and "needs 里有词表外的值：analysis-pyton" in err, "命令行如实点名——库里只有这一份、"
+    " 它被拒后列表是空的，也不能只说「任务库为空」让人去重装内置任务"
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    (empty / "tasks").mkdir()                      # 有 tasks/ 目录才算数据根自己的任务库；没有这个目录会退回内置任务库
+    capsys.readouterr()
+    assert main(["task", "list", "--home", str(empty)]) == 1, "库真的是空的：照旧退出码 1（不再提前收口，这条语义靠最后一句保住）"
+    assert "任务库为空" in capsys.readouterr().err
+
+
+_STUB_ENGINE = (
+    "import json,sys\n"
+    "print(json.dumps({'type':'system','subtype':'init','session_id':'sid-stub'}))\n"
+    "print(json.dumps({'type':'result','subtype':'success','result':'ok','session_id':'sid-stub'}))\n"
+)
+
+
+def _stub_engine(monkeypatch) -> None:
+    from quantman import agent
+
+    monkeypatch.setattr(agent, "resolve_engine_bin", lambda: [sys.executable, "-c", _STUB_ENGINE])
+    monkeypatch.setattr(agent, "analysis_python", lambda: None)
+
+
+def _limit_root(root: Path, budget: str = "") -> Path:
+    (root / "tasks").mkdir(parents=True)
+    (root / "tasks" / "tt.md").write_text(
+        f"---\nid: tt\ntitle: 上限\ngate: none\nwrites: read-only{budget}\n---\n正文\n", encoding="utf-8")
+    return root
+
+
+def _session(root: Path) -> dict:
+    return json.loads(next((root / "research").glob("*/work/session.json")).read_text(encoding="utf-8"))
+
+
+def test_task_run_records_the_effective_limits_in_session_json(tmp_path, monkeypatch):
+    """这一轮生效的上限写进 work/session.json，事后能核对：max_turns（命令行 > 任务书）、max_backtests（任务书的提示值）、
+    task_timeout_s 三层都记并注明来自哪层——此前环境变量层记的是 null，max_backtests 运行记录里不出现
+    （2026-12-22 文档验证 D10-05 / D10-07）。"""
+    from quantman import cli
+
+    _stub_engine(monkeypatch)
+    monkeypatch.delenv("HELMOPC_TASK_TIMEOUT_S", raising=False)
+    monkeypatch.delenv("LOADN_TASK_TIMEOUT_S", raising=False)
+    budget = "\nbudget: {max_turns: 60, max_backtests: 6, task_timeout_s: 900}"
+    assert main(["task", "run", "tt", "--home", str(_limit_root(tmp_path / "a", budget)), "--provider", "fake"]) == 0
+    s = _session(tmp_path / "a")
+    assert (s["max_turns"], s["max_backtests"], s["task_timeout_s"], s["task_timeout_source"]) == (60, 6, 900, "task")
+    root = tmp_path / "b"                                   # 命令行给了就以命令行为准
+    assert main(["task", "run", "tt", "--home", str(_limit_root(root, budget)), "--provider", "fake",
+                 "--max-turns", "7", "--task-timeout", "60"]) == 0
+    s = _session(root)
+    assert (s["max_turns"], s["max_backtests"], s["task_timeout_s"], s["task_timeout_source"]) == (7, 6, 60.0, "flag")
+    root = tmp_path / "c"                                   # 环境变量层：引擎自己读，此前这里记的是 null
+    monkeypatch.setenv("HELMOPC_TASK_TIMEOUT_S", "123")
+    assert main(["task", "run", "tt", "--home", str(_limit_root(root)), "--provider", "fake"]) == 0
+    s = _session(root)
+    assert (s["max_turns"], s["max_backtests"], s["task_timeout_s"], s["task_timeout_source"]) == (
+        cli._engine_constant("MAX_TURNS_DEFAULT", None), None, 123.0, "env")
+    root = tmp_path / "d"                                   # 环境变量写坏 / 都没给：引擎告警后回缺省，照实记缺省
+    monkeypatch.setenv("HELMOPC_TASK_TIMEOUT_S", "abc")
+    assert main(["task", "run", "tt", "--home", str(_limit_root(root)), "--provider", "fake"]) == 0
+    s = _session(root)
+    assert s["task_timeout_s"] == cli._engine_constant("TASK_TIMEOUT_S", 3600.0) and s["task_timeout_source"] == "default"
+    monkeypatch.delenv("HELMOPC_TASK_TIMEOUT_S", raising=False)
+    root = tmp_path / "e"                                   # config.yaml 引擎段也算环境变量这一层
+    _limit_root(root, budget)
+    (root / "config.yaml").write_text("engines:\n  helmopc:\n    task_timeout_s: 2400\n", encoding="utf-8")
+    assert main(["task", "run", "tt", "--home", str(root), "--provider", "fake", "--task-timeout", "300"]) == 0
+    assert _session(root)["task_timeout_source"] == "flag", "显式给了就不看环境"
+
+
+def test_task_run_without_a_session_file_does_not_break_on_the_limits_note(tmp_path, monkeypatch):
+    """research 被替身、没落 session.json 时（不少用例就是这样）：补记这一步静默跳过，不影响退出码。"""
+    agent, fake = _fake_engine(calls := [], [(0, {"subtype": "success"})])
+    monkeypatch.setattr(agent, "research", fake)
+    assert main(["task", "run", "tt", "--home", str(_limit_root(tmp_path))]) == 0 and len(calls) == 1
