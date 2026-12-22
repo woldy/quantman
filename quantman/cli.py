@@ -439,7 +439,9 @@ def build_parser() -> argparse.ArgumentParser:
     br = bsub.add_parser("run", help="跑一轮（逐题：沙盒数据根 → 真实研究流程 → 逐键判分）；用的是你配的模型端点")
     br.add_argument("--home", help="数据根（结果落 <数据根>/bench/last.json，研究工作区落 research/）")
     br.add_argument("--case", action="append", help="只跑点名的用例（可重复）；缺省全部")
-    br.add_argument("--provider", help="HELMOPC_PROVIDER（测试用 fake）")
+    br.add_argument("--provider", help="研究用的 provider；fake = 零 token 冒烟：不连模型端点，只确认链路通不通"
+                                            "（fake 不写 answers.json，得分不作数）。数据根里配了模型端点时以端点为准——"
+                                            "只设环境变量 HELMOPC_PROVIDER=fake 不算，要写在这里")
     br.add_argument("--max-turns", type=int, default=40, help="每题最多多少轮（缺省 %(default)s）")
     br.add_argument("--timeout", type=float, default=1800, help="每题的墙钟上限秒（缺省 %(default)s）")
     br.add_argument("--force", action="store_true", help="重建沙盒数据（缺省复用已生成的——数据是确定性的）")
@@ -907,7 +909,7 @@ def _bench_cmd(args: argparse.Namespace) -> int:
             print(f"quantman bench：没有这个用例：{'、'.join(unknown)}（quantman bench list 看有哪些）", file=sys.stderr)
             return 2
         if args.background:
-            st = R.start(ids, root=home, max_turns=args.max_turns, timeout_s=args.timeout)
+            st = R.start(ids, root=home, max_turns=args.max_turns, timeout_s=args.timeout, provider=args.provider)
             print(f"已在后台启动（pid {st['pid']}）：日志 {st['log']}；进度看 quantman bench report，或 dashboard 的「基准」页")
             return 0
         R.run(ids, root=home, provider=args.provider, max_turns=args.max_turns, timeout_s=args.timeout, force=args.force)
