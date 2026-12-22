@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 ARCHIVE_DIR = ".archive"
-# 导出包默认不带的文件（相对工作区根）：导出包会被拷走、发给别人，密钥文件不该跟着走
+# 导出包默认不带的文件名——按名字在整个工作区里认（任意层级）：导出包会被拷走、发给别人，密钥文件不该跟着走
 SECRET_FILES = ("secrets.yaml",)
 
 
@@ -160,23 +160,38 @@ def archived(research: Path) -> list[Path]:
     return sorted(p for p in root.glob("*/*") if p.is_dir())
 
 
+def secret_files(ws: Path) -> list[str]:
+    """工作区里各层级的密钥文件（相对路径，写法与 :func:`dir_digest` 的键一致，按路径排序）。
+
+    按文件名认、不看类型：``work/secrets.yaml``、更深一层的、叫这个名字的符号链接一样不带——此前只剔除工作区
+    顶层那一份，挪进 ``work/`` 的密钥照常进包（2026-12-22 实测）。
+    """
+    return sorted(str(p.relative_to(ws)) for p in ws.rglob("*") if p.name in SECRET_FILES)
+
+
 def export(ws: Path, out_dir: Path, *, when: str = "", include_secrets: bool = False) -> dict:
     """把一个（已归档的）工作区打成 tar.gz + 清单（每个文件的 sha256）。
 
-    缺省不带 ``SECRET_FILES``（工作区的 ``secrets.yaml``）：导出包会被拷走、发给别人。清单里 ``excluded`` 记下没带的，
-    :func:`purge_plan` 核对时同样跳过它们。返回 {archive, manifest, files, excluded, size_mb}。
+    缺省不带 ``SECRET_FILES``（工作区里**任意层级**的 ``secrets.yaml``，见 :func:`secret_files`）：导出包会被拷走、发给别人。
+    清单里 ``excluded`` 记下没带的（相对路径），:func:`purge_plan` 核对时同样跳过它们。返回 {archive, manifest, files, excluded, size_mb}。
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = when or time.strftime("%Y%m%d-%H%M%S")
     base = out_dir / f"{ws.name}-{stamp}"
-    excluded = [] if include_secrets else [x for x in SECRET_FILES if (ws / x).is_file() or (ws / x).is_symlink()]
+    excluded = [] if include_secrets else secret_files(ws)
     digest = dir_digest(ws)
     for name in excluded:
         digest.pop(name, None)
-    skip = {f"{ws.name}/{name}" for name in excluded}
+
+    def _keep(ti: tarfile.TarInfo) -> tarfile.TarInfo | None:
+        # 按成员的文件名认（任意层级，不看类型）：目录成员被剔除时整棵子树都不进包；.lock 是引擎的锁文件。
+        # --include-secrets 时密钥文件照常进包（冷备份）
+        if ti.name.endswith(".lock") or (not include_secrets and ti.name.rpartition("/")[2] in SECRET_FILES):
+            return None
+        return ti
+
     with tarfile.open(base.with_suffix(".tar.gz"), "w:gz") as tf:
-        tf.add(ws, arcname=ws.name,
-               filter=lambda ti: None if ti.name.endswith(".lock") or ti.name in skip else ti)
+        tf.add(ws, arcname=ws.name, filter=_keep)
     manifest = {"slug": ws.name, "exported_at": stamp, "source": str(ws), "files": digest,
                 "excluded": excluded, "archive": base.with_suffix(".tar.gz").name}
     base.with_suffix(".manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
