@@ -59,6 +59,18 @@ def _lower(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _to_days(index) -> pd.DatetimeIndex:
+    """日期键归一到交易日：去时区（留墙钟时间）、去时刻。
+
+    真实行情导出的日期常带收盘时刻（16:00:00）或时区：与另一张表的 YYYY-MM-DD 对不上时，因子与前瞻收益按日期并集错开，
+    逐日 IC 全空、与 alphalens 的逐日对拍日期全对不上（2026-12-22 净室复查 D12-06）。日线配方按交易日对齐。
+    """
+    idx = pd.DatetimeIndex(pd.to_datetime(index))
+    if idx.tz is not None:
+        idx = idx.tz_localize(None)
+    return idx.normalize()
+
+
 def _wide(df: pd.DataFrame, value: str) -> pd.DataFrame:
     """宽表：长表（date / code / value）透视；否则第一列是日期则设为索引，只留数值列。"""
     df = _lower(df)
@@ -66,11 +78,11 @@ def _wide(df: pd.DataFrame, value: str) -> pd.DataFrame:
         if value not in df.columns:
             raise LabError(f"长表缺列 {value!r}（现有列：{list(df.columns)}）")
         w = df.pivot_table(index="date", columns="code", values=value, aggfunc="last")
-        w.index = pd.to_datetime(w.index)
+        w.index = _to_days(w.index)
     else:
         if "date" in df.columns:
             df = df.set_index("date")
-        df.index = pd.to_datetime(df.index)
+        df.index = _to_days(df.index)
         w = df.select_dtypes(include=[np.number])
     if w.columns.duplicated().any():
         raise LabError("透视后有重复的代码列")
@@ -402,6 +414,25 @@ def cross_check_action(params: dict, cwd: Path) -> dict:
         cause = (f"持有期缺口（{sum(gaps.values())} 个格子）：alphalens 先对价格 ffill 再取首尾价格比（缺口日按上一价、当日收益记 0），"
                  "QuantMan 逐期复利、缺一天即记缺失——汇总数的差都在 1e-2 以内，逐日 IC 的差看 ic_daily_max_abs_diff；"
                  "无缺口的数据上两边逐位一致（对拍用例 < 1e-10）")
+    note = ""
+    if cause is None and bad and sum(gaps.values()) == 0 and daily:
+        # 汇总数对不上、共同日期上逐日一致、日期集合却不同：alphalens 清洗时整体 dropna，价格表末尾不够 lag + 最大持有期时
+        # 末尾的因子日被整行删掉；QuantMan 按各期可用的日期照算——汇总数是在不同的日期集合上平均的。
+        # （净室复查 D5-02：无缺口的数据报 differences、likely_cause 却是 null）
+        only = sum(int(d.get("only_ours") or 0) + int(d.get("only_ref") or 0) for d in daily.values())
+        common = [d["max_abs_diff"] for d in daily.values() if d.get("max_abs_diff") is not None]
+        if only > 0 and len(common) == len(daily) and max(common) <= 1e-10:
+            need = meta_["lag"] + max(periods)
+            cause = (f"日期集合不同、共同日期上逐日一致（逐日 IC 最大差 ≤ 1e-10；只在一侧有值的日期 {only} 个）：alphalens 清洗时"
+                     f"整体 dropna，价格表末尾不够 lag + 最大持有期（这里 {need} 个交易日）时末尾的因子日被整行删掉；QuantMan 按各期"
+                     f"可用的日期照算，汇总数是在不同的日期集合上平均的——价格表要比因子表的最后一个交易日多出至少 {need} 个交易日")
+    # 逐日 IC 只在一侧有值、两边没有任何共同日期：日期键对不上（净室复查 D12-06：真实行情的日期带 16:00 收盘时刻）。
+    # 对拍脚本已把两边的日期归一到交易日；走到这里说明还有别的写法差异——明说，别只留一个 null
+    misaligned = sorted(k for k, d in daily.items() if d.get("max_abs_diff") is None
+                        and int(d.get("only_ours") or 0) + int(d.get("only_ref") or 0) > 0)
+    if misaligned:
+        note = (f"{'、'.join(misaligned)} 的逐日 IC 两边没有共同的日期（max_abs_diff 记 null，不是 0）——日期键对不上，"
+                "把两张表的日期都写成 YYYY-MM-DD；")
     return {"status": "match" if not bad else "differences", "likely_cause": cause,
             "gap_cells_by_period": gaps, "ic_daily_max_abs_diff": daily,
             "referee": {"engine": "alphalens-reloaded", "version": ref["alphalens"],
@@ -412,7 +443,7 @@ def cross_check_action(params: dict, cwd: Path) -> dict:
                      "top_quantile_turnover": ours_t["top_quantile_turnover"]["mean"],
                      "bottom_quantile_turnover": ours_t["bottom_quantile_turnover"]["mean"]},
             "max_abs_diff": diffs, "differences": bad, "alignment": meta_,
-            "note": "max_abs_diff 是汇总数（IC 均值、分组均值、秩自相关、换手）的最大绝对差，超过 1e-8（有效日期数超过 0）"
+            "note": note + "max_abs_diff 是汇总数（IC 均值、分组均值、秩自相关、换手）的最大绝对差，超过 1e-8（有效日期数超过 0）"
                     "记 differences；ic_daily_max_abs_diff 是逐日 IC 的最大绝对差（有缺口时它大而汇总数小）"}
 
 
