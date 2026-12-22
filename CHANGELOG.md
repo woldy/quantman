@@ -143,6 +143,30 @@
 - **alphalens 对拍在 pip / wheel 安装形态下永远不可用**：对拍脚本放在源码树的 `tests/` 下，装出来的包里 `cross_check` 永远报
   「对拍脚本不在源码树里」，而 `tools doctor` 的 alphalens 那一行照样 ✓。脚本搬进包内（`quantman/adapters/xcheck/`），随 wheel 分发；
   新增「包目录外没有 `tests/` 时起子进程做 `cross_check`」的冒烟用例与打包断言，`docs/libraries.md`、`docs/tool-integration.md` 同步。
+- **组合回测与 `portfolio metrics` 的最大回撤不含起点净值**：样本外首期亏 30% 的回测 `max_drawdown` 报 −1%（卡玛跟着失真）。
+  `performance stats` 先修过（历史峰值并入起点净值 1.0），这次下沉到 `portfolio.metrics`——`backtest` / `nested_cv` / `optimize` 的
+  `in_sample` 与 `tail_risk.max_drawdown` 同一口径：开局亏损也是回撤。对拍：独立的 numpy 实现（历史最高含 1.0）逐位相同、与 empyrical 相同。
+- **`factors_build` 指定 RMW / CMA 不产出也不报错**：参数名只认 `specs`，文档写的 `factors` 给了没反应。现在 `factors` 选择要建的因子
+  （`specs` 仍是旧名），RMW / CMA 按 `op` / `inv` 以 FF 五因子的 2×3 定义建（CMA 是投资低组减高组——旧实现即使建出来符号也是反的），
+  缺列提示只报 `factors` 里要的，要建的因子一个调仓期都建不出来时报错写明原因。对拍：独立的 numpy 实现（组合价值逐期递推）逐位相同。
+- **所有配方、所有 action 核对未知参数**：此前只有 pricing / performance / volatility / market-data / open-data 登记了参数面，
+  `signals` 的 `names`、`factors_build` 的拼错参数被静默忽略。现在没登记的配方按源码静态读出「这个 action 实际读取的键」
+  （别名、`{**params, …}` 的透传、循环里的键都跟着走），给了不读的键就报 `UsageError` 并列出认的参数；拿不准的 action 不查。
+  用例过一遍每个配方每个 action，以及文档里每条 `quantman lab` 命令。
+- **`pairs` 的三处**：①对数价差恒定时 `half_life_status=ok`、半衰期 1.9e+31——现在价差极差 ≤ 1e-12×max(1,|均值|) 记 `undefined`、
+  半衰期 null，z 分数没有定义就不交易；②`x` / `y` 的对数价格是常数、或两列相同——一句人话，不再是 statsmodels 的
+  「Invalid input, x is constant」；③篮子模式先对整张表 dropna：篮子外有一列开头缺值（晚上市的品种），形成窗整段被丢、
+  误报「没有一对能完成协整检验」——现在每个候选对各取两列都有值的行再截形成窗，报错里逐对写原因。
+- **`factor cross_check` 的两处**：①日期带收盘时刻（16:00）或时区时，逐日 IC 的日期键全对不上（只在一侧有值的日期 = 全部日期、
+  `max_abs_diff` 为 null），汇总数却对得上——对拍前两边日期都归一到交易日，真对不上时在 `note` 里明说；②价格表比因子表多出的天数
+  少于 `lag + 最大持有期` 时报 `differences`、`likely_cause` 却是 null——现在写明「日期集合不同、共同日期上逐日一致」
+  （alphalens 清洗时整体 dropna）与要多备的天数。
+- **参数形态错给一句人话**：`event_study` 的 `events=[日期]` 此前一段 `AttributeError` 回溯，`options greeks / strategy` 缺 `file`
+  报「输入文件不存在：<工作目录>」——现在说清要什么。
+- **隐含波动率「贴边界」的容差写回输出**：`implied_vol` 判「贴」的是数值容差 1e-8×max(S,K)（S=K=100 时时间价值 ≤ 1e-6），`note` 里
+  写明离边界多远；文档更正「时间价值小于半个最小价位」（`surface` / `chain` 是一个期权价位 + 2e-5×标的价格）。文档同时更正
+  「两套引擎的欧式结果一致到 1e-9」：只对闭式解 `model=bs`（同期限）成立；`binomial` 的价格是树上的数值解，两套树各带一份
+  O(1/步数) 的离散误差，且 QuantLib 把期限取整到整天数（`T_used`）。
 
 ### Fixed — 2026-12-22：命令行健壮性、示例研究、文件管理与门禁封存
 

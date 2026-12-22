@@ -105,9 +105,14 @@ quantman data fetch-options --exchanges SSE --start 2015-02-09      # 期权行�
 
 - `price`：`model=bs`（欧式闭式解 + 希腊字母）、`binomial`（CRR，欧式 / 美式）、`heston`（需 QuantLib，检查 Feller 条件）、
   `mc`（几何布朗运动、对偶变量、带标准误）。`engine=auto` 对 Heston 与美式优先用 QuantLib，其余用纯 Python；
-  两套引擎的欧式结果一致到 1e-9（同一期限下，QuantLib 按日历取整期限，输出里有 `T_used`）。
-- `implied_vol` / `surface`：二分法反解；价格越出无套利区间返回 `nan` 并说明原因；深度实值 / 虚值合约（时间价值小于半个
-  最小价位）记为「贴无套利边界（取端点值）」，画微笑时别用。
+  两套引擎的欧式**闭式解**（`model=bs`）同期限一致到 1e-9——QuantLib 把期限取整到整天数（`T=0.08` 实际按 29/365 算，输出里有
+  `T_used`），`T` 不是整天数时先把 `T` 换成 `T_used` 再比（照原样比，差的是期限：T=0.5、S=3000 时 0.26 元）。`model=binomial` 的价格是
+  树上的数值解（欧式也走树、O(1/步数) 收敛，只有希腊字母取闭式解），两套树各带一份离散误差：同期限下 500 步相差 1e-6～1e-3、
+  10000 步 5e-7～4e-4（随 S 放大）——要逐位一致用 `model=bs`，或把 `steps` 加大。
+- `implied_vol` / `surface`：二分法反解；价格越出无套利区间返回 `nan` 并说明原因；贴着无套利边界的（深度实值 / 虚值，时间价值
+  小到分不出波动率）记为「贴无套利边界（取端点值）」、隐波取数值下限 / 上限，画微笑时别用。判「贴」的容差：`implied_vol` 是
+  1e-8×max(S, K)（S=K=100 时时间价值 ≤ 1e-6 就算贴，`note` 里写明离边界多远），`surface` / `chain` 是一个期权价位（0.0001）+
+  2e-5×标的价格（50ETF 约 1.6 个价位、S=3000 时 0.06）。
 - `sabr`：Hagan (2002) 隐含波动率公式与最小二乘标定（`beta` 可固定）。
 - `bond`：`ytm` 与 `price` 二选一 → 价格、到期收益率、修正久期、凸性、应计息；python 引擎（ACT/365、到期日付息复利）与
   QuantLib 引擎（中国日历日程）口径一致。
@@ -120,15 +125,19 @@ quantman data fetch-options --exchanges SSE --start 2015-02-09      # 期权行�
 ### 4.2 资产定价（`asset-pricing`）
 
 `factors_build`（2×3 分组、市值或等权、月末或 6 月末调仓、组内买入持有）要**长表**：每行一个 date × code，必填 `date` / `code` / `ret` / `mv`，
-特征因子各占一列（HML→`bm`、MOM→`mom`、RMW→`op`、CMA→`inv`），缺哪几列一次报全；每个形成日至少 30 只股票（六组都要有人），
+特征因子各占一列（HML→`bm`、MOM→`mom`、RMW→`op`、CMA→`inv`）；`factors` 选要建哪些（缺省 `SMB` / `HML` / `MOM`，`MKT` 总是建；
+RMW 是盈利高组减低组、CMA 是投资低组减高组，各取大小两半的平均，按 FF 五因子的 2×3 定义），缺哪几列一次报全——只报 `factors` 里
+要的，要建的因子一个调仓期都建不出来时报错写明原因；每个形成日至少 30 只股票（六组都要有人），
 不够的形成日跳过，一个都不剩才报错。`regress`（Newey-West）、`fama_macbeth`、`rolling_beta`、`event_study`（市场模型）、
 `replicate`（约束最小二乘，载荷可大于 1）。`fama_macbeth` 要**宽表**（日期索引，列 = 各资产收益 + 因子），`factors` 点名因子列、
 `assets` 缺省是其余各列；每个调仓日是一条横截面回归——每只资产先在估计窗（`window`，缺省 252 期）内对因子做带截距 OLS 得到 beta，
 再回归**同一只资产**下一期的收益；进横截面的资产至少 15 只（窗内 ≥80% 的收益、调仓日有下一期收益），一期都凑不出时报错写明
 是资产不够还是样本放不下 `window`。`pairs`（Engle-Granger 协整配对：对冲比率、半衰期、z 分数阈值进出的回测，可在 `basket` 里按
-形成窗的 p 值选对——样本内挑出来的最优对会高估）：输出 `estimation` 写明三个量的估计式——对冲比率是形成窗上对数价格的带截距 OLS 斜率，
+形成窗的 p 值选对——样本内挑出来的最优对会高估；每个候选对各取两列都有值的行再截形成窗，篮子外的列有缺值不影响，没有一对可用时
+报错里逐对写原因）：输出 `estimation` 写明三个量的估计式——对冲比率是形成窗上对数价格的带截距 OLS 斜率，
 ADF 是形成窗残差的检验（带常数项、`maxlag=1`、AIC 选滞后），半衰期是全样本 Δs 对 s_(t−1) 的 OLS 斜率 b、取 −ln 2 / b；
-`half_life_periods` 为 null 时 `half_life_status` 说明是哪一种（`not_mean_reverting`：b ≥ 0；`undefined`：样本不足或价差为常数）。
+`half_life_periods` 为 null 时 `half_life_status` 说明是哪一种（`not_mean_reverting`：b ≥ 1e-12；`undefined`：样本不足 3 期、价差是常数
+——极差不超过 1e-12×max(1, |均值|)——或 |b| ≤ 1e-12）；`x` / `y` 的对数价格是常数、或两列相同时直接报错。
 财务特征必须按公告日对齐——本模块不替你做前视检查，`attestations.json` 里要写清。
 
 ### 4.3 组合（`portfolio`）
@@ -144,7 +153,7 @@ diag(P·τΣ·Pᵀ) / 等权 / 2.5），例：`"bl": {"P": [[1, -1, 0]], "Q": [0
 `backtest`（走样本外、按换手计成本）、`metrics`、
 `nested_cv`（嵌套走样本外：参数只在训练窗里靠内层样本外选，报 `optimism_gap` 与不嵌套的对照）。凸问题有 cvxpy 时精确解，否则 SLSQP；
 CVaR / CDaR 是线性规划（cvxpy 或 scipy 的 HiGHS）。输出里的 `tail_risk` 三个数一起看：`cvar`（最差 5% 时期的平均单期损失）、
-`cdar`（最差 5% 时期的平均回撤，**加法口径从峰值算**）、`max_drawdown`（复利净值的最大回撤）。
+`cdar`（最差 5% 时期的平均回撤，**加法口径从峰值算**）、`max_drawdown`（复利净值的最大回撤，历史峰值含起点净值——开局亏损也算回撤，`backtest` / `metrics` / 卡玛同一口径）。
 
 ### 4.4 波动率（`volatility`）
 
@@ -173,7 +182,9 @@ IC 是逐日截面 Spearman；分组缺省按值 `qcut`（并列值同组，与 
 `decay` 把因子往前挪 k 期看信息半衰期。装了 alphalens 时 `cross_check` 让它对同一份数据再算一遍（对拍脚本随包分发，pip / wheel
 安装形态同样可用）——**有缺口的数据上它对不上是口径差**
 （alphalens 先对价格 ffill 再取价格比；QuantMan 缺一天即记缺失），输出里的 `gap_cells_by_period` / `ic_daily_max_abs_diff` /
-`likely_cause` 会说明；多期收益逐期复利，无缺口时等于首尾价格比。
+`likely_cause` 会说明；多期收益逐期复利，无缺口时等于首尾价格比。逐日对拍前两张表的日期都归一到交易日（去时刻、去时区），日期带
+收盘时刻（16:00）或 `+08:00` 也能对上。价格表要比因子表的最后一个交易日多出至少 `lag + max(periods)` 个交易日：alphalens 清洗时把算不出
+前瞻收益的末尾因子日整行删掉，不够时汇总数是在不同的日期集合上平均的——记 `differences`，`likely_cause` 写「日期集合不同，共同日期上逐日一致」。
 
 ### 4.7 绩效与对拍（`performance`）
 
