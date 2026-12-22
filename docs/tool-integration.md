@@ -49,19 +49,28 @@ QuantMan 0.1.4 · 外部工具 13 项
 [!] tushare          adapter r  可选  适配器在，但本机未配置 / 未安装它对接的工具（tushare）——跳过并如实标注
 ```
 
-（每条下面还有一行「↳ 供工具：…」，这里略。`finhack-server` 行末尾标地址来自哪一层——命令行 / 环境变量 / `config.yaml` / 缺省，
-与 `quantman doctor` 同一口径；不通时写「不可达：…」并提示去项目目录起服务。）
+（每条下面还有一行「↳ 供工具：…」，这里略。`finhack-server` 行末尾标地址来自哪一层——`tools doctor` 没有对应的命令行参数，
+只有环境变量 / `config.yaml` / 缺省三层；`quantman doctor --finhack-server` 多一层「命令行」（详情里写「地址 ← 命令行」）。
+两者同一口径；不通时写「不可达：…」并提示去项目目录起服务。）
 
 `quantlab` / `quantlib` / `tushare` 三项是数值栈的体检：`quantlab` 行只写数值解释器在哪（**不列库清单**），`quantlib` 行同样只写解释器
-（**不带 QuantLib 版本号**），`tushare` 只报令牌「配了 / 没配」（不显示令牌）。缺东西时整项标 `[!]` 并尽量点名缺的是什么——
-数值解释器缺 numpy / pandas 写「数值解释器 … 未安装 numpy、pandas」（对应的配方不可用，其余照常）；解释器本身起不来、
-连解释器都没解析到、裁判库 import 失败，各有各的一句：
+（**不带 QuantLib 版本号**），`tushare` 只报令牌「配了 / 没配」（不显示令牌）。缺东西时整项标 `[!]`（对应的配方不可用，其余照常）：
+`quantlab` / `quantlib` / `qlib` 在数值解释器起得来、里面缺库时点名缺的是哪个库；解释器本身起不来（`QUANTMAN_LAB_PYTHON=/bin/false`）时
+说明起不来的原因：
 
 ```
-[!] quantlab        adapter rw 可选  数值解释器 /bin/false 起不来（不存在、不可执行，或不是 Python）——跳过并如实标注
-[!] qlib            adapter rw 可选  数值解释器 /path/to/venv/bin/python3 里未安装它对接的库（qlib）
-[!] quantstats      adapter rw 可选  没解析到数值解释器（QUANTMAN_LAB_PYTHON、finhack 的解释器、QuantMan 自己的都不行）——跳过并如实标注
+[!] quantlab        adapter rw 可选  数值解释器 /bin/false 起不来（不存在、不可执行，或不是 Python），未安装 / 未配置它对接的工具（quantlab）——跳过并如实标注
+[!] quantstats      adapter rw 可选  没解析到数值解释器（QUANTMAN_LAB_PYTHON、finhack 的解释器、QuantMan 自己的都不行），未配置 / 未安装它对接的工具（quantstats）——跳过并如实标注
 [!] skfolio         adapter r  可选  未装或 import 失败（解释器无输出）——装上对应的可选依赖（…）
+```
+
+解释器在、里面缺库——比如 `QUANTMAN_LAB_PYTHON` 指向一个新建的空 venv（`python -m venv .venv-empty`；缺几个列几个）。
+裁判库 import 失败带原始报错：
+
+```
+[!] quantlab        adapter rw 可选  数值解释器 /path/to/.venv-empty/bin/python 未安装 numpy、pandas
+[!] empyrical       adapter r  可选  未装或 import 失败（ModuleNotFoundError: No module named 'empyrical'）——装上对应的可选依赖（…）
+[!] qlib            adapter rw 可选  数值解释器 /path/to/venv/bin/python 里未安装它对接的库（qlib）
 ```
 
 想看数值解释器里到底装了哪些库、各是什么版本，用 `quantman lab` 跑一条配方或直接在该解释器里 `pip list`。
@@ -79,8 +88,9 @@ QuantMan 0.1.4 · 外部工具 13 项
 `quantman finhack -- …` 这类命令行入口即可（同样有守卫与运行记录）。留运行记录的前提是**在研究工作区目录下执行**
 （当前目录里有 `work/`，记录写进 `work/finhack_runs/`）；在别的目录执行只有守卫与默认环境、不留记录，命令行会打印一行说明。
 没装 finhack 时它会直接说「未找到 finhack 可执行文件」（此时 `quantman init` 只是跳过了 finhack 项目，重跑 init 没有用）。
-`quantman init --finhack-bin` 指向的不是 finhack 的可执行文件时，`init` 直接报 `failed：… 它不是 finhack 的可执行文件`，
-不再回「finhack 项目 created」。
+`quantman init --finhack-bin` 指向的不是 finhack 的可执行文件时（`--version` 的输出不像 finhack 的版本号，或建不出项目），
+`init` 拒绝：不把这条路径写进配置、不建项目，回 `failed：不是可用的 finhack（…）：…` 并以退出码 1 结束，
+不再回「finhack 项目 created」（见[finhack 环境准备](finhack-environment.md)第 2 节）。
 
 ## qlib 适配器（已实测，pyqlib 0.9.7）
 

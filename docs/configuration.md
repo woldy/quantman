@@ -46,9 +46,9 @@
 | `engines.helmopc.task_timeout_s` | 整数（秒） | 引擎自己的缺省 | 否 | 单个子任务的时限。任务书里的 `budget.task_timeout_s` 或命令行 `--task-timeout` 给了就以它为准 |
 | `engines.endpoints` | 列表 | 空 | 否 | 端点池：`name`、`provider`、`base_url`、`api_key`、`model`、`priority`（整数，小的先用）。被限流的端点进冷却，自动换下一个；用 `quantman model endpoint-add` / `endpoint-remove` 维护 |
 | `security.sandbox` | 字符串 | `off` | 否 | 引擎执行命令的沙箱档。QuantMan 缺省关着，因为 finhack 跑在宿主环境；要隔离改成 `bwrap` 并给 finhack 目录配 `resource_bridges`（可选值见上游文档） |
-| `quantman.finhack_bin` | 路径 | `init` 时探测并写入（环境变量 > 常见位置 > `PATH`）；探测不到留空 | 否 | finhack 可执行文件。空 = 用的时候再探测；也可用环境变量 `QUANTMAN_FINHACK_BIN` 覆盖。显式给了 `quantman init --finhack-bin` 时，已有的配置也写进去 |
+| `quantman.finhack_bin` | 路径 | `init` 时探测并写入（环境变量 > 常见位置 > `PATH`）；探测不到留空 | 否 | finhack 可执行文件。空 = 用的时候再探测；也可用环境变量 `QUANTMAN_FINHACK_BIN` 覆盖。显式给了 `quantman init --finhack-bin` 时，已有的配置也写进去；指向的不是可用的 finhack 时（`--version` 的输出不像 finhack 的版本号，或建不出项目）拒绝：不写、不建项目、退出码 1 |
 | `quantman.finhack_server` | 字符串 | `http://127.0.0.1:5000` | 否 | finhack 自带 HTTP 服务的地址（只读代理与 `doctor` 用它）。也可用 `QUANTMAN_FINHACK_SERVER`。源码 `main` 装的 finhack `server run` 缺省端口是 `5555`（镜像钉住的 `0.0.3.dev2` 才是 `5000`）：配的 `5000` 不通时 `quantman doctor` 会顺手试 `5555` 并提示改成哪个地址 |
-| `quantman.finhack_market_readonly` | 路径 | 空 | 否 | finhack 数据中枢的行情目录（只读）：`quantman init --finhack-market` 写入并挂接（目录不存在就不写；没装 finhack 时不挂也不写，`init` 会说明原因，装好后重跑同一条命令）。数据根里没有挂接点时，行情工具与数据集总目录就按它找；禁止对它执行 `collector`、`kline cache` 这类会写的命令。也可用 `QUANTMAN_MARKET_READONLY` |
+| `quantman.finhack_market_readonly` | 路径 | 空 | 否 | finhack 数据中枢的行情目录（只读）：`quantman init --finhack-market` 写入并挂接（目录不存在就不写；没装 finhack、或指向的不是可用的 finhack 时不挂也不写，`init` 会说明原因，装好后重跑同一条命令）。数据根里没有挂接点时，行情工具与数据集总目录就按它找；禁止对它执行 `collector`、`kline cache` 这类会写的命令。也可用 `QUANTMAN_MARKET_READONLY` |
 | `quantman.panel` | 路径 | `init --panel` 挂接后写入数据根里的 `data/panel.parquet`；没挂是空 | 否 | A 股面板（只读），经数据根挂接；空 = 用挂接点（没有就没有）。研究子进程通过 `QUANTMAN_PANEL` 拿到它 |
 | `quantman.private_dirs` | 字符串列表 | 空 | 否 | 别人的研究目录：agent 不读这里的脚本与笔记（`--yolo` 也不豁免） |
 
@@ -59,7 +59,7 @@
 | 变量 | 作用 | 不设时 |
 |---|---|---|
 | `QUANTMAN_HOME` | 数据根 | `~/.quantman` |
-| `QUANTMAN_FINHACK_SERVER` | finhack HTTP 服务地址 | `config.yaml` 里的 `quantman.finhack_server`。`quantman doctor` 与 `quantman tools doctor` 按同一个顺序解析：命令行 > 这个环境变量 > 配置 > `http://127.0.0.1:5000`，详情里写明地址来自哪一层 |
+| `QUANTMAN_FINHACK_SERVER` | finhack HTTP 服务地址 | `config.yaml` 里的 `quantman.finhack_server`。`quantman doctor` 按命令行（`--finhack-server`）> 这个环境变量 > 配置 > `http://127.0.0.1:5000` 解析，`quantman tools doctor` 没有对应的命令行参数（`--finhack-server` 只有 `quantman doctor` 有）、其余三层相同；两者的详情里都写明地址来自哪一层（「地址 ← QUANTMAN_FINHACK_SERVER」「地址 ← config.yaml 的 quantman.finhack_server」…） |
 | `HELMOPC_PROVIDER` / `HELMOPC_BASE_URL` / `HELMOPC_API_KEY` / `HELMOPC_MODEL` | 模型端点（`LOADN_` 前缀是旧名，同样认） | `config.yaml` 里 `engines.helmopc` 那一节 |
 | `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN`（或 `ANTHROPIC_API_KEY`）/ `ANTHROPIC_MODEL` | 模型端点（与 claude CLI 共用的名字；引擎也认，同样盖过 `config.yaml`）。同一个字段 `HELMOPC_*` 优先 | 同上。哪儿的都没写 `provider`、只设了这几个时按 `anthropic` 形态解析（`quantman model show` 写「由 … 推断」） |
 

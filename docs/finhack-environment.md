@@ -54,8 +54,10 @@ quantman doctor --finhack-bin "$PWD/.venv-finhack/bin/finhack"
 quantman init --finhack-bin "$PWD/.venv-finhack/bin/finhack"    # 写进数据根配置，之后不用再带参数
 ```
 
-`quantman init --finhack-bin` 认的是「建得出 finhack 项目」：指向的不是 finhack 的可执行文件时，`init` 回
-`failed：… 它不是 finhack 的可执行文件`（退出码 0、输出像版本号也不算数），不会写成「finhack 项目 created」。
+`quantman init --finhack-bin` 认的是「可用的 finhack」，与 `quantman doctor` 同一口径：`--version` 的输出不像 finhack 的版本号
+（`/bin/true` 一类），或对 `project create` 回退出码 0 却没建出项目（只会回显版本号的脚本），`init` 都拒绝——不把这条路径写进
+配置、不建项目，回 `failed：不是可用的 finhack（…）：…` 并以退出码 1 结束，不会写成「finhack 项目 created」。装好真的 finhack
+后重跑同一条命令即可。
 
 ## 3. 复用已有环境
 
