@@ -266,9 +266,9 @@ def chain(params: dict, cwd: Path) -> dict:
         market = str(params.get("underlying_market") or "cn_fund")
         tmp = cwd / ".chain_underlying.parquet"
         code = underlying if underlying.endswith((".SH", ".SZ")) else f"{underlying}.SH"
-        rec = kline({"market": market, "codes": [code], "start": start, "end": end,
-                     "columns": ["time", "code", "close"], "out": ".chain_underlying.parquet"}, cwd)
-        if not rec.get("rows") or not tmp.is_file():
+        kl = kline({"market": market, "codes": [code], "start": start, "end": end,
+                    "columns": ["time", "code", "close"], "out": ".chain_underlying.parquet"}, cwd)
+        if not kl.get("rows") or not tmp.is_file():
             raise LabError(f"行情目录里取不到标的 {code} 的收盘价")
         u = pd.read_parquet(tmp)
         tmp.unlink()
