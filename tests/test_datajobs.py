@@ -10,7 +10,7 @@ import subprocess
 import threading
 import time
 import types
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -43,13 +43,15 @@ def _capture(seen: list, result=None):
 
 
 # ───────── 定义 ─────────
-def test_job_roundtrip_and_what_lands_on_disk(tmp_path):
+def test_job_roundtrip_and_what_lands_on_disk(tmp_path, monkeypatch):
+    monkeypatch.setattr(J, "_now", lambda: TUE.isoformat())      # 周二 02:06 建：今天 18:30 那个应跑时刻还没到
     job = J.add(tmp_path, _spec(cadence="daily", at="18:30", title="指数日线"))
     assert job["created"] and "end" not in job, "end 缺省 today，不落盘"
     text = J.jobs_dir(tmp_path).joinpath("idx.yaml").read_text(encoding="utf-8")
     assert "token" not in text.lower() and "created:" in text and "codes:" in text
-    listed = J.list_jobs(tmp_path)
-    assert listed[0]["id"] == "idx" and listed[0]["last"] is None and listed[0]["due"] is True and listed[0]["next_due"]
+    listed = J.list_jobs(tmp_path, now=TUE + timedelta(hours=2))
+    assert listed[0]["id"] == "idx" and listed[0]["last"] is None and listed[0]["next_due"]
+    assert listed[0]["due"] is False, "刚建的定时任务：到它的第一个应跑时刻才到期（创建之前的那个应跑时刻不算）"
     changed = J.edit(tmp_path, "idx", {"codes": "000300.SH，000905.SH", "end": "2025-12-31", "notes": "备注"})
     assert changed["codes"] == ["000300.SH", "000905.SH"] and changed["end"] == "2025-12-31"
     assert changed["created"] == job["created"] and changed["at"] == "18:30"
@@ -76,6 +78,8 @@ def test_job_roundtrip_and_what_lands_on_disk(tmp_path):
     (_spec(cadence="weekly", at="25:00"), "要给 at"),
     (_spec(cadence="manual", at="18:30"), "不用给 at"),
     (_spec(start="2024/01/01"), "start 要写成"),
+    (_spec(start="2024-13-40"), "start 要写成 YYYY-MM-DD 的真实日期"),
+    (_spec(end="2024-02-30"), "end 要写成 YYYY-MM-DD 的真实日期"),
     (_spec(end="2014-12-31"), "end 早于 start"),
     (_spec(adjust="xx"), "adjust 须是"),
     (_spec(enabled="yes"), "enabled 要是"),
@@ -95,6 +99,49 @@ def test_edit_cannot_change_identity_and_a_broken_file_is_named(tmp_path):
     with pytest.raises(J.JobError, match="不合规"):
         J.load(tmp_path, "idx")
     assert "不合规" in J.list_jobs(tmp_path)[0]["broken"]
+    # 任务文件里的日期同样要是真实日期：不合规的任务点名，不等到运行时才炸
+    J.jobs_dir(tmp_path).joinpath("idx.yaml").write_text("id: idx\nsource: open\nmarket: cn_index\nstart: '2024-13-40'\ncodes: [000300.SH]\n",
+                                                         encoding="utf-8")
+    with pytest.raises(J.JobError, match="start 要写成 YYYY-MM-DD 的真实日期"):
+        J.load(tmp_path, "idx")
+    # 不加引号的 2024-13-40 被 YAML 当时刻去解析，在它自己那一层就抛 ValueError：同样点名，不甩一段回溯
+    J.jobs_dir(tmp_path).joinpath("idx.yaml").write_text("id: idx\nsource: open\nmarket: cn_index\nstart: 2024-13-40\ncodes: [000300.SH]\n",
+                                                         encoding="utf-8")
+    with pytest.raises(J.JobError, match="任务文件坏了"):
+        J.load(tmp_path, "idx")
+    assert "任务文件坏了" in J.list_jobs(tmp_path)[0]["broken"]
+
+
+def test_real_dates_are_accepted_including_leap_day_and_today(tmp_path):
+    """校验只拦不真实的日期：闰年的 02-29、`end: today`（文档里的写法）照旧认。"""
+    job = J.add(tmp_path, _spec(start="2024-02-29", end="2025-02-28"))
+    assert (job["start"], job["end"]) == ("2024-02-29", "2025-02-28") and "end" in job
+    job = J.add(tmp_path, _spec(id="leap", start="2023-03-01", end="2024-02-29"))
+    assert job["end"] == "2024-02-29"
+    with pytest.raises(J.JobError, match="end 要写成 YYYY-MM-DD 的真实日期"):
+        J.add(tmp_path, _spec(id="noleap", start="2023-03-01", end="2023-02-29"))
+
+
+def test_cli_refuses_impossible_dates_and_names_the_argument(tmp_path, capsys):
+    """`--start 2024-13-40` 此前能「已建任务」，到运行时才失败并把原因记进运行记录；现在建任务时就退出码 2，
+    说清是哪个参数、错在哪，不落盘。"""
+    from quantman import cli
+
+    home = ["--home", str(tmp_path)]
+    rc = cli.main(["data", "job", "add", "--id", "t", "--source", "open", "--market", "cn_index", "--codes", "000300.SH",
+                   "--start", "2024-13-40", *home])
+    err = capsys.readouterr().err
+    assert rc == 2 and "start" in err and "2024-13-40" in err and "月份" in err, err
+    assert not list(J.jobs_dir(tmp_path).glob("*.yaml")), "不合法就不落盘"
+    J.add(tmp_path, _spec())
+    rc = cli.main(["data", "job", "edit", "idx", "--end", "2024-02-30", *home])
+    err = capsys.readouterr().err
+    assert rc == 2 and "end" in err and "2024-02-30" in err and "这个月没有这一天" in err, err
+    assert "end" not in J.load(tmp_path, "idx"), "改任务被拒：任务文件不动"
+    # 文档里的写法照旧认
+    assert cli.main(["data", "job", "edit", "idx", "--end", "today", *home]) == 0
+    assert cli.main(["data", "job", "edit", "idx", "--start", "2024-02-29", *home]) == 0
+    assert J.load(tmp_path, "idx")["start"] == "2024-02-29"
 
 
 # ───────── 运行 ─────────
@@ -112,6 +159,44 @@ def test_run_passes_the_right_parameters_and_records_the_outcome(tmp_path):
     assert not J.jobs_dir(tmp_path).joinpath("idx.lock").exists(), "跑完锁要清掉"
     opt, params = J.lab_params(J.validate({"id": "o", "source": "options", "exchanges": ["sse"], "start": "2015-02-09"}))
     assert opt == "options" and params == {"action": "fetch", "exchanges": ["SSE"], "start": "2015-02-09"}
+
+
+def test_record_keeps_backfill_and_replacement_and_counts_only_what_landed(tmp_path):
+    """运行记录三处口径（2026-12-22 净室复查）：
+    ① 补历史的标记不丢（此前 per_code 的字段白名单把 backfill / backfill_note 筛掉了，文档说有、文件里没有）；
+    ② 整库替换示例行情要写明（几个分片、一句说明）——此前只有手动 fetch-open 的标准输出里有；
+    ③「新增行数」只算落盘去重后真实多出来的行：整段重拉（补历史 / --full）记成「重拉 N 行，新增 M 行」，
+    此前记的是拉到的行数（--full 重拉报「新增 4353 行」而库里一行没多）。"""
+    J.add(tmp_path, _spec())
+    res = types.SimpleNamespace(ok=True, output_tail="", data={
+        "rows": 3000, "new_rows": 954, "errors": [], "written": ["2015.parquet", "2016.parquet"], "up_to_date": 1,
+        "per_code": [{"code": "000300.SH", "rows": 3000, "new_rows": 954, "from": "2015-01-01", "range": ["2015-01-05", "2026-12-21"],
+                      "backfill": True, "backfill_note": "库里最早一天晚于任务起点：这一段从头重拉，补齐缺的历史"},
+                     {"code": "000905.SH", "rows": 0, "up_to_date": True, "range": ["2026-12-19", "2026-12-19"], "from": "2026-12-20"}],
+        "replaced_synthetic": {"files": 5, "note": "库里原是示例行情（合成数据），已被这次拉到的真实行情整库替换"},
+        "refetch": True})
+    rec = J.run(tmp_path, "idx", runner=_capture([], res))
+    assert (rec["status"], rec["rows"], rec["fetched"], rec["refetch"]) == ("ok", 954, 3000, True)
+    kept = next(p for p in rec["per_code"] if p["code"] == "000300.SH")
+    assert kept["backfill"] is True and "补齐缺的历史" in kept["backfill_note"] and kept["new_rows"] == 954
+    assert kept["rows"] == 3000 and "source" not in kept, "拉到的行数照旧留着；上游走哪条路不进运行记录"
+    assert rec["replaced_synthetic"] == res.data["replaced_synthetic"]
+    assert rec["up_to_date"] == 1 and rec["per_code"][1]["up_to_date"] is True
+    # 普通的增量运行：没有补历史、没替换示例行情，就不写这几项；--full 整段重拉由 datajobs 自己标出来
+    rec = J.run(tmp_path, "idx", runner=_capture([], _ok(rows=12)))
+    assert "refetch" not in rec and "replaced_synthetic" not in rec and (rec["rows"], rec["fetched"]) == (12, 12)
+    refetched = _ok(rows=12, per=[{"code": "000300.SH", "rows": 12, "new_rows": 0}])
+    refetched.data["new_rows"] = 0
+    rec = J.run(tmp_path, "idx", full=True, runner=_capture([], refetched))
+    assert rec["refetch"] is True and (rec["rows"], rec["fetched"]) == (0, 12), "--full：拉回 12 行、库里一行没多"
+    # 数值栈没给 new_rows（比如期权任务）：沿用原来的口径，拿拉到的行数当新增
+    rec = J.run(tmp_path, "idx", runner=_capture([], _ok(rows=7)))
+    assert (rec["rows"], rec["fetched"]) == (7, 7) and "refetch" not in rec
+    # 数值栈没标、但拉回来的比落盘的多（有库里已有的日子）：同样按整段重拉记，文本里才分得清
+    landed = _ok(rows=5)
+    landed.data["new_rows"] = 2
+    rec = J.run(tmp_path, "idx", runner=_capture([], landed))
+    assert (rec["rows"], rec["fetched"], rec["refetch"]) == (2, 5, True)
 
 
 @pytest.mark.parametrize(("result", "status", "needle"), [
@@ -211,7 +296,66 @@ def test_next_scheduled_is_the_one_after_now():
     assert J.next_scheduled(J.validate(_spec()), MON) is None
 
 
-def test_run_due_runs_exactly_the_due_ones(tmp_path):
+TUE = datetime.fromisoformat("2026-12-22T02:06:00+08:00")      # 周二凌晨：净室里建到期探针的时刻
+
+
+def test_due_ignores_slots_before_the_job_existed():
+    """到期只看任务创建之后的应跑时刻：新建的任务到它的第一个应跑时刻才跑。此前「从没跑过」就算到期——
+    周二 02:06 建的 daily 23:59、weekly 18:30，`job show` 写着下次到期在今晚 / 下周一，`run --due` 却当场把它们跑了
+    （serve 同一逻辑：建好一分钟内就跑）。"""
+    daily = J.validate(_spec(cadence="daily", at="23:59", created=TUE.isoformat()))
+    assert J.is_due(daily, None, TUE + timedelta(hours=2)) is False
+    assert J.is_due(daily, None, datetime.fromisoformat("2026-12-22T23:58:59+08:00")) is False, "还差一秒：第一个应跑时刻没到"
+    assert J.is_due(daily, None, datetime.fromisoformat("2026-12-22T23:59:00+08:00")) is True, "到了今晚 23:59：它的第一个应跑时刻"
+    assert J.is_due(daily, None, datetime.fromisoformat("2026-12-22T23:59:01+08:00")) is True
+    # 那之后跑过一次：下一个应跑时刻之前不再到期（与原先一样）
+    assert J.is_due(daily, datetime.fromisoformat("2026-12-23T00:00:00+08:00"), datetime.fromisoformat("2026-12-23T10:00:00+08:00")) is False
+    weekly = J.validate(_spec(cadence="weekly", at="18:30", created=TUE.isoformat()))
+    assert J.is_due(weekly, None, datetime.fromisoformat("2026-12-22T19:00:00+08:00")) is False, "周一那个应跑时刻在创建之前，不算"
+    assert J.is_due(weekly, None, datetime.fromisoformat("2026-12-28T18:29:00+08:00")) is False
+    assert J.is_due(weekly, None, datetime.fromisoformat("2026-12-28T18:30:00+08:00")) is True, "下周一 18:30：它的第一个应跑时刻"
+    assert J.is_due(weekly, None, datetime.fromisoformat("2026-12-28T18:31:00+08:00")) is True
+    # 恰好建在应跑的那一秒：那一次也不算它欠的（「较晚者」是创建时间，应跑时刻不比它晚），等下一天
+    on_slot = J.validate(_spec(cadence="daily", at="23:59", created="2026-12-22T23:59:00+08:00"))
+    assert J.is_due(on_slot, None, datetime.fromisoformat("2026-12-22T23:59:00+08:00")) is False
+    assert J.is_due(on_slot, None, datetime.fromisoformat("2026-12-23T23:59:00+08:00")) is True
+    # 创建时间晚于上次运行时以创建为准；上次运行晚于创建时（老的、跑过的任务）与原先一样
+    assert J.is_due(daily, datetime.fromisoformat("2026-12-22T01:00:00+08:00"), TUE + timedelta(hours=2)) is False
+    assert J.is_due(daily, datetime.fromisoformat("2026-12-22T01:00:00+08:00"), datetime.fromisoformat("2026-12-23T00:00:00+08:00")) is True
+    # 没有 created 的旧任务文件：沿用原来的口径（从没跑过就算到期）
+    assert J.is_due(J.validate(_spec(cadence="daily", at="23:59")), None, TUE + timedelta(hours=2)) is True
+
+
+def test_run_due_leaves_freshly_created_jobs_alone_until_their_first_slot(tmp_path, monkeypatch):
+    clock = {"t": TUE}
+    monkeypatch.setattr(J, "_now", lambda: clock["t"].isoformat(timespec="seconds"))   # 建任务与运行记录用的是同一个钟
+    J.add(tmp_path, _spec(id="fresh-daily", cadence="daily", at="23:59"))
+    J.add(tmp_path, _spec(id="fresh-weekly", cadence="weekly", at="18:30"))
+    clock["t"] = datetime.fromisoformat("2026-12-01T10:00:00+08:00")
+    J.add(tmp_path, _spec(id="old-daily", cadence="daily", at="23:59"))      # 建了很久、从没跑过：照旧补跑
+    clock["t"] = TUE + timedelta(hours=2)
+    seen: list = []
+    done = J.run_due(tmp_path, now=clock["t"], runner=_capture(seen))
+    assert [r["id"] for r in done] == ["old-daily"] and [s["id"] for s in seen] == ["old-daily"]
+    listed = {j["id"]: j for j in J.list_jobs(tmp_path, now=clock["t"])}
+    assert listed["fresh-daily"]["due"] is False and listed["fresh-daily"]["next_due"] == "2026-12-22T23:59:00+08:00"
+    assert listed["fresh-weekly"]["due"] is False and listed["fresh-weekly"]["next_due"] == "2026-12-28T18:30:00+08:00"
+    assert J.history(tmp_path, "fresh-daily") == [] and J.history(tmp_path, "fresh-weekly") == []
+    clock["t"] = datetime.fromisoformat("2026-12-23T00:00:00+08:00")        # 周二 23:59 过了
+    seen.clear()
+    done = J.run_due(tmp_path, now=clock["t"], runner=_capture(seen))
+    assert sorted(r["id"] for r in done) == ["fresh-daily", "old-daily"], "日任务到点了；周任务还要等到下周一"
+    assert J.history(tmp_path, "fresh-weekly") == []
+    clock["t"] = datetime.fromisoformat("2026-12-28T18:31:00+08:00")        # 下周一
+    seen.clear()
+    done = J.run_due(tmp_path, now=clock["t"], runner=_capture(seen))
+    assert sorted(r["id"] for r in done) == ["fresh-daily", "fresh-weekly", "old-daily"], "周任务到它的第一个应跑时刻；日任务照旧每天到点"
+    assert next(r for r in done if r["id"] == "fresh-weekly")["trigger"] == "schedule"
+
+
+def test_run_due_runs_exactly_the_due_ones(tmp_path, monkeypatch):
+    clock = {"t": datetime.fromisoformat("2026-12-20T10:00:00+08:00")}      # 任务建在「现在」之前：到期只看创建之后的应跑时刻
+    monkeypatch.setattr(J, "_now", lambda: clock["t"].isoformat(timespec="seconds"))
     J.add(tmp_path, _spec(id="due-never", cadence="daily", at="18:30"))
     J.add(tmp_path, _spec(id="due-done", cadence="daily", at="18:30"))
     J.add(tmp_path, _spec(id="off", cadence="daily", at="18:30", enabled=False))
@@ -219,7 +363,7 @@ def test_run_due_runs_exactly_the_due_ones(tmp_path):
     J._append(tmp_path, "due-done", {"status": "failed", "finished": "2026-12-21T18:31:00+08:00", "rows": 0})
     J._append(tmp_path, "off", {"status": "ok", "finished": "2026-01-01T18:31:00+08:00", "rows": 1})
     seen: list = []
-    now = datetime.fromisoformat("2026-12-21T19:00:00+08:00")
+    clock["t"] = now = datetime.fromisoformat("2026-12-21T19:00:00+08:00")
     done = J.run_due(tmp_path, now=now, runner=_capture(seen, _bad("限流")))
     assert [r["id"] for r in done] == ["due-never"] and seen[0]["id"] == "due-never"
     assert done[0]["trigger"] == "schedule" and done[0]["status"] == "failed"
@@ -273,6 +417,12 @@ def test_cli_job_commands(tmp_path, capsys, monkeypatch):
     assert rc == 0 and rec["status"] == "ok" and seen[0]["id"] == "idx"
     rc = cli.main([*base, "run", "idx", *home])
     assert rc == 0 and "idx：ok  新增 12 行" in capsys.readouterr().out
+    refetched = _ok(rows=12)
+    refetched.data["new_rows"] = 0
+    monkeypatch.setattr(J, "_lab_run", _capture(seen, refetched))
+    rc = cli.main([*base, "run", "idx", "--full", *home])
+    out = capsys.readouterr().out
+    assert rc == 0 and seen[-1]["full"] is True and "idx：ok  重拉 12 行，新增 0 行" in out, out
     monkeypatch.setattr(J, "_lab_run", _capture([], _bad("限流")))
     rc = cli.main([*base, "run", "idx", *home])
     assert rc == 1 and "原因：限流" in capsys.readouterr().out
@@ -289,7 +439,7 @@ def test_cli_job_commands(tmp_path, capsys, monkeypatch):
     assert rc == 0 and "2025-12-31" in capsys.readouterr().out
     rc = cli.main([*base, "show", "idx", "--json", *home])
     shown = json.loads(capsys.readouterr().out)
-    assert rc == 0 and shown["job"]["enabled"] is False and len(shown["history"]) == 3
+    assert rc == 0 and shown["job"]["enabled"] is False and len(shown["history"]) == 4
     rc = cli.main([*base, "list", "--json", *home])
     listed = json.loads(capsys.readouterr().out)
     assert rc == 0 and listed[0]["id"] == "idx" and listed[0]["last"]["status"] == "failed"
@@ -297,6 +447,32 @@ def test_cli_job_commands(tmp_path, capsys, monkeypatch):
     assert rc == 2 and "没有任务" in capsys.readouterr().err
     rc = cli.main([*base, "remove", "idx", *home])
     assert rc == 0 and J.list_jobs(tmp_path) == []
+
+
+def test_history_and_summary_text_say_backfill_refetch_and_replacement(tmp_path, capsys):
+    """`job history` / `job show` 的文本里，补历史的代码、整段重拉、「重拉 N 行，新增 M 行」、替换了示例行情都要看得见
+    ——此前历史只有「新增 4353 行」，--full 重拉与真的新增分不出来，替换示例行情整个数据根里没有一个字。"""
+    from quantman import cli
+
+    home = ["--home", str(tmp_path)]
+    J._append(tmp_path, "idx", {"id": "idx", "status": "ok", "trigger": "manual", "finished": "2026-12-22T10:00:00+08:00", "seconds": 3.5,
+                                "rows": 4862, "fetched": 5816, "refetch": True, "up_to_date": 0,
+                                "per_code": [{"code": "000300.SH", "rows": 2908, "new_rows": 2431, "backfill": True,
+                                              "backfill_note": "库里最早一天晚于任务起点：这一段从头重拉，补齐缺的历史"},
+                                             {"code": "000905.SH", "rows": 2908, "new_rows": 2431, "backfill": True}],
+                                "replaced_synthetic": {"files": 5, "note": "库里原是示例行情（合成数据），已被这次拉到的真实行情整库替换"}})
+    J._append(tmp_path, "idx", {"id": "idx", "status": "ok", "trigger": "cli", "finished": "2026-12-22T11:00:00+08:00", "seconds": 1.0,
+                                "rows": 12, "fetched": 12, "up_to_date": 2})
+    J.add(tmp_path, _spec())
+    rc = cli.main(["data", "job", "history", "idx", *home])
+    out = capsys.readouterr().out
+    assert rc == 0
+    newest, older = out.splitlines()          # 新的在前
+    assert "重拉 5816 行，新增 4862 行" in older and "补历史 2 个代码" in older and "示例行情" in older and "5 个分片" in older, older
+    assert "新增      12 行" in newest and "重拉" not in newest and "补历史" not in newest, newest
+    rc = cli.main(["data", "job", "show", "idx", *home])
+    out = capsys.readouterr().out
+    assert rc == 0 and "重拉 5816 行，新增 4862 行" in out and "补历史 2 个代码" in out and "5 个分片" in out, out
 
 
 # ───────── 数据源库随 finhack 的环境走（配置项穿透） ─────────

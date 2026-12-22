@@ -476,12 +476,12 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 |---|---|
 | `--id <id>` | 任务名：小写字母、数字、连字符（字母或数字开头），如 cn-index-daily |
 | `--source <source>` | open 开源日线 / options tushare 期权 |
-| `--start <start>` | 起始日期 YYYY-MM-DD |
+| `--start <start>` | 起始日期 YYYY-MM-DD（须是真实存在的日期，如 2024-13-40 当场拒绝） |
 | `--title <title>` | 一句话说明 |
 | `--market <market>` | 开源日线必填：cn_stock / cn_index / cn_fund / cn_future / hk_stock / us_stock |
 | `--codes <codes>` | 开源日线必填：逗号分隔，如 000300.SH,000905.SH |
 | `--exchanges <exchanges>` | 期权必填：逗号分隔，如 SSE,SZSE |
-| `--end <end>` | YYYY-MM-DD 或 today（缺省 today：每次跑到当天） |
+| `--end <end>` | YYYY-MM-DD 或 today（缺省 today：每次跑到当天；日期须是真实存在的） |
 | `--adjust <adjust>` | 开源日线可选：qfq / hfq / none（不给按市场缺省） |
 | `--cadence <cadence>` | manual 只手动 / daily 每天 / weekly 每周一（缺省 manual） |
 | `--at <at>` | 定时任务几点之后算到期（HH:MM，本地时区），如 18:30 |
@@ -519,12 +519,12 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 | 选项 | 说明 |
 |---|---|
 | `--source <source>` | open 开源日线 / options tushare 期权 |
-| `--start <start>` | 起始日期 YYYY-MM-DD |
+| `--start <start>` | 起始日期 YYYY-MM-DD（须是真实存在的日期） |
 | `--title <title>` | 一句话说明 |
 | `--market <market>` | 开源日线必填：cn_stock / cn_index / cn_fund / cn_future / hk_stock / us_stock |
 | `--codes <codes>` | 开源日线必填：逗号分隔，如 000300.SH,000905.SH |
 | `--exchanges <exchanges>` | 期权必填：逗号分隔，如 SSE,SZSE |
-| `--end <end>` | YYYY-MM-DD 或 today（缺省 today：每次跑到当天） |
+| `--end <end>` | YYYY-MM-DD 或 today（缺省 today：每次跑到当天；日期须是真实存在的） |
 | `--adjust <adjust>` | 开源日线可选：qfq / hfq / none（不给按市场缺省） |
 | `--cadence <cadence>` | manual 只手动 / daily 每天 / weekly 每周一（缺省 manual） |
 | `--at <at>` | 定时任务几点之后算到期（HH:MM，本地时区），如 18:30 |

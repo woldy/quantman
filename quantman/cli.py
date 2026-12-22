@@ -956,15 +956,15 @@ def _job_flags(p: argparse.ArgumentParser, *, new: bool) -> None:
     if new:
         p.add_argument("--id", required=True, help="任务名：小写字母、数字、连字符（字母或数字开头），如 cn-index-daily")
         p.add_argument("--source", required=True, choices=list(datajobs.SOURCES), help="open 开源日线 / options tushare 期权")
-        p.add_argument("--start", required=True, help="起始日期 YYYY-MM-DD")
+        p.add_argument("--start", required=True, help="起始日期 YYYY-MM-DD（须是真实存在的日期，如 2024-13-40 当场拒绝）")
     else:
         p.add_argument("--source", choices=list(datajobs.SOURCES), help="open 开源日线 / options tushare 期权")
-        p.add_argument("--start", help="起始日期 YYYY-MM-DD")
+        p.add_argument("--start", help="起始日期 YYYY-MM-DD（须是真实存在的日期）")
     p.add_argument("--title", help="一句话说明")
     p.add_argument("--market", choices=list(datajobs.MARKETS), help="开源日线必填：cn_stock / cn_index / cn_fund / cn_future / hk_stock / us_stock")
     p.add_argument("--codes", help="开源日线必填：逗号分隔，如 000300.SH,000905.SH")
     p.add_argument("--exchanges", help="期权必填：逗号分隔，如 SSE,SZSE")
-    p.add_argument("--end", help="YYYY-MM-DD 或 today（缺省 today：每次跑到当天）")
+    p.add_argument("--end", help="YYYY-MM-DD 或 today（缺省 today：每次跑到当天；日期须是真实存在的）")
     p.add_argument("--adjust", choices=list(datajobs.ADJUSTS), help="开源日线可选：qfq / hfq / none（不给按市场缺省）")
     p.add_argument("--cadence", choices=list(datajobs.CADENCES), help="manual 只手动 / daily 每天 / weekly 每周一（缺省 manual）")
     p.add_argument("--at", help="定时任务几点之后算到期（HH:MM，本地时区），如 18:30")
@@ -1003,8 +1003,8 @@ def _job_summary(job: dict) -> str:
         lines.append(f"  下次到期：{job['next_due']}")
     last = job.get("last")
     if last:
-        lines.append(f"  最近一次：{last.get('status')}  结束于 {last.get('finished')}  新增 {last.get('rows', 0)} 行"
-                     f"  已是最新 {last.get('up_to_date', 0)} 个  {last.get('trigger')}")
+        lines.append(f"  最近一次：{last.get('status')}  结束于 {last.get('finished')}  {_rows_text(last)}"
+                     f"  已是最新 {last.get('up_to_date', 0)} 个  {last.get('trigger')}{_run_notes(last)}")
         if last.get("error"):
             lines.append(f"  原因：{str(last['error'])[:200]}")
     else:
@@ -1012,9 +1012,29 @@ def _job_summary(job: dict) -> str:
     return "\n".join(lines)
 
 
+def _rows_text(rec: dict, width: int = 0) -> str:
+    """运行记录里的行数怎么说：「新增」是落盘去重后库里真实多出来的行数；整段重拉（--full / 补历史）分清「重拉 N 行，新增 M 行」——
+    此前记的、说的都是拉到的行数，`--full` 重拉报「新增 4353 行」而库里一行没多。"""
+    if rec.get("refetch"):
+        return f"重拉 {rec.get('fetched', rec.get('rows', 0))} 行，新增 {rec.get('rows', 0)} 行"
+    return f"新增 {rec.get('rows', 0):>{width}} 行"
+
+
+def _run_notes(rec: dict) -> str:
+    """补历史的代码、整库替换了示例行情：文本里带一句（此前前者不显示、后者整个数据根里没有一个字）。"""
+    out = ""
+    backfilled = [str(p.get("code")) for p in rec.get("per_code") or [] if isinstance(p, dict) and p.get("backfill")]
+    if backfilled:
+        out += f"  补历史 {len(backfilled)} 个代码（{'、'.join(backfilled[:5])}{'…' if len(backfilled) > 5 else ''}）"
+    replaced = rec.get("replaced_synthetic")
+    if isinstance(replaced, dict):
+        out += f"  库里原是示例行情，已整库替换（{replaced.get('files', 0)} 个分片）"
+    return out
+
+
 def _run_line(rec: dict) -> str:
     line = (f"{rec.get('finished', '?')}  {str(rec.get('status')):<8} {str(rec.get('trigger')):<9} "
-            f"新增 {rec.get('rows', 0):>7} 行  用时 {rec.get('seconds', 0)} 秒")
+            f"{_rows_text(rec, width=7)}  用时 {rec.get('seconds', 0)} 秒{_run_notes(rec)}")
     return line + (f"  {str(rec['error'])[:160]}" if rec.get("error") else "")
 
 
@@ -1081,8 +1101,8 @@ def _data_job_cmd(args: argparse.Namespace) -> int:
             if args.json:
                 emit(rec)
             else:
-                print(f"{args.id}：{rec['status']}  新增 {rec.get('rows', 0)} 行  已是最新 {rec.get('up_to_date', 0)} 个  "
-                      f"用时 {rec.get('seconds')} 秒")
+                print(f"{args.id}：{rec['status']}  {_rows_text(rec)}  已是最新 {rec.get('up_to_date', 0)} 个  "
+                      f"用时 {rec.get('seconds')} 秒{_run_notes(rec)}")
                 for err in rec.get("errors") or []:
                     print(f"  {err.get('code', '?')}：{str(err.get('error'))[:200]}")
                 if rec.get("error"):
