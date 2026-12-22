@@ -601,17 +601,29 @@ def run(params: dict, cwd: Path) -> dict:
     raise LabError("action 须是 catalog / kline / table / contracts / audit")
 
 
+# 每个 action 认的参数名（数值栈入口统一核对，见 quantman.lab.__main__）；新增参数时同步这里
+KNOWN_PARAMS: dict[str, tuple[str, ...]] = {
+    "catalog": (),
+    "kline": ("market", "freq", "adjusted", "source", "codes", "start", "end", "columns", "preview", "out"),
+    "table": ("table", "columns", "where", "order_by", "limit", "out", "preview"),
+    "contracts": ("kind", "code", "preview"),
+    "audit": ("file", "source", "start", "end", "jump"),
+}
+
 
 # ------------------------------------------------------------------ 数据体检
-def audit_frame(df: pd.DataFrame, *, today: str | None = None, gap_days: int = 20) -> dict:
-    """对一张长表做四项体检，返回**可读的发现**而不是一个分数。
+def audit_frame(df: pd.DataFrame, *, today: str | None = None, gap_days: int = 20, jump: float = 0.5) -> dict:
+    """对一张长表做五项体检，返回**可读的发现**而不是一个分数。
 
-    为什么要有它：数据问题（重复入库、整段缺口、复权因子坏点、幸存者偏差）在回测里不会报错，
+    为什么要有它：数据问题（重复入库、整段缺口、复权因子坏点、单日暴涨暴跌、幸存者偏差）在回测里不会报错，
     只会让结果悄悄错掉。这里逐项点名，让研究员在开工前就看见。
 
-    参数：``time`` / ``code`` 两列必需；``close`` 可选（有则查价格与因子是否对得上）；
-    ``adj_factor`` 可选（有则查跳变）。
+    参数：``time`` / ``code`` 两列必需；``close`` 可选（有则查价格与因子是否对得上、单日涨跌幅）；
+    ``adj_factor`` 可选（有则查跳变；查涨跌幅时先把价格复权——未复权价在除权日腰斩是真的，不是坏点）；
+    ``jump`` 是单日涨跌幅阈值（小数，缺省 50%）。
     """
+    if not (isinstance(jump, (int, float)) and jump > 0):
+        raise LabError(f"jump 须是正数（单日涨跌幅阈值，小数，如 0.5）：{jump!r}")
     for col in ("time", "code"):
         if col not in df.columns:
             raise LabError(f"体检表缺列 {col!r}（现有：{list(df.columns)}）")
@@ -673,7 +685,38 @@ def audit_frame(df: pd.DataFrame, *, today: str | None = None, gap_days: int = 2
                 "sample": sample,
                 "hint": "坏点会把收益算成亏损；按可信锚点抹平（价格确认的真除权 / 回到可信水平的恢复行）"})
 
-    # ④ 幸存者偏差的近似：每个 code 的最后日期 vs 全样本最后日期
+    # ④ 单日涨跌幅：同一代码相邻两根 bar 的收盘价变化超过 jump（缺省 50%）。一行坏点会把它当天和下一天的收益
+    #    都算错（先暴涨再跌回），重复 / 缺口 / 因子三项都查不出它——2026-12-22 净室复查：开源行情 510500.SH 2015-04-15
+    #    按前一日收盘算是 +248.6%，audit 判 clean。阈值写进输出；命中就降级结论。
+    n_jump = 0
+    if "close" in d.columns:
+        ds = d.sort_values(["code", "time"]).drop_duplicates(subset=["code", "time"], keep="last")
+        px = pd.to_numeric(ds["close"], errors="coerce")
+        adjusted = False
+        if "adj_factor" in ds.columns:
+            af = pd.to_numeric(ds["adj_factor"], errors="coerce")
+            if af.notna().all() and (af > 0).all():
+                px, adjusted = px * af, True
+        prev = px.groupby(ds["code"]).shift(1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            chg = px / prev - 1.0
+        hit = chg.abs() > jump
+        n_jump = int(hit.sum())
+        if n_jump:
+            j = pd.DataFrame({"code": ds["code"].to_numpy(), "time": ds["time"].to_numpy(), "ret": chg.to_numpy(),
+                              "prev_close": prev.to_numpy(), "close": px.to_numpy()})[hit.to_numpy()]
+            worst = j.reindex(j["ret"].abs().sort_values(ascending=False).index).head(5)
+            out["issues"].append({
+                "kind": "price_jump", "severity": "high", "rows": n_jump, "threshold": jump,
+                "detail": f"{n_jump} 行单日涨跌幅超过 ±{jump:.0%}（同一代码相邻两根 bar 的收盘价{'，已按复权因子复权' if adjusted else ''}）",
+                "worst": [{"code": str(x.code), "time": str(pd.Timestamp(x.time).date()), "ret": round(float(x.ret), 4),
+                           "prev_close": round(float(x.prev_close), 4), "close": round(float(x.close), 4)} for x in worst.itertuples()],
+                "hint": "对照数据源核对这些日期：是坏点就从样本里剔掉，修不掉也要在研报里点名。"
+                        "未复权行情的除权日、新股首日、涨跌幅不受限的市场（港美股）也可能命中——看它跟公司行为对不对得上"})
+    out["summary"]["jump_rows"] = n_jump
+    out["summary"]["jump_threshold"] = jump
+
+    # ⑤ 幸存者偏差的近似：每个 code 的最后日期 vs 全样本最后日期
     last_by_code = d.groupby("code")["time"].max()
     last_all = last_by_code.max()
     stale = last_by_code[last_by_code < last_all - pd.Timedelta(days=365)]
@@ -700,7 +743,7 @@ def _audit(params: dict, cwd: Path) -> dict:
         p = read_input(str(params["file"]), cwd)
         df = pd.read_parquet(p) if str(p).endswith(".parquet") else pd.read_csv(p)
         df = df.rename(columns={c: str(c).lower() for c in df.columns})
-        return audit_frame(df if "time" in df.columns else df.rename(columns={"date": "time"}))
+        return audit_frame(df if "time" in df.columns else df.rename(columns={"date": "time"}), jump=_jump(params))
     if str(params.get("source") or "panel") == "panel":
         # 面板体检不走 _from_panel（它要 start/end 且会算一堆因子列）——直接读 parquet，
         # 只取体检要的四列，按年份分片扫，避免一次性把 1200 万行读进内存
@@ -730,5 +773,13 @@ def _audit(params: dict, cwd: Path) -> dict:
         except Exception as e:  # noqa: BLE001 — 面板坏点/类型不符都要收敛成一句人话
             raise LabError(f"面板读取失败：{e}") from e
         df = tbl.to_pandas().reset_index()
-        return audit_frame(df)
+        return audit_frame(df, jump=_jump(params))
     raise LabError("体检需要 file（长表 CSV/parquet，含 time/code）或 source=panel")
+
+
+def _jump(params: dict) -> float:
+    """单日涨跌幅阈值（小数）：``jump`` 不给按 50%——A 股涨跌停最宽 30%、ETF 20%，超过它只可能是坏点或未复权的公司行为。"""
+    try:
+        return float(params.get("jump") if params.get("jump") is not None else 0.5)
+    except (TypeError, ValueError) as e:
+        raise LabError(f"jump 须是正数（单日涨跌幅阈值，小数，如 0.5）：{params.get('jump')!r}") from e

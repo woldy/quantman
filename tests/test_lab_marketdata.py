@@ -206,7 +206,7 @@ def test_audit_clean_table_has_no_issues():
                          ("2024-01-01", "B", 20.0, 1.0), ("2024-01-02", "B", 20.1, 1.0)]))
     assert o["verdict"] == "clean" and o["issues"] == []
     assert o["summary"] == {"duplicate_rows": 0, "gap_codes": 0, "stale_ratio": 0.0,
-                           "stale_codes": 0, "gap_days_threshold": 20}
+                           "stale_codes": 0, "gap_days_threshold": 20, "jump_rows": 0, "jump_threshold": 0.5}
 
 
 def test_audit_flags_duplicates_gaps_factor_jumps_and_survivorship():
@@ -293,3 +293,54 @@ def test_audit_accepts_a_market_long_table_file(tmp_path):
     pd.read_parquet(f).rename(columns={"time": "date"}).to_parquet(f2, index=False)
     rec = M.run({"action": "audit", "file": str(f2)}, tmp_path)
     assert rec["rows"] == 7 and rec["codes"] == 2
+
+
+def test_audit_flags_a_one_day_price_jump_that_the_other_checks_miss(tmp_path):
+    """开源行情 510500.SH 2015-04-15 一行坏点：按前一日收盘算 +248.6%（次日 −71%），重复 / 缺口 / 因子三项都查不出，
+    audit 判 clean（2026-12-22 净室复查）。"""
+    rows = [("2015-04-13", "510500.SH", 2.240, 1.0), ("2015-04-14", "510500.SH", 2.260, 1.0),
+            ("2015-04-15", "510500.SH", 7.818, 1.0), ("2015-04-16", "510500.SH", 2.300, 1.0),
+            ("2015-04-13", "510300.SH", 4.000, 1.0), ("2015-04-14", "510300.SH", 4.040, 1.0),
+            ("2015-04-15", "510300.SH", 4.080, 1.0), ("2015-04-16", "510300.SH", 4.120, 1.0)]
+    o = audit_frame_for(rows)
+    kinds = [i["kind"] for i in o["issues"]]
+    assert kinds == ["price_jump"] and o["verdict"] == "high", "命中就降级结论，不再判 clean"
+    jump = o["issues"][0]
+    # 独立计算：7.818 / 2.26 − 1 = +245.9%，2.30 / 7.818 − 1 = −70.6%
+    assert jump["rows"] == 2 and jump["threshold"] == 0.5
+    assert [(w["code"], w["time"], w["ret"]) for w in jump["worst"]] == [
+        ("510500.SH", "2015-04-15", 2.4593), ("510500.SH", "2015-04-16", -0.7058)]
+    assert o["summary"]["jump_rows"] == 2 and o["summary"]["jump_threshold"] == 0.5
+    assert "剔掉" in jump["hint"] and "除权日" in jump["hint"]
+    # 阈值写明、可调：放宽到 200% 只剩坏点当天那一行（+245.9%），300% 以上不再命中；给成不是正数的值要说人话
+    assert audit_frame_for(rows, jump=2.0)["summary"]["jump_rows"] == 1
+    assert audit_frame_for(rows, jump=3.0)["verdict"] == "clean"
+    with pytest.raises(LabError, match="jump 须是正数"):
+        audit_frame_for(rows, jump=0)
+    with pytest.raises(LabError, match="jump 须是正数"):
+        audit_frame_for(rows, jump="x")
+    # 未复权价的除权日（10 送 10：价格腰斩）是真的，不是坏点——有复权因子时按复权后的价格算，不该报警
+    split = [("2024-01-02", "A", 10.0, 1.0), ("2024-01-03", "A", 5.0, 2.0)]
+    o = audit_frame_for(split)
+    assert o["verdict"] == "clean" and o["summary"]["jump_rows"] == 0
+    # 没有复权因子的表只能按原始价算：−50% 不超过 50% 的阈值；−60% 会命中，提示里写明可能是除权日
+    raw = audit_frame_for([("2024-01-02", "A", 10.0, 1.0), ("2024-01-03", "A", 4.0, 1.0)])
+    assert raw["summary"]["jump_rows"] == 1 and "未复权行情的除权日" in raw["issues"][0]["hint"]
+
+
+def audit_frame_for(rows, **kw):
+    from quantman.lab.marketdata import audit_frame
+
+    return audit_frame(_mk(rows), **kw)
+
+
+def test_audit_file_route_reports_the_jump(tmp_path):
+    from quantman.lab import marketdata as M
+
+    _mk([("2015-01-01", "510500.SH", 100.0, 1.0), ("2015-01-02", "510500.SH", 100.5, 1.0), ("2015-01-03", "510500.SH", 101.0, 1.0)]
+        ).to_parquet(tmp_path / "2015.parquet", index=False)  # 每天涨 0.5%
+    o = M.run({"action": "audit", "file": str(tmp_path / "2015.parquet"), "jump": 0.05}, tmp_path)
+    assert o["summary"]["jump_rows"] == 0 and o["summary"]["jump_threshold"] == 0.05, "阈值原样写回"
+    assert M.run({"action": "audit", "file": str(tmp_path / "2015.parquet"), "jump": 0.002}, tmp_path)["summary"]["jump_rows"] == 2
+    with pytest.raises(LabError, match="jump 须是正数"):
+        M.run({"action": "audit", "file": str(tmp_path / "2015.parquet"), "jump": -1}, tmp_path)
