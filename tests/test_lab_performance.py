@@ -261,7 +261,8 @@ def test_max_drawdown_counts_the_starting_nav_as_a_peak(tmp_path):
     m = out["strategies"]["trend"]
     assert m["max_drawdown"] == pytest.approx(float(empyrical.max_drawdown(trend)), abs=1e-12)
     assert m["max_drawdown"] == pytest.approx(-0.05969, abs=1e-6) and m["max_dd_start"] == "2024-01-04"
-    assert metrics(trend, 252, 0.02)["max_drawdown"] == pytest.approx(-0.02, abs=1e-12), "旧口径：峰值不含起点 1.0（0.98 − 1）"
+    assert metrics(trend, 252, 0.02)["max_drawdown"] == pytest.approx(-0.05969, abs=1e-6), \
+        "portfolio.metrics 也含起点净值 1.0 了（D12-01 下沉）：旧口径报的是第三期那 −2%"
     html = P.run({"action": "tearsheet", "file": str(tmp_path / "trend.csv"), "out": "t.html"}, tmp_path)
     assert html["strategies"]["trend"]["max_drawdown"] == pytest.approx(m["max_drawdown"], abs=1e-12)
 
