@@ -2223,6 +2223,7 @@ def _tools_cmd(args: argparse.Namespace) -> int:
         for entry in entries:
             if entry.get("type") == "http" and entry.get("name") == "finhack-server":
                 entry["url"] = url
+                entry["url_source"] = _source      # 详情里标「地址 ← 来源」，与 `quantman doctor` 同一口径（2026-12-22 文档验证 D13-N1）
         statuses = t.doctor(entries, finhack_bin=getattr(args, "finhack_bin", None))
         print(t.to_json(statuses) if args.json else t.render(statuses, show_version=True))
         return t.exit_code(statuses)

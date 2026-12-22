@@ -95,6 +95,34 @@ def _file_target(entry: dict[str, Any]) -> Path | None:
     return Path(str(entry.get("path", "")))
 
 
+# 这几个适配器解析出的是「数值解释器」的路径（没解析到是空串）：对接的库就装在它里面
+_INTERPRETER_ADAPTERS = (".quantlab", ".quantlib", ".qlib", ".quantstats", ".alphalens")
+
+
+def _not_ready_detail(entry: dict[str, Any], where: str) -> str:
+    """适配器模块在、但对接的工具没装 / 没配置：尽量点名缺的是什么。
+
+    此前一律是同一句「未配置 / 未安装它对接的工具」，不点名（2026-12-22 文档验证 D9-03）。
+    """
+    name = str(entry["name"])
+    if str(entry.get("module", "")).endswith(_INTERPRETER_ADAPTERS):
+        if not where:
+            return (f"没解析到数值解释器（QUANTMAN_LAB_PYTHON、finhack 的解释器、QuantMan 自己的都不行），未配置 / 未安装它对接的工具"
+                    f"（{name}）——跳过并如实标注")
+        from .lab import runtime
+
+        missing = runtime.missing_libs(where)
+        if missing is None:
+            return (f"数值解释器 {where} 起不来（不存在、不可执行，或不是 Python），未安装 / 未配置它对接的工具"
+                    f"（{name}）——跳过并如实标注")
+        if missing:
+            return f"数值解释器 {where} 未安装 {'、'.join(missing)}"
+        return f"数值解释器 {where} 里未安装它对接的库（{name}）"
+    if where:
+        return where            # 适配器自己给了原因（empyrical / skfolio / TA-Lib：未装或 import 失败（…））
+    return f"适配器在，但本机未配置 / 未安装它对接的工具（{name}）——跳过并如实标注"
+
+
 def probe(entry: dict[str, Any], *, finhack_bin: str | None = None) -> ToolStatus:
     """对一条登记做只读探测。探测本身出错按 fail 处理，不抛。"""
     st = ToolStatus(name=str(entry["name"]), type=str(entry["type"]), status="fail",
@@ -124,8 +152,11 @@ def probe(entry: dict[str, Any], *, finhack_bin: str | None = None) -> ToolStatu
             url = str(entry.get("url", "")).rstrip("/")
             code, note = _http_get(url + str(entry.get("probe_path", "/")))
             st.status = "ok" if code == 200 else "warn"
-            st.detail = f"{url}{entry.get('probe_path', '')} {note}" + (
-                "" if code == 200 else "；在 finhack 项目目录执行 `finhack server run`")
+            # 地址来自哪一层（命令行 / 环境变量 / config.yaml / 缺省）：与 `quantman doctor` 同一口径标出来。来源由调用方解析后写进
+            # url_source；登记表里写死的地址没有来源（2026-12-22 文档验证 D13-N1）
+            source = str(entry.get("url_source") or "")
+            st.detail = (f"{url}{entry.get('probe_path', '')} {note}" + (f"（地址 ← {source}）" if source else "")
+                         + ("" if code == 200 else "；在 finhack 项目目录执行 `finhack server run`"))
         elif t == "file":
             p = _file_target(entry)
             if p is None:
@@ -171,12 +202,12 @@ def probe(entry: dict[str, Any], *, finhack_bin: str | None = None) -> ToolStatu
                         st.detail = f"适配器可用：{mod} → {where}"
                     else:
                         st.status = "warn"
-                        st.detail = f"适配器在，但本机未配置 / 未安装它对接的工具（{entry['name']}）——跳过并如实标注"
+                        st.detail = _not_ready_detail(entry, where)
                 else:
                     avail = getattr(m, "available", None)
                     if callable(avail) and not avail():
                         st.status = "warn"
-                        st.detail = f"适配器在，但本机未配置 / 未安装它对接的工具（{entry['name']}）——跳过并如实标注"
+                        st.detail = _not_ready_detail(entry, "")
                     else:
                         st.status = "ok"
                         st.detail = f"适配器可用：{mod}"

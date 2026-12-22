@@ -856,3 +856,54 @@ def test_pool_fingerprint_is_the_same_mask_everywhere(tmp_path, monkeypatch, cap
     assert main(["model", "endpoints", "--home", str(root)]) == 0
     out = capsys.readouterr().out
     assert "密钥 dumm…3123" in out and "已设置" not in out and "dum…123" not in out
+
+
+def test_placeholder_key_recognizes_angle_bracketed_hints_and_cjk():
+    """配置示例里的 ``<你的密钥>`` 这类尖括号占位符也是占位值（此前只认 REPLACE_ME 一类：照抄示例的人 doctor 照样 ✓——
+    2026-12-22 文档验证 D8-07 残留）。真密钥不被误伤：只有尖括号包住且带「你的 / 密钥 / key / token」字样的才算，
+    裸的 key / token 字样（monkey…、token-v1-…）照旧是密钥。"""
+    for key in ("<你的密钥>", "<备用密钥>", "<你的 API key>", " <API_KEY> ", '"<token>"', "你的密钥", "填上你的token"):
+        assert llm.is_placeholder_key(key), key
+    for key in ("sk-live-abcd", "<sk-live-abcd>", "keyboard-shortcut-0001", "token-v1-9f3a2b7c4d5e", "monkey-123456"):
+        assert not llm.is_placeholder_key(key), key
+
+
+def test_doctor_llm_fails_on_the_angle_bracketed_example_key_for_public_gateways(tmp_path, monkeypatch):
+    """占位密钥 ``<你的密钥>`` 配在公网网关上：doctor 的 llm 是 ✗ 并点明还是占位值，不再 ✓。"""
+    from quantman.doctor import probe_llm
+
+    monkeypatch.setattr(llm, "CLAUDE_SETTINGS", tmp_path / "nope.json")
+    monkeypatch.setenv("HELMOPC_PROVIDER", llm.OPENAI_COMPAT)
+    monkeypatch.setenv("HELMOPC_BASE_URL", "https://open.bigmodel.cn/api/paas/v4")
+    monkeypatch.setenv("HELMOPC_MODEL", "glm-4.6")
+    monkeypatch.setenv("HELMOPC_API_KEY", "<你的密钥>")
+    probe = probe_llm(tmp_path)
+    assert probe.status == "fail" and "占位值" in probe.detail and "<你的密钥>" in probe.detail, probe.detail
+
+
+def test_non_ascii_api_key_gets_a_plain_message_not_a_latin1_traceback(monkeypatch):
+    """密钥里有非 ASCII 字符（多半是粘错了、或占位符没换）：``model test`` / ``doctor --online`` 此前只回
+    ``连接失败：'latin-1' codec can't encode … ordinal not in range(256)``（2026-12-22 文档验证 D8-07）。"""
+    sent = []
+
+    class _Opener:
+        def open(self, *a, **k):
+            sent.append(a)
+            raise RuntimeError("替身：请求发出去了")
+
+    monkeypatch.setattr(llm, "build_opener", lambda: _Opener())
+    cfg = LLMConfig(provider=OPENAI_COMPAT, base_url="https://api.example.com/v1", api_key="sk-密钥abcd", model="m",
+                    config_path="/dev/null")
+    res = endpoint_test(cfg, timeout=3)
+    assert not res.ok and res.status == "fail"
+    assert res.detail == "密钥里有非 ASCII 字符：多半是粘错了"
+    assert "占位" in res.hint and "ordinal not in range" not in res.detail + res.hint
+    # anthropic 形态的密钥放在 x-api-key 头里，同样发不出去：同一句；不带对话的探活（doctor --online）也是
+    cfg2 = LLMConfig(provider=ANTHROPIC, base_url="https://api.example.com", api_key="密钥-é", model="m", config_path="/dev/null")
+    assert endpoint_test(cfg2, timeout=3, chat=False).detail == res.detail
+    assert sent == []
+    # 纯 ASCII 的密钥照旧发请求（这里打到上面那个只会抛 AssertionError 的替身，算「发出去了」）
+    ok_cfg = LLMConfig(provider=OPENAI_COMPAT, base_url="https://api.example.com/v1", api_key="sk-live-abcd", model="m",
+                       config_path="/dev/null")
+    assert "非 ASCII" not in endpoint_test(ok_cfg, timeout=3).detail
+    assert len(sent) == 1

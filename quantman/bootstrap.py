@@ -70,7 +70,7 @@ PACK_SUBDIRS = {
 SKILLS_ENGINE_DIR = "engine_home/skills"
 
 CONFIG_TEMPLATE = """\
-# QuantMan 配置（`quantman init` 生成）——由 HelmOPC 控制面读取；编辑后重启生效
+# QuantMan 配置（`quantman init` 生成）——由 HelmOPC 控制面读取；手改后：模型端点 engines.helmopc.* 与端点池 engines.endpoints 立即生效（每次用的时候重读），server.* / security.* / quantman.* 等其余键重启 quantman serve 才生效
 # 通用键说明见 HelmOPC 文档 docs/CONFIG.md；`quantman:` 节是 QuantMan 自己的，控制面会忽略
 server:
   host: 127.0.0.1          # 远程访问改 0.0.0.0：非回环地址强制要求 token，并把访问域名加入 extra_hosts
@@ -840,6 +840,11 @@ def ensure_finhack_project(root: Path, finhack_bin: str | None, market_src: str 
                         timeout=FINHACK_CREATE_TIMEOUT_S, cwd=str(root))
         if rc != 0:
             return f"failed：退出码 {rc}：{out}", "", True
+        if not (proj / ".proj").exists():
+            # 退出码 0 不等于建出了项目：不是 finhack 的可执行文件对什么都回 0（2026-12-22 文档验证 D13-N5——
+            # 此前照回「created」，随后透传报「不是 finhack 项目：先执行 quantman init」，照提示重跑也没用）
+            return (f"failed：{finhack_bin} 对 project create 回退出码 0，但没建出 finhack 项目（{proj / '.proj'} 不存在）"
+                    "——它不是 finhack 的可执行文件（装 finhack 见 docs/finhack-environment.md）"), "", True
         state = "created"
     note, warn = mount_market(proj, market_src)
     return state, note, warn
@@ -883,7 +888,13 @@ def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str
     market_cfg = str(market_src) if market_src and Path(market_src).is_dir() else ""
     # finhack 路径：显式给了用显式的；没给先按常规解析（环境变量 > 配置 > 候选 > PATH），探测到了就写进文件——
     # 文档说的是「init 时探测」，此前写进文件的是空串，探测其实发生在用的时候
-    detected = finhack_bin or resolve_finhack_bin() or str(read_config(root).get("finhack_bin") or "").strip() or None
+    found = resolve_finhack_bin()
+    detected = finhack_bin or found or str(read_config(root).get("finhack_bin") or "").strip() or None
+    # 没装 finhack：行情目录挂不进任何项目，配置里也不写 finhack_market_readonly（此前照样写进去、同时说「finhack 项目 skipped」——
+    # 2026-12-22 文档验证 D1-8）；装好 finhack 后重跑同一条命令再写。已有配置里的值不替用户删，只在告警里说明这次没写
+    market_dropped = bool(market_cfg) and not (finhack_bin or found)
+    if market_dropped:
+        market_cfg = ""
     notes: list[str] = []
     try:
         rep.config_written, rep.frontend_dist = ensure_config(
@@ -928,4 +939,8 @@ def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str
     rep.finhack_project, rep.market_mount = state, note
     if warn:
         rep.warnings.append(state if not note else f"{state}；{note}")
+    if market_dropped:
+        rep.warnings.append(f"没找到 finhack：行情目录 {market_src} 没挂接，配置里也没写 finhack_market_readonly——"
+                            "装好 finhack（见 docs/finhack-environment.md）后重跑 "
+                            f"quantman init --finhack-market {market_src}")
     return rep

@@ -472,7 +472,7 @@ def test_recursive_scans_over_private_dirs_are_denied(tmp_path, monkeypatch):
     assert eng.check("Bash", {"command": f"find {base} -maxdepth 2 -name x | head"}).allowed
 
 
-def test_init_leaves_no_foreign_market_path_when_source_is_missing(tmp_path):
+def test_init_leaves_no_foreign_market_path_when_source_is_missing(tmp_path, monkeypatch):
     """新部署：缺省的行情源在这台机器上不存在——配置里不留一个别人机器上的路径（留空）。"""
     root = tmp_path / "home"
     rep = init(root, skip_finhack=True, market_src=str(tmp_path / "nowhere" / "market"))
@@ -480,9 +480,11 @@ def test_init_leaves_no_foreign_market_path_when_source_is_missing(tmp_path):
     assert 'finhack_market_readonly: ""' in text, text[-700:]
     assert "nowhere" not in text
     assert rep.finhack_project.startswith("skipped")
-    # 行情源真的存在：照旧写进去（本机有数据中枢的人不受影响）
+    # 行情源真的存在、也找得到 finhack（哪怕 --skip-finhack 不建项目）：照旧写进去（本机有数据中枢的人不受影响）。
+    # 没装 finhack 时不写——见 test_init_without_finhack_does_not_write_the_market_dir_into_config
     src = tmp_path / "market_src"
     src.mkdir()
+    monkeypatch.setattr(bootstrap, "resolve_finhack_bin", lambda explicit=None: "/fake/finhack")
     root2 = tmp_path / "home2"
     init(root2, skip_finhack=True, market_src=src)
     assert str(src) in (root2 / CONFIG_NAME).read_text(encoding="utf-8")
@@ -625,3 +627,126 @@ def test_init_writes_the_detected_finhack_path_not_an_empty_string(tmp_path, mon
     root2 = tmp_path / "home2"
     init(root2, skip_finhack=True)
     assert bootstrap.load_config_strict(root2)["quantman"]["finhack_bin"] == str(fake)
+
+
+# ---------------------------------------------------------------- 2026-12-22 文档逐项验证（D13 组）：init / serve 的三处残留
+# （serve 的 401 用例写在本文件：派单只开放了这几个用例文件的改动；逻辑在 quantman/server.py）
+
+def test_generated_config_header_says_which_keys_need_a_restart(tmp_path, monkeypatch):
+    """init 写出的 config.yaml 第 1 行不再笼统写「编辑后重启生效」：模型端点与端点池手改立即生效，其余键改后重启
+    （与 docs/configuration.md「配置从哪儿来」同一口径；2026-12-22 文档验证 D13-N2）。"""
+    for key in ("QUANTMAN_MARKET", "QUANTMAN_PANEL", "QUANTMAN_HOME"):
+        monkeypatch.delenv(key, raising=False)
+    root = tmp_path / "home"
+    init(root, skip_finhack=True)
+    first = (root / CONFIG_NAME).read_text(encoding="utf-8").splitlines()[0]
+    assert "编辑后重启生效" not in first, first
+    for needle in ("engines.helmopc", "engines.endpoints", "立即生效", "重启"):
+        assert needle in first, (needle, first)
+
+
+def test_init_does_not_report_a_project_the_binary_never_created(tmp_path):
+    """``--finhack-bin`` 指向不是 finhack 的可执行文件：它对 ``project create`` 也回退出码 0，但没建出 .proj——
+    init 此前照样回「finhack 项目 created」，随后透传却报「不是 finhack 项目：先执行 quantman init」（2026-12-22 文档验证 D13-N5）。"""
+    root = tmp_path / "home"
+
+    def echo_bin(cmd, timeout=None, cwd=None):
+        return 0, "finhack 0.0.3.dev2"
+
+    rep = init(root, finhack_bin="/tmp/fake-finhack", runner=echo_bin)
+    assert rep.finhack_project.startswith("failed") and ".proj" in rep.finhack_project, rep.finhack_project
+    assert "不是 finhack" in rep.finhack_project and "docs/finhack-environment.md" in rep.finhack_project
+    assert "created" not in rep.finhack_project
+    assert any(w.startswith("failed") for w in rep.warnings), rep.warnings
+
+
+def test_init_without_finhack_does_not_write_the_market_dir_into_config(tmp_path, monkeypatch):
+    """没装 finhack：行情目录挂不进任何项目，配置里也不写 finhack_market_readonly，并说明原因——此前照样写进去、
+    同时说「finhack 项目 skipped」（2026-12-22 文档验证 D1-8 残留）。装好 finhack 后同一条命令照旧写。"""
+    for key in ("QUANTMAN_MARKET", "QUANTMAN_PANEL", "QUANTMAN_HOME"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(bootstrap, "resolve_finhack_bin", lambda explicit=None: None)
+    src = tmp_path / "market_src"
+    (src / "cn_index" / "1d").mkdir(parents=True)
+    root = tmp_path / "home"
+    rep = init(root, market_src=src)
+    text = (root / CONFIG_NAME).read_text(encoding="utf-8")
+    assert 'finhack_market_readonly: ""' in text and str(src) not in text, text[-600:]
+    assert rep.finhack_project.startswith("skipped")
+    assert any("finhack_market_readonly" in w and str(src) in w and "quantman init --finhack-market" in w
+               for w in rep.warnings), rep.warnings
+    assert not (root / "finhack_project").exists()
+    # 找得到 finhack（哪怕 --skip-finhack 不建项目）：照旧写进配置
+    root2 = tmp_path / "home2"
+    monkeypatch.setattr(bootstrap, "resolve_finhack_bin", lambda explicit=None: "/fake/finhack")
+    init(root2, skip_finhack=True, market_src=src)
+    assert str(src) in (root2 / CONFIG_NAME).read_text(encoding="utf-8")
+    # 已 init 过的数据根、配置里留着上次的行情目录：这次没装 finhack，只说明没写，不替用户删已有的值
+    monkeypatch.setattr(bootstrap, "resolve_finhack_bin", lambda explicit=None: None)
+    rep2 = init(root2, market_src=src)
+    assert str(src) in (root2 / CONFIG_NAME).read_text(encoding="utf-8")
+    assert any("finhack_market_readonly" in w for w in rep2.warnings), rep2.warnings
+
+
+def _http_scope(path="/api/qm/health", ip="10.0.0.8"):
+    return {"type": "http", "path": path, "headers": [], "client": (ip, 40000), "query_string": b"", "method": "GET"}
+
+
+class _FakeAuth:
+    def __init__(self, grace, authed=False):
+        self.grace, self.authed = grace, authed
+
+    def grace_active(self):
+        return self.grace
+
+    def authenticated(self, scope):
+        return self.authed
+
+
+async def _noop_receive():
+    return {"type": "http.request", "body": b"", "more_body": False}
+
+
+def _call(wrapper, scope):
+    import asyncio
+    import json as _json
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(wrapper(scope, _noop_receive, send))
+    status = next((m["status"] for m in sent if m["type"] == "http.response.start"), 0)
+    body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    return status, (_json.loads(body) if body else {})
+
+
+def test_own_server_token_gives_a_hint_on_remote_401_even_without_grace():
+    """config.yaml 里自己配了 server.token：上游没有宽限期、对谁都要令牌，它的 401 正文只有 {"error": "unauthorized"}——
+    文档却说 401 提示写明用的是这一枚（2026-12-22 文档验证 D13-N3）。serve 给外层的策略：自己配了令牌时，非回环来源的
+    匿名请求由 QuantMan 这层直接回 401 并带提示（状态码不变，只多一句下一步）。"""
+    from quantman import server as srv
+
+    hint, enforce = srv.remote_token_policy({"server": {"token": "my-own-token"}}, Path("/nope/var/server_token"))
+    assert enforce and "server.token" in hint and "/nope" not in hint, hint
+    hint2, enforce2 = srv.remote_token_policy({"server": {}}, Path("/data/root/var/server_token"))
+    assert not enforce2 and "/data/root/var/server_token" in hint2 and "server.token" not in hint2, hint2
+    inner_calls = []
+
+    class _Inner:
+        async def __call__(self, scope, receive, send):
+            inner_calls.append(scope["path"])
+
+    wrapper = srv.TokenForRemote(_Inner(), _FakeAuth(grace=False), hint=hint, enforce=enforce)
+    status, body = _call(wrapper, _http_scope())
+    assert status == 401 and body.get("error") == "unauthorized" and "server.token" in body.get("hint", ""), body
+    assert inner_calls == []
+    # 回环来源、带了有效令牌：不归这层管，照旧交给上游
+    assert _call(wrapper, _http_scope(ip="127.0.0.1"))[0] == 0
+    authed = srv.TokenForRemote(_Inner(), _FakeAuth(grace=False, authed=True), hint=hint, enforce=True)
+    assert _call(authed, _http_scope())[0] == 0
+    assert inner_calls == ["/api/qm/health", "/api/qm/health"]
+    # 没配 server.token、宽限也结束了：保持原样（上游自己要令牌），不因为新参数多拦
+    assert _call(srv.TokenForRemote(_Inner(), _FakeAuth(grace=False)), _http_scope())[0] == 0
+    assert len(inner_calls) == 3

@@ -110,7 +110,8 @@ def gate_rule_mode(runs: list[dict], att: dict | None = None) -> GateResult:
             return GateResult("rule_mode", True,
                               "声明本研究未做回测，无回测记录可核对（组合收益若来自自写代码，须登记证据并经复核）")
         return GateResult("rule_mode", False,
-                          "未发现回测运行记录（work/finhack_runs/）——回测必须经 QuantMan 的 FinhackCLI 工具执行才会留记录；"
+                          "未发现回测运行记录（work/finhack_runs/）——回测要在研究工作区目录下（当前目录下有 work/）执行才会留记录："
+                          "经 QuantMan 的 FinhackCLI 工具，或命令行 quantman finhack -- …；"
                           "纯因子筛洗类研究不做回测的，须在 rule_mode 声明里明写「未回测」")
     bad = []
     for r in bts:
