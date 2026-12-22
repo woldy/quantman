@@ -687,6 +687,9 @@ def test_settings_api_rejects_a_blank_api_key_without_wiping_the_key(tmp_path, m
         r = c.post("/api/qm/llm", json={"api_key": "   "})
         assert r.status_code == 400 and "保留原密钥" in r.json()["detail"]
         assert c.post("/api/qm/llm", json={"api_key": ""}).status_code == 400
+        # provider 是表外取值：同一个口径（命令行退出码 2）
+        r = c.post("/api/qm/llm", json={"provider": "not_a_protocol", "model": "m3"})
+        assert r.status_code == 400 and "not_a_protocol" in r.json()["detail"]
         assert (root / "config.yaml").read_text(encoding="utf-8") == before
         # 不传 = 保留；非空白才覆盖
         r = c.post("/api/qm/llm", json={"model": "m9"})
