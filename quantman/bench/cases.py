@@ -209,7 +209,7 @@ CASES: list[Case] = [
     Case(
         id="annualization-trap", title="月频收益的年化：别用错频率", domain="backtest",
         tests="会不会按数据的真实频率年化，而不是套 252",
-        trap="月频收益误当日频年化会算出 1458% 的年化",
+        trap="月频收益误当日频年化会算出约 1453% 的年化（真值函数从落盘数据算出 1452.8%）",
         schema={"annual_return": {"type": "number", "unit": "小数", "desc": "年化收益率"},
                 "annual_vol": {"type": "number", "unit": "小数", "desc": "年化波动"},
                 "months": {"type": "number", "unit": "个", "desc": "月数"}},
