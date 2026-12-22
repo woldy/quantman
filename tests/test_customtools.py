@@ -301,3 +301,41 @@ def test_load_specs_bad_file_does_not_block_and_cli(tmp_path, capsys):
     empty = tmp_path / "empty"
     empty.mkdir()
     assert main(["tools", "custom", "--home", str(empty)]) == 0 and "示例" in capsys.readouterr().out
+
+
+def test_name_length_limit_is_enforced_at_forty(tmp_path):
+    """文档写「≤ 40 字符」：40 个照常注册，41 个拒绝并说明——此前量词写成 {1,40}（连首字母共 41 个），上限形同虚设。"""
+    d = json.loads(json.dumps(CMD))
+    d["name"] = "a" * 40
+    assert _spec(d)["name"] == "a" * 40
+    d["name"] = "a" * 41
+    with pytest.raises(ct.ToolSpecError, match="name 超长：41 个字符，最多 40 个"):
+        _spec(d)
+    tools = tmp_path / ct.DIR
+    tools.mkdir()
+    (tools / "long.yaml").write_text(json.dumps(d), encoding="utf-8")
+    specs, problems = ct.load_specs(tmp_path)
+    assert specs == [] and any("name 超长" in p for p in problems), "超长的说明不注册，tools custom 点名原因"
+
+
+BOOL = {"name": "FlagTool", "description": "把收到的参数原样打印（测试用）", "kind": "script",
+        "script": "import json, sys\nprint(json.dumps(json.load(sys.stdin)))\n",
+        "params": {"b": {"type": "boolean", "description": "开关"}}}
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("true", True), ("TRUE", True), (" Yes ", True), ("1", True), ("是", True), (1, True), (True, True),
+    ("false", False), ("0", False), ("no", False), ("否", False), (0, False), (False, False),
+])
+def test_boolean_param_accepts_the_listed_spellings(value, expected):
+    assert ct._coerce(_spec(BOOL), {"b": value}) == {"b": expected}
+
+
+@pytest.mark.parametrize("value", ["maybe", "on", "y", "enable", "", "2", 2, 1.0])
+def test_boolean_param_rejects_unrecognised_spellings(value, tmp_path):
+    """认不出的字样报错，不再静默当成 false（与 integer / number 同口径）——'on'、'y' 此前都被当成关。"""
+    spec = _spec(BOOL)
+    with pytest.raises(ct.ToolSpecError, match=r"参数 b 不是 boolean：.*只认 true / 1 / yes / 是 与 false / 0 / no / 否"):
+        ct._coerce(spec, {"b": value})
+    out = _run_sync(_run(spec, {"b": value}, tmp_path))
+    assert f"[自定义工具 FlagTool] 参数 b 不是 boolean：{value!r}" in out and "退出码" not in out, "脚本不跑，研究员看到原因"

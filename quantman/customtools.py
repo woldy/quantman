@@ -31,7 +31,8 @@ from urllib.request import HTTPError, HTTPRedirectHandler, ProxyHandler, Request
 DIR = "tools.d"
 KINDS = ("command", "script", "http")
 TYPES = ("string", "integer", "number", "boolean")
-NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{1,40}$")
+NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]+$")     # 长度另判（MAX_NAME_LEN）：量词写在正则里时上限差一位，41 个字符照过
+MAX_NAME_LEN = 40
 PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 REFUSED = {"collector": "采集行情会写入共享的只读挂接目录", ("kline", "cache"): "构建 K 线缓存会写入共享的只读挂接目录"}
 MAX_TIMEOUT_S = 3600
@@ -115,7 +116,11 @@ def parse_spec(raw: Any, path: Path) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise _err(path, "说明必须是映射")
     name = str(raw.get("name") or "")
-    if not NAME_RE.match(name) or name.lower() in {r.lower() for r in RESERVED}:
+    if not NAME_RE.fullmatch(name):
+        raise _err(path, f"name 非法（字母开头，后接字母 / 数字 / _ / -）：{name!r}")
+    if len(name) > MAX_NAME_LEN:
+        raise _err(path, f"name 超长：{len(name)} 个字符，最多 {MAX_NAME_LEN} 个")
+    if name.lower() in {r.lower() for r in RESERVED}:
         raise _err(path, f"name 非法或与内置工具重名：{name!r}")
     kind = str(raw.get("kind") or "")
     if kind not in KINDS:
@@ -237,6 +242,27 @@ def load_specs(root: Path | None = None) -> tuple[list[dict[str, Any]], list[str
 
 
 # ------------------------------------------------------------------ 执行
+BOOL_TRUE = ("true", "1", "yes", "是")
+BOOL_FALSE = ("false", "0", "no", "否")
+
+
+def _as_bool(name: str, v: Any) -> bool:
+    """boolean 参数认的写法：``true / 1 / yes / 是`` 与 ``false / 0 / no / 否``（不分大小写、首尾空白不算），其余报错。
+
+    此前不在「真」名单里的一律当成 false——``maybe``、``on``、``y`` 都被静默当成关（2026-12-22 实测）；
+    现在与 integer / number 同口径：认不出就报错，不替研究员猜。
+    """
+    if isinstance(v, bool):
+        return v
+    s = str(v).strip().lower()
+    if s in BOOL_TRUE:
+        return True
+    if s in BOOL_FALSE:
+        return False
+    raise ToolSpecError(f"参数 {name} 不是 boolean：{v!r}"
+                        f"（只认 {' / '.join(BOOL_TRUE)} 与 {' / '.join(BOOL_FALSE)}，不分大小写）")
+
+
 def _coerce(spec: dict[str, Any], args: dict) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for k, p in spec["params"].items():
@@ -248,19 +274,20 @@ def _coerce(spec: dict[str, Any], args: dict) -> dict[str, Any]:
                 raise ToolSpecError(f"缺必填参数：{k}")
             else:
                 continue
-        try:
-            if p["type"] == "integer":
-                if isinstance(v, bool):
-                    raise ValueError("布尔不是整数")
-                v = int(v)
-            elif p["type"] == "number":
-                v = float(v)
-            elif p["type"] == "boolean":
-                v = v if isinstance(v, bool) else str(v).strip().lower() in ("true", "1", "yes", "是")
-            else:
-                v = str(v)
-        except (TypeError, ValueError):
-            raise ToolSpecError(f"参数 {k} 不是 {p['type']}：{v!r}") from None
+        if p["type"] == "boolean":
+            v = _as_bool(k, v)          # 认不出的字样报错——此前一律当成 false（'on'、'y'、'maybe' 都被静默当成关）
+        else:
+            try:
+                if p["type"] == "integer":
+                    if isinstance(v, bool):
+                        raise ValueError("布尔不是整数")
+                    v = int(v)
+                elif p["type"] == "number":
+                    v = float(v)
+                else:
+                    v = str(v)
+            except (TypeError, ValueError):
+                raise ToolSpecError(f"参数 {k} 不是 {p['type']}：{v!r}") from None
         if "enum" in p and v not in p["enum"]:
             raise ToolSpecError(f"参数 {k} 只能是 {' / '.join(map(str, p['enum']))}（现为 {v!r}）")
         out[k] = v
