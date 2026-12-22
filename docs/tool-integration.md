@@ -51,7 +51,9 @@ finhack 的解释器），每个配方是一个 `run(params, cwd) -> dict` 函�
 `quantman init` 会把它装到数据根的 `engine_home/extensions/`，引擎自动加载。
 
 注意：引擎的子代理（数字员工）工具面只含内建工具，拿不到 `helmopc.ext` 工具；让子代理用 Bash 调
-`quantman finhack -- …` 这类命令行入口即可（同样有守卫与运行记录）。
+`quantman finhack -- …` 这类命令行入口即可（同样有守卫与运行记录）。留运行记录的前提是**在研究工作区目录下执行**
+（当前目录里有 `work/`，记录写进 `work/finhack_runs/`）；在别的目录执行只有守卫与默认环境、不留记录，命令行会打印一行说明。
+没装 finhack 时它会直接说「未找到 finhack 可执行文件」（此时 `quantman init` 只是跳过了 finhack 项目，重跑 init 没有用）。
 
 ## qlib 适配器（已实测，pyqlib 0.9.7）
 
