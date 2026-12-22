@@ -20,6 +20,7 @@ from . import LabError
 from .paths import in_cwd, read_input
 
 TRADING_DAYS = 252
+_CONST_TOL = 1e-12  # 「是常数」的数值容差：极差 ≤ 1e-12×max(1, |均值|)。浮点舍入噪声在 1e-16 量级，真实数据远在其上
 
 
 # ------------------------------------------------------------------ 数据装载
@@ -229,14 +230,20 @@ def _leg_returns(period: pd.DataFrame, codes: np.ndarray, init_w: np.ndarray) ->
 
 def factors_build(params: dict, cwd: Path) -> dict:
     df = _read_table(params, cwd)
-    specs = [str(s).upper() for s in (params.get("specs") or ["SMB", "HML", "MOM"])]
+    # factors 选要建哪些因子（specs 是同一个参数的旧名）。以前只认 specs：文档写的 factors 给了没反应——op / inv 列齐全、
+    # factors 里有 RMW / CMA，产出的还是 MKT / SMB / HML / MOM，不报错（2026-12-22 净室复查 D12-02）
+    raw = params.get("factors") if params.get("factors") is not None else params.get("specs")
+    if raw is not None and (not isinstance(raw, list | tuple) or not raw or not all(isinstance(s, str) for s in raw)):
+        raise LabError(f"factors 要是因子名的列表（SMB / HML / MOM / RMW / CMA；MKT 总是建），收到：{raw!r}")
+    specs = [str(s).upper() for s in (list(raw) if raw is not None else ["SMB", "HML", "MOM"])]
     char_of = {"HML": "bm", "MOM": "mom", "RMW": "op", "CMA": "inv"}
-    # 必填列与各因子的特征列一次报全：以前缺什么一次只报一个，补一列跑一次才知道下一列
+    factor_of = {v: k for k, v in char_of.items()}  # 特征列 → 因子名
+    # 必填列与各因子的特征列一次报全：以前缺什么一次只报一个，补一列跑一次才知道下一列；只报 factors 里要的因子
     base = [c for c in ("date", "code", "ret", "mv") if c not in df.columns]
     lacks: list[str] = []
     for sp in specs:
         if sp != "SMB" and sp not in char_of:
-            raise LabError(f"不认识的因子 {sp}：SMB / HML / MOM / RMW / CMA")
+            raise LabError(f"不认识的因子 {sp}：SMB / HML / MOM / RMW / CMA（用 factors 指定，缺省 SMB / HML / MOM；MKT 总是建）")
         if sp in char_of and char_of[sp] not in df.columns:
             lacks.append(f"因子 {sp} 需要列 {char_of[sp]}（按公告日对齐后）")
     if base or lacks:
@@ -254,7 +261,7 @@ def factors_build(params: dict, cwd: Path) -> dict:
     all_dates = df["date"].unique()
     forms = [d for d in _formation_dates(all_dates, rebalance) if d < all_dates.max()]
     chars = [char_of[sp] for sp in specs if sp in char_of]
-    rows, leg_counts = [], []
+    rows, leg_counts, built = [], [], {}
 
     def weights_of(sub: pd.DataFrame) -> np.ndarray:
         w = sub["mv"].to_numpy(dtype=float) if weight == "vw" else np.ones(len(sub))
@@ -291,7 +298,10 @@ def factors_build(params: dict, cwd: Path) -> dict:
             hl = [legs.get(("S", "H")), legs.get(("B", "H"))]
             ll = [legs.get(("S", "L")), legs.get(("B", "L"))]
             if all(x is not None for x in hl + ll):
-                port[{"bm": "HML", "mom": "MOM", "op": "RMW", "inv": "CMA"}[c]] = (hl[0] + hl[1]) / 2 - (ll[0] + ll[1]) / 2
+                # FF 五因子：RMW = 盈利高组 − 盈利低组；CMA = 投资低组 − 投资高组（保守减激进）。以前 inv 也按「高减低」建，
+                # 符号正好反了——从没人用 specs 建出来过，所以没被发现
+                hl_ll = (hl[0] + hl[1]) / 2 - (ll[0] + ll[1]) / 2
+                port[factor_of[c]] = -hl_ll if c == "inv" else hl_ll
             s_legs = [x for (sid, _), x in legs.items() if sid == "S" and x is not None]
             b_legs = [x for (sid, _), x in legs.items() if sid == "B" and x is not None]
             if s_legs and b_legs:
@@ -309,8 +319,17 @@ def factors_build(params: dict, cwd: Path) -> dict:
         frame = pd.DataFrame({"MKT": mkt, **port})
         rows.append(frame)
         leg_counts.append({"formation": str(f.date()), "stocks": int(len(cs))})
+        for k in port:
+            built[k] = built.get(k, 0) + 1
     if not rows:
         raise LabError("没有形成任何调仓期：每个调仓日的股票数至少 30（2×3 分组），且市值列要有值；检查日期范围")
+    # 要建的因子一个调仓期都没建出来：明说，别让它在输出里悄悄缺席（个别调仓期建不出来是常态，那一期记 NaN）
+    absent = [sp for sp in specs if sp not in built]
+    if absent:
+        raise LabError("要建的因子 " + "、".join(absent) + " 在任何调仓期都没建出来：" + "；".join(
+            f"{sp} 的特征列 {char_of[sp]} 在各个形成日上有值的股票都不足 30 只（2×3 分组的六组都要有人）"
+            "——补齐特征，或把它从 factors 里去掉" if sp in char_of else
+            f"{sp}：按各个特征分组算出的规模价差一个都没有（特征列在每个形成日上有值的股票不足 30 只）" for sp in absent))
     fac = pd.concat(rows).sort_index()
     # 缺特征的因子（如动量在面板开头没有回看历史）记 NaN 而不是 0：0 会被回归当成「真实的零收益」
     fac = fac[~fac.index.duplicated(keep="last")]
@@ -319,7 +338,7 @@ def factors_build(params: dict, cwd: Path) -> dict:
     fac.index.name = "date"
     rec: dict = {"rows": int(len(fac)), "periods": len(rows),
                  "range": [str(fac.index.min().date()), str(fac.index.max().date())],
-                 "columns": list(fac.columns), "weight": weight, "rebalance": rebalance, "pct": [lo, hi],
+                 "columns": list(fac.columns), "factors": specs, "weight": weight, "rebalance": rebalance, "pct": [lo, hi],
                  "avg_stocks_per_formation": round(sum(x["stocks"] for x in leg_counts) / max(len(leg_counts), 1), 1),
                  "non_null": {c: int(fac[c].notna().sum()) for c in fac.columns},
                  "returns_adjusted": bool(df.attrs.get("adjusted", "file")),
@@ -451,7 +470,14 @@ def event_study(params: dict, cwd: Path) -> dict:
     w = df.pivot_table(index="date", columns="code", values="ret") if "code" in df.columns else df
     w.index = pd.to_datetime(w.index)
     market = str(params.get("market") or "")
-    events = params.get("events") or []
+    events = params.get("events")
+    if events is not None and (not isinstance(events, list) or any(not isinstance(ev, dict) for ev in events)):
+        # 先校验形态再取值：以前 events=["2024-02-05"] 一路走到 ev.get 才炸一段 AttributeError（2026-12-22 净室复查 D2b-12）
+        only_dates = isinstance(events, list) and bool(events) and all(isinstance(ev, str) for ev in events)
+        raise LabError("event_study 的 events 要是对象列表 [{code, date}, …]（每个事件一只代码、一个日期），"
+                       '如 [{"code": "600519.SH", "date": "2024-02-05"}]——收到的是'
+                       + ("日期字符串的列表：每一条都要带上是哪只股票的 code" if only_dates else f"{type(events).__name__}"))
+    events = events or []
     if not market or market not in w.columns or not events:
         raise LabError("event_study 需要 market（列名）与 events: [{code, date}]")
     win, est = int(params.get("window") or 5), int(params.get("est_window") or 250)
@@ -555,15 +581,28 @@ def pairs(params: dict, cwd: Path) -> dict:
         cands = [str(c) for c in params["basket"] if str(c) in logp.columns]
         if len(cands) < 2:
             raise LabError("basket 里至少要有两列在表里")
-        form = logp.iloc[:formation].dropna()
-        best = None
+        # 每个候选对各取两列都有值的行，再截形成窗（与 y / x 模式一致）。以前先对整张表 dropna 再截窗：篮子外的某一列
+        # 开头是缺值（晚上市的品种），形成窗就整段被丢，误报「没有一对能完成协整检验」（2026-12-22 净室复查 D12-04）
+        best, why = None, []
         for i in range(len(cands)):
             for j in range(i + 1, len(cands)):
-                r = _coint_test(form[cands[i]].to_numpy(dtype=float), form[cands[j]].to_numpy(dtype=float))
-                if r["p_value"] is not None and (best is None or r["p_value"] < best[0]):
-                    best = (r["p_value"], cands[i], cands[j])
+                a, b = cands[i], cands[j]
+                both = logp[[a, b]].dropna()
+                if len(both) <= formation + 60:
+                    why.append(f"{a}/{b}：两列都有值的价格只有 {len(both)} 行（形成窗 {formation} 之外至少还要 60 期）")
+                    continue
+                flat = [c for c in (a, b) if float(np.ptp(both[c].to_numpy(dtype=float))) <= 0.0]
+                if flat:
+                    why.append(f"{a}/{b}：{'、'.join(flat)} 的对数价格是常数，对冲比率估不出")
+                    continue
+                r = _coint_test(both[a].to_numpy(dtype=float)[:formation], both[b].to_numpy(dtype=float)[:formation])
+                if r["p_value"] is None:
+                    why.append(f"{a}/{b}：{r.get('note') or '协整检验没有给出 p 值'}")
+                    continue
+                if best is None or r["p_value"] < best[0]:
+                    best = (r["p_value"], a, b)
         if best is None:
-            raise LabError("形成窗上没有一对能完成协整检验（样本太少或价格非正）")
+            raise LabError("形成窗上没有一对能做协整检验：" + "；".join(why))
         pair = (best[1], best[2])
     else:
         raise LabError("pairs 需要 y 与 x（两列名）或 basket（列名列表，在形成窗上选 p 值最小的一对）")
@@ -572,11 +611,19 @@ def pairs(params: dict, cwd: Path) -> dict:
     if len(sub) <= formation + 60:
         raise LabError(f"{y}/{x} 的共同样本太短（{len(sub)}）：形成窗 {formation} 之外至少还要 60 期")
     f = sub.iloc[:formation]
+    flat = [c for c in (y, x) if float(np.ptp(sub[c].to_numpy(dtype=float))) <= 0.0]
+    if flat:
+        # 以前一路算到 adfuller 才由 statsmodels 抛一句「Invalid input, x is constant」
+        raise LabError(f"{'、'.join(flat)} 的对数价格在 {len(sub)} 期的共同样本上是常数：对冲比率估不出——检查这一列的数据，或换一列")
+    if np.array_equal(sub[y].to_numpy(dtype=float), sub[x].to_numpy(dtype=float)):
+        raise LabError(f"y 与 x 是同一列（{y}）：拿一个价格配对自己没有意义")
     test = _coint_test(f[y].to_numpy(dtype=float), f[x].to_numpy(dtype=float))
     beta = float(test["hedge_beta"])
     spread = sub[y] - beta * sub[x]
     mu, sd = float(spread.iloc[:formation].mean()), float(spread.iloc[:formation].std(ddof=1))
-    z = (spread - mu) / sd if sd > 0 else spread * np.nan
+    # 价差是常数（极差不超过数值容差）时 z 分数没有定义：不交易。以前只看 sd > 0，1e-16 量级的舍入噪声照样算出满屏信号
+    spread_const = not float(np.ptp(spread.to_numpy(dtype=float))) > _CONST_TOL * max(1.0, abs(mu))
+    z = (spread - mu) / sd if (sd > 0 and not spread_const) else spread * np.nan
     zt = z.iloc[formation:]
     pos = np.zeros(len(zt))  # +1：多 y 空 x；−1：空 y 多 x
     state = 0
@@ -599,22 +646,31 @@ def pairs(params: dict, cwd: Path) -> dict:
     # 半衰期：全样本（形成窗 + 交易期）上 Δs_t = c + b·s_{t−1} 的 OLS 斜率 b，半衰期 = −ln 2 / b。
     # b ≥ 0 时价差在这个样本上不均值回复，半衰期没有定义——以前这里只是悄悄给 null，读者分不清是没算还是不收敛
     half, ar1, half_status = None, None, "undefined"
-    ds = spread.diff().dropna()
-    lag = spread.shift(1).dropna()
-    # 价差为常数时这条回归没有唯一解（设计矩阵两列线性相关），最小二乘会随手给一个 0 斜率——那不是「不均值回复」
-    xs = lag.loc[ds.index].to_numpy(dtype=float)
-    if beta == beta and len(xs) == len(ds) and np.ptp(xs) > 0:
-        ar1 = float(np.polyfit(xs, ds.to_numpy(dtype=float), 1)[0])
-        if ar1 < 0:
-            half, half_status = float(-math.log(2) / ar1), "ok"
-        else:
-            half_status = "not_mean_reverting"
-    if half_status == "ok":
-        half_note = f"全样本上 Δs_t = c + b·s_(t−1) 的 OLS 斜率 b = {ar1:.4g}；半衰期 = −ln 2 / b"
-    elif half_status == "not_mean_reverting":
-        half_note = f"同一条回归的斜率 b = {ar1:.4g} ≥ 0：价差在这段样本上不均值回复，半衰期无定义，记 null"
+    tol_s = _CONST_TOL * max(1.0, abs(mu))
+    # 价差是常数时这条回归没有唯一解（设计矩阵两列线性相关）。以前只看 ptp > 0：1e-16 量级的舍入噪声让它照算，
+    # 斜率 −4e-32、半衰期 1.9e+31 还标 ok（2026-12-22 净室复查 D12-03）
+    if spread_const:
+        half_note = (f"价差是常数（极差 {float(np.ptp(spread.to_numpy(dtype=float))):.3g} ≤ 容差 {tol_s:.3g}）："
+                     "Δs 对 s_(t−1) 的回归没有唯一解，半衰期估不出，记 null")
     else:
-        half_note = "样本不足 3 期或价差是常数，这条回归没有唯一解：半衰期估不出，记 null"
+        ds = spread.diff().dropna()
+        lag = spread.shift(1).dropna()
+        xs = lag.loc[ds.index].to_numpy(dtype=float)
+        if beta == beta and len(xs) == len(ds) and len(ds) >= 3 and np.ptp(xs) > 0:
+            ar1 = float(np.polyfit(xs, ds.to_numpy(dtype=float), 1)[0])
+        if ar1 is not None and ar1 < 0 and abs(ar1) > _CONST_TOL:
+            half, half_status = float(-math.log(2) / ar1), "ok"
+        elif ar1 is not None and ar1 >= _CONST_TOL:
+            half_status = "not_mean_reverting"
+        if half_status == "ok":
+            half_note = f"全样本上 Δs_t = c + b·s_(t−1) 的 OLS 斜率 b = {ar1:.4g}；半衰期 = −ln 2 / b"
+        elif half_status == "not_mean_reverting":
+            half_note = f"同一条回归的斜率 b = {ar1:.4g} ≥ 0：价差在这段样本上不均值回复，半衰期无定义，记 null"
+        elif ar1 is not None:
+            half_note = (f"同一条回归的斜率 b = {ar1:.3g}，绝对值不超过数值容差 {_CONST_TOL:g}："
+                         "−ln 2 / b 没有意义，半衰期估不出，记 null")
+        else:
+            half_note = "样本不足 3 期：这条回归没有唯一解，半衰期估不出，记 null"
     trades = int((turnover > 0).sum() // 2)
     out: dict = {"pair": {"y": y, "x": x, "hedge_beta": round(beta, 6), "formation": formation},
                  "cointegration": {k: v for k, v in test.items() if k != "hedge_beta"},
@@ -646,10 +702,19 @@ def _coint_test(y: np.ndarray, x: np.ndarray) -> dict:
     m = np.isfinite(y) & np.isfinite(x)
     y, x = y[m], x[m]
     if len(y) < 60:
-        return {"n": int(len(y)), "p_value": None, "adf_stat": None, "hedge_beta": float("nan")}
+        return {"n": int(len(y)), "p_value": None, "adf_stat": None, "hedge_beta": float("nan"),
+                "note": f"共同样本只有 {len(y)} 行（至少 60）"}
+    if float(np.ptp(x)) <= 0.0:
+        return {"n": int(len(y)), "p_value": None, "adf_stat": None, "hedge_beta": float("nan"),
+                "note": "x 是常数，对冲比率没有定义"}
     A = np.column_stack([np.ones(len(x)), x])
     b = np.linalg.lstsq(A, y, rcond=None)[0]
     resid = y - A @ b
+    if float(np.ptp(resid)) <= _CONST_TOL * max(1.0, abs(float(resid.mean()))):
+        # 残差是常数（y 与 x 的对数价格只差一个常数）：statsmodels 的 adfuller 会抛「Invalid input, x is constant」，
+        # 这个检验本身也没有定义
+        return {"n": int(len(y)), "p_value": None, "adf_stat": None, "hedge_beta": float(b[1]),
+                "note": "回归残差是常数（y 与 x 的对数价格只差一个常数）：协整检验没有定义"}
     try:
         from statsmodels.tsa.stattools import adfuller
 
