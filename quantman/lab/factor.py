@@ -82,7 +82,11 @@ def _wide(df: pd.DataFrame, value: str) -> pd.DataFrame:
     else:
         if "date" in df.columns:
             df = df.set_index("date")
-        df.index = _to_days(df.index)
+        elif len(df.columns) and str(df.columns[0]).lower().startswith("unnamed"):
+            df = df.set_index(df.columns[0])  # to_csv 写出来的无名索引列（Unnamed: 0）就是日期
+        # 没有日期列的宽表只剩整数行号：照旧把行号当时间戳（按行对齐）——归一会把所有行并成同一天
+        df.index = (pd.to_datetime(df.index) if pd.api.types.is_integer_dtype(df.index.dtype)
+                    else _to_days(df.index))
         w = df.select_dtypes(include=[np.number])
     if w.columns.duplicated().any():
         raise LabError("透视后有重复的代码列")
