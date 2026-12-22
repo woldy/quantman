@@ -778,9 +778,10 @@ def _demo_cmd(args: argparse.Namespace) -> int:
 
         res = demo.seed(_home(args) or data_root(), force=args.force)
     except RuntimeError as e:
-        # demo.DemoRefused（数据根里已是真实行情，示例不覆盖）。不写 except demo.DemoRefused：上面那句 import 失败时
-        # 名字 demo 根本没绑上，异常匹配本身就会再抛一个 UnboundLocalError（第一版就这样，缺 numpy 的用例当场抓到）
-        if type(e).__name__ != "DemoRefused":
+        # demo.DemoRefused（数据根里已是真实行情，示例不覆盖）/ demo.DemoFailed（示例的计算脚本没跑成）。
+        # 不写 except demo.DemoRefused：上面那句 import 失败时名字 demo 根本没绑上，异常匹配本身就会再抛一个
+        # UnboundLocalError（第一版就这样，缺 numpy 的用例当场抓到）
+        if type(e).__name__ not in ("DemoRefused", "DemoFailed"):
             raise
         print(str(e), file=sys.stderr)
         return 2
@@ -802,6 +803,10 @@ def _demo_cmd(args: argparse.Namespace) -> int:
     print(f"示例数据：{res['data']}")
     print(f"示例研究：{'新增 ' + str(len(res['studies'])) + ' 份' if res['studies'] else '已存在，未动'}（都在 research/ 下，名字以 demo- 结尾，研报顶部标明是示例）")
     print(f"示例教训：{'新增 ' + str(res['lessons']) + ' 条（待采纳）' if res['lessons'] else '已存在，未动'}")
+    if res["studies"]:
+        g = res["gate"]
+        print(f"示例门禁：通过 {g['pass']} 份、不通过 {g['fail']} 份——由 quantman gate check 的同一套门禁当场算出"
+              "（声明在 attestations.json，数字登记在 work/demo.json，裁决见各工作区 work/verdict.json）")
     print(f"打开 dashboard 看看：quantman serve   # 数据根 {res['root']}")
     return 0
 
@@ -2002,11 +2007,13 @@ def _overview_cmd(args: argparse.Namespace) -> int:
         from .sessions import recorded_verdict
 
         def gate_of(ws: Path) -> str:
-            if not (ws / "attestations.json").exists() and not (ws / "notes" / "attestations.json").exists():
-                return "—（未声明）"
+            # 与 sessions 同一判据（sessions.load_runs 的门禁列）：有落盘的裁决先认它，没有才现算，
+            # 既没有裁决也没有声明才写「未声明」。此前先看声明：同一个工作区 sessions 写「通过」、这里写「未声明」
             recorded, at = recorded_verdict(ws)
             if recorded:
-                return recorded + "*（已落盘）"      # task run 的裁决；现算可另跑 quantman gate check
+                return recorded + "*（已落盘）"      # task run / 示例落盘的裁决；现算可另跑 quantman gate check
+            if not ss.has_attestations(ws):
+                return "—（未声明）"
             code, verdict = _gate_verdict(ws)
             if code == 0:
                 return "通过"
