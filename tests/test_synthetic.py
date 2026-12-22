@@ -73,6 +73,7 @@ def test_demo_seed_marks_the_store_and_every_reader_says_so(tmp_path, monkeypatc
     assert info and info["synthetic"] and info["codes"] == 300 and info["range"] == ["2019-01-02", "2023-10-31"]
     entry = _entry(home)
     assert entry["kind"] == "open" and entry["synthetic"] is True and "合成" in entry["note"] and "不是真实行情" in entry["note"]
+    assert "按形状认出" not in entry["note"] and "demo seed" in entry["note"], "有标记就按标记说是谁生成的，不说是「v0.1.4 及更早的」"
     assert main(["data", "catalog", "--home", str(home)]) == 0
     assert "open:cn_stock  示例行情（合成数据）" in capsys.readouterr().out
     status = O.run({"action": "catalog"}, tmp_path)
@@ -80,6 +81,35 @@ def test_demo_seed_marks_the_store_and_every_reader_says_so(tmp_path, monkeypatc
     assert m["synthetic"] is True and "合成" in m["note"]
     rec = M.run({"action": "kline", "market": "cn_stock", "codes": ["600000.SH"], "start": "2020-01-01", "end": "2020-03-31"}, tmp_path)
     assert rec["synthetic"] is True and rec["source_note"] == rec["note"] and "合成" in rec["note"], "行情工具读到合成行情要带说明"
+
+
+def test_marker_is_read_from_the_data_root_whatever_the_shape(tmp_path, monkeypatch, capsys):
+    """带标记的合成库按标记认，不看形状：形状不同于 v0.1.4 示例（一片、50 只）也必须标成示例行情。
+
+    2026-12-22 净室复验抓到：目录那一页数 parent 的层数多数了一层，标记永远读不到——默认示例数据只是碰巧被「按形状认」兜住，
+    还被说成「v0.1.4 及更早的 demo seed 生成」；形状不同的合成库在目录里仍被标成「开源日线」。
+    """
+    home = _home(tmp_path, monkeypatch)
+    p = tmp_path / "home" / "data" / "open" / "cn_stock" / "1d" / "2019.parquet"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"time": pd.bdate_range("2019-01-02", periods=50, tz="Asia/Shanghai"),
+                  "code": [f"{600000 + i:06d}.SH" for i in range(50)], "open": 1.0, "high": 1.0, "low": 1.0,
+                  "close": 10.0, "volume": 1, "amount": 1.0}).to_parquet(p, index=False)
+    SY.mark(home, "cn_stock", codes=50, first="2019-01-02", last="2019-03-22")
+    entry = _entry(home)
+    assert entry["synthetic"] is True and "合成" in entry["note"] and "synthetic_legacy" not in entry
+    assert "按形状认出" not in entry["note"] and "研究基准" in entry["note"], entry["note"]
+    assert main(["data", "catalog", "--home", str(home)]) == 0
+    assert "open:cn_stock  示例行情（合成数据）" in capsys.readouterr().out
+    assert main(["data", "inspect", "open:cn_stock", "--home", str(home)]) == 0
+    out = capsys.readouterr().out
+    assert "示例行情（合成数据）" in out and "开源日线（akshare" not in out and "按形状认出" not in out
+    # 标记没了、形状也不是旧示例：就是一份普通的开源日线
+    (home / "data" / "open" / "cn_stock" / SY.NAME).unlink()
+    entry = _entry(home)
+    assert "synthetic" not in entry and "开源日线" in entry["note"]
+    status = O.run({"action": "catalog"}, tmp_path)
+    assert next(x for x in status["markets"] if x["name"] == "cn_stock").get("synthetic") is None
 
 
 def test_real_fetch_replaces_the_synthetic_store_instead_of_appending_to_it(tmp_path, monkeypatch):

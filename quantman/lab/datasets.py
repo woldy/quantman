@@ -48,6 +48,7 @@ MAX_CSV_SCAN_BYTES = 200 * 1024 * 1024            # 再大的 CSV 只列表头�
 FILE_STATS_MAX_BYTES = 16 * 1024 * 1024
 STALE_DAYS = 7
 MARKET_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+MIDNIGHT_RE = re.compile(r"^\d{4}-\d{2}-\d{2} 00:00:00(?:[+-]\d{2}:\d{2})?$")   # 零点的时间戳（日线，可能带时区）：样例里只留日期
 STEM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 # 数据中枢：目录每次都被界面轮询，逐市场读「最新一年日线分片」的 time / code 要花钱——带墙钟预算，结果按分片签名缓存
 HUB_SAMPLE_BUDGET_S = 8.0
@@ -122,7 +123,9 @@ def _open_entry(mdir: Path) -> dict[str, Any] | None:
     # 示例 / 基准用的合成行情不是真实行情：目录里必须说清（有标记看标记；v0.1.4 的示例行情没有标记，按形状认）
     from .. import synthetic
 
-    info = synthetic.read(mdir.parent.parent.parent.parent, mdir.name)
+    # 数据根就是 home()（mdir 是 <数据根>/data/open/<市场>）：2026-12-22 净室复验抓到过按parent 数层数多数一层，
+    # 标记永远读不到、带标记的合成库在目录里仍被标成「开源日线」——默认示例数据只是碰巧被「按形状认」兜住。
+    info = synthetic.read(home(), mdir.name)
     if info or synthetic.is_legacy_demo(oldest, newest, len(per), [f.stem for f in files]):
         entry.update(synthetic.describe(info, legacy=not info))
     return entry
@@ -552,10 +555,22 @@ def _load(entry: dict[str, Any]) -> pd.DataFrame:
 
 
 def _records(df: pd.DataFrame, n: int) -> list[dict[str, Any]]:
+    """前几行（给命令行与界面看的样例；值都是字符串或空）。零点的时间戳只留日期：日线显示 ``2019-01-02``。
+
+    2026-12-22 净室实测：``str(Timestamp)`` 给出 ``2015-01-05 00:00:00``，命令行的列宽把它截成 ``2015-01-05 00:00:0``，
+    像是数据有问题；带时分秒的（分钟线）原样显示。列的类型另在 ``types`` 里，这里不丢信息。
+    """
     out = []
     for row in df.head(n).to_dict("records"):
-        out.append({str(k): (None if v is None or (not isinstance(v, (list, dict)) and pd.isna(v)) else str(v)) for k, v in row.items()})
+        out.append({str(k): _cell(v) for k, v in row.items()})
     return out
+
+
+def _cell(v: Any) -> str | None:
+    if v is None or (not isinstance(v, (list, dict)) and pd.isna(v)):
+        return None
+    s = str(v)
+    return s[:10] if MIDNIGHT_RE.match(s) else s
 
 
 def detail(params: dict, __: Path) -> dict[str, Any]:

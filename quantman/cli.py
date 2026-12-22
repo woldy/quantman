@@ -923,10 +923,12 @@ def _lab_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
-def _lab_via_cli(recipe: str, params: dict, home: Path, *, needs: tuple[str, ...] = ()) -> int:
+def _lab_via_cli(recipe: str, params: dict, home: Path, *, needs: tuple[str, ...] = (), human_error: bool = False) -> int:
     """命令行里直接跑一个 lab 配方（数据管理用；与 quantman lab 同一条路）。
 
     ``needs``：配方在数值栈之外还要的库（开源日线的 akshare）——自己的环境没有、finhack 的环境有，就借用 finhack 的。
+    ``human_error``：配方因为定义上的问题失败（没有这个数据集、不在数据根里）时，像 ``inspect`` 那样回一句人话与
+    退出码 2，不甩一段 ``{"error": …, "type": "LabError"}``——净室实测：空库上 ``data audit --dataset`` 就是这个样子。
     """
     from .lab import LabUnavailable, runtime
 
@@ -937,6 +939,12 @@ def _lab_via_cli(recipe: str, params: dict, home: Path, *, needs: tuple[str, ...
         return 1
     if getattr(res, "borrowed", False):
         print("quantman data：本环境没有数据源库，这次借用 finhack 的解释器（配置里的 finhack_bin）", file=sys.stderr)
+    # 配方抛的是「定义上的问题」（LabError / 参数错；数值解释器只在意外异常时才附 trace）才是人话出口，其余照旧给 JSON
+    if (not res.ok and human_error and isinstance(res.data, dict) and res.data.get("error")
+            and res.data.get("type") in {"LabError", "UsageError", "ValueError", "KeyError", "FileNotFoundError"}
+            and not res.data.get("trace")):
+        print(f"quantman data：{res.data['error']}", file=sys.stderr)
+        return 2
     print(json.dumps(res.data, ensure_ascii=False, indent=2, default=str))
     return 0 if res.ok else 1
 
@@ -1206,8 +1214,9 @@ def _data_catalog_cmd(args: argparse.Namespace) -> int:
                 cols = [c for c in (head[0].keys() if head else [])][:10]
                 if head:
                     print(f"前 {len(head)} 行（最多显示 10 列）：")
+                    # 单元格不再截到 18 个字符：零点的时间戳在样例里已只留日期，带时分秒的 19 位完整显示，不再少一位
                     for row in head:
-                        print("  " + " | ".join(str(row.get(c))[:18] for c in cols))
+                        print("  " + " | ".join(str(row.get(c))[:26] for c in cols))
                 per = rec.get("per_code") or []
                 if per:
                     scope = "最新一年，掉队的在前，最多列 300 个" if d.get("kind") == "hub" else f"共 {len(per)} 个，掉队的在前，最多列 12 个"
@@ -1326,7 +1335,7 @@ def _data_cmd(args: argparse.Namespace) -> int:
     if args.dcmd == "job":
         return _data_job_cmd(args)
     if getattr(args, "dataset", None):
-        return _lab_via_cli("datasets", {"action": "audit", "id": args.dataset}, home)
+        return _lab_via_cli("datasets", {"action": "audit", "id": args.dataset}, home, human_error=True)
     if args.dcmd in ("catalog", "inspect", "remove", "restore", "trash"):
         return _data_catalog_cmd(args)
     if args.dcmd == "open-status":
