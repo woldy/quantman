@@ -136,7 +136,8 @@ each row says what happens when the variable is unset. Container deployments put
 | `QUANTMAN_FINHACK_AUTOSTART` | whether the entrypoint also starts the finhack server (container) | yes | `0` turns it off |
 | `QUANTMAN_FINHACK_MARKET` | where the market data is mounted in the container | `/mnt/market` | only a warning when nothing is mounted |
 | `QUANTMAN_FINHACK_BIN` | finhack executable | auto-detected in common conda locations | set it with `quantman init --finhack-bin` / `doctor --finhack-bin` |
-| `QUANTMAN_FINHACK_SERVER` | base URL of finhack's built-in HTTP server | `http://127.0.0.1:5000` | same meaning as `finhack.server` in the config; the variable wins |
+| `QUANTMAN_FINHACK_SERVER` | base URL of finhack's built-in HTTP server | `http://127.0.0.1:5000` | same meaning as `finhack_server` under the `quantman:` section in the config; the variable wins |
+| `HELMOPC_PROVIDER` / `HELMOPC_BASE_URL` / `HELMOPC_API_KEY` / `HELMOPC_MODEL`, `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` (or `ANTHROPIC_API_KEY`) / `ANTHROPIC_MODEL` | model endpoint | the `engines.helmopc` section of `config.yaml` | for one field `HELMOPC_*` wins (the `LOADN_` prefix is the old name and still works); `ANTHROPIC_*` are the names shared with the claude CLI — the engine reads them too and they override the config |
 | `QUANTMAN_MARKET` | market data directory (read-only) | the mount point created by `quantman init` | a path that does not exist means "no data hub here" |
 | `QUANTMAN_DB` | the data hub's sqlite file (read-only) | `<data hub>/db/tushare.sqlite` | for pointing at a single database file |
 | `QUANTMAN_PANEL` | panel directory (read-only, private data) | the mount point in the data root | the panel is not part of the open-source release |

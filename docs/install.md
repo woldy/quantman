@@ -136,6 +136,7 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 | `QUANTMAN_FINHACK_MARKET` | 行情目录在容器里的位置（容器） | `/mnt/market` | 没挂这个目录就只告警 |
 | `QUANTMAN_FINHACK_BIN` | finhack 可执行文件 | 自动探测常见的 conda 位置 | 用 `quantman init --finhack-bin` / `doctor --finhack-bin` 指定，写进配置后由它带出 |
 | `QUANTMAN_FINHACK_SERVER` | finhack 自带 HTTP 服务的地址 | `http://127.0.0.1:5000` | 与配置里 `quantman:` 节的 `finhack_server` 同义，环境变量优先；`doctor` 与 `tools doctor` 按同一顺序解析。源码 `main` 装的 finhack `server run` 缺省端口是 `5555`（镜像钉住的 `0.0.3.dev2` 是 `5000`）：`doctor` 在 `5000` 不通时会顺手试 `5555` 并提示 |
+| `HELMOPC_PROVIDER` / `HELMOPC_BASE_URL` / `HELMOPC_API_KEY` / `HELMOPC_MODEL`、`ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN`（或 `ANTHROPIC_API_KEY`）/ `ANTHROPIC_MODEL` | 模型端点 | `config.yaml` 里 `engines.helmopc` 那一节 | 同一个字段 `HELMOPC_*` 优先（`LOADN_` 前缀是旧名，同样认）；`ANTHROPIC_*` 是与 claude CLI 共用的名字，引擎也认、同样盖过配置。解析顺序见[模型端点配置](llm.md#解析顺序) |
 | `QUANTMAN_MARKET` | 行情目录（只读） | 数据根里 `quantman init` 建的挂接点；没有挂接点时按配置里的 `finhack_market_readonly` | 指到不存在的路径＝「这台机器没有数据中枢」，行情改读开源数据 |
 | `QUANTMAN_DB` | 数据中枢的 sqlite（只读） | `<数据中枢>/db/tushare.sqlite` | 要单独指定一个库文件时用 |
 | `QUANTMAN_PANEL` | 面板目录（只读，私有数据） | 数据根里的挂接点 | 面板不属于开源发布；没有它，面板类任务跑不了 |

@@ -327,6 +327,30 @@
   配置锁有等待上限（两把锁共用 30 秒截止时刻，超时 `ConfigLockBusy`：接口 503、命令行退出 2，文件一个字节不动），锁文件建成 0600；
   原子写替换失败时不留带密钥的临时文件，同名残留不妨碍下一次写；接口对只有空白的密钥回 400（与命令行同口径），
   删不存在的端点时 `removed` 为空，端点名只认字母、数字、点、下划线、连字符。
+- **配置示例里的占位密钥 `<你的密钥>` 不被判为占位值**：`doctor` 照样 ✓，`doctor --online` / `model test` 只报
+  `'latin-1' codec can't encode … ordinal not in range(256)`。现在尖括号包住、带「你的 / 密钥 / key / token」字样的写法都算占位值
+  （公网网关上 llm 是 ✗）；密钥里有非 ASCII 字符时直接说「密钥里有非 ASCII 字符：多半是粘错了」，不发请求。
+- **自己配了 `server.token` 时，从别的机器访问的 401 没有任何提示**（配置参考却写提示写明用的是这一枚）：上游的 401 正文只有
+  `{"error":"unauthorized"}`。现在 `serve` 在这种配置下由 QuantMan 这层直接回 401，带一句「用的是 config.yaml 里 server.token
+  配的那一枚」（状态码不变；真起服务实测：非回环 401 带提示、带令牌放行）。
+- **`init` 生成的 `config.yaml` 首行写「编辑后重启生效」**，与实际相反（模型端点手改立即生效）：改成写明哪些键立即生效、哪些要重启。
+- **`init --finhack-bin` 指向不是 finhack 的可执行文件时回「finhack 项目 created」**（它对 `project create` 也回退出码 0，但没建出
+  `.proj`），随后透传报「不是 finhack 项目：先执行 quantman init」，照提示重跑也没用：现在 `init` 建完项目后核对 `.proj`，没有就报
+  `failed：… 它不是 finhack 的可执行文件`。
+- **没装 finhack 时 `init --finhack-market` 照样把目录写进 `finhack_market_readonly`**（同时说「finhack 项目 skipped」）：现在不写也不挂，
+  告警里说明原因与重跑的命令；已有配置里的值不替用户删。
+- **`guard_mcp_config(None)` 返回空列表（等于判合规）**，而 str / list 都抛 `TypeError`：非 dict 一律抛。
+- **门禁文案写「回测必须经 QuantMan 的 FinhackCLI 工具执行才会留记录」**，命令行 `quantman finhack -- …` 在研究工作区目录下其实也留：
+  文案改准。
+- **`quantman tools doctor` 的 finhack-server 行不标地址来自哪一层**（`quantman doctor` 标）：同一口径标 `（地址 ← …）`；适配器没装 /
+  没配置时不再一律同一句——数值解释器缺 numpy / pandas、解释器起不来、没解析到解释器、裁判库 import 失败，各说各的。
+- **文档与实际不符的一批（干净环境里逐项验证后仍存在的）**：配置参考补上游 `docs/CONFIG.md` 的地址、写准「改写 `server.frontend_dist`
+  与补 `server.port` 的是 `serve`」、环境变量表补 `ANTHROPIC_*`（安装页中英同步）；工具接入的 `tools doctor` 样例按实际输出重写、
+  `python -m quantman.lab` 的真实签名（`--params` / `--out` 都必填）给可照抄的例子；兼容矩阵的「已验证版本」按 `constraints.txt` 改准
+  并写明口径（skfolio 1.17.11、akshare 1.20.81、yfinance 1.9.0、QuantLib 1.44.1），`prompts/` / `profiles/` 那段改成历史说明
+  （0.9.4 与 0.9.21 的 wheel 都带），SSE 事件名 `tool` 改成 `tool_use` / `tool_result`；finhack 环境准备写准配置键
+  `quantman.finhack_bin`、源码装的前置依赖（git、到 GitHub / PyPI 的网络、`libgomp1`）、「项目目录」是哪一个、源码里没有
+  `demo_project`、`server run` 的缺省端口（main 是 5555、镜像钉住的提交是 5000）与对上端口的办法。
 
 ### Changed — 2026-12-22：依赖更新（三个依赖更新请求）与随之而来的一处写法修正
 

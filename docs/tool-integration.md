@@ -9,20 +9,30 @@ QuantMan 的「集成很多工具」不靠给每个工具写一层包装，而�
 | **HTTP 只读接口** | 自带 Web 服务的工具 | 只读白名单的 GET 封装 + dashboard 反代 | finhack 自带服务（`/api/qm/finhack/*`） |
 | **finhack vendor 插件** | 回测引擎、数据源、因子集 | 按 finhack 的 Vendor 路由约定写插件类；QuantMan 不改 finhack 源码树，走用户覆盖目录或 fork 副本 | qlib 作为回测引擎（路径 A） |
 | **QuantMan 适配器** | 有自己 Python 包的工作流型工具 | `quantman/adapters/<name>.py`：定位解释器、转发命令、不换算口径 | qlib 工作流（路径 B，默认） |
-| **MCP 服务** | 以 MCP 形式提供能力的工具 | 在会话或全局 `.mcp.json` 声明；配置要过 `quantman.trade.guard_mcp_config` 这类守卫 | unitrader（只读工具面） |
+| **MCP 服务** | 以 MCP 形式提供能力的工具 | 在会话或全局 `.mcp.json` 声明；配置要过 `quantman.trade.guard_mcp_config` 这类守卫（传进去的必须是解析后的 dict：字符串、列表、`None` 一律 `TypeError`，不被静默判合规） | unitrader（只读工具面） |
 | **数值栈配方** | 有自己的 Python 包、但不需要独立运行环境的计算库 | `quantman/lab/<recipe>.py`：在「数值解释器」（装了 `[lab]` extras）里以子进程执行，JSON 进 JSON 出；包一个 `helmopc.ext` 工具 | 定价 / 资产定价 / 组合 / 波动率 / 期权（QuantLib、cvxpy、arch 都是可选依赖） |
 | **独立裁判** | 用来核对 QuantMan 自己算得对不对的成熟库 | 产品工具用自己的配方；库只在测试 / `cross_check` 里对同一份数据再算一遍，逐项比。与数值栈同装的走 `quantman/adapters/_lablib.py` 的体检，要独立解释器的走 `quantman/adapters/<name>.py` | alphalens（因子）、empyrical / quantstats（绩效）、skfolio（组合）、TA-Lib（指标） |
 
 数值栈是「适配器」路径的变体：解释器由 `quantman.lab.runtime` 定位（`QUANTMAN_LAB_PYTHON` > QuantMan 自己的解释器 >
-finhack 的解释器），每个配方是一个 `run(params, cwd) -> dict` 函数，统一经 `python -m quantman.lab <recipe>` 执行；
-研究员侧是 `QuantPricing` 这类工具，数字员工与脚本走 `quantman lab <recipe> --json '{…}'`。细节见 [多品种量化](multi-asset.md)。
+finhack 的解释器），每个配方是一个 `run(params, cwd) -> dict` 函数。命令行走 `quantman lab <recipe> --json '{…}'`（结果 JSON 打到标准输出）；
+`quantman lab` 内部调的是模块形式 `python -m quantman.lab <recipe> --params <参数.json> --out <结果.json>`——这两个参数**都必填**，
+把 `--json` 的写法直接喂给它会被 argparse 拒绝（`error: the following arguments are required: --params, --out`，退出码 2）。两种写法各一条，可照抄：
+
+```bash
+quantman lab pricing --json '{"action":"price","kind":"call","S":100,"K":100,"T":1,"r":0.05,"q":0,"sigma":0.2}'
+printf '%s' '{"action":"price","kind":"call","S":100,"K":100,"T":1,"r":0.05,"q":0,"sigma":0.2}' > params.json
+python -m quantman.lab pricing --params params.json --out out.json     # 结果写进 out.json
+```
+
+研究员侧是 `QuantPricing` 这类工具。细节见 [多品种量化](multi-asset.md)。
 
 ## 治理规则（对所有路径一致）
 
 1. **行为在代码里，配置只管话术与开关。** 面板或注册表改不了工具的执行逻辑。
 2. **只读的只读。** 行情目录只读挂接 → `collector`、`kline cache` 一律拒绝；交易一期只读 → 非 GET 与写语义路径一律拒绝。
 3. **默认口径固定。** 回测默认 `FINHACK_RULE_MODE=versioned`；要换口径得显式传参，运行记录如实写下，门禁据此裁决。
-4. **每次执行留记录。** 命令、环境、退出码、耗时、产物路径写到研究工作区的 `work/finhack_runs/`，门禁与复盘都靠它。
+4. **每次执行留记录。** 命令、环境、退出码、耗时、产物路径写到研究工作区的 `work/finhack_runs/`，门禁与复盘都靠它
+   （经 `FinhackCLI` 工具或命令行 `quantman finhack -- …` 执行都算；前提是在研究工作区目录下执行，见下文「写一个 `helmopc.ext` 工具」）。
 5. **高风险能力默认不绑。** 下单类工具不实现；将来开放也必须走引擎的审批确认码且默认关闭。
 
 ## 登记到注册表
@@ -31,15 +41,30 @@ finhack 的解释器），每个配方是一个 `run(params, cwd) -> dict` 函�
 是否必需，以及 QuantMan 的哪个工具在用它。`quantman tools doctor` 逐条只读探测：
 
 ```
-[✓] finhack         cli     rw 必需  /opt/conda/envs/finhack-dev/bin/finhack → finhack 0.0.3.dev2
-[!] finhack-server  http    r  可选  http://127.0.0.1:5000/api/vendors 不可达 …
-[✓] quantlab        adapter rw 可选  /path/to/venv/bin/python3 → numpy 2.5.5 / pandas 3.1.2 / scipy / statsmodels / cvxpy / arch
-[✓] quantlib        adapter r  可选  适配器可用：quantman.adapters.quantlib → QuantLib 1.44
-[!] tushare          adapter r  可选  适配器在，但本机未配置它对接的工具（tushare）——跳过并如实标注
+QuantMan 0.1.4 · 外部工具 13 项
+[✓] finhack         cli     rw 必需  /path/to/venv-finhack/bin/finhack → finhack 0.0.3.dev2
+[✓] finhack-server  http    r  可选  http://127.0.0.1:5000/api/vendors HTTP 200（地址 ← config.yaml 的 quantman.finhack_server）
+[✓] quantlab        adapter rw 可选  适配器可用：quantman.adapters.quantlab → /path/to/venv/bin/python3
+[✓] quantlib        adapter r  可选  适配器可用：quantman.adapters.quantlib → /path/to/venv/bin/python3
+[!] tushare          adapter r  可选  适配器在，但本机未配置 / 未安装它对接的工具（tushare）——跳过并如实标注
 ```
 
-`quantlab` / `quantlib` / `tushare` 三项是数值栈的体检：数值解释器在哪、装了哪些可选库（没装的会点名——对应的高级配方
-不可用，其余照常）、期权行情源的令牌配了没有（只报「配了 / 没配」，不显示令牌）。
+（每条下面还有一行「↳ 供工具：…」，这里略。`finhack-server` 行末尾标地址来自哪一层——命令行 / 环境变量 / `config.yaml` / 缺省，
+与 `quantman doctor` 同一口径；不通时写「不可达：…」并提示去项目目录起服务。）
+
+`quantlab` / `quantlib` / `tushare` 三项是数值栈的体检：`quantlab` 行只写数值解释器在哪（**不列库清单**），`quantlib` 行同样只写解释器
+（**不带 QuantLib 版本号**），`tushare` 只报令牌「配了 / 没配」（不显示令牌）。缺东西时整项标 `[!]` 并尽量点名缺的是什么——
+数值解释器缺 numpy / pandas 写「数值解释器 … 未安装 numpy、pandas」（对应的配方不可用，其余照常）；解释器本身起不来、
+连解释器都没解析到、裁判库 import 失败，各有各的一句：
+
+```
+[!] quantlab        adapter rw 可选  数值解释器 /bin/false 起不来（不存在、不可执行，或不是 Python）——跳过并如实标注
+[!] qlib            adapter rw 可选  数值解释器 /path/to/venv/bin/python3 里未安装它对接的库（qlib）
+[!] quantstats      adapter rw 可选  没解析到数值解释器（QUANTMAN_LAB_PYTHON、finhack 的解释器、QuantMan 自己的都不行）——跳过并如实标注
+[!] skfolio         adapter r  可选  未装或 import 失败（解释器无输出）——装上对应的可选依赖（…）
+```
+
+想看数值解释器里到底装了哪些库、各是什么版本，用 `quantman lab` 跑一条配方或直接在该解释器里 `pip list`。
 
 必需项失败退出码为 1；可选项只告警。2026-12-15 起注册表还登记了五个独立裁判（`empyrical` / `quantstats` / `alphalens` /
 `skfolio` / `ta-lib`），未装时如实告警；许可证表 `quantman.doctor.LICENSES` 按仓库 LICENSE 原文更新（见 `docs/libraries.md`）。
@@ -54,6 +79,8 @@ finhack 的解释器），每个配方是一个 `run(params, cwd) -> dict` 函�
 `quantman finhack -- …` 这类命令行入口即可（同样有守卫与运行记录）。留运行记录的前提是**在研究工作区目录下执行**
 （当前目录里有 `work/`，记录写进 `work/finhack_runs/`）；在别的目录执行只有守卫与默认环境、不留记录，命令行会打印一行说明。
 没装 finhack 时它会直接说「未找到 finhack 可执行文件」（此时 `quantman init` 只是跳过了 finhack 项目，重跑 init 没有用）。
+`quantman init --finhack-bin` 指向的不是 finhack 的可执行文件时，`init` 直接报 `failed：… 它不是 finhack 的可执行文件`，
+不再回「finhack 项目 created」。
 
 ## qlib 适配器（已实测，pyqlib 0.9.7）
 
