@@ -181,7 +181,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--finhack-server", default=DEFAULT_FINHACK_SERVER,
                    help="finhack HTTP 服务地址（缺省 %(default)s；体检只探测，不发请求以外的任何东西）")
 
-    p = sub.add_parser("lab", help="数值栈配方：market-data / pricing / asset-pricing / portfolio / volatility / options"
+    p = sub.add_parser("lab", help="数值栈配方：market-data / pricing / asset-pricing / portfolio / volatility / options / attribution /"
+                                   " factor / performance / signals / open-data / datasets"
                                    "（数字员工与脚本走这个入口；研究员侧是同名 Quant* 工具）")
     p.add_argument("recipe", help="配方名")
     p.add_argument("--json", dest="params_json", help='参数 JSON 对象（这是参数，不是输出开关；lab 的输出本来就是 JSON）——'
