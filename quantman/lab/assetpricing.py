@@ -229,16 +229,20 @@ def _leg_returns(period: pd.DataFrame, codes: np.ndarray, init_w: np.ndarray) ->
 
 def factors_build(params: dict, cwd: Path) -> dict:
     df = _read_table(params, cwd)
-    need = {"date", "code", "ret", "mv"}
-    if not need <= set(df.columns):
-        raise LabError(f"因子构建需要长表列 {sorted(need)}；现有 {list(df.columns)}")
     specs = [str(s).upper() for s in (params.get("specs") or ["SMB", "HML", "MOM"])]
     char_of = {"HML": "bm", "MOM": "mom", "RMW": "op", "CMA": "inv"}
+    # 必填列与各因子的特征列一次报全：以前缺什么一次只报一个，补一列跑一次才知道下一列
+    base = [c for c in ("date", "code", "ret", "mv") if c not in df.columns]
+    lacks: list[str] = []
     for sp in specs:
         if sp != "SMB" and sp not in char_of:
             raise LabError(f"不认识的因子 {sp}：SMB / HML / MOM / RMW / CMA")
         if sp in char_of and char_of[sp] not in df.columns:
-            raise LabError(f"因子 {sp} 需要列 {char_of[sp]}（按公告日对齐后），长表里没有")
+            lacks.append(f"因子 {sp} 需要列 {char_of[sp]}（按公告日对齐后）")
+    if base or lacks:
+        raise LabError("因子构建需要长表（每行一个 date × code）：" + "；".join(([f"缺必填列 {base}"] if base else []) + lacks)
+                       + f"；现有 {list(df.columns)[:12]}"
+                       + ("" if "code" in df.columns else "——宽表先转成长表（date, code, ret, mv + 特征列）"))
     lo, hi = (float(x) for x in (params.get("pct") or [30, 70]))
     weight = str(params.get("weight") or "vw")
     rebalance = str(params.get("rebalance") or "M")
@@ -389,34 +393,44 @@ def fama_macbeth(params: dict, cwd: Path) -> dict:
     assets = [str(a) for a in assets] if assets else [c for c in w.columns if c not in factors]
     window, step = int(params.get("window") or 252), int(params.get("step") or 21)
     if not factors or not assets:
-        raise LabError("fama_macbeth 需要 factors 与 assets")
+        raise LabError("fama_macbeth 需要 factors（宽表里的因子列名）与 assets（缺省 = 除因子外的全部列）")
+    if "code" in df.columns:
+        raise LabError("fama_macbeth 要宽表（日期索引，列 = 资产收益 + 因子）：长表（date, code, ret）里没有因子列——"
+                       "先连同因子一起透视成宽表，再用 factors 指明哪些列是因子")
     sub = _wide(w, factors + assets)
-    lambdas = []
+    lambdas, n_dates, n_thin = [], 0, 0
     for end in range(window, len(sub) + 1, step):
         chunk = sub.iloc[end - window:end]
-        betas, future = [], sub.index[end] if end < len(sub) else None
+        future = sub.index[end] if end < len(sub) else None
         if future is None:
             break
+        n_dates += 1
         r_next = sub.loc[future]
+        # 横截面的每一行是「一只资产的 beta」配「这只资产下一期的收益」——两边必须来自同一份资产名单。
+        # 以前 y 是按「有下一期收益的资产」另取一遍再截断：某只资产收益齐全但估计窗不够（被跳过）时，
+        # 后面资产的收益会配到前面资产的 beta 上，回归照样出数、数是错的（2026-12-22 复查时查出）。
+        rows, ys = [], []
         for a in assets:
             pair = chunk[[a] + factors].dropna()
-            if len(pair) < window * 0.8:
+            if len(pair) < window * 0.8 or not np.isfinite(r_next[a]):
                 continue
             b = np.linalg.lstsq(np.column_stack([np.ones(len(pair)), pair[factors].to_numpy(dtype=float)]),
                                 pair[a].to_numpy(dtype=float), rcond=None)[0]
-            if np.isfinite(r_next[a]):
-                betas.append([1.0, *b[1:]])
-        if len(betas) < 15:
+            rows.append([1.0, *b[1:]])
+            ys.append(float(r_next[a]))
+        if len(rows) < 15:
+            n_thin += 1
             continue
-        X = np.array(betas)
-        y = np.array([r_next[a] for a in assets if np.isfinite(r_next[a])][: len(betas)])
         try:
-            lam = np.linalg.lstsq(X, y, rcond=None)[0]
+            lam = np.linalg.lstsq(np.array(rows), np.array(ys), rcond=None)[0]
             lambdas.append({"date": future, **{("const" if i == 0 else factors[i - 1]): float(v) for i, v in enumerate(lam)}})
         except np.linalg.LinAlgError:
             continue
     if not lambdas:
-        raise LabError("Fama-MacBeth 没有得到任何一期的横截面回归结果")
+        why = (f"看了 {n_dates} 个调仓日，其中 {n_thin} 个可用于回归的资产不足 15 只"
+               f"（每个资产要在 window={window} 期的估计窗内有 ≥80% 的收益，且调仓日有下一期收益）" if n_dates else
+               f"样本只有 {len(sub)} 期，放不下 window={window}（至少要 window + 1 期）")
+        raise LabError(f"Fama-MacBeth 没有得到任何一期的横截面回归结果：{why}；核对 assets / window / step")
     ser = pd.DataFrame(lambdas).set_index("date")
     rec: dict = {"points": int(len(ser)), "window": window, "step": step, "factors": factors, "assets": len(assets),
                  "risk_premium": {}}
@@ -582,16 +596,35 @@ def pairs(params: dict, cwd: Path) -> dict:
     gross = held * (ret_y - beta * ret_x)  # 对数价差上的对数收益近似
     turnover = held.diff().abs().fillna(0.0)
     net = gross - turnover * (1.0 + abs(beta)) * cost_bps / 1e4
-    half = None
-    if beta == beta:
-        ds = spread.diff().dropna()
-        lag = spread.shift(1).dropna()
-        b = np.polyfit(lag.loc[ds.index].to_numpy(dtype=float), ds.to_numpy(dtype=float), 1)[0]
-        half = float(-math.log(2) / b) if b < 0 else None
+    # 半衰期：全样本（形成窗 + 交易期）上 Δs_t = c + b·s_{t−1} 的 OLS 斜率 b，半衰期 = −ln 2 / b。
+    # b ≥ 0 时价差在这个样本上不均值回复，半衰期没有定义——以前这里只是悄悄给 null，读者分不清是没算还是不收敛
+    half, ar1, half_status = None, None, "undefined"
+    ds = spread.diff().dropna()
+    lag = spread.shift(1).dropna()
+    # 价差为常数时这条回归没有唯一解（设计矩阵两列线性相关），最小二乘会随手给一个 0 斜率——那不是「不均值回复」
+    xs = lag.loc[ds.index].to_numpy(dtype=float)
+    if beta == beta and len(xs) == len(ds) and np.ptp(xs) > 0:
+        ar1 = float(np.polyfit(xs, ds.to_numpy(dtype=float), 1)[0])
+        if ar1 < 0:
+            half, half_status = float(-math.log(2) / ar1), "ok"
+        else:
+            half_status = "not_mean_reverting"
+    if half_status == "ok":
+        half_note = f"全样本上 Δs_t = c + b·s_(t−1) 的 OLS 斜率 b = {ar1:.4g}；半衰期 = −ln 2 / b"
+    elif half_status == "not_mean_reverting":
+        half_note = f"同一条回归的斜率 b = {ar1:.4g} ≥ 0：价差在这段样本上不均值回复，半衰期无定义，记 null"
+    else:
+        half_note = "样本不足 3 期或价差是常数，这条回归没有唯一解：半衰期估不出，记 null"
     trades = int((turnover > 0).sum() // 2)
     out: dict = {"pair": {"y": y, "x": x, "hedge_beta": round(beta, 6), "formation": formation},
                  "cointegration": {k: v for k, v in test.items() if k != "hedge_beta"},
-                 "spread": {"mean": mu, "sd": sd, "half_life_periods": half},
+                 "spread": {"mean": mu, "sd": sd, "half_life_periods": half, "half_life_status": half_status,
+                            "ar1_slope": ar1, "half_life_note": half_note},
+                 "estimation": {"hedge_beta": f"形成窗（前 {formation} 期）上 log({y}) 对 log({x}) 带截距 OLS 的斜率",
+                                "adf": "形成窗残差的 ADF 检验：statsmodels adfuller，带常数项、maxlag=1、按 AIC 选滞后"
+                                       "（没装 statsmodels 时没有 p 值）",
+                                "half_life": "全样本（形成窗 + 交易期）上 Δs_t = c + b·s_(t−1) 的 OLS；半衰期 = −ln 2 / b，"
+                                             "b ≥ 0 时为 null。它是诊断量，不参与信号"},
                  "backtest": {"entry": entry, "exit": exit_, "cost_bps": cost_bps, "round_trips": trades,
                               "time_in_market": float((held != 0).mean()),
                               "total_return": float((1 + net).prod() - 1.0),
