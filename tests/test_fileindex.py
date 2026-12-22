@@ -281,3 +281,49 @@ def test_cli_files_commands(tmp_path, monkeypatch, capsys):
     assert cli.main(["files", "import", str(tmp_path / "nope.csv"), *h]) == 2
     rc = cli.main(["files", "delete", "--item", "research", f"{WS}/config.yaml", *h])
     assert rc == 1 and "只开放" in capsys.readouterr().out
+
+
+def test_catalog_formats_match_the_dataset_catalog():
+    """fileindex 不 import 数值栈：CATALOG_FORMATS 必须与 lab.datasets.FILE_SUFFIXES 同值（import 的成功提示靠它）。"""
+    pytest.importorskip("pyarrow")
+    from quantman.lab import datasets as LD
+
+    assert F.CATALOG_FORMATS == frozenset(LD.FILE_SUFFIXES)
+
+
+def test_delete_of_a_missing_file_says_so_before_the_whitelist(tmp_path, monkeypatch):
+    """2026-12-22 净室实测（D1-11）：不存在的路径此前报的是白名单理由（「研究产物只开放 artifacts、notes、work…」）；
+    文件在、只是不开放的，理由照旧。"""
+    home = _home(tmp_path, monkeypatch)
+    rec = F.delete(home, [{"area": "research", "path": "nope/x.csv"},
+                          {"area": "research", "path": f"{WS}/work/gone.csv"},
+                          {"area": "sessions", "path": "s9/artifacts/x.md"},
+                          {"area": "research", "path": f"{WS}/config.yaml"},
+                          {"area": "research", "path": f"{WS}/work/link.csv"}])
+    why = {(r["area"], r["path"]): r["reason"] for r in rec["refused"]}
+    assert rec["moved"] == []
+    for key in (("research", "nope/x.csv"), ("research", f"{WS}/work/gone.csv"), ("sessions", "s9/artifacts/x.md")):
+        assert "没有这个文件" in why[key], key
+    assert "只开放" in why[("research", f"{WS}/config.yaml")], "文件在、只是不开放：理由不变"
+    assert "符号链接" in why[("research", f"{WS}/work/link.csv")], "符号链接照旧由 resolve 点名"
+
+
+def test_cli_files_import_is_honest_about_the_catalog_and_purge_names_a_missing_entry(tmp_path, monkeypatch, capsys):
+    """2026-12-22 净室实测（D1-9 / D1-12）：import 非 CSV / parquet 也说「会出现在总目录」（实际不出现）；
+    purge 不存在的条目也说「预演会真的删掉」。"""
+    from quantman import cli
+
+    home = _home(tmp_path, monkeypatch)
+    h = ["--home", str(home)]
+    txt = tmp_path / "notes.txt"
+    txt.write_text("hello", encoding="utf-8")
+    assert cli.main(["files", "import", str(txt), *h]) == 0
+    out = capsys.readouterr().out
+    assert "data/uploads/notes.txt" in out and "不会出现在数据集总目录" in out and "file:uploads/notes.txt" not in out
+    csv = tmp_path / "ok.csv"
+    csv.write_text("time,code,close", encoding="utf-8")
+    assert cli.main(["files", "import", str(csv), *h]) == 0
+    assert "file:uploads/ok.csv" in capsys.readouterr().out, "CSV 照旧说明会进总目录"
+    assert cli.main(["files", "purge", "research/nope", *h]) == 2
+    assert "回收站里没有这个条目：research/nope" in capsys.readouterr().err
+    assert cli.main(["files", "list", "--limit", "0", *h]) == 2 and "正整数" in capsys.readouterr().err
