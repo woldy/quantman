@@ -95,13 +95,20 @@ def mcp_snippet(*, args: list[str], command: str = "python") -> dict:
             "env": {TRADE_ENV_FLAG: "0"}}
 
 
-def guard_mcp_config(config: dict) -> list[str]:
+def guard_mcp_config(config: dict | None) -> list[str]:
     """检查一份 .mcp.json（或 mcp.servers 配置）：返回违规说明列表，空列表 = 合规。
 
     违规：任一 server 的 env 开启了交易开关；或配置里出现交易工具名被显式放行/引用。
+    ``config`` 须是解析后的对象：``None`` = 没有配置（合规）；其它不是 dict 的（常见的是忘了 ``json.loads`` 的
+    JSON 字符串——带着交易开关的配置以字符串进来，此前照样被判合规）抛 ``TypeError``，不静默放行。
     """
+    if config is None:
+        return []
+    if not isinstance(config, dict):
+        raise TypeError(f"MCP 配置须是 dict（.mcp.json 解析后的对象），收到 {type(config).__name__}"
+                        "——JSON 字符串先 json.loads 再传")
     problems: list[str] = []
-    servers = (config.get("mcpServers") or config.get("servers") or {}) if isinstance(config, dict) else {}
+    servers = config.get("mcpServers") or config.get("servers") or {}
     for name, spec in servers.items():
         if not isinstance(spec, dict):
             continue

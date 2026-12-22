@@ -67,6 +67,13 @@ def project_path(root: Path | None = None) -> Path:
 def ensure_project(root: Path | None = None) -> Path:
     proj = project_path(root)
     if not (proj / ".proj").exists():
+        try:
+            finhack_bin(None, root)
+        except FinhackError as e:
+            # init 找不到 finhack 时只是 skip（退出码 0）：照旧提示「先执行 init」会让人原地打转（文档逐项验证 D6-08）。
+            # 真实原因与做法在这里说清；finhack 找得到而项目没建，才让人去 init
+            raise FinhackError(f"{e}——所以 `quantman init` 没有建 finhack 项目（{proj}）。装好 finhack 后执行 "
+                               f"`quantman init --finhack-bin <可执行文件路径>`") from e
         raise FinhackError(f"{proj} 不是 finhack 项目：先执行 `quantman init`")
     return proj
 
