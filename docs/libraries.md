@@ -44,6 +44,11 @@ pandas 3.1 同装、不带实盘交易能力。调研与兼容性实测的完整
 - 维护状态：官方文档写明「只做缺陷 / 安全 / 兼容性维护，新开发在 ML4T Diagnostic」。
 - 对拍（`tests/test_lab_factor.py::test_cross_check_with_alphalens`，设 `ALPHALENS_PYTHON` 才跑）：同一份数据、同一口径下
   IC 均值、有效日期数、五分组均值、秩自相关、头尾组换手逐项差 < 1e-10（lag=0 与 lag=1 各一遍）。
+- **对拍脚本随包分发**：`quantman/adapters/xcheck/xcheck_alphalens_factor.py`（按路径在 alphalens 的解释器里跑，不 import quantman）。
+  此前它放在源码树的 `tests/` 下，pip / wheel 安装形态里 `cross_check` 永远报「对拍脚本不在源码树里」，而 `tools doctor` 的 alphalens
+  那一行照样 ✓。现在只看 alphalens 装没装：那一行 ✓ 就是 `cross_check` 可用。用例：`test_cross_check_script_ships_inside_the_package`，
+  以及把包目录拷到一个没有 `tests/` 的「site-packages」里起子进程做 `cross_check` 的冒烟
+  `test_cross_check_works_from_an_installed_package_that_has_no_tests_dir`（当前解释器装了 alphalens 才跑）；打包用例断言脚本在 wheel 里。
 - **口径对应**：QuantMan 的 `lag=L`（建仓日后移 L 个交易日）⇔ alphalens 传入 `prices.shift(-L)`；alphalens 的缺省是 lag=0
   （按信号日收盘建仓）。分组缺省按值 `pd.qcut`（并列值落同一组），与 alphalens 一致；`binning=rank` 是 QuantMan 的扩展。
 - 0.5.x 起不再钉 `pandas<3`（0.4.5 钉到 `<3.0`），所以能与数值栈同装；`mean_return_by_quantile` 在 0.5.x 返回 `(均值, 标准误)` 元组，

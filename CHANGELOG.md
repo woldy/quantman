@@ -83,6 +83,21 @@
   新增教训的 `evidence` 必须在 `source_run` 工作区里。生成器改取 docstring 的第一段（此前只取首行，四行的用途被截成半句）。
   MCP 文档写明：不带 `yolo` 照样下发、只是写文件会被引擎拦下（从返回里看不出来）；单行上限按字符数判；`limit` / `max_chars` 的缺省值与
   越界夹取；读 / 写靠 annotations 表达；compose 的写法带 `--project-directory`；MCP 服务先断开时下发记录的 `exit_code` 可能为空，以日志为准。
+- **组合 `optimize` 带 `max_assets` 时，指标与权重是两个组合**：期望收益 / 夏普 / 波动 / 风险贡献 / 分散比写的是无约束解的数——
+  `max_assets=1` 时权重只有一只，风险贡献却由两只分摊、分散比 1.27。现在选完子集重解后一律按最终权重重算（`cardinality.metrics_basis`
+  写明）；用例用 numpy 按定义独立算最终权重的五个数，`k=1` 另有解析真值（风险贡献只有该资产为 1、分散比恰为 1）。
+  同一处：`black_litterman` 缺观点时报人话（`bl: {P, Q}` 各是什么、`tau` / `omega` / `w_mkt` / `delta` 的缺省、年化写法 `q_annual`），
+  观点形状不对（`P` 的列数对不上资产数、`Q` 的个数对不上观点数）当场指出。
+- **Fama-MacBeth 的横截面把一只资产的收益配到了另一只资产的 beta 上**（复查资产定价配方时查出）：某只资产估计窗不够被跳过、
+  当天却有收益时，后面的收益整体错一位，回归照样出数。现在每一行是同一只资产的 beta 配它自己的下一期收益（用 numpy 独立复算
+  7 个调仓日逐个对上）。同一簇：`pairs` 的半衰期为 null 时写明原因（`half_life_status`：斜率 ≥ 0 是不均值回复、样本不足或价差为常数
+  是估不出），并把对冲比率 / ADF / 半衰期的估计式写回 `estimation`；`factors_build` 缺列一次报全；`fama_macbeth` 凑不出横截面时
+  说清是可用资产不足 15 只还是样本放不下 `window`，长表直接指路先透视成宽表。
+- **期权 `import` 导入只有表头的 CSV：退出码 0、0 行，还在数据根落一个空的期权库**。现在 0 行当错误报，不写库也不碰已有的库，
+  报错里带上该 kind 的必填列；不给 `file` 时说清要什么（此前报的是「输入文件不存在：<工作目录>」）。
+- **alphalens 对拍在 pip / wheel 安装形态下永远不可用**：对拍脚本放在源码树的 `tests/` 下，装出来的包里 `cross_check` 永远报
+  「对拍脚本不在源码树里」，而 `tools doctor` 的 alphalens 那一行照样 ✓。脚本搬进包内（`quantman/adapters/xcheck/`），随 wheel 分发；
+  新增「包目录外没有 `tests/` 时起子进程做 `cross_check`」的冒烟用例与打包断言，`docs/libraries.md`、`docs/tool-integration.md` 同步。
 
 ### Changed — 2026-12-22
 
