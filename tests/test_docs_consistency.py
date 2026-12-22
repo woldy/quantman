@@ -400,12 +400,75 @@ def test_english_split_counts_match_the_library():
     assert seen >= 3 and not bad, "\n".join(bad) or "英文文档里的任务数写法变了：同步更新 _EN_SPLIT"
 
 
+# 任务总表各列的写法：「需要」按 needs 词表逐项写（词表里加一项，这里要跟着加），「写入」「门禁」是固定说法；
+# 「任务」一列是给人看的描述（比任务书的 title 更具体），不对账
+_NEED_CELL = {"market": "行情", "analysis-python": "分析解释器", "panel": "panel", "options-data": "期权数据",
+              "unitrader": "unitrader", "finhack": "finhack", "delisted": "含退市股的行情（delisted）",
+              "hub-tables": "基础表（hub-tables）", "global-market": "外汇 / 加密 / 可转债（global-market）"}
+_WRITES_CELL = {"read-only": "只读", "workspace": "研究工作区", "finhack-project": "自建 finhack 项目"}
+_GATE_CELL = {"required": "**必须通过**", "none": "无"}
+
+
 def test_task_table_in_the_chinese_doc_matches_the_library():
-    """docs/tasks.md 的任务总表逐个 id 对账：任务库加了任务没更新表（或删了没删行）就判红。"""
-    ids = {t.id for t in tk.load_tasks(REPO / "no-such-data-root")}
+    """docs/tasks.md 的任务总表逐个 id、逐列对账：任务库加了任务没更新表（或删了没删行）就判红；「需要」「写入」「门禁」
+    三列与任务书 front-matter 逐行一致——此前 11 行把要数据中枢（退市股 / 基础表 / 外汇·加密·可转债行情）的任务写成
+    「行情、分析解释器」，照表数有 23 个开源行情可跑，实际只有 13 个（2026-12-22 文档验证 D10-01）。"""
+    by_id = {t.id: t for t in tk.load_tasks(REPO / "no-such-data-root")}
+    assert set(_NEED_CELL) == tk.NEEDS, "needs 词表变了：_NEED_CELL 里补上它在总表里的写法"
     text = (REPO / "docs" / "tasks.md").read_text(encoding="utf-8").split("## 怎么跑", 1)[0]     # 只看「任务库」一节的总表
-    listed = set(re.findall(r"^\|\s*`([a-z0-9][a-z0-9-]*)`\s*\|", text, re.M))
-    assert listed == ids, f"总表与任务库不一致：表里有库里没有 {sorted(listed - ids)}；库里有表里没有 {sorted(ids - listed)}"
+    rows: dict[str, list[str]] = {}
+    for ln in text.splitlines():
+        cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+        if len(cells) == 5 and re.fullmatch(r"`[a-z0-9][a-z0-9-]*`", cells[0]):
+            rows[cells[0].strip("`")] = cells[1:]
+    listed = set(rows)
+    assert listed == set(by_id), f"总表与任务库不一致：表里有库里没有 {sorted(listed - set(by_id))}；库里有表里没有 {sorted(set(by_id) - listed)}"
+    bad = []
+    for tid, (_title, needs, writes, gate) in rows.items():
+        t = by_id[tid]
+        want = ("、".join(_NEED_CELL[n] for n in t.needs) or "—", _WRITES_CELL[t.writes], _GATE_CELL[t.gate])
+        if (needs, writes, gate) != want:
+            bad.append(f"{tid}: 表里写「{needs}｜{writes}｜{gate}」，任务书是「{'｜'.join(want)}」")
+    assert not bad, "总表的「需要 / 写入 / 门禁」与任务书不一致（以 quantman task list 为准）：\n" + "\n".join(bad)
+
+
+# 已经登记、但不在这一单的可改清单里的断行（docs/install.md 的环境变量表中间多一个空行）：文件 → 那一行的开头。
+# 登记的那一行修好了还留在这里，用例判红——修好就把这一项删掉
+_CUT_OFF_KNOWN = {"docs/install.md": "| `QUANTMAN_UNIT` |"}
+
+
+def test_no_table_row_is_cut_off_from_its_header():
+    """表格中间多一个空行，后面的行就脱离表头、渲染成带竖线的纯文本（2026-12-22 文档验证 D10-02）：
+    空行之后的第一行表格必须是表头——下一行是分隔行。"""
+    bad: list[tuple[str, int, str]] = []
+    for p in sorted(REPO.glob("docs/*.md")):
+        lines = p.read_text(encoding="utf-8").splitlines()
+        fenced = False
+        for i, ln in enumerate(lines):
+            if ln.lstrip().startswith("```"):
+                fenced = not fenced
+            if fenced or i == 0 or not ln.startswith("|") or lines[i - 1].strip():
+                continue
+            if not (i + 1 < len(lines) and re.match(r"^\|\s*:?-{3,}", lines[i + 1])):
+                bad.append((p.relative_to(REPO).as_posix(), i + 1, ln.strip()[:70]))
+    fixed = [k for k, row in _CUT_OFF_KNOWN.items() if not any(b[0] == k and b[2].startswith(row) for b in bad)]
+    assert not fixed, "登记在 _CUT_OFF_KNOWN 里的断行已经修好，把那一项删掉：" + "、".join(fixed)
+    unknown = [b for b in bad if not any(b[0] == k and b[2].startswith(row) for k, row in _CUT_OFF_KNOWN.items())]
+    assert not unknown, "这些表格行脱离了表头：\n" + "\n".join(f"{p}:{n}: {row}" for p, n, row in unknown)
+
+
+def test_mcp_help_says_what_it_does_and_where_the_data_root_is(capsys):
+    """`quantman mcp --help` 由 cli 的子解析器接管：要说清这条命令是干什么的、数据根缺省在哪——
+    此前只有「--home HOME 数据根」，mcp_server 里带缺省值的那句帮助显示不到终端（2026-12-22 文档验证 D7-4）。"""
+    import pytest
+
+    from quantman.cli import build_parser
+
+    with pytest.raises(SystemExit) as e:
+        build_parser().parse_args(["mcp", "--help"])
+    assert e.value.code == 0
+    out = capsys.readouterr().out
+    assert "MCP stdio 服务" in out and "数据根（缺省 QUANTMAN_HOME 或 ~/.quantman）" in out
 
 
 def test_english_docs_are_all_on_the_site_sidebar():
@@ -439,7 +502,12 @@ def test_no_inline_code_span_runs_across_lines():
 
 _ENV_TOKEN = re.compile(r"\bQUANTMAN_[A-Z0-9_]+\b")
 # 同形但不是环境变量的记号：quantstats 适配器的子进程用这个前缀标记它的输出行
-_NOT_AN_ENV_VAR = {"QUANTMAN_QS": "quantman/adapters/quantstats.py：适配器子进程输出的行首标记"}
+_NOT_AN_ENV_VAR = {
+    "QUANTMAN_QS": "quantman/adapters/quantstats.py：适配器子进程输出的行首标记",
+    # 下发器交给自己起的子进程的内部变量（只认 web / mcp，用户不用设）。与 QUANTMAN_LAUNCH_REQUEST 同类——那一个在安装页的表里
+    # 有一行「内部变量」；这一行不在这一单的可改清单里，由主代理补，补上后从这里删掉这一项
+    "QUANTMAN_LAUNCH_SOURCE": "quantman/launcher.py → quantman/tasklock.py：下发器告诉子进程是网页 / MCP 下发的，运行锁据此标注来源",
+}
 # 会读环境变量的地方：源码、随包的注册表、部署脚本、编排文件、前端与它的端到端脚本
 _CODE_GLOBS = ("quantman/**/*.py", "quantman/**/*.yaml", "deploy/**/*", "scripts/*", "web/src/**/*.ts",
                "web/src/**/*.tsx", "web/e2e/*.py", "install.sh", "compose.yaml", "Dockerfile")

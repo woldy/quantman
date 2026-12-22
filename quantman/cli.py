@@ -425,8 +425,12 @@ def build_parser() -> argparse.ArgumentParser:
     ds.add_argument("--force", action="store_true", help="重建示例工作区")
     ds.add_argument("--json", action="store_true", help="输出 JSON")
 
-    p = sub.add_parser("mcp", help="作为 MCP stdio 服务运行（给 Claude Code / Cursor / 自己的 agent 用）：只读 + 下发任务，不暴露取消 / 删除 / 审批")
-    p.add_argument("--home", help="数据根")
+    # ``quantman mcp --help`` 由这个子解析器接管：mcp_server.main 里带缺省值的那句帮助显示不到终端，
+    # 这里要自己写全（2026-12-22 文档验证 D7-4）——这条命令是干什么的、数据根缺省在哪
+    p = sub.add_parser("mcp", help="作为 MCP stdio 服务运行（给 Claude Code / Cursor / 自己的 agent 用）：只读 + 下发任务，不暴露取消 / 删除 / 审批",
+                       description="把 QuantMan 作为 MCP stdio 服务暴露给外部客户端与 IDE：只读 + 下发任务，不暴露取消 / 删除 / 审批。"
+                                   "接法见 docs/mcp.md")
+    p.add_argument("--home", help="数据根（缺省 QUANTMAN_HOME 或 ~/.quantman）")
 
     p = sub.add_parser("bench", help="研究基准：七个带已知真值的合成数据用例，量「研究员的结论对不对」——list / run / report")
     bsub = p.add_subparsers(dest="bcmd")

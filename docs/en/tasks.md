@@ -26,8 +26,14 @@ The built-in library (33 tasks; 30 of them do not need finhack, 13 run on open d
   GARCH volatility targeting, convertible double-low, fund style, cross-asset correlation, the Treasury yield curve,
   minimum-CVaR portfolios, cointegrated pairs.
 
-Each line of `quantman task list` states what a task **needs** (`market`, `panel`, `options-data`, `finhack`, `unitrader`),
+Each line of `quantman task list` states what a task **needs** (`market`, `analysis-python`, `panel`, `options-data`, `unitrader`, `finhack`,
+plus `delisted`, `hub-tables` and `global-market` for data only the private data hub has),
 what it **writes** (`read-only` / `workspace` / `finhack-project`) and whether it **must pass the gate**.
+
+In the Chinese original's table, "market" stands for the read-only mounted market directory (`quantman.finhack_market_readonly`,
+reached through the own finhack project's `data/market`) and "analysis interpreter" for the `$QUANTMAN_PYTHON` that carries
+pandas / pyarrow; tasks marked "research workspace" run no finhack backtest, so their report's `rule_mode` declaration must say
+"not backtested".
 
 Tasks marked "options data" depend on option quotes already collected under `data/options/` of the QuantMan data root:
 `quantman data fetch-options --exchanges SSE` (needs a tushare token), or `quantman data import-options` for CSV files in
@@ -45,7 +51,7 @@ echo $?                                         # 0 = done (for a required task 
 
 - **`--yolo`**: by default the engine asks for permission before writing files or running commands; unattended runs need
   `--yolo`. On the command line **there is no platform policy layer underneath** — the constraints are the engine rules
-  (`$QUANTMAN_HOME/AGENT.md`: write only the workspace and the own finhack project, market data is read-only, do not call
+  (`$HELMOPC_HOME/AGENT.md`, i.e. `<data root>/engine_home/AGENT.md`: write only the workspace and the own finhack project, market data is read-only, do not call
   finhack directly, trading is read-only) and the engine deny rules (below). The event stream lands in `work/stream.jsonl`,
   so every tool call can be audited afterwards.
 - **Workspace**: one directory per run, `~/.quantman/research/<timestamp-slug>/` — `artifacts/` deliverables, `notes/`
@@ -54,12 +60,15 @@ echo $?                                         # 0 = done (for a required task 
   `quantman gate check <workspace>` runs automatically and its exit code is the result, recorded in `work/verdict.json`
   (what `quantman sessions` / `status` and the dashboard show). The engine saying "done" does not count: we have seen the model degrade
   into gibberish and still finish with `success` — the gate caught it. Conversely, a run cut off by a gateway rate limit
-  whose artefacts already pass the gate counts as done. Non-gate tasks take the engine's exit code.
+  whose artefacts already pass the gate counts as done. Non-gate tasks take the engine's exit code — so a round cut off by
+  `--timeout` exits with `124`; a required task that timed out is **still concluded by the gate** (usually `1`). To tell whether a
+  run timed out, read `exit_code` (`124`) and `timed_out` in `work/session.json`.
 - **Feedback and resume** (`--attempts`, default 2): when the gate fails, or the engine hits `--max-turns` or `--timeout`,
   the per-gate result is fed back as a new instruction to the **same session** (the event stream is appended, so the audit
   chain stays intact). `--resume` is the manual way to continue a previous run.
 - **Wall-clock limit** `--timeout <seconds>`: the engine runs in its own process group; on timeout the whole group is
-  terminated (no orphans), exit code 124. We have met a model gateway whose first-response timeouts made the engine hang
+  terminated (no orphans) and that round's exit code is 124 (for a required task the command line's
+  final exit code still belongs to the gate, see above). We have met a model gateway whose first-response timeouts made the engine hang
   indefinitely — without a wall clock someone has to kill it by hand. The dashboard defaults to 4 hours.
 
 ## Other people's research directories (required when deployed next to your own research)
@@ -96,7 +105,8 @@ constraints live in the code:
   skip permissions" entrance);
 - **one run per task at a time** (the shared finhack project and workspace naming do not survive concurrent writes) — the CLI, the web
   and MCP share one per-task run lock: while a CLI run holds it, web / MCP launches are refused and a second CLI run exits with code `6`;
-  the lock is released automatically when the process exits;
+  the refusal names whether the run holding the lock was launched from the CLI, the web or MCP; the lock is released automatically
+  when the process exits;
 - a launch is its own process group, so a control-plane restart does not kill it; logs go to
   `~/.quantman/var/task-runs/<token>.log`, visible and cancellable on the page (SIGTERM to the whole group, SIGKILL after
   a grace period — the engine may be holding backtest or analysis subprocesses);
@@ -114,7 +124,11 @@ constraints live in the code:
 budget: {max_turns: 60, max_backtests: 6, max_tokens: 3000000, max_resumes: 2, task_timeout_s: 3600}
 ```
 
-- `max_turns` / `max_backtests`: default caps applied at launch.
+- `max_turns`: the turn cap handed to the engine; `--max-turns` on the command line wins. `max_backtests`: **a hint for the researcher
+  and the UI** — nothing in the code base enforces it; the number of backtests is covered by the report's `cumulative_backtests`
+  declaration, which the gate checks against the backtest records in the workspace. The `max_turns` / `max_backtests` / `task_timeout_s`
+  in effect for a round are recorded in `work/session.json` (the engine's own default when neither the command line nor the task gives
+  `max_turns`; `null` if the engine's default cannot be read).
 - `max_tokens`: when the cumulative token count (cache reads and writes included) is reached, **no further automatic
   resume** (exit code 5, usage recorded in `work/budget.json`); at 80% the next round's instruction becomes a "forced
   wrap-up" — only check artefacts, complete declarations and conclude; no new analysis.
@@ -124,7 +138,8 @@ budget: {max_turns: 60, max_backtests: 6, max_tokens: 3000000, max_resumes: 2, t
   independent reviews of two research tasks six times in a row. Resolution, highest first:
   `quantman task run --task-timeout` > the task's `budget.task_timeout_s` > `engines.helmopc.task_timeout_s` in the data
   root's `config.yaml` (the environment variable `HELMOPC_TASK_TIMEOUT_S` is equivalent) > the engine default of 3600.
-  What a round used is recorded as `task_timeout_s` in `work/session.json`. The researcher can also pass a smaller
+  The value that won is recorded as `task_timeout_s` in `work/session.json`, with `task_timeout_source` naming the layer it came from
+  (`flag` / `task` / `env` / `default`); an invalid environment variable falls back to the default, and that is what gets recorded. The researcher can also pass a smaller
   `timeout_s` to `Task` when it delegates. Requires an engine that understands `--task-timeout` (loadn since 2026-12-15; every HelmOPC release does): the
   `task_timeout` probe in `quantman doctor` warns honestly.
 
@@ -200,7 +215,9 @@ there). Ask it to mark anything uncertain as "to be confirmed" instead of guessi
 `needs` is a hint for people and the UI, and it decides which list a task shows up in: `market` (daily bars are enough),
 `analysis-python`, `panel`, `options-data`, `unitrader`, `finhack`, plus `delisted` (delisted stocks), `hub-tables` (base
 tables) and `global-market` (FX / crypto / convertible bonds) for data only the private data hub has. Only tasks whose needs
-are limited to the first two count as "runs on open data alone" (`quantman task list --data open`).
+are limited to the first two count as "runs on open data alone" (`quantman task list --data open`). The vocabulary is closed: a value
+outside it (usually a typo in `analysis-python`) is named and the task file is rejected on load — the same treatment as a bad `gate` /
+`writes` — instead of silently dropping out of that list.
 
 You can also launch a single sentence without a task file: `quantman research "your research question" --yolo`.
 
