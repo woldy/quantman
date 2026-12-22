@@ -344,6 +344,7 @@ def test_capabilities_block_that_never_finishes_reports_error_within_a_minute(cl
     data = client.get("/api/qm/capabilities").json()["data"]
     assert data["status"] == "error" and data["reason"] == "数值解释器起不来" and data["error"] == data["reason"], \
         "后台抛异常：status 是 error，不是 ready 外挂一个 error 字段"
+    assert data["note"] == data["reason"], "现有界面读的是 note：要能看到真正的原因，不是「数值栈没装」那句缺省话"
     gate.set()
     for _ in range(200):
         if "env" in cap._CACHE:
@@ -351,6 +352,29 @@ def test_capabilities_block_that_never_finishes_reports_error_within_a_minute(cl
         time.sleep(0.05)
     env = client.get("/api/qm/capabilities").json()["env"]
     assert env["status"] == "ready" and env["blocked"] is True, "后台算完了就给结果"
+
+
+def test_capabilities_background_thread_that_exits_is_reported_not_swallowed(monkeypatch):
+    """后台线程里抛 SystemExit：threading 会静默吞掉它、``except Exception`` 也接不住——不接住就是缓存不写、占位不放，
+    这块永远「加载中」且没有任何报错（与净室现场同一种表现）。要如实回 error，并在算完后放掉占位。"""
+    from quantman import capabilities as cap
+
+    monkeypatch.setattr(cap, "_CACHE", {})
+    monkeypatch.setattr(cap, "_RUNNING", set())
+    monkeypatch.setattr(cap, "_STARTED", {})
+
+    def bye():
+        raise SystemExit(2)
+
+    assert cap._background("k", 60, bye) == (False, None)
+    for _ in range(200):
+        if "k" in cap._CACHE:
+            break
+        time.sleep(0.05)
+    ready, val = cap._background("k", 60, bye)
+    assert ready and val["status"] == "error" and "SystemExit 2" in val["reason"], "线程中途退出要写成 error 与原因"
+    assert val["note"] == val["reason"] == val["error"], "reason（接口）/ note（现有界面）/ error（旧界面）三处同文"
+    assert "k" not in cap._RUNNING and "k" not in cap._STARTED, "算完了（哪怕是坏的）要放掉占位"
 
 
 # ------------------------------------------------------------------ 时间约定

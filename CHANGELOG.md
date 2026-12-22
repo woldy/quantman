@@ -57,7 +57,8 @@
   工具在协议层带 `annotations.readOnlyHint`；`quantman_health` 的描述里的引擎旧名改成 HelmOPC。
 - **能力页的「数据地图」「运行环境」两块永久「加载中」**：后台线程起了多久没人管，算不出来就一直是 loading（净室里起服 15 分钟仍是
   `{status: loading}`，连 error 都没有；抛了异常则显示 ready 外挂一个 error 字段）。现在超过 60 秒算不完回 `status: error` 与原因，
-  后台真算完了下一次请求照常给结果；抛异常如实写 error。
+  后台真算完了下一次请求照常给结果；抛异常如实写 error。后台线程里中途退出（`SystemExit`，线程机制会静默吞掉）的同样写成 error；
+  原因同时放进 `reason` / `note` / `error`（现有界面读 `note`，能看到真正的原因，而不是「数值栈没装」那句缺省话）。
 - **三处小的**：`GET /api/qm/file` 超过 512 KB 的 413 文案写成「超过 0 MB」；`export?format=docx` 参数不生效、照样回 HTML，现在回 400
   「只支持 html」；`save-task` 的 409 把服务器上的绝对路径写进 `detail`，现在只写相对数据根的 `tasks/<id>.md`。
 - **接口参考与实际对齐**：「约定」里补齐三类错误的形状（业务规则 400 / 409 是 `{detail: 字符串}`；缺 / 错查询参数、没带请求体、请求体校验不过

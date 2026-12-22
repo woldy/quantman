@@ -114,6 +114,12 @@ _STARTED: dict[str, float] = {}      # 后台线程起来的时刻：算太久�
 DEADLINE_S = 60.0                    # 慢的一块最多让人看 60 秒「加载中」，之后如实回 error 与原因
 
 
+def _error(why: str) -> dict[str, str]:
+    """算不出来的一块：``status: error`` 与原因。原因同时放三处——``reason`` 是接口说的名字，``note`` 给现有界面
+    （能力页的数据地图读它），``error`` 给旧界面；值相同，谁读都说得出为什么。"""
+    return {"status": "error", "reason": why, "note": why, "error": why}
+
+
 def _background(key: str, ttl: float, fn: Callable[[], Any], now: float | None = None) -> tuple[bool, Any]:
     """(是否就绪, 值)。没缓存或过期就在后台线程里算（同一键不重复起线程），这次先回未就绪。
 
@@ -130,7 +136,8 @@ def _background(key: str, ttl: float, fn: Callable[[], Any], now: float | None =
             if hit:
                 return False, hit[1]            # 过期重算期间：先回旧值
             if t - _STARTED.get(key, t) > DEADLINE_S:
-                return False, {"status": "error", "reason": f"后台算了超过 {DEADLINE_S:.0f} 秒还没出结果（可能卡在子进程 / 网络探测上）——稍后再试"}
+                why = f"后台算了超过 {DEADLINE_S:.0f} 秒还没出结果（可能卡在子进程 / 网络探测上）——稍后再试"
+                return False, _error(why)
             return False, None
         _RUNNING.add(key)
         _STARTED[key] = t
@@ -138,9 +145,12 @@ def _background(key: str, ttl: float, fn: Callable[[], Any], now: float | None =
     def work() -> None:
         try:
             val = fn()
-        except (Exception, SystemExit) as e:  # noqa: BLE001 — 展示用的缓存失败不该炸请求；SystemExit 也接，否则线程静默退掉、下次又从「加载中」重来
-            msg = (str(e) or type(e).__name__)[:200]
-            val = {"status": "error", "reason": msg, "error": msg}   # error 给旧界面留一版（值同 reason）
+        except (Exception, SystemExit) as e:  # noqa: BLE001 — 展示用的缓存失败不该炸请求
+            # SystemExit 必须单独接：threading 会把它静默吞掉、except Exception 也接不住——旧代码里这条线程无声退掉，
+            # 缓存没写、占位没放，表现就是一直 loading、连 error 都没有（与净室现场同一种表现；现场本身没能复现确认）
+            why = (f"后台计算中途退出（SystemExit {e.code}）" if isinstance(e, SystemExit)
+                   else (str(e) or type(e).__name__))[:200]
+            val = _error(why)
         finally:
             with _LOCK:
                 _RUNNING.discard(key)
