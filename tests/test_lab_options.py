@@ -165,6 +165,27 @@ def test_status_and_import_roundtrip(store):
         O.run({"action": "import", "file": "extra.csv", "kind": "nope"}, store)
 
 
+def test_import_refuses_a_file_without_data_rows_and_leaves_no_empty_store(store):
+    """只有表头的文件：以前 rc=0、imported=0，还在数据根落一个空的期权库（status 里多出 0 行的文件）。"""
+    opts = store / "data" / "options"
+    rows_before = {f["file"]: f["rows"] for f in O.run({"action": "status"}, store)["files"]}
+    assert rows_before["opt_basic_SSE.parquet"] > 0
+    empty = store / "header_only.csv"
+    empty.write_text("ts_code,trade_date,exercise_price,close\n", encoding="utf-8")
+    with pytest.raises(LabError, match="没有数据行") as e:
+        O.run({"action": "import", "file": "header_only.csv", "kind": "daily", "exchange": "SZSE"}, store)
+    assert "不写库" in str(e.value) and "ts_code" in str(e.value)
+    pd.DataFrame(columns=["ts_code", "call_put", "exercise_price", "maturity_date"]).to_parquet(store / "empty.parquet")
+    with pytest.raises(LabError, match="没有数据行"):
+        O.run({"action": "import", "file": "empty.parquet", "kind": "basic", "exchange": "SSE"}, store)
+    with pytest.raises(LabError, match="没有数据行"):  # 已有的库也不被空文件碰
+        O.run({"action": "import", "file": "header_only.csv", "kind": "daily", "exchange": "SSE"}, store)
+    assert {f["file"]: f["rows"] for f in O.run({"action": "status"}, store)["files"]} == rows_before, "既不落空库，也不改写已有的库"
+    assert not (opts / "opt_daily_SZSE.parquet").exists()
+    with pytest.raises(LabError, match="import 需要 file"):
+        O.run({"action": "import", "kind": "daily"}, store)
+
+
 def test_token_requires_configuration(store, monkeypatch):
     for k in ("TUSHARE_TOKEN", "QUANTMAN_TUSHARE_CONF"):
         monkeypatch.delenv(k, raising=False)
