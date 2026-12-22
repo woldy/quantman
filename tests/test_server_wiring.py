@@ -475,3 +475,33 @@ def test_remote_token_hint_and_banner_do_not_point_at_a_token_file_that_will_not
     assert "用的是 config.yaml 里 server.token 配的那一枚" in out and "server_token" not in out, out
     assert seen["app"].hint == "远程访问要带访问令牌：就是 config.yaml 里 server.token 配的那一枚"
     assert not (tmp_path / "own" / "var" / "server_token").exists(), "配了令牌就不该再机生一枚"
+
+
+def test_serve_refuses_to_be_the_second_instance_without_printing_an_address(tmp_path, monkeypatch, capsys):
+    """已有一个 serve 在跑时再起一个：此前先打印「QuantMan → http://…」、再一行 WARNING「serve.lock 已被持有」、退出码 0——
+    脚本和人看到 0 与那行地址，以为服务起来了（2026-12-22 文档验证 D15-11）。上游拿不到锁时 os._exit(0)，这道闸得抢在它前面。"""
+    import fcntl
+
+    home = tmp_path / "home"
+    lock = home / "var" / "run" / "serve.lock"
+    lock.parent.mkdir(parents=True)
+    with open(lock, "w") as held:                       # 另一个实例正持有上游那把锁
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        rc, seen, _app = _serve_fake(monkeypatch, home, DOC_MINIMAL)
+    assert rc == 6 and seen == {}, "退出码非 0，且没有走到 uvicorn.run（没起第二个服务）"
+    out, err = capsys.readouterr()
+    assert "QuantMan → http://" not in out and "访问令牌已生成" not in out, out
+    assert "已有 quantman serve 在跑" in err and str(lock) in err, err
+    assert not (home / "var" / "server_token").exists(), "没启动就不该顺手生成令牌文件"
+    rc, seen, _app = _serve_fake(monkeypatch, tmp_path / "free", DOC_MINIMAL)
+    assert rc == 0 and seen, "锁空着时照常启动"
+
+
+def test_serve_lock_is_the_control_plane_run_dir(tmp_path):
+    import types
+
+    elsewhere = tmp_path / "elsewhere"
+    assert server.serve_lock_path(tmp_path, types.SimpleNamespace(PATHS={"run": elsewhere})) == elsewhere / "serve.lock"
+    assert server.serve_lock_path(tmp_path, types.ModuleType("cfg")) == tmp_path / "var" / "run" / "serve.lock"
+    assert server.serve_lock_held(tmp_path / "nope" / "serve.lock") is False, "探完就放手：不留一把自己持着的锁"
+    assert server.serve_lock_held(tmp_path / "run" / ".." / "x" / "serve.lock") is False
