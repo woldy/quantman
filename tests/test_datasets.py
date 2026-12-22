@@ -542,3 +542,14 @@ def test_hub_market_dir_without_the_hub_layout_is_no_data_not_an_error(tmp_path,
             assert errors and "PermissionError" in errors[0]["error"], errors
     finally:
         locked.chmod(0o755)
+
+
+def test_inspect_of_a_header_only_csv_has_no_null_ratio(tmp_path, monkeypatch):
+    """2026-12-22 净室实测（D1-10）：只有表头的 CSV，inspect 此前显示「空值比例：time nan%、code nan%、close nan%」
+    ——0 行时 isna().mean() 给的是 nan，不是 0。"""
+    home = _home(tmp_path, monkeypatch)
+    (home / "data").mkdir(parents=True)
+    (home / "data" / "only_header.csv").write_text("time,code,close\n", encoding="utf-8")
+    rec = LD.detail({"id": "file:only_header.csv"}, tmp_path)
+    assert rec["rows"] == 0 and rec["nulls"] == {} and "0 行" in rec["note"]
+    assert rec["head"] == []

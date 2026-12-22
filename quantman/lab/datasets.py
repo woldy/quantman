@@ -73,10 +73,33 @@ def _pick(columns: list[str], names: tuple[str, ...]) -> str | None:
     return None
 
 
+_YMD_DIGITS = r"\d{8}"
+
+
+def _to_datetime(s: pd.Series) -> pd.Series:
+    """时间列 → 日期时间。tushare 口径的 ``trade_date`` 是 ``YYYYMMDD`` 的整数 / 字符串：整列都是这种形状就先按日期格式认。
+
+    不先认会怎样：``pd.to_datetime`` 把 20240102 当成 1970 年起算的纳秒数，总目录里的日期范围显示 1970-01-01
+    （2026-12-22 净室实测）。其余形状（``2024-01-02``、带时区的 …）照旧交给 pandas 解析。
+    """
+    non_null = s.dropna()
+    if len(non_null):
+        try:
+            if pd.api.types.is_numeric_dtype(s):
+                ymd = bool(non_null.between(19000101, 21001231).all())
+            else:
+                ymd = bool(non_null.astype(str).str.fullmatch(_YMD_DIGITS).all())
+            if ymd:
+                return pd.to_datetime(s, format="%Y%m%d", errors="coerce")
+        except (TypeError, ValueError):      # 认不出就按原样交给 pandas
+            pass
+    return pd.to_datetime(s, errors="coerce")
+
+
 def _stats(df: pd.DataFrame, time_col: str | None, code_col: str | None) -> dict[str, Any]:
     out: dict[str, Any] = {"rows": int(len(df))}
     if time_col is not None and time_col in df.columns:
-        t = pd.to_datetime(df[time_col], errors="coerce").dropna()
+        t = _to_datetime(df[time_col]).dropna()
         out["range"] = [str(t.min().date()), str(t.max().date())] if len(t) else None
     if code_col is not None and code_col in df.columns:
         out["codes"] = int(df[code_col].nunique())
@@ -85,7 +108,7 @@ def _stats(df: pd.DataFrame, time_col: str | None, code_col: str | None) -> dict
 
 def _per_code(df: pd.DataFrame, time_col: str, code_col: str, cap: int = 300) -> list[dict[str, Any]]:
     d = df[[time_col, code_col]].copy()
-    d["t"] = pd.to_datetime(d[time_col], errors="coerce")
+    d["t"] = _to_datetime(d[time_col])
     d = d.dropna(subset=["t"])
     rows: list[dict[str, Any]] = []
     for code, g in d.groupby(code_col, sort=True):
@@ -587,10 +610,14 @@ def detail(params: dict, __: Path) -> dict[str, Any]:
         return _hub_market_detail(entry, rows)
     df = _load(entry)
     time_col, code_col = _pick(list(df.columns), TIME_COLS), _pick(list(df.columns), CODE_COLS)
+    empty = not len(df)          # 0 行（只有表头）：isna().mean() 给的是 nan 不是 0，此前显示成「空值比例 nan%」
     out: dict[str, Any] = {"dataset": entry, "head": _records(df, rows),
                            "types": {str(c): str(t) for c, t in df.dtypes.items()},
-                           "nulls": {str(c): round(float(v), 4) for c, v in df.isna().mean().items() if v}}
+                           "nulls": {} if empty else
+                           {str(c): round(float(v), 4) for c, v in df.isna().mean().items() if v}}
     out["rows"] = int(len(df))
+    if empty:
+        out["note"] = "这个数据集是 0 行（只有表头，或还没有数据）：没有空值比例可算"
     if time_col and code_col:
         out["per_code"] = _per_code(df, time_col, code_col)
     return out
