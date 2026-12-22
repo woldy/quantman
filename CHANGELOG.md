@@ -331,7 +331,7 @@
   `'latin-1' codec can't encode … ordinal not in range(256)`。现在尖括号包住、带「你的 / 密钥 / key / token」字样的写法都算占位值
   （公网网关上 llm 是 ✗）；密钥里有非 ASCII 字符时直接说「密钥里有非 ASCII 字符：多半是粘错了」，不发请求。
 - **自己配了 `server.token` 时，从别的机器访问的 401 没有任何提示**（配置参考却写提示写明用的是这一枚）：上游的 401 正文只有
-  `{"error":"unauthorized"}`。现在 `serve` 在这种配置下由 QuantMan 这层直接回 401，带一句「用的是 config.yaml 里 server.token
+  `{"error":"unauthorized"}`。现在 `serve` 在这种配置下由 QuantMan 这层直接回 401，带一句「就是 config.yaml 里 server.token
   配的那一枚」（状态码不变；真起服务实测：非回环 401 带提示、带令牌放行）。
 - **`init` 生成的 `config.yaml` 首行写「编辑后重启生效」**，与实际相反（模型端点手改立即生效）：改成写明哪些键立即生效、哪些要重启。
 - **`init --finhack-bin` 指向不是 finhack 的可执行文件时回「finhack 项目 created」**（它对 `project create` 也回退出码 0，但没建出

@@ -228,7 +228,7 @@ def remote_token_policy(data: dict, token_file: Path) -> tuple[str, bool]:
     """
     own = str(((data.get("server") or {}) if isinstance(data.get("server"), dict) else {}).get("token") or "").strip()
     if own:
-        return "远程访问要带访问令牌：用的是 config.yaml 里 server.token 配的那一枚", True
+        return "远程访问要带访问令牌：就是 config.yaml 里 server.token 配的那一枚", True
     return f"远程访问要带访问令牌：在跑着 QuantMan 的那台机器上执行 cat {token_file}", False
 
 
