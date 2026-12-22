@@ -75,7 +75,11 @@ def test_cross_check_matches_empyrical_on_three_series(tmp_path):
     df = pd.DataFrame(cols)
     out = P.run({"action": "stats", "file": _write(tmp_path, df), "rf": 0.02}, tmp_path)
     for name, cc in out["cross_check"].items():
-        assert cc["status"] == "match", (name, cc["differences"])
+        if name == "all_up":
+            # 全程上涨：最大回撤为 0，卡玛 / 索提诺没有定义（裁判给的是非有限数）——状态不记 match，其余指标照样逐项对上
+            assert cc["status"] == "undefined" and {d["metric"] for d in cc["differences"]} == {"calmar", "sortino_ddr"}
+        else:
+            assert cc["status"] == "match", (name, cc["differences"])
         assert cc["engine"] == "empyrical-reloaded" and cc["engine_version"]
         assert cc["max_abs_diff"] < 1e-8, f"{name}：夏普 / 年化 / 波动 / 回撤 / 卡玛 / 标准索提诺逐项对上"
         assert cc["sortino_legacy_vs_ddr"]["ours_legacy"] == pytest.approx(out["strategies"][name]["sortino"])
@@ -228,3 +232,65 @@ def test_cli_entry_runs_the_recipe_in_a_subprocess(tmp_path):
     assert proc.returncode == 0, proc.stderr[-1500:]
     data = json.loads(pout.read_text(encoding="utf-8"))
     assert data["strategies"]["s"]["n_periods"] == 60 and data["alignment"]["periods_per_year"] == 252
+
+
+# ------------------------------------------------------------------ 2026-12-22 净室复查：回撤含起点净值、非有限数
+def test_max_drawdown_counts_the_starting_nav_as_a_peak(tmp_path):
+    """开局亏损也是回撤：收益 [−5%, +1%, −2%] 此前报 −2.0%，empyrical 报 −5.97%。"""
+    r = pd.Series([-0.05, 0.01, -0.02], index=pd.bdate_range("2024-01-02", periods=3))
+    nav = np.cumprod(1 + r.to_numpy())
+    dd_ref = nav / np.maximum.accumulate(np.r_[1.0, nav])[1:] - 1.0  # 独立实现：历史最高含起点 1.0
+    assert dd_ref.tolist() == pytest.approx([-0.05, -0.0405, -0.05969], abs=1e-12)
+    m = P.drawdown_metrics(metrics(r, 252, 0.0), r)
+    assert m["max_drawdown"] == pytest.approx(float(dd_ref.min()), abs=1e-12)
+    assert m["calmar"] == pytest.approx(m["annual_return"] / abs(float(dd_ref.min())), rel=1e-12)
+    assert str(r.index[dd_ref.argmin()].date()) == m["max_dd_start"]
+    pytest.importorskip("empyrical")
+    import empyrical
+
+    assert m["max_drawdown"] == pytest.approx(float(empyrical.max_drawdown(r)), abs=1e-12)
+    assert m["calmar"] == pytest.approx(float(empyrical.calmar_ratio(r, annualization=252)), abs=1e-12)
+    # 走完整配方：开局连跌、此后一路缓涨（后面没有比开局更深的回撤）——开局这段亏损就是最大回撤，
+    # 与裁判逐项对上（此前 max_drawdown / calmar 两项 differences）。旧口径（峰值不含起点 1.0）报的是第三期那 −2%，
+    # 两者确实不同——这条序列踩中了缺陷（净室 D5-01 的「趋势」序列换到这份实现后最深回撤不在开局，换掉）
+    trend = pd.Series([-0.05, 0.01, -0.02] + [0.0006, 0.0002, 0.0009, 0.0004] * 64,
+                      index=pd.bdate_range("2024-01-02", periods=3 + 256), name="trend")
+    out = P.run({"action": "stats", "file": _write(tmp_path, trend.to_frame(), "trend.csv"), "rf": 0.02}, tmp_path)
+    cc = out["cross_check"]["trend"]
+    assert cc["status"] == "match" and cc["differences"] == [], cc
+    m = out["strategies"]["trend"]
+    assert m["max_drawdown"] == pytest.approx(float(empyrical.max_drawdown(trend)), abs=1e-12)
+    assert m["max_drawdown"] == pytest.approx(-0.05969, abs=1e-6) and m["max_dd_start"] == "2024-01-04"
+    assert metrics(trend, 252, 0.02)["max_drawdown"] == pytest.approx(-0.02, abs=1e-12), "旧口径：峰值不含起点 1.0（0.98 − 1）"
+    html = P.run({"action": "tearsheet", "file": str(tmp_path / "trend.csv"), "out": "t.html"}, tmp_path)
+    assert html["strategies"]["trend"]["max_drawdown"] == pytest.approx(m["max_drawdown"], abs=1e-12)
+
+
+def test_non_finite_values_become_null_and_the_verdict_is_never_match(tmp_path):
+    """常数序列：裁判的夏普是 Infinity、卡玛是 NaN（净室 D5-08）。JSON 里不许出现这两个字面量，对拍不许报 match。"""
+    pytest.importorskip("empyrical")
+    import empyrical
+
+    flat = _series(30, n=250)
+    flat[:] = 0.0004
+    out = P.run({"action": "stats", "file": _write(tmp_path, flat.rename("flat").to_frame(), "flat.csv")}, tmp_path)
+    assert out["strategies"]["flat"]["sharpe"] is None and out["strategies"]["flat"]["annual_volatility"] == 0.0
+    cc = out["cross_check"]["flat"]
+    assert not math.isfinite(float(empyrical.sharpe_ratio(flat))), "前提：裁判在这条序列上给的夏普本来就不是有限数"
+    assert cc["status"] == "undefined" and cc["empyrical"]["sharpe"] is None
+    assert cc["non_finite"]["sharpe"]["empyrical"] in ("Infinity", "-Infinity", "NaN") and cc["non_finite"]["sharpe"]["ours"] is None
+    assert cc["differences"] and all(d["kind"] == "non_finite" for d in cc["differences"])
+    json.dumps(cc, allow_nan=False)  # 对拍结果本身不许带 NaN / Infinity（否则这里抛 ValueError）
+    # 真正的出口是数值栈入口（命令行 / 工具都走它）：整段结果里没有 NaN / Infinity 字面量，位置记在 non_finite
+    from quantman.lab.__main__ import main
+
+    pin, pout = tmp_path / "p.json", tmp_path / "o.json"
+    pin.write_text(json.dumps({"action": "stats", "file": str(tmp_path / "flat.csv")}), encoding="utf-8")
+    assert main(["performance", "--params", str(pin), "--out", str(pout)]) == 0
+    data = json.loads(pout.read_text(encoding="utf-8"), parse_constant=_reject_constant)
+    assert data["cross_check"]["flat"]["status"] == "undefined"
+    assert any(x.startswith("strategies.flat.") for x in data["non_finite"]["values"])
+
+
+def _reject_constant(name):
+    raise ValueError(f"不是合法 JSON 数值: {name}")
