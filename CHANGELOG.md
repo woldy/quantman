@@ -167,6 +167,16 @@
   写明离边界多远；文档更正「时间价值小于半个最小价位」（`surface` / `chain` 是一个期权价位 + 2e-5×标的价格）。文档同时更正
   「两套引擎的欧式结果一致到 1e-9」：只对闭式解 `model=bs`（同期限）成立；`binomial` 的价格是树上的数值解，两套树各带一份
   O(1/步数) 的离散误差，且 QuantLib 把期限取整到整天数（`T_used`）。
+- **多品种与开源工具两篇文档按修复后的实际行为逐句改写**（复验又查出三十来处说法与实际不一致，每个数字都重跑过）：
+  `docs/multi-asset.md` 写明示例脚本要数据中枢、没有中枢先 `fetch-open` 再读行情；配方清单补全 12 个、研究员侧工具 10 个、镜像 8 个
+  可选组；§4 每个 action 配一条照抄能跑的命令与输入文件格式；Heston 的参数表（`v0` / `kappa` / `theta` / `nu` / `rho` 与缺省）、
+  SABR 只有标定（`beta_given` / `dropped_points` / `note`）、`engine=auto` 的美式是 BAW 近似且不给希腊字母、两套债券引擎差在付息日
+  是否按日历顺延（本例应计息差 0.03 元）、`q_annual` 按 252 线性折算、`backtest` 的 `equal_weight` 是逐期等权每日再平衡不计成本、
+  `pairs` 的 `undefined` 条件、`har` 只读 `ret` 列、没有中枢时 `kline adjusted` 直接报错、`tools doctor` 退出码 1 只说明 finhack 没过。
+  `docs/libraries.md` 的 skfolio / yfinance 版本按 `constraints.txt` 改成 1.17.11 / 1.9.0；`tools doctor` 示例换成实际输出（alphalens /
+  quantstats 不带版本号，yfinance 不在体检范围）；`cross_check` 的前置条件（价格表多备 `lag + max(periods)` 个交易日）；TA-Lib 的
+  MACD 与布林带数字按实测改写；Sortino 只写两种定义的差别、不写谁大；删掉读者拿不到的「任务产物」引用；港美股三条路写明当前一条都不通。
+  `quantman --help` 的 `lab` 一行列全 12 个配方，命令行参考随之重新生成。
 
 ### Fixed — 2026-12-22：命令行健壮性、示例研究、文件管理与门禁封存
 
