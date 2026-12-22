@@ -243,6 +243,13 @@
 - **不存在的下载任务查 `history` 回 200 + 空列表**，与「有这个任务但没跑过」分不开：现在没有这个任务回 404。
 - **研究停下后，详情的 `steer_pending` 写死 0**，而 `/runs/{slug}/steer` 的 `pending` 照实报：两处现在同一个数——写了还没被引擎消费的
   插话条数，不在跑时也照实报（续跑时才消费）。
+- **任务书 `needs` 写了词表外的值不报错**（比如把 `analysis-python` 拼错）：任务照常加载，只是悄悄掉出「开源行情就能跑」的清单。
+  现在与 `gate` / `writes` 写错同一口径：点名拒绝加载，报错里带上词表。数据根里仅有的任务书写错时，`quantman task list` 也不再只说
+  「任务库为空」让人去重装内置任务——写错的文件与原因一并点名，退出码 1。
+- **这一轮生效的上限没有任何运行记录写下**：`max_turns` 生效但无处核对，`max_backtests` 运行记录里不出现，`task_timeout_s` 只有命令行
+  与任务书两层会记（环境变量 / config 层记的是 `null`）。现在 `task run` 把生效的 `max_turns` / `max_backtests` 与 `task_timeout_s`
+  （四层解析后的最终值）补进 `work/session.json`，`task_timeout_source` 注明来自哪一层（`flag` / `task` / `env` / `default`）。
+  `max_backtests` 仍是给研究员与界面看的提示值，没有执行点按它拦回测——任务书页已如实写明。
 
 ### Changed — 2026-12-22
 

@@ -1751,14 +1751,16 @@ def _task_cmd(args: argparse.Namespace) -> int:
                 print(f"quantman task：没有路径 {track!r}（目前只有 beginner）", file=sys.stderr)
                 return 2
             tasks = [t for t in tasks if t.beginner]
+        filtered = bool(want or track or getattr(args, "no_finhack", False))
         if not tasks:
-            why = ("没有符合筛选的任务" if (want or track or getattr(args, "no_finhack", False))
+            # 库里仅有的一份 / 几份任务书都写错了也是「空」：这里不提前收口，下面把写错的文件与原因点名——
+            # 只说「任务库为空」会让人去重装内置任务，不知道是自己写的那份没加载（2026-12-22 文档验证 D10-06）
+            why = ("没有符合筛选的任务" if filtered
                    else "任务库为空：`quantman init` 会安装内置任务（packs/tasks/），也可在数据根 tasks/ 下自己写。")
             print(why, file=sys.stderr)
-            return 1
         for t in tasks:
             print(t.summary())
-        if not (want or track or getattr(args, "no_finhack", False)):
+        if not filtered and tasks:
             # 没加任何筛选：给全景——几个现在就能跑、其余的卡在什么数据 / 环境上
             print()
             print("\n".join(tk.data_summary(tasks)))
@@ -1767,7 +1769,7 @@ def _task_cmd(args: argparse.Namespace) -> int:
             for p in problems:
                 print(f"✗ {p}", file=sys.stderr)
             return 1
-        return 0
+        return 0 if tasks else 1
     if args.kcmd == "run" and args.id:        # 没有 id 的用法错误交给下面按原样说明（退出码 2）
         # 同一任务同时只许一份：命令行、网页、MCP 三条下发路最后都走到这里，锁加在这里才三条路都管得住。
         # 此前下发器只看得到自己起的记录，命令行 task run 在跑时网页 / MCP 照样能再起一份（2026-12-22 净室实测）。
@@ -1904,6 +1906,7 @@ def _task_show_or_run(args: argparse.Namespace, tasks: list, problems: list) -> 
         except ValueError as e:
             print(f"quantman task：{e}", file=sys.stderr)
             return 2
+        _note_limits(ws, base, args, task)
         resume = sid      # 之后每一轮都接着同一个会话
         cut = result.get("subtype") == "error_max_turns" or rc == 124
         broke = rc != 0 and not cut          # 引擎异常中断（网关 429 / 5xx / 配置错…），不是模型说做完了
@@ -1985,6 +1988,67 @@ def _task_show_or_run(args: argparse.Namespace, tasks: list, problems: list) -> 
         attempt += 1
         idea = wrap + idea
         print(f"[续跑 {attempt}/{attempts}] {why}……", flush=True)
+
+
+def _engine_constant(name: str, fallback: float | None) -> float | None:
+    """引擎自己的缺省值（``<引擎包>.constants``）：记「这一轮生效的上限」时不替引擎猜数；拿不到就退回文档写的那个。"""
+    try:
+        from importlib import import_module
+
+        from .engine import ENGINE
+
+        return float(getattr(import_module(f"{ENGINE}.constants"), name))
+    except Exception:  # noqa: BLE001 — 装的是没有这个常量的旧引擎 / 根本没装引擎：记不全不挡研究
+        return fallback
+
+
+def _effective_task_timeout_s(root: Path, args_timeout: float | None, task_timeout_s: float | None) -> tuple[float | None, str]:
+    """这一轮生效的子代理上限，和它来自哪一层（flag / task / env / default）：命令行 > 任务书 > 引擎的环境变量（研究子进程
+    实际拿到的那份里读，含 config.yaml ``engines.<引擎>.task_timeout_s`` 带出的）> 引擎缺省——与引擎的 resolve_task_timeout 同序。
+
+    环境变量写坏时引擎告警后回缺省，这里照实记缺省。``agent.research`` 只记它拿到的显式值，环境变量层一直是 null
+    （2026-12-22 文档验证 D10-07）。
+    """
+    from .agent import TASK_TIMEOUT_MAX_S
+    from .bootstrap import llm_overrides
+    from .engine import both_prefixes, get_env
+
+    if args_timeout is not None:
+        return args_timeout, "flag"
+    if task_timeout_s:
+        return task_timeout_s, "task"
+    env = {k: v for k, v in os.environ.items() if k.startswith(both_prefixes())}      # 与 research_env 同一组前缀放行
+    env.update(llm_overrides(root, dict(os.environ)))
+    raw = get_env("TASK_TIMEOUT_S", env)
+    try:
+        ok = bool(raw) and 0 < float(raw) <= TASK_TIMEOUT_MAX_S
+    except ValueError:
+        ok = False
+    if ok:
+        return float(raw), "env"
+    return _engine_constant("TASK_TIMEOUT_S", 3600.0), "default"
+
+
+def _note_limits(ws: Path, root: Path, args: argparse.Namespace, task) -> None:
+    """把这一轮生效的上限补进 ``work/session.json``（事后能核对，不必翻命令行历史）：
+
+    - ``max_turns``：命令行 > 任务书 > 引擎缺省；``max_backtests``：任务书的提示值（不拦回测，门禁的回测次数登记靠
+      ``attestations.json``）；``task_timeout_s`` 与 ``task_timeout_source``：见 :func:`_effective_task_timeout_s`。
+    - ``agent.research`` 落的 session.json 不在（被替身）或读不出：不写，不挡研究。
+    """
+    import json
+
+    try:
+        meta = json.loads((ws / "work" / "session.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(meta, dict):
+        return
+    limit, origin = _effective_task_timeout_s(root, args.task_timeout, task.task_timeout_s)
+    meta.update({"max_turns": args.max_turns or task.max_turns or _engine_constant("MAX_TURNS_DEFAULT", None) or None,
+                 "max_backtests": task.max_backtests or None,
+                 "task_timeout_s": limit, "task_timeout_source": origin})
+    _write_json(ws, "session.json", meta)
 
 
 def _failing_gates(verdict: str) -> str:
