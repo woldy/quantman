@@ -5,9 +5,12 @@
 > An open-source **quant research agent**: [HelmOPC](https://github.com/helmopc/helmopc) (formerly loadn) is its sole agent framework,
 > [finhack](https://github.com/FinHackCN/finhack) is its quant research backend, and tools such as qlib plug in
 > through a small set of governed paths. License: GPL-3.0-or-later.
-> **Pre-Alpha.** `doctor` / `init` / `serve` / `research` / `task` work; see the status table below.
+> **Pre-Alpha**: the command line, the research gates and the dashboard work; see the status table below.
 >
 > Latest release **v0.1.4** (2026-12-22): [release](https://github.com/woldy/quantman/releases/tag/v0.1.4) · [changelog](CHANGELOG.md) · [install](docs/en/install.md)
+>
+> This README is an abridged translation (节译) of the [Chinese README](README.md): commands and numbers are the same; the bullets,
+> sentences and documentation links not translated here are in the Chinese version, which is authoritative.
 
 ## What it looks like
 
@@ -48,7 +51,10 @@ Three ways to install; full steps, troubleshooting and upgrades are in [Install 
 - **To change the code**: see [Install from source](#install-from-source-developers) below.
 
 ```bash
-# 0) Python 3.11–3.12 (Ubuntu 22.04 ships 3.10 — see docs/install.md); on Windows use `py -3.12` and .venv\Scripts\
+# 0) Python 3.11–3.12 first (Ubuntu 22.04 ships 3.10)
+#    Ubuntu: sudo add-apt-repository ppa:deadsnakes/ppa && sudo apt update && sudo apt install python3.12 python3.12-venv
+#    macOS: brew install python@3.12      Windows: the installer from python.org (tick "Add python.exe to PATH")
+#    On Windows replace python3.12 below with `py -3.12` and .venv/bin/ with .venv\Scripts\
 # 1) install: from the release page, into a venv — the dashboard and tool packs are inside the wheel
 python3.12 -m venv .venv
 # download quantman-0.1.4-py3-none-any.whl and SHA256SUMS from https://github.com/woldy/quantman/releases/tag/v0.1.4 into this directory
@@ -69,7 +75,7 @@ sha256sum -c SHA256SUMS --ignore-missing            # check the download is inta
 
 # 4) health check and serve
 .venv/bin/quantman doctor                            # required: model endpoint / HelmOPC engine / seams / finhack (✗ without finhack on a pip install — expected; serving still works)
-.venv/bin/quantman serve                             # http://127.0.0.1:8793 (the Settings page edits the endpoint too); startup prints the auto-generated access token (var/server_token under the data root)
+.venv/bin/quantman serve                             # http://127.0.0.1:8793 (the Settings page edits the endpoint too); startup prints where the auto-generated access-token file is (var/server_token under the data root; the token itself is not printed — to see it: cat ~/.quantman/var/server_token)
 ```
 
 Without a key you can still look around: `quantman research "…" --provider fake` is a zero-token smoke test (a one-sentence
@@ -114,7 +120,7 @@ Then continue with steps 2–4 above (`quantman init` picks up `web/dist`). To c
   data hub's futures, convertible bonds, funds, indices, FX, crypto and HK/US equities plus contract terms, NAV,
   financials and macro tables directly. CLI: `quantman lab`. See [Multi-asset quant](docs/multi-asset.md) and the
   runnable real-data tour under `examples/lab/`.
-- **A dashboard you can read at a glance.** Twelve sidebar entries grouped by what you care about — Research (task library / direct chat /
+- **A dashboard you can read at a glance.** Twelve sidebar entries — overview, plus four groups by what you care about: Research (task library / direct chat /
   research records / lessons), Data & files (data / files), Capability (what it can do / benchmark), System (schedules / cost / settings). Research records is one list with
   three views of the same studies: all records, cases (each report's headline conclusions on the card) and by question (every attempt at one
   question). Studies, chats, questions and comparisons share one detail header — back, kind, title and meta are always in the same place.
@@ -174,8 +180,10 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 | Capability | State |
 |---|---|
 | CLI with 24 subcommands (each one in the [CLI reference](docs/cli.md), Chinese): environment `doctor` / `init` / `serve` / `status`; models `model` (incl. the endpoint pool); research `research` / `task` / `gate` (check / verify / seal) / `sessions` / `cost` / `ctx` / `archive` / `lesson` / `bench`; data & extensions `data` / `files` / `lab` / `tools` / `mcp` / `demo` / `finhack --` / `helmopc --` (alias `loadn --`) | implemented |
-| dashboard: twelve sidebar entries (Research: task library / direct chat / research records / lessons; Data & files: data / files; Capability: what it can do / benchmark; System: schedules / cost / settings); three views of research records (all / cases / by question); one detail page for studies, chats, questions and comparisons (result / process / evidence / files / context); direct chat (create + live stream + messages + **history** + todo list + **plan card** + **approval card** + artefact preview + file upload); rename / delete sessions; schedules; cost panel; settings with the endpoint pool; the built-in engine's raw records (folded away at the bottom of "what it can do") | implemented |
+| `lab` (pricing / asset pricing / portfolio / volatility / options / multi-asset data) and `data` (option quotes: collect / import / status): every numerical recipe is cross-checked between two engines (pure Python vs QuantLib to 1e-9) | implemented; synthetic-data and real-data test suites |
+| dashboard: twelve sidebar entries (overview; Research: task library / direct chat / research records / lessons; Data & files: data / files; Capability: what it can do / benchmark; System: schedules / cost / settings); three views of research records (all / cases / by question); one detail page for studies, chats, questions and comparisons (result / process / evidence / files / context); direct chat (create + live stream + messages + **history** + todo list + **plan card** + **approval card** + artefact preview + file upload); rename / delete sessions; schedules; cost panel; settings with the endpoint pool; the built-in engine's raw records (folded away at the bottom of "what it can do") | implemented |
 | built-in tasks run with a real model — 13 equity studies and 11 multi-asset studies (option IV surface, covered call & collar, futures CTA, term structure, cointegration pairs, FF3, risk parity, fund style, GARCH targeting, convertible double-low, cross-asset, yield curves), all through the gate | run for real — see [Give it a task](docs/en/tasks.md) |
+| Research benchmark: seven synthetic cases (truth computed independently by reference algorithms; the reference answer passes, the grader's negative cases are all caught); first real-model scores in [Benchmark](docs/bench.md) (Chinese) | implemented; zero-token synthetic cases + real-model runs |
 | **finhack inside the image** (the default image; no host finhack needed): first start creates the own project, data check, real backtests over both the CLI pass-through and the research-tool path, finhack service + dashboard data, one-command compose | verified — `deploy/finhack-image-smoke.sh`; a standalone finhack image is available too (`docker build --target finhack`) |
 | benchmark, steering, endpoint pool, evidence sealing, lessons, by-question view, context telemetry: CLI + API + dashboard | implemented, unit tests and real-browser smoke |
 | MCP stdio server (read-only + launch): real handshake with the official client SDK | implemented and verified |
