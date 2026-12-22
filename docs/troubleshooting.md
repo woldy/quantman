@@ -23,6 +23,7 @@
 | 打开面板是 401，或页面提示「需要访问令牌」 | 宽限期已过（起服 14 天后），或者你自己配了 `server.token` | 在数据根里看令牌：`cat <数据根>/var/server_token`，填进页头；要换一枚用 `helmopc-web token rotate` |
 | 打开面板是 403，写着 `forbidden host` | 用了不在白名单里的域名或 IP 访问（防 DNS 重绑定） | 本机用 `127.0.0.1`；远程访问按[部署](deploy.md)「远程访问」把域名写进 `server.extra_hosts` |
 | 面板能开，一发研究就失败 | 模型端点没配，或者连不上 | `quantman model test`；再看那次研究的 `work/stderr.log` |
+| `quantman model test` 报「连接失败：域名解析不到 …」 | `base_url` 的域名写错，或这台机器 / 容器的 DNS 解析不了它（内网域名常见） | 核对域名拼写；容器里确认 DNS 与网络；要走代理的设 `HTTPS_PROXY`；见[模型端点配置](llm.md)「常见报错」 |
 | 一发研究就 401，`doctor` 的 `llm` 写着「api_key 还是模板里的占位值」 | 照安装页 `cp .env.example .env` 之后没换密钥（`REPLACE_ME` 不是密钥） | 把 `.env` 里的 `HELMOPC_API_KEY` 换成你自己的密钥，`docker compose up -d`；pip 安装用 `quantman model set --preset <预设> --api-key-stdin` |
 | 研究跑了很久不停 | 任务书没写预算，或者预算给得太大 | 任务书里写 `max_turns` / `max_backtests` / `max_tokens`，见[给它任务](tasks.md)；运行中可以在详情页插话或取消 |
 | 回测类工具报「finhack 服务不可达」 | finhack 自带的 HTTP 服务没起，或地址不对 | 在 finhack 项目目录执行 `finhack server run`，见[finhack 环境准备](finhack-environment.md)；地址用 `QUANTMAN_FINHACK_SERVER` 改 |

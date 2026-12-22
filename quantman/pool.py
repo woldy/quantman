@@ -68,12 +68,13 @@ class Endpoint:
 
     def masked(self) -> dict:
         """给接口与页面看的：密钥只留指纹。"""
-        from .llm import mask_url
+        from .llm import mask_key, mask_url
 
         d = asdict(self)
         d["base_url"] = mask_url(d["base_url"])     # 地址里嵌的口令 / 查询参数里的密钥同样只留指纹
-        k = self.api_key
-        d["api_key"] = (k[:3] + "…" + k[-3:]) if len(k) > 10 else ("已设置" if k else "")
+        # 密钥指纹与 ``model show`` / 设置接口是同一个函数（首尾各 4 位，过短的全遮）。此前池里自己拼了一套首尾各 3 位、
+        # 短密钥写「已设置」：同一把钥匙在三处显示三种样子（2026-12-22 文档验证 D3-8）。
+        d["api_key"] = mask_key(self.api_key)
         return d
 
     @property
@@ -367,6 +368,10 @@ def upsert_endpoint(root: Path | None, item: dict, *, keep_key: bool = True) -> 
         new = dict(item)
         if keep_key and not str(new.get("api_key") or "").strip() and old is not None:
             new["api_key"] = old.api_key
+        if new.get("priority") is None:
+            # 没给优先级：更新已有端点保留原值（与密钥同口径），新增的才是 100。此前命令行与接口的缺省都是 100——
+            # 只想改个模型，--priority 5 设好的顺序也被打回 100（2026-12-22 文档验证 D6-06）。
+            new["priority"] = old.priority if old is not None else 100
         items = [new] + [{k: getattr(x, k) for k in _POOL_FIELDS} for x in cur if x.name != name]
         return _save_locked(root, items), old is not None
 

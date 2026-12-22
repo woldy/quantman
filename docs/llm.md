@@ -9,6 +9,9 @@ QuantMan 是 agent：它靠大模型来读任务、调工具、写研报。**装
 
 ## 一条命令搞定
 
+前提：数据根已经建好——先跑过 `quantman init`（见[安装与排错](install.md)）。`model set` 只改数据根里已有的 `config.yaml`，
+不替你建数据根：全新数据根上它退出码 2 并提示先 `init`（`init` 还要写 server 段、任务包与引擎目录，不是建一个配置文件就完事）。
+
 ```bash
 quantman model presets                      # 看内置预设
 quantman model set --preset deepseek --api-key-stdin
@@ -25,6 +28,16 @@ quantman model test                         # 真打一次：列模型 + 一条�
 | `--api-key sk-…` | 直接给。会留在 shell 历史里，只在一次性容器里用。空白值报错退出（退出码 2），不会悄悄清掉原密钥 |
 
 不带任何 `--api-key*` 表示保留原密钥（只改模型时就这么写）；终端可交互时会现场问一次（不回显，留空跳过）。
+
+**改哪项就给哪项，没给的保留配置里现有的值**（`provider / base_url / model` 与密钥同一条规矩）：
+
+```bash
+quantman model set --model deepseek-reasoner            # 只换模型：地址、协议、密钥都是原来的
+quantman model set --preset zhipu --api-key-stdin       # 带 --preset 才是换网关：没给的三项取预设的值
+```
+
+不带 `--preset` 时**不会**拿缺省预设去补没给的项；只有配置里一项端点都没有（全新数据根）时才按缺省预设 `zhipu` 补齐，
+并在输出里写明「哪几项没给、配置里也没有：按缺省预设 zhipu 补的」。
 
 ## 预设
 
@@ -58,6 +71,9 @@ quantman model set --provider openai_compat --base-url https://my-gw.internal/v1
 
 `base_url` 带不带 `/v1` 都认：`openai_compat` 没带会自动补，`anthropic` 带了会自动去掉。
 
+`provider` 只认这两个值（别名 `openai` / `openai-compatible` / `claude` 也认）：`model set --provider` 给别的值退出码 2、配置不动；
+手改进 `config.yaml` 的表外值 `doctor` 判必需项失败——写了也只是把失败推迟到起研究的那一刻（引擎不认这个 provider）。
+
 ## 解析顺序
 
 1. 环境变量 `HELMOPC_PROVIDER / HELMOPC_BASE_URL / HELMOPC_API_KEY / HELMOPC_MODEL`（容器与 CI 走这条）；
@@ -66,14 +82,18 @@ quantman model set --provider openai_compat --base-url https://my-gw.internal/v1
    因为那是别的工具的设置，换机器、换用户就失效。开源部署不该依赖它。
 
 引擎另外还认 `ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN / ANTHROPIC_MODEL`（与 claude CLI 共用），
-QuantMan 把它们当环境层的一部分，命令行与 dashboard 行为一致。
+QuantMan 把它们当环境层的一部分，命令行与 dashboard 行为一致。**只设了这几个变量、环境变量与 `config.yaml` 里都没写
+`provider` 时，按 `anthropic` 协议解析**（打 `{base_url}/v1/messages`、带 `x-api-key`，与回落到 `~/.claude/settings.json`
+那条路是同一个判断）；`model show` 的 provider 一行会标「由 ANTHROPIC_… 推断」。地址其实是 OpenAI 兼容网关的，就同时设
+`HELMOPC_PROVIDER=openai_compat`——环境变量或配置里写了 provider 的一律不推断。
 
 ## dashboard 里配
 
 侧栏「设置 → 模型端点」：选预设自动填三项，密钥框留空表示不改，保存后新起的研究立即生效
 （正在跑的会话沿用旧值）。页面上「测试连接」与 `quantman model test` 打的是同一个请求。
 
-密钥**只写不读**：接口永远只回指纹（`sk-a…mnop`），文件权限 0600。
+密钥**只写不读**：接口永远只回指纹（`sk-a…mnop`：首尾各 4 位，过短的全遮成 `********`；端点池的命令行与接口是同一个指纹），
+文件权限 0600。直接调接口时 `api_key` 不传表示保留原值；只有空白的值回 `400`、文件不动（页面留空不会发这个字段）。
 
 ## 常见报错
 
@@ -83,6 +103,7 @@ QuantMan 把它们当环境层的一部分，命令行与 dashboard 行为一致
 | `HTTP 404` | 地址不对 | OpenAI 兼容一般以 `/v1` 结尾；Anthropic 形态**不要**带 `/v1` |
 | `连接被拒绝` | 服务没起 / 端口错 | 本地 Ollama 默认 11434、vLLM 默认 8000；容器里要用宿主地址而不是 127.0.0.1 |
 | `连接超时` | 网络不通 / 需要代理 | 设 `HTTPS_PROXY`；国内访问 OpenAI、Anthropic 需要出海 |
+| `连接失败：域名解析不到 <域名>` | `base_url` 的域名写错，或这台机器 / 容器的 DNS 解析不了它（内网域名常见） | 核对域名拼写；容器里确认 DNS 与网络；要走代理的设 `HTTPS_PROXY` |
 | `HTTP 429` | 限流或余额不足 | 查账户额度与速率限制；长任务并发别超过 2 |
 | `TLS 失败` | 证书 / 公司网关 | 设 `SSL_CERT_FILE` 或 `HTTPS_PROXY` |
 
@@ -111,6 +132,8 @@ quantman model endpoint-remove --name spare
   `[1302]` / `HTTP 429` 速率限制 → 冷却 10 分钟），就给它记冷却、换下一个**接着同一个会话续跑**；全都在冷却时等到最早恢复
   （`task run --no-wait-endpoints` 可改成直接停下，退出码 4）。
 - 冷却记录在 `var/endpoint_cooldown.json`，每次冷却追加一行到 `var/endpoint_events.jsonl`；dashboard「设置 → 端点池」能看到同样的信息并增删测。
-- 池里端点的密钥只写不读：接口与命令行都只回指纹。
+- 池里端点的密钥只写不读：接口与命令行都只回指纹（与 `model show` 同一套：首尾各 4 位，过短的全遮）。
+- `endpoint-add` 更新已有端点时，没给 `--priority` 保留原优先级（与密钥同一条规矩）；新增的才是 100。接口
+  `POST /api/qm/llm/endpoints` 不传 `priority` 同理。
 
 不做「轮换」（把不同任务分给不同供应商）：QuantMan 的瓶颈是额度与限流，不是并行度。

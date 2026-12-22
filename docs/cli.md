@@ -747,7 +747,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 
 | 子命令 | 说明 |
 |---|---|
-| `endpoint-add` | 往池里新增或更新一个端点（按 name；没给密钥就保留原值） |
+| `endpoint-add` | 往池里新增或更新一个端点（按 name；没给密钥或 --priority 就保留原值） |
 | `endpoint-remove` | 从池里删掉一个端点 |
 | `endpoint-test` | 只测池里的某一个端点（真打一次：列模型 + 一条极短对话） |
 | `endpoints` | 端点池：多个模型端点按优先级排队，被限流的冷却、换下一个续跑 |
@@ -780,8 +780,8 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 | 选项 | 说明 |
 |---|---|
 | `--home <home>` | 数据根 |
-| `--preset <preset>` | 预设名（见 quantman model presets），缺省 zhipu |
-| `--provider <provider>` | openai_compat（多数网关）\| anthropic |
+| `--preset <preset>` | 预设名（见 quantman model presets）：带了它，没给的三项取预设的值；不带时没给的项保留配置里现有的值，配置里一项都没有才用缺省预设 zhipu（输出里会说明） |
+| `--provider <provider>` | openai_compat（多数网关）\| anthropic；别的值报错退出 |
 | `--base-url <base_url>` | 端点地址，OpenAI 兼容一般以 /v1 结尾 |
 | `--model <model>` | 模型名，如 glm-4.6 / deepseek-chat |
 | `--api-key <api_key>` | 密钥（会留在 shell 历史里；更稳妥用 --api-key-stdin）；空白值报错退出（与同组其它选项互斥） |
@@ -810,7 +810,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 
 #### `model endpoint-add`
 
-往池里新增或更新一个端点（按 name；没给密钥就保留原值）
+往池里新增或更新一个端点（按 name；没给密钥或 --priority 就保留原值）
 
 | 选项 | 说明 |
 |---|---|
@@ -820,7 +820,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 | `--provider <provider>` | openai_compat \| anthropic |
 | `--base-url <base_url>` | 端点地址 |
 | `--model <model>` | 模型名 |
-| `--priority <priority>` | 数字小的先用（缺省 100；缺省端点是 1000） |
+| `--priority <priority>` | 数字小的先用（新增的端点缺省 100；更新已有端点而没给时保留原值；缺省端点是 1000） |
 | `--api-key <api_key>` | 密钥（会留在 shell 历史里；更稳妥用 --api-key-stdin）；空白值报错退出（与同组其它选项互斥） |
 | `--api-key-stdin` | 从标准输入读一行密钥（echo 'sk-…' \| quantman model set …；交互终端里会提示粘贴，不回显）；读到空行报错退出（与同组其它选项互斥） |
 | `--api-key-env <api_key_env>` | 从该环境变量读密钥（如 DEEPSEEK_API_KEY），密钥不进命令行（与同组其它选项互斥） |
