@@ -177,13 +177,20 @@ def import_csv(params: dict, cwd: Path) -> dict:
     ex = str(params.get("exchange") or "SSE").upper()
     if kind not in ("daily", "basic") or ex not in EXCHANGES:
         raise LabError("kind 须是 daily / basic，exchange 须是交易所代码")
-    p = read_input(str(params.get("file") or ""), cwd)
+    if not params.get("file"):
+        raise LabError("import 需要 file：tushare 口径的期权 CSV / parquet（daily 至少要有 ts_code、trade_date；"
+                       "basic 至少要有 ts_code、call_put、exercise_price、maturity_date）")
+    p = read_input(str(params["file"]), cwd)
     # 不强制 dtype=str：价格 / 持仓量要保持数值，只有文本列去空白
     df = pd.read_parquet(p) if str(p).endswith(".parquet") else pd.read_csv(p)
     need = ["ts_code", "trade_date"] if kind == "daily" else ["ts_code", "call_put", "exercise_price", "maturity_date"]
     miss = [c for c in need if c not in df.columns]
     if miss:
         raise LabError(f"导入文件缺列 {miss}；tushare 口径的列名见 quantman.data 文档")
+    if not len(df):
+        # 只有表头的文件以前是 rc=0、imported=0，还在数据根落一个空的期权库（status 里多出一个 0 行的文件）——
+        # 十有八九是上游导出没成功，当错误报，不落盘
+        raise LabError(f"导入文件没有数据行（{p.name} 只有表头或为空表）：不写库；{kind} 的必填列是 {need}")
     for c in df.columns:
         if pd.api.types.is_string_dtype(df[c]) or df[c].dtype == object:
             df[c] = df[c].astype(str).str.strip()
@@ -259,9 +266,9 @@ def chain(params: dict, cwd: Path) -> dict:
         market = str(params.get("underlying_market") or "cn_fund")
         tmp = cwd / ".chain_underlying.parquet"
         code = underlying if underlying.endswith((".SH", ".SZ")) else f"{underlying}.SH"
-        rec = kline({"market": market, "codes": [code], "start": start, "end": end,
-                     "columns": ["time", "code", "close"], "out": ".chain_underlying.parquet"}, cwd)
-        if not rec.get("rows") or not tmp.is_file():
+        kl = kline({"market": market, "codes": [code], "start": start, "end": end,
+                    "columns": ["time", "code", "close"], "out": ".chain_underlying.parquet"}, cwd)
+        if not kl.get("rows") or not tmp.is_file():
             raise LabError(f"行情目录里取不到标的 {code} 的收盘价")
         u = pd.read_parquet(tmp)
         tmp.unlink()

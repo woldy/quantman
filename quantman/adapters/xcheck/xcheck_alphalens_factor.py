@@ -1,8 +1,12 @@
 """在装了 alphalens-reloaded 的解释器里跑（QuantMan 自己的环境不装它）：对同一份数据算 IC、分层、秩自相关、换手。
 
-用法：python xcheck_alphalens_factor.py '<spec JSON>'    # spec: {"prices": 路径, "factor": 路径, "lag": L,
-                                                          #       "periods": [1, 5], "quantiles": 5}
+用法：python <这个文件的路径> '<spec JSON 或存着它的文件路径>'
+      spec: {"prices": 路径, "factor": 路径, "lag": L, "periods": [1, 5], "quantiles": 5}
 stdout 最后一行是结果 JSON。``lag=L`` 对应把价格表整体前移 L 行（alphalens 的缺省是 lag=0：按信号日收盘建仓）。
+
+随包分发（pip / wheel 安装形态同样有），由 quantman/adapters/alphalens.py 按路径起子进程调用——所以它只依赖
+alphalens / numpy / pandas，不 import quantman。放在单独的目录里：不带 -P 按路径执行时 sys.path[0] 是脚本所在目录，
+放在 quantman/adapters/ 下会被同目录的 alphalens.py（QuantMan 自己的适配器）抢在真正的 alphalens 包前面。
 """
 from __future__ import annotations
 

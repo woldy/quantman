@@ -79,8 +79,8 @@ finhack 的解释器），每个配方是一个 `run(params, cwd) -> dict` 函�
   （`empyrical.py` / `skfolio.py` / `talib.py`），提供 `available()` / `resolved()` 给 `tools doctor`。
 - **要独立解释器**（quantstats；alphalens 也可以）：`quantman/adapters/quantstats.py` 的解析序是
   `QUANTSTATS_PYTHON` > 数值解释器（装了 quantstats 就用它）；报表由 quantstats 写在工作区里，指标以 JSON 回传。
-  alphalens 是 `ALPHALENS_PYTHON` > 数值解释器，对拍脚本是 `tests/xcheck_alphalens_factor.py`（pip 安装形态不带 `tests/`，
-  所以那一份只能交叉核对到「脚本不在」为止）。
+  alphalens 是 `ALPHALENS_PYTHON` > 数值解释器，对拍脚本 `quantman/adapters/xcheck/xcheck_alphalens_factor.py` 随包分发——
+  pip / wheel 安装形态同样可用（它不 import quantman，按路径在 alphalens 的解释器里跑；单独占一个目录，免得同目录的适配器模块抢在裁判库前面）。
 - **写一个新的裁判**：加 extras（`pyproject.toml`）→ 十来行的适配器 → `quantman/packs/tools.yaml` 登记 → `doctor.LICENSES` 按原文登记 →
   在对应配方的测试里加一条「设了环境变量才跑」的对拍用例 → `docs/libraries.md` 写明版本、许可证、口径差。
   对拍用例必须**先对齐口径再比**：无风险利率是逐期还是年化、标准差是样本还是总体、年化按期数还是按日历天数——

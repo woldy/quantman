@@ -2,6 +2,7 @@
 
 产品工具是 QuantMan 自己的因子诊断；alphalens 只在测试与 `quantman lab factor --json '{"action": "cross_check", …}'`
 里当裁判。解释器：``ALPHALENS_PYTHON`` > 数值解释器（0.5.1 起不再钉 pandas<3，与数值栈同装可行，实测）> None。
+对拍脚本 ``xcheck/xcheck_alphalens_factor.py`` 随包分发——pip / wheel 安装形态没有源码树的 ``tests/``，照样可用。
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from time import monotonic
 
 from ..doctor import NO_BYTECODE_ENV, safe_path_flags
 
-_SCRIPT = Path(__file__).resolve().parent.parent.parent / "tests" / "xcheck_alphalens_factor.py"
+SCRIPT = Path(__file__).resolve().parent / "xcheck" / "xcheck_alphalens_factor.py"
 
 
 def python_bin(explicit: str | None = None) -> str | None:
@@ -46,13 +47,13 @@ def resolved(explicit: str | None = None) -> tuple[bool, str]:
 
 
 def cross_check(spec: dict, *, python: str | None = None, timeout: float = 600.0) -> dict:
-    """在 alphalens 的解释器里对同一份数据算 IC / 分层 / 秩自相关 / 换手（参数同 tests/xcheck_alphalens_factor.py）。"""
+    """在 alphalens 的解释器里对同一份数据算 IC / 分层 / 秩自相关 / 换手（参数见 xcheck/xcheck_alphalens_factor.py）。"""
     py = python_bin(python)
     if not py:
         raise FileNotFoundError("未找到装了 alphalens-reloaded 的解释器：设 ALPHALENS_PYTHON，"
                                 "或在数值解释器里 pip install alphalens-reloaded（可选依赖 [lab-factor]）")
-    if not _SCRIPT.is_file():
-        raise FileNotFoundError(f"对拍脚本不在源码树里（pip 安装形态不带 tests/）：{_SCRIPT}")
+    if not SCRIPT.is_file():
+        raise FileNotFoundError(f"对拍脚本不在安装的包里（安装不完整？重装一次）：{SCRIPT}")
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL") if k in os.environ}
     env.update(NO_BYTECODE_ENV)
     env["MPLBACKEND"] = "Agg"
@@ -64,7 +65,7 @@ def cross_check(spec: dict, *, python: str | None = None, timeout: float = 600.0
         json.dump(spec, fh, ensure_ascii=False)
         spec_path = fh.name
     try:
-        p = subprocess.run([py, *safe_path_flags(py), str(_SCRIPT), spec_path],
+        p = subprocess.run([py, *safe_path_flags(py), str(SCRIPT), spec_path],
                            capture_output=True, text=True, timeout=timeout, check=False, env=env)
     finally:
         os.unlink(spec_path)

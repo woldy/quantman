@@ -111,22 +111,37 @@ quantman data fetch-options --exchanges SSE --start 2015-02-09      # 期权行�
 - `sabr`：Hagan (2002) 隐含波动率公式与最小二乘标定（`beta` 可固定）。
 - `bond`：`ytm` 与 `price` 二选一 → 价格、到期收益率、修正久期、凸性、应计息；python 引擎（ACT/365、到期日付息复利）与
   QuantLib 引擎（中国日历日程）口径一致。
-- `curve`：`bootstrap`（输入当平价）、`nelson_siegel` / `svensson`（输入当零息）、`linear` → 零息、6 个月远期、贴现因子。
+- `curve`：`bootstrap`（输入当**平价**收益率：短端 ≤1 年按单利存款、长端按**年付息**的平价工具解出零息率，节点之间分段线性插值——
+  输出 `note` 写的就是这条；同一列输入换成半年付息的平价工具去 bootstrap，1 年零息是 0.02188 而不是 0.02176，口径先对齐再比）、
+  `nelson_siegel` / `svensson`（输入当零息；`params` 依次是 level / slope / curvature / decay，Svensson 多一对曲率与衰减）→ 零息、
+  6 个月远期、贴现因子；缺省连续复利（`compounding` 可改），线性 / bootstrap 至少 2 个点、参数模型至少 3 个。
 - `payoff`：任意腿的到期损益表与盈亏平衡点。
 
 ### 4.2 资产定价（`asset-pricing`）
 
-`factors_build`（2×3 分组、市值或等权、月末或 6 月末调仓、组内买入持有）、`regress`（Newey-West）、`fama_macbeth`、
-`rolling_beta`、`event_study`（市场模型）、`replicate`（约束最小二乘，载荷可大于 1）、`pairs`（Engle-Granger 协整配对：
-对冲比率、半衰期、z 分数阈值进出的回测，可在 `basket` 里按形成窗的 p 值选对——样本内挑出来的最优对会高估）。财务特征必须按公告日对齐——
-本模块不替你做前视检查，`attestations.json` 里要写清。
+`factors_build`（2×3 分组、市值或等权、月末或 6 月末调仓、组内买入持有）要**长表**：每行一个 date × code，必填 `date` / `code` / `ret` / `mv`，
+特征因子各占一列（HML→`bm`、MOM→`mom`、RMW→`op`、CMA→`inv`），缺哪几列一次报全；每个形成日至少 30 只股票（六组都要有人），
+不够的形成日跳过，一个都不剩才报错。`regress`（Newey-West）、`fama_macbeth`、`rolling_beta`、`event_study`（市场模型）、
+`replicate`（约束最小二乘，载荷可大于 1）。`fama_macbeth` 要**宽表**（日期索引，列 = 各资产收益 + 因子），`factors` 点名因子列、
+`assets` 缺省是其余各列；每个调仓日是一条横截面回归——每只资产先在估计窗（`window`，缺省 252 期）内对因子做带截距 OLS 得到 beta，
+再回归**同一只资产**下一期的收益；进横截面的资产至少 15 只（窗内 ≥80% 的收益、调仓日有下一期收益），一期都凑不出时报错写明
+是资产不够还是样本放不下 `window`。`pairs`（Engle-Granger 协整配对：对冲比率、半衰期、z 分数阈值进出的回测，可在 `basket` 里按
+形成窗的 p 值选对——样本内挑出来的最优对会高估）：输出 `estimation` 写明三个量的估计式——对冲比率是形成窗上对数价格的带截距 OLS 斜率，
+ADF 是形成窗残差的检验（带常数项、`maxlag=1`、AIC 选滞后），半衰期是全样本 Δs 对 s_(t−1) 的 OLS 斜率 b、取 −ln 2 / b；
+`half_life_periods` 为 null 时 `half_life_status` 说明是哪一种（`not_mean_reverting`：b ≥ 0；`undefined`：样本不足或价差为常数）。
+财务特征必须按公告日对齐——本模块不替你做前视检查，`attestations.json` 里要写清。
 
 ### 4.3 组合（`portfolio`）
 
 `optimize`（equal / min_variance / mean_variance / max_sharpe / risk_parity / max_diversification / hrp / black_litterman；
 **尾部风险类** `cvar` / `cdar`（线性规划精确解，β 缺省 0.95）/ `mdd`（启发式：一组 β 的 CDaR 解里挑真实回撤最小的）/
 `robust`（均值不确定下的鲁棒均值方差，`kappa` 是均值错几个标准差）；`max_assets=k` 最多持有 k 只——子集不超过 3000 个时穷举、
-否则按权重裁剪重解，输出写明是哪一种）、`backtest`（走样本外、按换手计成本）、`metrics`、
+否则按权重裁剪重解，输出写明是哪一种；`expected_return_annual` / `expected_sharpe` / `port_vol_annual` / `risk_contributions` /
+`diversification_ratio` 一律按**约束后的最终权重**算，`cardinality.metrics_basis` 写明——`max_assets=1` 时风险贡献只有那一只资产、
+分散比恰为 1）；`black_litterman` 只给 `method` 不够，要另给观点 `bl: {P, Q}`——`P` 是 k×n 的观点矩阵（每行一个观点对各资产的暴露），
+`Q` 是 k 个观点的预期收益（逐期小数；按年化给就加 `"q_annual": true`），`tau` / `omega` / `w_mkt` / `delta` 可省（缺省 0.05 /
+diag(P·τΣ·Pᵀ) / 等权 / 2.5），例：`"bl": {"P": [[1, -1, 0]], "Q": [0.1], "q_annual": true}` 是「第一只比第二只年化多赚 10%」；
+`backtest`（走样本外、按换手计成本）、`metrics`、
 `nested_cv`（嵌套走样本外：参数只在训练窗里靠内层样本外选，报 `optimism_gap` 与不嵌套的对照）。凸问题有 cvxpy 时精确解，否则 SLSQP；
 CVaR / CDaR 是线性规划（cvxpy 或 scipy 的 HiGHS）。输出里的 `tail_risk` 三个数一起看：`cvar`（最差 5% 时期的平均单期损失）、
 `cdar`（最差 5% 时期的平均回撤，**加法口径从峰值算**）、`max_drawdown`（复利净值的最大回撤）。
@@ -138,7 +153,8 @@ CVaR / CDaR 是线性规划（cvxpy 或 scipy 的 HiGHS）。输出里的 `tail_
 
 ### 4.5 期权（`options`）
 
-`status` / `fetch` / `import` 管数据；`chain` 把期权行情、合约表与标的收盘价拼成链（T、隐含波动率、状态）——
+`status` / `fetch` / `import` 管数据（`import` 读 tushare 口径的 CSV / parquet：`daily` 至少要有 `ts_code`、`trade_date`，`basic` 要有
+`ts_code`、`call_put`、`exercise_price`、`maturity_date`；只有表头或 0 行的文件当错误报、不落空的期权库）；`chain` 把期权行情、合约表与标的收盘价拼成链（T、隐含波动率、状态）——
 缺省用**结算价**（与标的收盘同步；收盘价是当日最后一笔成交，可能发生在标的另一个价位上）并以**认沽认购平价反推远期**
 （最平值的 4 对 C / P 的隐含远期中位数，98.6% 的日期–到期月组有解；隐含分红率只做诊断），再按 Black-76 反解隐含波动率。
 50ETF 2015–2026 实测：这套口径下 96.6% 的合约有真解，1.8% 低于无套利下界（多为异常报价），1.6% 贴边界；
@@ -154,7 +170,8 @@ CVaR / CDaR 是线性规划（cvxpy 或 scipy 的 HiGHS）。输出里的 `tail_
 `lag=0` 是 alphalens 的缺省（按 t 日收盘建仓），用 t 日收盘算的因子在 lag=0 下是前视——`summary` 的 `lag_sensitivity`
 会把两者对照，差一个量级就提示核对因子的输入时点。只给 `ret` 列时必须写 `ret_convention=prev|next`，不写就报错。
 IC 是逐日截面 Spearman；分组缺省按值 `qcut`（并列值同组，与 alphalens 一致）；换手看因子秩自相关与头尾组换手；
-`decay` 把因子往前挪 k 期看信息半衰期。装了 alphalens 时 `cross_check` 让它对同一份数据再算一遍——**有缺口的数据上它对不上是口径差**
+`decay` 把因子往前挪 k 期看信息半衰期。装了 alphalens 时 `cross_check` 让它对同一份数据再算一遍（对拍脚本随包分发，pip / wheel
+安装形态同样可用）——**有缺口的数据上它对不上是口径差**
 （alphalens 先对价格 ffill 再取价格比；QuantMan 缺一天即记缺失），输出里的 `gap_cells_by_period` / `ic_daily_max_abs_diff` /
 `likely_cause` 会说明；多期收益逐期复利，无缺口时等于首尾价格比。
 
