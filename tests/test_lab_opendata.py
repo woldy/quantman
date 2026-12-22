@@ -243,3 +243,45 @@ def test_fetch_incremental_only_pulls_what_the_store_lacks(tmp_path, monkeypatch
     assert rec["incremental"] is False and calls and rec["up_to_date"] == 0
     df = pd.read_parquet(tmp_path / "home" / "data" / "open" / "cn_stock" / "1d" / "2024.parquet")
     assert len(df[df["code"] == "600036.SH"]) == 3, "重拉不产生重复行"
+
+
+# ------------------------------------------------------------------ 2026-12-22 净室复查：返回空表也是失败
+def test_fetch_treats_an_empty_table_as_a_failed_lane(tmp_path, monkeypatch):
+    """备用路返回空表（不抛异常）也是失败（D2b-28）：此前 rc=0、errors 为空，只在 per_code 里留一行 rows=0。"""
+    _hub(tmp_path, monkeypatch)
+    calls: list = []
+    _fake_akshare(monkeypatch, calls)
+    mod = sys.modules["akshare"]
+    mod.stock_zh_a_hist_sina = lambda **kw: (calls.append(("sina", kw)), pd.DataFrame())[1]
+    mod.stock_zh_a_hist_em = lambda **kw: (calls.append(("em", kw)), pd.DataFrame())[1]  # 东财这条路回空表、不抛异常
+    mod.futures_main_sina = lambda **kw: (calls.append(("futures", kw)), pd.DataFrame())[1]
+    rec = O.run({"action": "fetch", "market": "cn_stock", "codes": ["600036.SH"], "start": "2024-01-01", "end": "2024-12-31"}, tmp_path)
+    assert rec["rows"] == 0 and rec["errors"] and rec["error"].startswith("全部失败"), "全部代码 0 行：顶层带 error（命令行退出码 1）"
+    assert "两条路都失败" in rec["errors"][0]["error"] and "sina: 返回空表（0 行）" in rec["errors"][0]["error"]
+    assert "em: 返回空表（0 行）" in rec["errors"][0]["error"], "哪条路返回了 0 行要写清"
+    assert [n for n, _ in calls] == ["sina", "em"] and rec["per_code"] == []
+    rec = O.run({"action": "fetch", "market": "cn_future", "codes": ["RB.SHF"], "start": "2024-01-01", "end": "2024-12-31"}, tmp_path)
+    assert "sina: 返回空表（0 行）" in rec["errors"][0]["error"] and "error" in rec
+    assert not (tmp_path / "home" / "data" / "open").exists(), "拿不到数据就不落盘"
+    # 一个代码好、一个代码空：好的照常落盘，空的记进 errors（既有约定：部分失败不中止整次拉取）
+    ok = pd.DataFrame({"date": ["2024-01-02", "2024-01-03"], "open": [10.0, 10.2], "close": [10.1, 10.3],
+                       "high": [10.5, 10.4], "low": [9.9, 10.0], "volume": [1, 1], "amount": [1.0, 1.0]})
+    mod.stock_zh_a_hist_sina = lambda **kw: (calls.append(("sina", kw)), ok if "600036" in str(kw.get("symbol")) else pd.DataFrame())[1]
+    rec = O.run({"action": "fetch", "market": "cn_stock", "codes": ["600036.SH", "000001.SZ"], "start": "2024-01-01", "end": "2024-12-31"}, tmp_path)
+    assert rec["rows"] == 2 and [e["code"] for e in rec["errors"]] == ["000001.SZ"] and "error" not in rec
+
+
+def test_incremental_tail_with_no_new_rows_is_reported_not_failed(tmp_path, monkeypatch):
+    """只拉尾巴（库里最后一天之后）时上游给 0 行是常态（非交易日 / 还没更新）：不记失败，但明写出来——
+    此前 rows: 0、不置一词。整段拉取遇到同样的空表仍然按失败记（见上一条）。"""
+    _hub(tmp_path, monkeypatch)
+    calls: list = []
+    _fake_akshare(monkeypatch, calls)  # 数据源到 2024-01-03 为止
+    _open(tmp_path, "cn_stock", "2024", [10.1, 10.3, 10.4], dates=pd.bdate_range("2024-01-02", periods=3, tz="Asia/Shanghai"),
+          code="600036.SH")
+    rec = O.run({"action": "fetch", "market": "cn_stock", "codes": ["600036.SH"], "start": "2024-01-01", "end": "2024-01-06",
+                 "incremental": True}, tmp_path)
+    assert rec["errors"] == [] and "error" not in rec and rec["rows"] == 0 and rec["up_to_date"] == 0
+    tail = rec["per_code"][0]
+    assert tail["rows"] == 0 and tail["from"] == "2024-01-05" and "没有新数据" in tail["empty"]  # 库里最后一天（01-04）之后
+    assert "sina: 返回空表（0 行）" in tail["empty"] and "em: RuntimeError" in tail["empty"], "新浪答了 0 行；东财限流那一条照抄，不藏"

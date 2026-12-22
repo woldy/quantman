@@ -27,9 +27,19 @@ import pandas as pd
 from . import LabError
 from .marketdata import MARKETS
 
+EMPTY_LANE = "返回空表（0 行）"
+
 
 class UpstreamError(LabError):
-    """上游数据源两条路都失败（限流 / 改名 / 网络）：按代码记进 errors，不让整次拉取作废。"""
+    """上游数据源每条路都失败（限流 / 改名 / 网络 / 返回空表）：按代码记进 errors，不让整次拉取作废。
+
+    ``reasons`` 是每条路各为什么失败——此前一条路「返回空表」被当成成功：代码不存在时 rc=0、errors 为空，
+    只在 per_code 里留一行 rows=0（2026-12-22 净室复查），脚本无从判断失败。
+    """
+
+    def __init__(self, message: str, reasons: tuple[str, ...] = ()):
+        super().__init__(message)
+        self.reasons = tuple(reasons)
 
 
 TZ = {"cn_stock": "Asia/Shanghai", "cn_index": "Asia/Shanghai", "cn_fund": "Asia/Shanghai", "cn_future": "Asia/Shanghai",
@@ -128,10 +138,28 @@ def _by_dates(raw: pd.DataFrame, start: str, end: str, col: str | None = None) -
     return raw[(d >= pd.Timestamp(start)) & (d <= pd.Timestamp(end))]
 
 
+def _pull(lane: str, fn, errors: list[str]):
+    """走一条路：抛异常或返回空表都记进 errors（空表也是失败，不把「0 行」当成功），这条路不通返回 None。"""
+    try:
+        raw = fn()
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"{lane}: {type(e).__name__}: {str(e)[:100]}")
+        return None
+    if raw is None or not len(raw):
+        errors.append(f"{lane}: {EMPTY_LANE}")
+        return None
+    return raw
+
+
+def _all_failed(market: str, code: str, errors: list[str], word: str) -> UpstreamError:
+    return UpstreamError(f"{market} {code}：{word}都失败——" + "；".join(errors), tuple(errors))
+
+
 def _download(market: str, code: str, start: str, end: str, adjust: str) -> tuple[pd.DataFrame, str]:
     """每个市场两条路：新浪优先（不限流、整段历史），东方财富备用（按区间取、会限流）。都失败就如实报。
 
     返回 (原始表, 口径说明)：走的是哪条路、实际的复权是什么（新浪的 ETF / 指数 / 期货不复权，不随请求变）。
+    一条路返回空表（不抛异常）也算这条路失败，接着试下一条——哪条路返回了 0 行写进报错里。
     """
     ak = _ak()
     d0, d1 = start.replace("-", ""), end.replace("-", "")
@@ -140,30 +168,29 @@ def _download(market: str, code: str, start: str, end: str, adjust: str) -> tupl
     if market == "cn_stock":
         for lane, fn in (("sina", lambda: _by_dates(_fn(ak, "stock_zh_a_hist_sina", "stock_zh_a_daily")(symbol=f"sh{c6}" if code.endswith(".SH") or not code.endswith(".SZ") else f"sz{c6}", adjust=adjust), start, end)),
                          ("em", lambda: _fn(ak, "stock_zh_a_hist_em", "stock_zh_a_hist")(symbol=c6, period="daily", start_date=d0, end_date=d1, adjust=adjust))):
-            try:
-                return fn(), f"{lane}·{adjust if (lane == 'em' or market == 'cn_stock') else 'none'}"
-            except Exception as e:  # noqa: BLE001
-                errors.append(f"{lane}: {type(e).__name__}: {str(e)[:100]}")
-        raise UpstreamError(f"{market} {code}：两条路都失败——" + "；".join(errors))
+            raw = _pull(lane, fn, errors)
+            if raw is not None:
+                return raw, f"{lane}·{adjust if (lane == 'em' or market == 'cn_stock') else 'none'}"
+        raise _all_failed(market, code, errors, "两条路")
     elif market == "cn_index":
         for lane, fn in (("sina", lambda: _by_dates(_fn(ak, "index_zh_daily_sina", "stock_zh_index_daily")(symbol=f"sh{c6}" if not c6.startswith(("39", "399")) else f"sz{c6}"), start, end)),
                          ("em", lambda: _fn(ak, "index_zh_hist_em", "index_zh_a_hist")(symbol=c6, period="daily", start_date=d0, end_date=d1))):
-            try:
-                return fn(), f"{lane}·{adjust if (lane == 'em' or market == 'cn_stock') else 'none'}"
-            except Exception as e:  # noqa: BLE001
-                errors.append(f"{lane}: {type(e).__name__}: {str(e)[:100]}")
-        raise UpstreamError(f"{market} {code}：两条路都失败——" + "；".join(errors))
+            raw = _pull(lane, fn, errors)
+            if raw is not None:
+                return raw, f"{lane}·{adjust if (lane == 'em' or market == 'cn_stock') else 'none'}"
+        raise _all_failed(market, code, errors, "两条路")
     elif market == "cn_fund":
         for lane, fn in (("sina", lambda: _by_dates(_fn(ak, "fund_etf_hist_sina")(symbol=f"sh{c6}" if code.endswith(".SH") else f"sz{c6}"), start, end)),
                          ("em", lambda: _fn(ak, "fund_etf_hist_em")(symbol=c6, period="daily", start_date=d0, end_date=d1, adjust=adjust))):
-            try:
-                return fn(), f"{lane}·{adjust if (lane == 'em' or market == 'cn_stock') else 'none'}"
-            except Exception as e:  # noqa: BLE001
-                errors.append(f"{lane}: {type(e).__name__}: {str(e)[:100]}")
-        raise UpstreamError(f"{market} {code}：两条路都失败——" + "；".join(errors))
+            raw = _pull(lane, fn, errors)
+            if raw is not None:
+                return raw, f"{lane}·{adjust if (lane == 'em' or market == 'cn_stock') else 'none'}"
+        raise _all_failed(market, code, errors, "两条路")
     elif market == "cn_future":
-        raw = _fn(ak, "futures_main_sina")(symbol=f"{c6}0")  # 主力连续：整段历史，再按日期筛
-        return _by_dates(raw, start, end), "sina·none"
+        raw = _pull("sina", lambda: _by_dates(_fn(ak, "futures_main_sina")(symbol=f"{c6}0"), start, end), errors)  # 主力连续：整段历史，再按日期筛
+        if raw is None:
+            raise _all_failed(market, code, errors, "这条路")
+        return raw, "sina·none"
     else:
         # 港股 / 美股：akshare 两条路在前，yfinance（非官方）第三
         ak_lanes = {
@@ -176,13 +203,12 @@ def _download(market: str, code: str, start: str, end: str, adjust: str) -> tupl
             raise LabError(f"{market} 没有开源数据接入（{NOT_AVAILABLE.get(market, '未登记')}）；已接入的：{sorted(SOURCES)}")
         lanes = [*ak_lanes[market], ("yfinance", lambda: _via_yfinance(market, code, start, end, adjust))]
         for lane, fn in lanes:
-            try:
-                raw, how = fn()
+            got = _pull(lane, fn, errors)
+            if got is not None:
+                raw, how = got
                 return raw, how if lane == "yfinance" else f"{lane}·{adjust}"
-            except Exception as e:  # noqa: BLE001
-                errors.append(f"{lane}: {type(e).__name__}: {str(e)[:100]}")
         words = {2: "两", 3: "三"}
-        raise UpstreamError(f"{market} {code}：{words.get(len(lanes), str(len(lanes)))}条路都失败——" + "；".join(errors))
+        raise _all_failed(market, code, errors, f"{words.get(len(lanes), str(len(lanes)))}条路")
 
 
 def _normalize(raw: pd.DataFrame, market: str, code: str) -> pd.DataFrame:
@@ -366,6 +392,7 @@ def run(params: dict, __: Path) -> dict:
         for c in codes:
             start_c = start
             backfill = False
+            tail_only = False
             if incremental and syn is None:
                 # 增量：库里这个代码已有数据时，只拉它最后一天之后的日子（下载任务用；已有的日子不重拉）。
                 # 库里最早一天晚于任务起点时缺的不只是尾巴：任务起点到最早一天之间的历史也要补——整段重拉，
@@ -384,17 +411,28 @@ def run(params: dict, __: Path) -> dict:
                         backfill = True
                     else:
                         start_c = max(start, (last + pd.Timedelta(days=1)).strftime("%Y-%m-%d"))
+                        # 只拉尾巴：请求区间就是「库里最后一天之后」。此时上游答 0 行是常态（非交易日、当天还没更新、
+                        # 已停止交易），不记失败——但明写出来，不跟「代码不对」混在一起
+                        tail_only = start_c == (last + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
                         if start_c > end:
                             per.append({"code": c, "rows": 0, "up_to_date": True, "source": "store",
                                         "range": [str(last.date()), str(last.date())], "from": start_c})
                             continue
             try:
                 raw_c, how = _download(market, c, start_c, end, adjust)
-                df = _normalize(raw_c, market, c) if raw_c is not None and len(raw_c) else pd.DataFrame()
+                df = _normalize(raw_c, market, c)
+                if not len(df):  # 路是通的，但归一后一行不剩（收盘价全空）：同样是失败，不当成「0 行」的成功
+                    raise UpstreamError(f"{market} {c}：{how} 返回的表归一后是 0 行（收盘价全空）", (f"{how}: 归一后 0 行",))
                 lanes.append({"code": c, "source": how})
             except LabError as e:  # 上游失败按代码记下；环境问题（没装 akshare 等）直接抛
                 if not isinstance(e, UpstreamError):
                     raise
+                if tail_only and any(r.endswith(EMPTY_LANE) for r in e.reasons):
+                    # 至少有一条路「答了」0 行（不是每条路都出错）：按「区间内没有新数据」记。别的路的异常照抄进说明，不藏
+                    per.append({"code": c, "rows": 0, "from": start_c, "range": None,
+                                "empty": f"上游在 [{start_c}, {end}] 返回 0 行（{'；'.join(e.reasons)}）：区间内没有新数据——"
+                                          "非交易日、数据源还没更新或已停止交易；不是失败，也没有编数据"})
+                    continue
                 errors.append({"code": c, "error": str(e)[:300]})
                 continue
             except Exception as e:  # noqa: BLE001 — 上游网站变动 / 限流：如实报，不编数据
@@ -439,3 +477,11 @@ def run(params: dict, __: Path) -> dict:
             rec["error"] = f"全部失败：{errors[0]['error']}"
         return rec
     raise LabError("action 须是 sources / catalog / fetch")
+
+
+# 每个 action 认的参数名（数值栈入口统一核对，见 quantman.lab.__main__）；新增参数时同步这里
+KNOWN_PARAMS: dict[str, tuple[str, ...]] = {
+    "sources": (),
+    "catalog": (),
+    "fetch": ("market", "codes", "start", "end", "adjust", "incremental"),
+}
