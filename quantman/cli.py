@@ -2,7 +2,7 @@
 
 子命令按用途分组（逐条的帮助与选项见 docs/cli.md——它由 scripts/gen_cli_reference.py 从本文件生成，不手抄）：
 
-- 环境：``doctor`` / ``init`` / ``serve``（``web`` 为别名）/ ``status``
+- 环境：``doctor`` / ``init`` / ``serve``（``web`` 只等于不带参数的 ``serve``）/ ``status``
 - 模型：``model``（端点 show / set / test / presets；端点池 endpoints / endpoint-*）
 - 研究：``research`` / ``task`` / ``gate`` / ``sessions`` / ``cost`` / ``ctx`` / ``archive`` / ``lesson`` / ``bench``
 - 数据与扩展：``data`` / ``lab`` / ``tools`` / ``mcp`` / ``demo`` / ``finhack -- …`` / ``helmopc -- …``
@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -79,7 +80,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--model", help="模型（可填档位别名 sonnet/opus/haiku）")
     p.add_argument("--max-turns", type=int, help="最大轮次")
     p.add_argument("--session-id", help="指定会话 id（缺省新建）")
-    p.add_argument("--resume", help="续跑已有会话")
+    p.add_argument("--resume", help="续跑已有会话：<会话 id>。想法仍要给（这一轮接着做什么）；缺省另起一个工作区，"
+                                    "要回到原来的目录加 --workspace <原工作区>")
     p.add_argument("--workspace", help="指定工作区目录（缺省 <数据根>/research/<时间戳-slug>）")
     p.add_argument("--yolo", action="store_true",
                    help="跳过引擎权限确认（没有平台策略层兜底，后果自负）")
@@ -97,14 +99,15 @@ def build_parser() -> argparse.ArgumentParser:
     k.add_argument("--data", default="",
                    help="按数据依赖筛：open = 只列有开源行情就能跑的任务（quantman data fetch-open 拉日线即可，不需要面板 / 期权库 / 账户网关 / finhack）")
     k.add_argument("--home", help="数据根（任务库在其 tasks/ 下，可自行增删改）")
-    k = ksub.add_parser("show", help="打印任务正文（即下发给研究员的任务书）")
+    k = ksub.add_parser("show", help="打印任务正文（即任务书；不含运行时按领域附进去的已采纳教训——那些看 quantman lesson list）")
     k.add_argument("id", help="任务 id")
     k.add_argument("--home", help="数据根")
     k = ksub.add_parser("run", help="下发任务：以任务正文跑一次研究（旗标同 research）")
     k.add_argument("id", nargs="?", help="任务 id（给了 --request 时可省：id 在请求文件里）")
     k.add_argument("--request", nargs="?", const="", default=None,
                    help="下发端写的请求文件（JSON）：任务 id 与参数都在里面——网页 / MCP 下发时用。"
-                        "不带值时路径取自环境变量 QUANTMAN_LAUNCH_REQUEST；用户写的补充要求不进命令行参数")
+                        "不带值时路径取自环境变量 QUANTMAN_LAUNCH_REQUEST；用户写的补充要求不进命令行参数。"
+                        "文件里的键：task_id（必填）、yolo / resume / max_turns / attempts / timeout / provider / note（可选）")
     k.add_argument("--home", help="数据根")
     k.add_argument("--provider", help="HELMOPC_PROVIDER（测试用 fake；缺省沿用环境）")
     k.add_argument("--model", help="模型（可填档位别名 sonnet/opus/haiku）")
@@ -143,15 +146,15 @@ def build_parser() -> argparse.ArgumentParser:
     g = gsub.add_parser("check", help="检查一个研究工作区（退出码即裁决）")
     g.add_argument("--diagnostics", action="store_true",
                    help="附上警告级诊断（非因果写法 / warm-up 敏感性 / 研究声明：尝试次数、模型、知识截止日）——不参与裁决，但把「已检查过什么」显出来")
-    g.add_argument("research_dir")
-    g.add_argument("--json", action="store_true")
+    g.add_argument("research_dir", help="研究工作区目录（数据根 research/ 下的那个目录，或路径）")
+    g.add_argument("--json", action="store_true", help="输出 JSON")
     g.add_argument("--no-numbers", action="store_true", help="跳过数字溯源门")
     gv = gsub.add_parser("verify", help="对照裁决时封存的哈希复核证据：改了、缺了、数据变过逐个点名（退出码 0 = 一致）")
-    gv.add_argument("research_dir")
-    gv.add_argument("--json", action="store_true")
+    gv.add_argument("research_dir", help="研究工作区目录（数据根 research/ 下的那个目录，或路径）")
+    gv.add_argument("--json", action="store_true", help="输出 JSON")
     gs = gsub.add_parser("seal", help="现在封存证据（哈希写进 work/verdict.json）；门禁通过时会自动封存，这是补封")
-    gs.add_argument("research_dir")
-    gs.add_argument("--json", action="store_true")
+    gs.add_argument("research_dir", help="研究工作区目录（数据根 research/ 下的那个目录，或路径；不存在退出码 2）")
+    gs.add_argument("--json", action="store_true", help="输出 JSON")
 
     p = sub.add_parser("tools", help="外部工具注册表：list / doctor 逐条体检 / custom（声明式自定义工具，数据根 tools.d/*.yaml）")
     tsub = p.add_subparsers(dest="tcmd")
@@ -160,10 +163,10 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--json", action="store_true")
     tc = tsub.add_parser("custom", help="声明式自定义工具：数据根 tools.d/*.yaml 里写了什么、哪些能用、哪些写错了")
     tc.add_argument("--home", help="数据根")
-    tc.add_argument("--json", action="store_true")
+    tc.add_argument("--json", action="store_true", help="输出 JSON")
     d.add_argument("--finhack-bin")
 
-    sub.add_parser("web", help="`serve` 的别名")
+    sub.add_parser("web", help="不带参数的 serve：不认 serve 的 --home / --host / --port，要传参数用 quantman serve")
 
     p = sub.add_parser("sessions", help="跑过哪些研究：结果、轮次、token、工作区（只读）")
     p.add_argument("--home", help="数据根")
@@ -175,7 +178,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--home", help="数据根")
     p.add_argument("--limit", type=int, default=5, help="列最近几次（缺省 5）")
     p.add_argument("--finhack-bin", help="finhack 可执行文件路径（缺省自动探测）")
-    p.add_argument("--finhack-server", default=DEFAULT_FINHACK_SERVER)
+    p.add_argument("--finhack-server", default=DEFAULT_FINHACK_SERVER,
+                   help="finhack HTTP 服务地址（缺省 %(default)s；体检只探测，不发请求以外的任何东西）")
 
     p = sub.add_parser("lab", help="数值栈配方：market-data / pricing / asset-pricing / portfolio / volatility / options"
                                    "（数字员工与脚本走这个入口；研究员侧是同名 Quant* 工具）")
@@ -222,7 +226,8 @@ def build_parser() -> argparse.ArgumentParser:
     au.add_argument("--file", help="长表 CSV / parquet（含 time、code 两列，可选 close / adj_factor）")
     au.add_argument("--source", default="panel", help="panel（面板现取）| file（给 --file）")
     au.add_argument("--home", help="数据根")
-    au.add_argument("--start"), au.add_argument("--end")
+    au.add_argument("--start", help="体检区间的起点（YYYY-MM-DD；不给就整段）")
+    au.add_argument("--end", help="体检区间的终点（YYYY-MM-DD；不给就到数据最后一天）")
     au.add_argument("--dataset", help="体检数据集总目录里的一个（quantman data catalog 的 id，如 open:cn_index、hub:cn_stock），不用再给 --file")
     dc = dsub.add_parser("catalog", help="数据集总目录：开源日线 / 期权 / 数据根 data 下的用户文件 / finhack 数据中枢（只读），"
                                           "外加下载任务与回收站")
@@ -287,11 +292,12 @@ def build_parser() -> argparse.ArgumentParser:
     fl = fsub.add_parser("list", help="检索：关键字、区域、工作区 / 会话、扩展名；按时间 / 大小 / 名字排")
     fl.add_argument("--area", choices=["research", "sessions", "data", "tasks"], help="只看一个区域（缺省全部）")
     fl.add_argument("--q", default="", help="路径里的关键字（不分大小写）")
-    fl.add_argument("--ws", default="", help="只看某个研究工作区 / 会话")
+    fl.add_argument("--ws", default="", help="只看某个研究工作区 / 会话（给 research/ 或 workspace/ 下的完整目录名，不支持前缀）")
     fl.add_argument("--ext", default="", help="扩展名，如 csv")
-    fl.add_argument("--limit", type=int, default=100, help="最多列多少条（缺省 %(default)s）")
+    fl.add_argument("--limit", type=int, default=100, help="最多列多少条（缺省 %(default)s；须为正整数）")
     fl.add_argument("--offset", type=int, default=0, help="跳过前面多少条（翻页用）")
-    fl.add_argument("--sort", choices=["mtime", "size", "name"], default="mtime")
+    fl.add_argument("--sort", choices=["mtime", "size", "name"], default="mtime",
+                    help="排序：mtime 按修改时间（新的在前）/ size 按大小（大的在前）/ name 按文件名（A→Z）")
     fl.add_argument("--json", action="store_true", help="输出 JSON")
     fl.add_argument("--home", help="数据根")
     fu = fsub.add_parser("usage", help="各区域占多少、最大的几个工作区 / 会话与文件")
@@ -836,6 +842,10 @@ def _bench_cmd(args: argparse.Namespace) -> int:
         return 0
     if args.bcmd == "run":
         ids = args.case or []
+        unknown = [i for i in ids if i not in {c.id for c in C.CASES}]
+        if unknown:        # 起跑前就点名：此前 KeyError 直接一段回溯、退出码 1
+            print(f"quantman bench：没有这个用例：{'、'.join(unknown)}（quantman bench list 看有哪些）", file=sys.stderr)
+            return 2
         if args.background:
             st = R.start(ids, root=home, max_turns=args.max_turns, timeout_s=args.timeout)
             print(f"已在后台启动（pid {st['pid']}）：日志 {st['log']}；进度看 quantman bench report，或 dashboard 的「基准」页")
@@ -922,8 +932,10 @@ def _lab_cmd(args: argparse.Namespace) -> int:
         return 1
     print(json.dumps(res.data, ensure_ascii=False, indent=2, default=str))
     if not res.ok:
-        print(f"quantman lab：{res.data.get('error', '未知错误')}（退出码 {res.returncode}，{res.duration_s}s）",
-              file=sys.stderr)
+        # 数值解释器的 124 是「超时被掐」，不是本命令的退出码（本命令恒为 1）——此前写「退出码 124」，与真实退出码对不上
+        why = (f"超过 {args.timeout:g}s 没有出结果，数值解释器已终止" if res.returncode == 124
+               else f"{res.data.get('error', '未知错误')}（数值解释器退出码 {res.returncode}）")
+        print(f"quantman lab：{why}（{res.duration_s}s）；本命令以退出码 1 结束", file=sys.stderr)
         return 1
     return 0
 
@@ -1141,6 +1153,8 @@ def _human(n: object) -> str:
 
 
 KIND_NAMES = {"open": "开源日线", "options": "期权行情", "file": "用户文件", "cache": "缓存", "hub": "数据中枢（只读）"}
+# 这几条只读命令在数据根不存在时必须报错而不是把目录建出来（数值栈那边的配方会 mkdir）
+_DATA_READ_ONLY = ("catalog", "open-status", "options-status")
 
 
 
@@ -1277,12 +1291,19 @@ def _files_cmd(args: argparse.Namespace) -> int:
     from . import fileindex
 
     home = _home(args) or data_root()
+    if args.fcmd is None:      # 此前一路落到取 args.json 的分支，AttributeError 一段回溯
+        print("用法：quantman files list | usage | delete --item <区域> <路径> | restore <编号> | purge <编号> | trash |"
+              " import <文件>（quantman files --help 看各个的参数）", file=sys.stderr)
+        return 2
 
     def emit(rec: object) -> None:
         print(json.dumps(rec, ensure_ascii=False, indent=2, default=str))
 
     try:
         if args.fcmd == "list":
+            if args.limit < 1:
+                print(f"quantman files：--limit 要是正整数（给了 {args.limit}）", file=sys.stderr)
+                return 2
             rec = fileindex.list_files(home, area=args.area, q=args.q, ext=args.ext, ws=args.ws, limit=args.limit,
                                        offset=args.offset, sort=args.sort)
             if args.json:
@@ -1323,8 +1344,14 @@ def _files_cmd(args: argparse.Namespace) -> int:
             print(f"已恢复到 {fileindex.restore(home, args.id)}")
             return 0
         if args.fcmd == "purge":
-            if not args.yes:
-                print(f"（预演）会真的删掉回收站条目 {args.id}，不可恢复；确认就加 --yes")
+            # 条目不存在就直说：此前不存在的条目也「预演会真的删掉」，exit 0
+            row = next((it for it in fileindex.trash_list(home) if it["id"] == args.id), None)
+            if row is None:
+                print(f"quantman files：回收站里没有这个条目：{args.id}（quantman files trash 看有哪些）", file=sys.stderr)
+                return 2
+            if not args.yes and not row.get("legacy"):     # 旧式条目本来就清不掉：交给 purge 报错，别预演
+                print(f"（预演）会真的删掉回收站条目 {args.id}（{row.get('original')}，{_human(row.get('size'))}），不可恢复；"
+                      "确认就加 --yes")
                 return 0
             print(f"已删掉 {args.id}，腾出 {_human(fileindex.purge(home, args.id))}")
             return 0
@@ -1337,7 +1364,11 @@ def _files_cmd(args: argparse.Namespace) -> int:
             if args.json:
                 emit(rec)
             else:
-                print(f"已放进数据区：data/{rec['path']}（{_human(rec['size'])}）；数据集目录里会多一条 file:{rec['path']}")
+                ext = Path(rec["path"]).suffix.lower()
+                tail = (f"；数据集目录里会多一条 file:{rec['path']}" if ext in fileindex.CATALOG_FORMATS
+                        else f"；{ext or '无扩展名'} 不是 CSV / TSV / parquet，不会出现在数据集总目录里"
+                             "（要能 inspect / audit，转成 CSV 或 parquet 再 import）")
+                print(f"已放进数据区：data/{rec['path']}（{_human(rec['size'])}）{tail}")
             return 0
         rows = fileindex.trash_list(home)
         if args.json:
@@ -1357,8 +1388,16 @@ def _files_cmd(args: argparse.Namespace) -> int:
 def _data_cmd(args: argparse.Namespace) -> int:
     """quantman data：期权行情采集 / 导入 / 现状（都经数值解释器执行）。"""
     home = _home(args) or data_root()
+    if args.dcmd is None:      # 此前一路落到取 tushare_conf 的分支，AttributeError 一段回溯
+        print("用法：quantman data <子命令>：catalog / inspect / audit / remove / restore / trash / fetch-open / open-status /"
+              " fetch-options / import-options / options-status / job …（quantman data --help 看各个的参数）", file=sys.stderr)
+        return 2
     if args.dcmd == "job":
         return _data_job_cmd(args)
+    if args.dcmd in _DATA_READ_ONLY and not home.is_dir():
+        # 只读命令不建目录：此前 catalog / open-status / options-status 会顺手把数据根建出来（2026-12-22 净室实测）
+        print(f"quantman data：数据根还不存在：{home}——先 quantman init（只读命令不替你建目录）", file=sys.stderr)
+        return 2
     if getattr(args, "dataset", None):
         return _lab_via_cli("datasets", {"action": "audit", "id": args.dataset}, home, human_error=True)
     if args.dcmd in ("catalog", "inspect", "remove", "restore", "trash"):
@@ -1450,14 +1489,19 @@ def _finhack_passthrough(root: Path | None, finhack_bin: str | None, rest: list[
         proj = fh.ensure_project(root)
         exe = fh.finhack_bin(finhack_bin, root)   # 没显式给就读这个数据根的配置：容器里 finhack 不在 PATH 上
     except fh.FinhackError as e:
+        # 找不到 finhack / 没建 finhack 项目是「环境没到位」，按约定退出码 2（守卫拒绝执行才是 1）
         print(f"quantman finhack：{e}", file=sys.stderr)
-        return 1
+        return 2
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "TZ", "FINHACK_RULE_MODE")
            if k in os.environ}
     env.update(fh.NO_BYTECODE_ENV)   # finhack 源码树只读：不落字节码缓存
     env.setdefault("FINHACK_RULE_MODE", fh.DEFAULT_RULE_MODE)
     cmd = [exe, *argv]
     runs = Path.cwd() / fh.RUNS_DIR if (Path.cwd() / "work").is_dir() else None
+    if runs is None:
+        # 运行记录只落在研究工作区（当前目录下有 work/）；在别处执行此前一声不响地不留记录（文档逐项验证 D9-01）
+        print("[QuantMan] 当前目录不是研究工作区（下面没有 work/）：这次执行不留运行记录——"
+              "在研究工作区目录下执行才会写 work/finhack_runs/", file=sys.stderr)
     t0 = time.monotonic()
     saved = ""
     p = subprocess.Popen(cmd, cwd=str(proj), env=env, stdout=subprocess.PIPE,
@@ -1538,6 +1582,9 @@ def _gate_check(args: argparse.Namespace) -> int:
         from . import evidence
 
         ws = Path(args.research_dir).expanduser()
+        if not ws.is_dir():      # 与 check 同口径：此前 seal 对不存在的目录也「已封存」、退出码 0，还把目录建了出来
+            print(f"quantman gate：研究目录不存在：{ws}", file=sys.stderr)
+            return 2
         if args.gcmd == "seal":
             snap = evidence.seal(ws)
             n = len(snap["files"])
@@ -1681,6 +1728,10 @@ def _task_cmd(args: argparse.Namespace) -> int:
 
 def _task_show_or_run(args: argparse.Namespace, tasks: list, problems: list) -> int:
     """task show / run 的主体。run 走到这里时已经持有该任务的运行锁（见 tasklock）。"""
+    if args.id is None:      # run 既没给 id 也没给 --request：此前报「没有任务 None」
+        print("用法：quantman task run <任务 id> [--yolo] …，或 --request <下发端写的请求文件>（任务 id 在文件里）",
+              file=sys.stderr)
+        return 2
     task = next((t for t in tasks if t.id == args.id), None)
     if task is None:
         print(f"quantman task：没有任务 {args.id!r}（`quantman task list` 看有哪些"
@@ -2051,7 +2102,7 @@ def _tools_cmd(args: argparse.Namespace) -> int:
         statuses = t.doctor(entries, finhack_bin=getattr(args, "finhack_bin", None))
         print(t.to_json(statuses) if args.json else t.render(statuses, show_version=True))
         return t.exit_code(statuses)
-    print("用法：quantman tools list | doctor", file=sys.stderr)
+    print("用法：quantman tools list | doctor | custom", file=sys.stderr)
     return 2
 
 
@@ -2076,6 +2127,27 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as e:
         print(f"[错误] {e}", file=sys.stderr)
         return 2
+
+
+_ENGINE_FAILURE_PATH = "——见 "
+_SECRETISH_RE = re.compile(r"[A-Za-z0-9_\-]{24,}")     # 像密钥 / 令牌的长串：带到终端前打码
+
+
+def _engine_stderr_note(shown: list[str]) -> str:
+    """引擎没产生 result 事件时，把它 stderr 的最后几行带到终端（agent 层已翻出人话原因的不重复）。
+
+    只取最后三条非空行、每条至多 200 字符，像密钥的长串打码——原文完整地留在工作区的 ``work/stderr.log`` 里。
+    路径取自 agent 层自己打印的「[失败] … ——见 <路径>」那一行；取不到就什么都不说。
+    """
+    from .agent import stderr_tail
+
+    path = next((ln.rsplit(_ENGINE_FAILURE_PATH, 1)[1].strip() for ln in shown
+                 if ln.startswith("[失败]") and _ENGINE_FAILURE_PATH in ln), "")
+    if not path:
+        return ""
+    lines = [_SECRETISH_RE.sub("…", ln)[:200] for ln in stderr_tail(Path(path)).splitlines()]
+    lines = [ln.strip() for ln in lines if ln.strip()][-3:]
+    return (f"引擎 stderr 的最后几行（原文见 {path}）：\n  " + "\n  ".join(lines)) if lines else ""
 
 
 def _dispatch(argv: list[str] | None = None) -> int:
@@ -2129,14 +2201,26 @@ def _dispatch(argv: list[str] | None = None) -> int:
         if missing:
             print(f"quantman research：{missing}", file=sys.stderr)
             return 2
+        shown: list[str] = []
+
+        def out(line: object) -> None:
+            shown.append(str(line))
+            print(line)
+
         try:
-            rc, _ = research(args.idea, root=_home(args), workspace=ws, provider=args.provider,
-                             yolo=args.yolo, model=args.model, max_turns=args.max_turns,
-                             session_id=args.session_id, resume=args.resume, grind=not args.no_grind,
-                             timeout_s=args.timeout, task_timeout_s=args.task_timeout)
+            rc, result = research(args.idea, root=_home(args), workspace=ws, provider=args.provider,
+                                  yolo=args.yolo, model=args.model, max_turns=args.max_turns,
+                                  session_id=args.session_id, resume=args.resume, grind=not args.no_grind,
+                                  timeout_s=args.timeout, task_timeout_s=args.task_timeout, out=out)
         except ValueError as e:
             print(f"quantman research：{e}", file=sys.stderr)
             return 2
+        if rc != 0 and not result and not any(x.startswith("[原因]") for x in shown):
+            # 引擎没产生 result 事件、agent 层也没翻出人话原因（端点 401 / 连不上那一类才翻得出）：此前终端上只有
+            # 「引擎退出码 1」，真实原因（如会话 id 已被占用）只躺在 work/stderr.log 里（文档逐项验证 D6-07）
+            note = _engine_stderr_note(shown)
+            if note:
+                print(note, file=sys.stderr)
         return rc
     if args.cmd == "finhack":
         return _finhack_passthrough(_home(args), args.finhack_bin, _strip_dd(args.rest))
