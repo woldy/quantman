@@ -11,14 +11,14 @@
 
 **最省事的安装**：`pip install "quantman[lab,lab-quantlib,open-data]"`（Python 3.11+；方括号里是数值栈、QuantLib 与开源行情接口，不要的去掉）。
 只装核心（不带方括号）也能用——配好模型端点就能对话、能跑研究——但没有数值栈（算不了指标、跑不了 `lab` 配方）、拉不了开源行情、
-生成不了示例行情；缺的时候命令会按你的安装形态提示该装哪一组。要改代码、要改镜像里的东西，用下面的路三 / 路四；
+生成不了示例行情、跑不了研究基准（`bench`）；缺的时候命令会按你的安装形态提示该装哪一组。要改代码、要改镜像里的东西，用下面的路三 / 路四；
 别的渠道出现的同名包不是本项目发布的。
 
 ## 路一：一键脚本（预构建镜像，最省事）
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo
-# 装完打开 http://127.0.0.1:8793；访问令牌与体检结果脚本最后会打印
+# 装完打开 http://127.0.0.1:8793；脚本最后打印访问地址、取访问令牌的命令与体检结果（令牌本身不打印）
 ```
 
 脚本做四件事：检查 docker 与 compose；在 `~/quantman` 放一份 `compose.yaml`（拉 `ghcr.io/woldy/quantman` 的预构建镜像）与 `.env` 模板；
@@ -52,9 +52,9 @@ python3.12 -m venv .venv                                       # 要 Python 3.11
 ```
 
 两处容易让人以为装坏了、其实属预期：没装 finhack 时 `quantman init` 会跳过建 finhack 项目（打一行 ⚠ 提示，退出码 0；
-不想看到提示加 `--skip-finhack`）；`quantman serve` 启动时会把自动生成的访问令牌打到终端（文件是数据根下的 `var/server_token`，
-权限 0600）——本机回环访问在宽限期内不需要令牌，从别的机器访问时按页面提示输入它（宽限期是令牌文件生成后的 14 天；
-结束后本机访问也要令牌：`cat ~/.quantman/var/server_token`）。
+不想看到提示加 `--skip-finhack`）；`quantman serve` 启动时打印的是自动生成的访问令牌**文件的位置**，令牌本身不打到终端——原话是
+「访问令牌已生成：<数据根>/var/server_token（0600；面板要令牌时在本机看它，不在这里打印）」；要看令牌：`cat ~/.quantman/var/server_token`。
+本机回环访问在宽限期内不需要令牌，从别的机器访问时按页面提示输入它（宽限期是令牌文件生成后的 14 天；结束后本机访问也要令牌）。
 
 Windows：`python3.12` → `py -3.12`，`.venv/bin/` → `.venv\Scripts\`。要独立裁判或港美股数据，安装时把 extras 加进同一个方括号
 （`lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf`）。
@@ -136,7 +136,7 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 | `QUANTMAN_FINHACK_MARKET` | 行情目录在容器里的位置（容器） | `/mnt/market` | 没挂这个目录就只告警 |
 | `QUANTMAN_FINHACK_BIN` | finhack 可执行文件 | 自动探测常见的 conda 位置 | 用 `quantman init --finhack-bin` / `doctor --finhack-bin` 指定，写进配置后由它带出 |
 | `QUANTMAN_FINHACK_SERVER` | finhack 自带 HTTP 服务的地址 | `http://127.0.0.1:5000` | 与配置里 `quantman:` 节的 `finhack_server` 同义，环境变量优先；`doctor` 与 `tools doctor` 按同一顺序解析。源码 `main` 装的 finhack `server run` 缺省端口是 `5555`（镜像钉住的 `0.0.3.dev2` 是 `5000`）：`doctor` 在 `5000` 不通时会顺手试 `5555` 并提示 |
-| `HELMOPC_PROVIDER` / `HELMOPC_BASE_URL` / `HELMOPC_API_KEY` / `HELMOPC_MODEL`、`ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN`（或 `ANTHROPIC_API_KEY`）/ `ANTHROPIC_MODEL` | 模型端点 | `config.yaml` 里 `engines.helmopc` 那一节 | 同一个字段 `HELMOPC_*` 优先（`LOADN_` 前缀是旧名，同样认）；`ANTHROPIC_*` 是与 claude CLI 共用的名字，引擎也认、同样盖过配置。解析顺序见[模型端点配置](llm.md#解析顺序) |
+| `HELMOPC_PROVIDER` / `HELMOPC_BASE_URL` / `HELMOPC_API_KEY` / `HELMOPC_MODEL`、`ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN`（或 `ANTHROPIC_API_KEY`）/ `ANTHROPIC_MODEL` | 模型端点 | `config.yaml` 里 `engines.helmopc` 那一节 | 同一个字段 `HELMOPC_*` 优先（`LOADN_` 前缀是旧名，同样认）；`ANTHROPIC_*` 是与 claude CLI 共用的名字，引擎也认、同样盖过配置。容器写在 `.env`；源码安装用 `quantman model set`。解析顺序见[模型端点配置](llm.md#解析顺序) |
 | `QUANTMAN_MARKET` | 行情目录（只读） | 数据根里 `quantman init` 建的挂接点；没有挂接点时按配置里的 `finhack_market_readonly` | 指到不存在的路径＝「这台机器没有数据中枢」，行情改读开源数据 |
 | `QUANTMAN_DB` | 数据中枢的 sqlite（只读） | `<数据中枢>/db/tushare.sqlite` | 要单独指定一个库文件时用 |
 | `QUANTMAN_PANEL` | 面板目录（只读，私有数据） | 数据根里的挂接点 | 面板不属于开源发布；没有它，面板类任务跑不了 |
@@ -155,8 +155,8 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 | `ALPHALENS_PYTHON` / `QUANTSTATS_PYTHON` / `QLIB_PYTHON` | 对拍库、qlib 所在的解释器 | 自动探测 | 见 [工具接入](tool-integration.md) |
 | `HELMOPC_ENGINE_BIN` | 引擎可执行文件 | `PATH` 上的 `helmopc`（旧命令名 `loadn` 也认） | 换一份引擎时才需要 |
 | `HELMOPC_TASK_TIMEOUT_S` | 子代理的超时秒数 | 引擎缺省（3600） | 另有两个更高优先级的入口，见 [给它任务](tasks.md) |
-| `HELMOPC_PROVIDER` / `HELMOPC_BASE_URL` / `HELMOPC_API_KEY` / `HELMOPC_MODEL` | 模型端点 | 无 | 容器写在 `.env`；源码安装用 `quantman model set`，见 [模型端点配置](llm.md)。v0.1.0 的旧名 `LOADN_*` 在上游 v1.0 之前也认 |
-
+| `FINHACK_RULE_MODE` | finhack 回测按哪套撮合规则（传给 finhack 子进程） | 研究工具发起的回测由 QuantMan 注入 `versioned`（按模拟当日有效的规则版本撮合） | 研究门禁要求这一口径；`quantman finhack -- …` 命令行透传时，设了就原样带过去，不设用 finhack 自己的缺省——运行记录如实写下当时的环境 |
+| `HELMOPC_SPEC` / `FINHACK_REF` | 构建参数：镜像里装哪个 HelmOPC、取 finhack 的哪个提交（容器构建） | `helmopc[webui]>=0.9.4,<0.10` / 钉住的上游提交 | 写进 `.env` 再 `docker compose build`；到不了 PyPI / GitHub 时指到本地源码包，见排错「`docker compose build` 拉不到东西」 |
 | `QUANTMAN_UNIT` | 线上目录合并后自动重启时操作的服务单元（`deploy/restart-online.sh`） | `quantman.service` | 只在钩子脚本里读；怎么挂见[部署](deploy.md) |
 | `QUANTMAN_SERVER_TOKEN` | 自动重启后核对健康用的访问令牌文件 | `~/.quantman/var/server_token` | 只读文件、不打印；读不到就不重启（重启之后没法核对） |
 | `QUANTMAN_TRUST_PROXY` | 经反向代理访问时，按请求头 `X-Forwarded-For` 判定访问来源 | 不设：按连接的对端地址算 | 转发器在同一台机器上、会带这个头时才设（任何非空值）；不设时控制面只看得到代理的回环地址，分不出本机与外网 |
@@ -229,7 +229,8 @@ Ubuntu 22.04 自带的是 3.10，`python3.12` 找不到时先装：`sudo add-apt
 面板与行情是符号链接只读挂接：Windows 要开发者模式或管理员权限；创建不了就只是告警，配置里仍写源路径，agent 可以用 `--panel` 指定绝对路径。
 
 **端口被占**
-`8793`（dashboard）或 `5000`（finhack 服务）被占时在 `.env` 里写 `QUANTMAN_PORT=18793` / `FINHACK_HOST_PORT=15000`。
+`8793`（dashboard）被占时在 `.env` 里写 `QUANTMAN_PORT=18793`。finhack 服务只在容器网络内的 `5000` 监听、不往宿主发布，
+宿主的 5000 被占与它无关；`FINHACK_HOST_PORT` 只在单独部署 finhack 镜像时适用（见[部署](deploy.md#独立-finhack-镜像)）。
 
 **远程访问要令牌**
 容器内服务监听 `0.0.0.0`，非回环地址强制要访问令牌：`docker compose exec quantman cat /data/var/server_token`；
