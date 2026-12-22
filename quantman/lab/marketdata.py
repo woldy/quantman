@@ -779,7 +779,8 @@ def _audit(params: dict, cwd: Path) -> dict:
 
 def _jump(params: dict) -> float:
     """单日涨跌幅阈值（小数）：``jump`` 不给按 50%——A 股涨跌停最宽 30%、ETF 20%，超过它只可能是坏点或未复权的公司行为。"""
+    v = params.get("jump")
     try:
-        return float(params.get("jump") if params.get("jump") is not None else 0.5)
+        return float(0.5 if v is None else v)
     except (TypeError, ValueError) as e:
-        raise LabError(f"jump 须是正数（单日涨跌幅阈值，小数，如 0.5）：{params.get('jump')!r}") from e
+        raise LabError(f"jump 须是正数（单日涨跌幅阈值，小数，如 0.5）：{v!r}") from e

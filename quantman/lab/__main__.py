@@ -20,6 +20,7 @@ import math
 import sys
 import traceback
 from pathlib import Path
+from typing import Any
 
 RECIPES = {
     "market-data": "quantman.lab.marketdata",
@@ -55,7 +56,7 @@ def unknown_params(mod, params: dict) -> list[str]:
     return sorted(k for k in params if k != "action" and k not in table[action])
 
 
-def _finite_only(data, lost: list[str], path: str = "") -> object:
+def _finite_only(data: Any, lost: list[str], path: str = "") -> Any:
     """把不是有限数的浮点（NaN / ±Infinity）换成 None，并记下位置（``a.b[2]`` 这种路径与它原来的写法）。"""
     if isinstance(data, dict):
         return {str(k): _finite_only(v, lost, f"{path}.{k}" if path else str(k)) for k, v in data.items()}
@@ -71,7 +72,7 @@ def _dump(data: dict) -> str:
     """结果 → 严格 JSON 文本。先按原来的规则落成纯 JSON 类型（numpy 标量、时间戳经 default=str 变字符串），
     再把非有限数换成 null，最后 ``allow_nan=False`` 兜底——真漏了一个也只会在这里抛错，不会吐出 NaN 字面量。"""
     lost: list[str] = []
-    plain = _finite_only(json.loads(json.dumps(data, ensure_ascii=False, default=str)), lost)
+    plain: dict[str, Any] = _finite_only(json.loads(json.dumps(data, ensure_ascii=False, default=str)), lost)
     if lost:
         plain["non_finite"] = {
             "values": lost,
