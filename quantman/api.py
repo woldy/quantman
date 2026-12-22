@@ -72,7 +72,7 @@ class LLMRequest(BaseModel):
     provider: str | None = None
     base_url: str | None = None
     model: str | None = None
-    api_key: str | None = None      # 不传 = 保留原值；传空串 = 清空
+    api_key: str | None = None      # 不传 = 保留原值；只有空白的拒掉（400），与命令行同口径
 
 
 @router.get("/llm")
@@ -86,10 +86,14 @@ def llm_config() -> dict[str, Any]:
 
 @router.post("/llm")
 def llm_set(body: LLMRequest) -> dict[str, Any]:
-    """写入模型端点（落 config.yaml，0600）。写完要重启控制面才生效于已存在的会话。"""
+    """写入模型端点（落 config.yaml，0600）。没传的字段保留原值；只有空白的 api_key 回 400（要保留原密钥就不要传这个字段，
+    文件没有改动），provider 只认 openai_compat / anthropic（表外取值回 400）。写完要重启控制面才生效于已存在的会话。"""
     from .bootstrap import ConfigLockBusy
     from .llm import set_config
 
+    if body.api_key is not None and not body.api_key.strip():
+        # 与命令行（退出码 2）、端点池接口（400）同口径。此前 200 + saved: true 并把原密钥清空（2026-12-22 文档验证 D3-3）。
+        raise HTTPException(status_code=400, detail="api_key 只有空白：要保留原密钥就不要传这个字段；文件没有改动")
     try:
         cfg = set_config(provider=body.provider, base_url=body.base_url,
                          api_key=body.api_key, model=body.model)
@@ -97,6 +101,8 @@ def llm_set(body: LLMRequest) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail=str(e)) from None
     except ConfigLockBusy as e:
         raise HTTPException(status_code=503, detail=str(e)) from None
+    except ValueError as e:      # provider 是表外取值、config.yaml 语法坏了——文件没有改动
+        raise HTTPException(status_code=400, detail=str(e)) from None
     return {**cfg.to_dict(), "saved": True,
             "note": "已写入 config.yaml；新起的研究会立即生效，正在跑的会话沿用旧值"}
 
@@ -119,7 +125,7 @@ class EndpointRequest(BaseModel):
     base_url: str = ""
     model: str
     api_key: str | None = None      # 不传 = 已有同名端点保留原密钥；新端点则为空
-    priority: int = 100
+    priority: int | None = None     # 不传 = 已有同名端点保留原优先级；新端点则 100
 
 
 def _pool_view() -> dict[str, Any]:
@@ -146,7 +152,8 @@ def llm_pool() -> dict[str, Any]:
 
 @router.post("/llm/endpoints")
 def llm_endpoint_put(body: EndpointRequest) -> dict[str, Any]:
-    """新增或更新池里的一个端点（按 name）。没传 api_key 时，已有同名端点保留原密钥；只有空白的密钥拒掉（与命令行同口径）。
+    """新增或更新池里的一个端点（按 name）。没传 api_key / priority 时，已有同名端点保留原密钥与原优先级（新端点的优先级是 100）；
+    只有空白的密钥拒掉（与命令行同口径）。
     「读出整池 → 换这一个 → 整池写回」在 pool.upsert_endpoint 里整段上锁：并发新增不丢端点、不写坏 config.yaml。"""
     from . import pool as pool_mod
     from .bootstrap import ConfigLockBusy
