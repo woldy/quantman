@@ -113,7 +113,8 @@ def test_job_lifecycle_over_http(client, monkeypatch):
     assert client.post("/api/qm/data-jobs", json={**JOB, "cadence": "daily"}).status_code == 400, "缺 at"
     assert client.post("/api/qm/data-jobs", json={"source": "open"}).status_code == 400, "缺 id"
     listed = client.get("/api/qm/data-jobs").json()["jobs"]
-    assert listed[0]["id"] == "idx" and listed[0]["due"] is True and listed[0]["last"] is None
+    # 新建的定时任务到它的第一个应跑时刻才算到期（创建之前的那个应跑时刻不算它欠的）：due 为 False，也还没跑过
+    assert listed[0]["id"] == "idx" and listed[0]["due"] is False and listed[0]["last"] is None
     r = client.patch("/api/qm/data-jobs/idx", json={"codes": ["000300.SH", "000905.SH"], "title": "指数"})
     assert r.status_code == 200 and r.json()["job"]["codes"] == ["000300.SH", "000905.SH"]
     assert client.patch("/api/qm/data-jobs/idx", json={"id": "other", "title": "x"}).json()["job"]["id"] == "idx", "id 不动"
