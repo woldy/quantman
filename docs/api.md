@@ -24,7 +24,7 @@ QuantMan 自有的 HTTP 接口都挂在控制面的 `/api/qm/` 下，给 dashboa
     `[{"type", "loc", "msg", "input"}]`（`msg` 是英文）。
   - 鉴权层与路由层的拒绝不带 `detail`：`401` / `403` 是 `{"error": "<代号>", "hint": "<怎么办>"}`（`hint` 可缺），
     找不到路由的 `404` 是 `{"error": "not found"}`，方法不对是 `405`（`{"detail": "Method Not Allowed"}`）。
-- **密钥类字段只返回指纹**：模型密钥是首尾各 4 位，端点池里是首尾各 3 位；地址里嵌的凭证（`https://user:口令@host`）同样只留指纹。
+- **密钥类字段只返回指纹**：模型密钥与端点池里的密钥都是首尾各 4 位（过短的全遮成 `********`）；地址里嵌的凭证（`https://user:口令@host`）同样只留指纹。
 - 时间是带时区的 ISO 8601（`+0800` 或 `+00:00`）。
 
 ## 示例
@@ -35,7 +35,7 @@ QuantMan 自有的 HTTP 接口都挂在控制面的 `/api/qm/` 下，给 dashboa
 curl -s -H "Authorization: Bearer <访问令牌>" http://127.0.0.1:8793/api/qm/runs | python3 -m json.tool | head -n 40
 ```
 
-改模型端点但不换密钥（`api_key` 不传 = 保留原值；传空串才是清空）：
+改模型端点但不换密钥（`api_key` 不传 = 保留原值；只有空白的 `api_key` 回 `400`、文件不动）：
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer <访问令牌>" -H "Content-Type: application/json" \
@@ -88,8 +88,8 @@ curl -s -X POST -H "Authorization: Bearer <访问令牌>" http://127.0.0.1:8793/
 | POST | `/api/qm/lessons` | 往教训库加一条（一句话、触发条件、证据）；写不进去返回 400 并说明原因。带 `evidence` 时每一项都要是 `source_run` 工作区里真实存在的相对路径（如 `artifacts/report.md`），那次研究也要存在，否则 400。 | `body! {lesson:str, domain:str, trigger:str='', evidence:list[str] \| None?, source_run:str='', body:str=''}` | 201 |
 | POST | `/api/qm/lessons/{lesson_id}/status` | 改一条教训的状态（采纳 / 驳回）；没有这条教训或状态值不认识时返回 4xx 并说明原因。 | `body! {status:str}` | 200 |
 | GET | `/api/qm/llm` | 当前生效的模型端点（密钥只给指纹）。dashboard「设置」页与命令行 `quantman model show` 同一份。 | `—` | 200 |
-| POST | `/api/qm/llm` | 写入模型端点（落 config.yaml，0600）。写完要重启控制面才生效于已存在的会话。 | `body! {provider:str \| None?, base_url:str \| None?, model:str \| None?, api_key:str \| None?}` | 200 |
-| POST | `/api/qm/llm/endpoints` | 新增或更新池里的一个端点（按 name）。没传 api_key 时，已有同名端点保留原密钥；只有空白的密钥拒掉（与命令行同口径）。 「读出整池 → 换这一个 → 整池写回」在 pool.upsert_endpoint 里整段上锁：并发新增不丢端点、不写坏 config.yaml。 | `body! {name:str, provider:str, base_url:str='', model:str, api_key:str \| None?, priority:int=100}` | 200 |
+| POST | `/api/qm/llm` | 写入模型端点（落 config.yaml，0600）。没传的字段保留原值；只有空白的 api_key 回 400（要保留原密钥就不要传这个字段， 文件没有改动），provider 只认 openai_compat / anthropic（表外取值回 400）。写完要重启控制面才生效于已存在的会话。 | `body! {provider:str \| None?, base_url:str \| None?, model:str \| None?, api_key:str \| None?}` | 200 |
+| POST | `/api/qm/llm/endpoints` | 新增或更新池里的一个端点（按 name）。没传 api_key / priority 时，已有同名端点保留原密钥与原优先级（新端点的优先级是 100）； 只有空白的密钥拒掉（与命令行同口径）。 「读出整池 → 换这一个 → 整池写回」在 pool.upsert_endpoint 里整段上锁：并发新增不丢端点、不写坏 config.yaml。 | `body! {name:str, provider:str, base_url:str='', model:str, api_key:str \| None?, priority:int \| None?}` | 200 |
 | DELETE | `/api/qm/llm/endpoints/{name}` | 从池里删掉一个端点（池里没有这个名字时 removed 为空，文件不动）。删了之后至少还会剩下缺省端点（engines.loadn） 或环境变量那个。 | `—` | 200 |
 | POST | `/api/qm/llm/endpoints/{name}/test` | 只测池里的某一个端点（真打一次：列模型 + 一条极短对话）。 | `—` | 200 |
 | GET | `/api/qm/llm/pool` | 端点池现状：每个端点是否可用、还要冷却多久、最近二十条冷却事件。密钥只给指纹。 | `—` | 200 |
