@@ -33,7 +33,7 @@ CSV / parquet（缓存也会列出来，标成「缓存」）。每个数据集�
 这一段是**只读**的：没有删除按钮，命令行与接口也都拒绝——新数据由数据中枢自己生产，QuantMan 不采集、不同步。
 
 数据中枢不是一类要「同步」的数据源：finhack 在 QuantMan 里就是一个配置项。`quantman init --finhack-market <目录>` 把行情目录
-只读挂进自建的 finhack 项目并写进 `config.yaml` 的 `finhack_market_readonly`，之后回测、行情工具、这张总目录看到的都是同一份数据
+只读挂进自建的 finhack 项目并写进 `config.yaml` 的 `finhack_market_readonly`（没装 finhack 时不挂也不写，`init` 会说明原因；装好后重跑同一条命令），之后回测、行情工具、这张总目录看到的都是同一份数据
 （找不到挂接点时就按配置项找）。逐市场读「最新一年分片」的结果按分片签名缓存在数据根 `var/cache/`，界面轮询目录时不会反复读；
 分钟线一年上亿行，目录里只给它的分片概况（年份、行数、大小），不加载数据。
 

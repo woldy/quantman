@@ -1,5 +1,8 @@
 # 版本兼容矩阵
 
+「已验证版本」是发布与持续集成按仓库 [`constraints.txt`](../constraints.txt) 钉住安装得到的版本（`pip install -c constraints.txt …`）。
+不带 constraints 直接装会解析到更新的小版本（2026-12-22 净室容器实测：cvxpy 1.10.0、pyarrow 27.0.0、akshare 1.20.88），那一组不在本表的验证范围内。
+
 | 组件 | 已验证版本 | 最低要求 | 许可证 | 说明 |
 |---|---|---|---|---|
 | QuantMan | 0.1.4 | — | GPL-3.0-or-later | 本表对应提交见 CHANGELOG |
@@ -10,10 +13,10 @@
 | Node（仅构建 dashboard） | 22.21 | 20.19 | MIT（Node 本身） | Vite 8 的要求 |
 | qlib | pyqlib 0.9.7（源码检出环境里端到端实测；容器内与发布 wheel 未验证） | — | **MIT（干净）** | 可选；适配器 `quantman.adapters.qlib`，未安装时 `quantman tools doctor` 告警；样例见 `examples/qlib/` |
 | unitrader | MCP 服务脚本（unitrader 检出里的 `mcp/server.py`） | — | 内部（不随发布提供） | 只读工具面，没配置时工具如实报不可用；`UNITRADER_MCP_TRADE=1` 会被判违规 |
-| **akshare** | 1.20.78 | ≥1.14 | MIT（干净） | 可选依赖 `[open-data]`；A 股 / 指数 / ETF / 期货的开源数据来源 |
-| **yfinance** | 1.8.0 | ≥0.2.40 | Apache-2.0（干净；非官方接口） | 可选依赖 `[open-data-yf]`；港美股的第三条路，开发机上实测不通 |
-| **numpy / pandas / scipy / statsmodels / arch / cvxpy / pyarrow / QuantLib** | 2.5.5 / 3.1.2 / 1.18.1 / 0.15.0 / 9.0.0 / 1.9.4 / 26.0.1 / 1.44 | 见 `[lab]` extras | **BSD / Apache / NCSA（均干净）** | 数值栈，可选依赖 |
-| **alphalens-reloaded / empyrical-reloaded / quantstats / skfolio / TA-Lib** | 0.5.1 / 0.7.3 / 0.0.86 / 1.17.1 / 0.8.4 | 见各自 extras | **Apache-2.0 / BSD-3 / BSD-2（均干净）** | 独立裁判，可选依赖 `[lab-factor]` `[lab-perf]` `[lab-portfolio]` `[lab-talib]`；都能与 pandas 3.1 同装（实测） |
+| **akshare** | 1.20.81 | ≥1.14 | MIT（干净） | 可选依赖 `[open-data]`；A 股 / 指数 / ETF / 期货的开源数据来源 |
+| **yfinance** | 1.9.0 | ≥0.2.40 | Apache-2.0（干净；非官方接口） | 可选依赖 `[open-data-yf]`；港美股的第三条路，开发机上实测不通 |
+| **numpy / pandas / scipy / statsmodels / arch / cvxpy / pyarrow / QuantLib** | 2.5.5 / 3.1.2 / 1.18.1 / 0.15.0 / 9.0.0 / 1.9.4 / 26.0.1 / 1.44.1 | 见 `[lab]` extras | **BSD / Apache / NCSA（均干净）** | 数值栈，可选依赖 |
+| **alphalens-reloaded / empyrical-reloaded / quantstats / skfolio / TA-Lib** | 0.5.1 / 0.7.3 / 0.0.86 / 1.17.11 / 0.8.4 | 见各自 extras | **Apache-2.0 / BSD-3 / BSD-2（均干净）** | 独立裁判，可选依赖 `[lab-factor]` `[lab-perf]` `[lab-portfolio]` `[lab-talib]`；都能与 pandas 3.1 同装（实测） |
 
 ## 第三方许可证：哪些能商用、哪些不能
 
@@ -57,12 +60,16 @@ QuantMan 是 GPL-3.0-or-later：GPL 类库在许可证上兼容，但产品口�
 
 ## 已知的上游缺口
 
-- **pip 安装的引擎不带行为类资产**：源码树里 `prompts/` 与 `profiles/` 在仓库根，发布构建时才拷进包；
-  直接 `pip install` 得到的 `helmopc_webui` 没有这两个目录，建会话会 `IndexError`。QuantMan 的绕行是在数据根
-  自带这些文件（`quantman/packs/prompts/`、`quantman/packs/profiles/`）。上游修复后可删。
+- **引擎的行为类资产（历史说明，支持范围内已不成立）**：更早的 wheel 里 `prompts/` 与 `profiles/` 只在源码树、发布构建时才拷进包，
+  直接 `pip install` 得到的 `helmopc_webui` 没有这两个目录，建会话会 `IndexError`。上表支持范围 `>= 0.9.4` 内实测都带（0.9.4 与 0.9.21：
+  `helmopc_webui/prompts/` 1 个文件、`helmopc_webui/profiles/` 6 个）。QuantMan 仍在数据根自带一份（`quantman/packs/prompts/`、
+  `quantman/packs/profiles/`，`init` 复制到数据根的 `prompts/`、`profiles/`）作兜底，不影响现在的安装。
 - **引擎自己的测试在本平台的会话环境里会出假红**：会话注入的 `HELMOPC_*` 变量会改变引擎行为，跑它的测试请用
   `env -i` 的最小环境。
 
 ## dashboard 接实时流要注意
 
-控制面的 SSE（`/api/sessions/{sid}/events`）在线 turn 用的是平台自己合成的平台事件：`turn_queued`、`turn_started`、`text`（增量文本）、`tool`、`thinking`、`turn_done`；只有历史回放才可能是引擎 stream-json 的 `assistant` / `user` / `result`。订阅端的事件名清单在 `web/src/api.ts`，端到端用例是 `web/e2e/ui_smoke.py`。
+控制面的 SSE（`/api/sessions/{sid}/events`）在线 turn 用的是平台自己合成的平台事件：会话生命周期 `turn_queued`、`turn_started`、
+`turn_done`、`turn_error`、`turn_stopped`、`turn_deleted`，内容 `text`（增量文本）、`thinking`、`tool_use`、`tool_result`（工具调用是
+`tool_use`，**不是** stream-json 的 `tool`），以及 `todos`、`files`、`steer`、`approval`、`plan` 等；只有历史回放才可能是引擎
+stream-json 的 `assistant` / `user` / `result`。订阅端的完整事件名清单在 `web/src/api.ts` 的 `EVENT_TYPES`，端到端用例是 `web/e2e/ui_smoke.py`。

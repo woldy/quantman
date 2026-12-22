@@ -164,8 +164,20 @@ PLACEHOLDER_KEYS = frozenset({"replace_me", "replace-me", "your_api_key", "your-
                               "填你的密钥", "在这里填密钥", "your token"})
 
 
+# 尖括号包住、里面是「你的 / 密钥 / key / token」一类说明字样的：文档示例与各家模板的占位符都这么写（``<你的密钥>``、``<API_KEY>``）
+_PLACEHOLDER_WORDS = ("你的", "密钥", "key", "token")
+
+
 def is_placeholder_key(key: str) -> bool:
-    k = (key or "").strip().strip("<>").strip().strip("\"'").lower().replace(" ", "_")
+    raw = (key or "").strip().strip("\"'")
+    # 2026-12-22 文档验证 D8-07：配置示例里的 ``<你的密钥>`` 此前不算占位值——照抄示例的人 doctor 照样 ✓，
+    # ``--online`` / ``model test`` 才报 latin-1 编码错。裸的 key / token 字样（monkey…、token-v1-…）是真密钥里常见的片段，不认；
+    # 中文只会出现在说明文字里，真密钥是 ASCII
+    if raw.startswith("<") and raw.endswith(">") and any(w in raw[1:-1].lower() for w in _PLACEHOLDER_WORDS):
+        return True
+    if "你的" in raw or "密钥" in raw:
+        return True
+    k = raw.strip("<>").strip().strip("\"'").lower().replace(" ", "_")
     if k in PLACEHOLDER_KEYS:
         return True
     # sk-xxx / sk-xxxx 一类（至少三个占位字符）；sk-x 这种测试里随手写的短密钥不算
@@ -730,6 +742,12 @@ def test_endpoint(cfg: LLMConfig | None = None, *, timeout: float = TEST_TIMEOUT
         return TestResult(False, "fail", "base_url 为空", hint="quantman model set --base-url https://…/v1")
     if not cfg.model:
         return TestResult(False, "fail", "model 为空", hint="quantman model set --model <模型名>")
+    if cfg.api_key and not cfg.api_key.isascii():
+        # 请求头只能放 latin-1：此前回的是「连接失败：'latin-1' codec can't encode … ordinal not in range(256)」——
+        # 像网络问题，其实是密钥粘错了 / 占位符没换（2026-12-22 文档验证 D8-07）。不发请求，直接说清
+        return TestResult(False, "fail", "密钥里有非 ASCII 字符：多半是粘错了",
+                          hint="api_key 只能是网关给的那一串（字母、数字、- 与 _）；示例里的 <你的密钥> 是占位符，"
+                               "换成自己的密钥（quantman model set --api-key-stdin）")
     provider = cfg.provider or (ANTHROPIC if "anthropic" in cfg.base_url else OPENAI_COMPAT)
     headers = {"Content-Type": "application/json", "User-Agent": "quantman-model-test"}
     if provider == ANTHROPIC:

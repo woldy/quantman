@@ -268,7 +268,8 @@ def test_qm_health_is_mounted_ahead_of_spa_fallback(wired):
     assert wired["twice"] == 200
     assert wired["tasks"][0] == 200 and wired["tasks"][1] >= 5
     assert {"id", "title", "gate", "writes", "running"} <= set(wired["tasks"][2])
-    # 任务库里没有的任务：404（此前是 409 还把整个任务库列进 detail）
+    # 任务库里没有的任务回 404（此前是 409 还把整个任务库列进 detail；同一任务已有一份在跑才是 409）——与 quantman/api.py 的下发路由、
+    # tests/test_api_control.py 同一口径
     assert wired["tasks_unknown"] == [404, True], "只能下发任务库里的任务"
     assert wired["run"][0] == 202 and wired["run"][1] == "independent-review"
     assert wired["run"][2] == ["--max-turns", "2", "--timeout", "14400.0"], "网页下发缺省带 4 小时墙钟上限"

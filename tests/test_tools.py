@@ -125,3 +125,62 @@ def test_exit_code_only_required_failure_is_fatal():
     assert t.exit_code([st("warn", False), st("ok", True)]) == 0
     assert t.exit_code([st("fail", False)]) == 0
     assert t.exit_code([st("fail", True)]) == 1
+
+
+def test_tools_doctor_marks_where_the_finhack_server_url_came_from(monkeypatch, capsys):
+    """``tools doctor`` 的 finhack-server 行与 ``quantman doctor`` 同一口径标来源（此前不标——2026-12-22 文档验证 D13-N1）。"""
+    from quantman.cli import main
+
+    monkeypatch.setenv("QUANTMAN_FINHACK_SERVER", "http://127.0.0.1:9")
+    monkeypatch.setattr(t, "load_registry", lambda path=None: [
+        {"name": "finhack-server", "type": "http", "url": "http://127.0.0.1:5000", "probe_path": "/api/vendors", "access": "r"}])
+    assert main(["tools", "doctor"]) == 0
+    line = [ln for ln in capsys.readouterr().out.splitlines() if "finhack-server" in ln][0]
+    assert "http://127.0.0.1:9/api/vendors" in line and "（地址 ← QUANTMAN_FINHACK_SERVER）" in line, line
+
+
+def test_adapter_probe_names_what_is_missing(monkeypatch):
+    """缺库时点名缺的是什么（此前 quantlab / quantlib / 五个裁判一律同一句「未配置 / 未安装」，不点名——
+    2026-12-22 文档验证 D9-03）。"""
+    import quantman.adapters.quantlab as ql
+    import quantman.adapters.quantlib as qllib
+    from quantman.lab import runtime
+
+    entry = {"name": "quantlab", "type": "adapter", "module": "quantman.adapters.quantlab"}
+    monkeypatch.setattr(ql, "_resolved", lambda explicit=None: (False, "/opt/nope/bin/python"))
+    monkeypatch.setattr(runtime, "missing_libs", lambda py: ("numpy", "pandas"))
+    st = t.probe(entry)
+    assert st.status == "warn" and st.detail == "数值解释器 /opt/nope/bin/python 未安装 numpy、pandas", st.detail
+    monkeypatch.setattr(runtime, "missing_libs", lambda py: None)
+    st = t.probe(entry)
+    assert st.status == "warn" and "起不来" in st.detail and "/opt/nope/bin/python" in st.detail, st.detail
+    monkeypatch.setattr(runtime, "missing_libs", lambda py: ())
+    monkeypatch.setattr(qllib, "_probe", lambda name: (False, "/opt/nope/bin/python"))
+    st = t.probe({"name": "quantlib", "type": "adapter", "module": "quantman.adapters.quantlib"})
+    assert st.status == "warn" and st.detail == "数值解释器 /opt/nope/bin/python 里未安装它对接的库（quantlib）", st.detail
+    # 连解释器都没解析到
+    monkeypatch.setattr(ql, "_resolved", lambda explicit=None: (False, ""))
+    st = t.probe(entry)
+    assert st.status == "warn" and "数值解释器" in st.detail, st.detail
+    # 独立裁判一类（skfolio / empyrical / TA-Lib）：适配器自己给了原因（含 import 的报错）——原样带上，不再被统一的一句盖掉
+    import quantman.adapters.skfolio as sk
+
+    monkeypatch.setattr(sk, "resolved", lambda: (False, "未装或 import 失败（ModuleNotFoundError: No module named 'skfolio'）"))
+    st = t.probe({"name": "skfolio", "type": "adapter", "module": "quantman.adapters.skfolio"})
+    assert st.status == "warn" and st.detail.startswith("未装或 import 失败") and "skfolio" in st.detail, st.detail
+    # 没有更多信息可点的（tushare 没配令牌）：照旧是那一句如实标注
+    import quantman.adapters.tushare as ts
+
+    monkeypatch.setattr(ts, "_source", lambda: None)
+    st = t.probe({"name": "tushare", "type": "adapter", "module": "quantman.adapters.tushare"})
+    assert st.status == "warn" and st.detail.endswith("（tushare）——跳过并如实标注"), st.detail
+
+
+def test_gate_says_both_execution_paths_leave_run_records():
+    """门禁的失败说明不再写「回测必须经 FinhackCLI 工具执行才会留记录」：命令行 ``quantman finhack -- …`` 在研究工作区目录下
+    同样留 work/finhack_runs/（2026-12-22 文档验证 D13-N7）。"""
+    from quantman import gates
+
+    res = gates.gate_rule_mode([], None)
+    assert not res.passed and "quantman finhack" in res.detail and "work/" in res.detail, res.detail
+    assert "必须经 QuantMan 的 FinhackCLI" not in res.detail

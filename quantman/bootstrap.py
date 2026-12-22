@@ -27,7 +27,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .doctor import DEFAULT_FINHACK_SERVER, _run, resolve_finhack_bin
+from .doctor import DEFAULT_FINHACK_SERVER, _run, finhack_version_problem, resolve_finhack_bin
 from .engine import ENGINE
 from .paths import (
     DEFAULT_PORT,
@@ -39,6 +39,8 @@ from .paths import (
 CONFIG_NAME = "config.yaml"
 MANIFEST_NAME = "packs.manifest.json"
 FINHACK_CREATE_TIMEOUT_S = 240.0
+# ensure_finhack_project 的状态前缀：这个可执行文件不是可用的 finhack——init 据此不把路径写进配置、行情也不挂
+NOT_FINHACK = "failed：不是可用的 finhack（装 finhack 见 docs/finhack-environment.md）："
 # 引擎守则：装进引擎数据根的 $HELMOPC_HOME/AGENT.md——引擎把它当「用户级宪法」置顶，任何角色都生效
 # （否则引擎会回落到 ~/.claude/CLAUDE.md，那是别的工具的用户宪法，与 QuantMan 无关）
 ENGINE_AGENT_SRC = Path("engine") / "AGENT.md"
@@ -70,7 +72,7 @@ PACK_SUBDIRS = {
 SKILLS_ENGINE_DIR = "engine_home/skills"
 
 CONFIG_TEMPLATE = """\
-# QuantMan 配置（`quantman init` 生成）——由 HelmOPC 控制面读取；编辑后重启生效
+# QuantMan 配置（`quantman init` 生成）——由 HelmOPC 控制面读取；手改后：模型端点 engines.helmopc.* 与端点池 engines.endpoints 立即生效（每次用的时候重读），server.* / security.* / quantman.finhack_server 要重启 quantman serve 才对服务生效（quantman 节其余键命令行与新起的研究每次都读）
 # 通用键说明见 HelmOPC 文档 docs/CONFIG.md；`quantman:` 节是 QuantMan 自己的，控制面会忽略
 server:
   host: 127.0.0.1          # 远程访问改 0.0.0.0：非回环地址强制要求 token，并把访问域名加入 extra_hosts
@@ -136,6 +138,7 @@ class InitReport:
     market_mount: str = ""
     panel_mount: str = ""
     config_broken: bool = False      # 已有的 config.yaml 解析不了：没补没改、文件原样留着（init 以退出码 1 说明）
+    finhack_refused: bool = False    # --finhack-bin / 探测到的不是可用的 finhack：没写进配置、没建项目（init 以退出码 1 说明）
     warnings: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
@@ -825,8 +828,18 @@ def ensure_finhack_project(root: Path, finhack_bin: str | None, market_src: str 
                            *, skip: bool = False,
                            runner: Callable[..., tuple[int, str]] = _run
                            ) -> tuple[str, str, bool]:
-    """自建 finhack 项目（不碰 demo_project）。返回 (项目状态, 行情挂接说明, 是否告警)。"""
+    """自建 finhack 项目（不碰 demo_project）。返回 (项目状态, 行情挂接说明, 是否告警)。
+
+    状态以 :data:`NOT_FINHACK` 开头 = 这个可执行文件不是可用的 finhack（``--version`` 不像，或建不出项目）：``init`` 据此
+    不把它写进配置、行情也不挂。``skip`` 只跳过建项目，``--version`` 这一关照过——要写进配置的路径必须先是 finhack。
+    """
     proj = root / "finhack_project"
+    if finhack_bin:
+        # 与 doctor 同一口径（2026-12-22 文档验证 D13-N5：此前 init 照写进配置并回「finhack 项目 created」，
+        # 随后透传却报「不是 finhack 项目：先执行 quantman init」，照提示重跑也没用）
+        problem, _ = finhack_version_problem(finhack_bin, run=runner)
+        if problem:
+            return NOT_FINHACK + problem, "", True
     if skip:
         return "skipped：--skip-finhack", "", False
     if not finhack_bin:
@@ -840,6 +853,10 @@ def ensure_finhack_project(root: Path, finhack_bin: str | None, market_src: str 
                         timeout=FINHACK_CREATE_TIMEOUT_S, cwd=str(root))
         if rc != 0:
             return f"failed：退出码 {rc}：{out}", "", True
+        if not (proj / ".proj").exists():
+            # 退出码 0 不等于建出了项目：只会回显版本号的脚本对 project create 也回 0，却没建出 .proj
+            return (NOT_FINHACK + f"{finhack_bin} 对 project create 回退出码 0，但没建出 finhack 项目（{proj / '.proj'} 不存在）"
+                    "——它不是 finhack 的可执行文件"), "", True
         state = "created"
     note, warn = mount_market(proj, market_src)
     return state, note, warn
@@ -883,13 +900,27 @@ def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str
     market_cfg = str(market_src) if market_src and Path(market_src).is_dir() else ""
     # finhack 路径：显式给了用显式的；没给先按常规解析（环境变量 > 配置 > 候选 > PATH），探测到了就写进文件——
     # 文档说的是「init 时探测」，此前写进文件的是空串，探测其实发生在用的时候
-    detected = finhack_bin or resolve_finhack_bin() or str(read_config(root).get("finhack_bin") or "").strip() or None
+    found = resolve_finhack_bin()
+    detected = finhack_bin or found or str(read_config(root).get("finhack_bin") or "").strip() or None
+    # finhack 这一关先过、配置后写：指向的不是可用的 finhack（--version 不像，或建不出项目）的路径不写进配置。
+    # 没装 finhack 时行情目录也挂不进任何项目，配置里同样不写 finhack_market_readonly（此前照样写进去、同时说「finhack 项目
+    # skipped」——2026-12-22 文档验证 D1-8）。装好后重跑同一条命令再写；已有配置里的值不替用户删，只在告警里说明这次没写
+    state, note, warn = ensure_finhack_project(
+        root, detected, market_src, skip=skip_finhack, runner=runner)
+    refused = state.startswith(NOT_FINHACK)
+    if refused:
+        state += "——没写进配置、也没建 finhack 项目"
+        if detected and str(read_config(root).get("finhack_bin") or "").strip() == detected:
+            state += "；config.yaml 里原有的 quantman.finhack_bin 就是它，没替你删：换成真 finhack 的路径，或清空"
+    market_dropped = bool(market_cfg) and (refused or not detected)
+    if market_dropped:
+        market_cfg = ""
     notes: list[str] = []
     try:
         rep.config_written, rep.frontend_dist = ensure_config(
-            root, port=port, finhack_bin=detected, finhack_server=finhack_server,
+            root, port=port, finhack_bin=None if refused else detected, finhack_server=finhack_server,
             market_readonly=market_cfg, panel=panel_cfg, private_dirs=private_dirs, force=force,
-            explicit=InitFlags(finhack_bin=finhack_bin, finhack_server=finhack_server,
+            explicit=InitFlags(finhack_bin=None if refused else finhack_bin, finhack_server=finhack_server,
                                market_readonly=market_cfg if (market_src is not None and market_cfg) else None,
                                panel=panel_cfg if (panel is not None and panel_cfg) else None),
             notes=notes)
@@ -923,9 +954,12 @@ def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str
         write_manifest(root)
     except OSError as e:
         rep.warnings.append(f"{MANIFEST_NAME} 写入失败：{e!r}")
-    state, note, warn = ensure_finhack_project(
-        root, detected, market_src, skip=skip_finhack, runner=runner)
     rep.finhack_project, rep.market_mount = state, note
+    rep.finhack_refused = refused
     if warn:
         rep.warnings.append(state if not note else f"{state}；{note}")
+    if market_dropped:
+        rep.warnings.append(f"{'指向的不是 finhack' if refused else '没找到 finhack'}：行情目录 {market_src} 没挂接，"
+                            "配置里也没写 finhack_market_readonly——装好 finhack（见 docs/finhack-environment.md）后重跑 "
+                            f"quantman init --finhack-market {market_src}")
     return rep

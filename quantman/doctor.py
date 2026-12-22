@@ -32,6 +32,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -285,13 +286,9 @@ def probe_finhack(finhack_bin: str | None = None, root: Path | None = None) -> P
     path = resolve_finhack_bin(finhack_bin, root)
     if not path:
         return Probe("finhack", "fail", True, "未找到 finhack 可执行文件", _without_finhack_scope(root) + hint)
-    rc, out = _run([path, "--version"])
-    if rc != 0:
-        return Probe("finhack", "fail", True, f"{path} --version 退出码 {rc}：{out or '无输出'}", hint)
-    if not looks_like_finhack_version(out):
-        # 退出码 0 但打印的不是 finhack 的版本号：指向的是别的程序（QUANTMAN_FINHACK_BIN=/bin/true 此前照样 ✓）
-        return Probe("finhack", "fail", True,
-                     f"{path} --version 的输出不像 finhack 的版本号：{out or '无输出'}——指向的不是 finhack", hint)
+    problem, out = finhack_version_problem(path)
+    if problem:
+        return Probe("finhack", "fail", True, problem, hint)
     py_rc, py_out = _run([os.path.join(os.path.dirname(path), "python"), "--version"])
     py_info = py_out if py_rc == 0 else f"解释器版本未知（退出码 {py_rc}）"
     return Probe("finhack", "ok", True, f"{path} → {out}；{py_info}")
@@ -382,6 +379,21 @@ def looks_like_finhack_version(out: str) -> bool:
         if re.search(r"finhack", ln, re.IGNORECASE) and re.search(r"\d+\.\d+", ln):
             return True
     return False
+
+
+def finhack_version_problem(path: str, *, run: Callable[..., tuple[int, str]] | None = None) -> tuple[str | None, str]:
+    """``path --version``：返回 (一句说明或 ``None``, 输出的首行)。说明非空 = 过不了 finhack 这一关（跑不起来，或打印的不是版本号）。
+
+    :func:`probe_finhack` 与 ``init`` 共用这一口径：指向的不是 finhack 的可执行文件，体检判 ✗、``init`` 不写进配置
+    （2026-12-22 文档验证 D13-N5）。``run`` 给了就用它跑（用例里替换子进程），缺省是 :func:`_run`。
+    """
+    rc, out = (run or _run)([path, "--version"])
+    if rc != 0:
+        return f"{path} --version 退出码 {rc}：{out or '无输出'}", out
+    if not looks_like_finhack_version(out):
+        # 退出码 0 但打印的不是 finhack 的版本号：指向的是别的程序（QUANTMAN_FINHACK_BIN=/bin/true 此前照样 ✓）
+        return f"{path} --version 的输出不像 finhack 的版本号：{out or '无输出'}——指向的不是 finhack", out
+    return None, out
 
 
 def probe_llm(root: Path | None = None, *, online: bool = False) -> Probe:

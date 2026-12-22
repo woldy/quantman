@@ -209,13 +209,27 @@ def serve(root: Path | None = None, *, host: str | None = None, port: int | None
     # 自己配了 server.token 时，令牌就是那一枚：不指向不会生成的 var/server_token，401 提示给真实路径而不是占位符
     own_token = str(((data.get("server") or {}) if isinstance(data.get("server"), dict) else {}).get("token") or "").strip()
     token_file = root / "var" / "server_token"
-    remote_hint = ("远程访问要带访问令牌：就是 config.yaml 里 server.token 配的那一枚" if own_token
-                   else f"远程访问要带访问令牌：在跑着 QuantMan 的那台机器上执行 cat {token_file}")
+    remote_hint, enforce = remote_token_policy(data, token_file)
     if not _is_loopback(bind_host):
         where = "用的是 config.yaml 里 server.token 配的那一枚" if own_token else f"本机看 {token_file}"
         print(f"监听 {bind_host}：非回环地址访问要带访问令牌（{where}）", flush=True)
-    uvicorn.run(TokenForRemote(app, auth, hint=remote_hint), host=bind_host, port=bind_port, log_level="info")
+    uvicorn.run(TokenForRemote(app, auth, hint=remote_hint, enforce=enforce), host=bind_host, port=bind_port,
+                log_level="info")
     return 0
+
+
+def remote_token_policy(data: dict, token_file: Path) -> tuple[str, bool]:
+    """非回环来源不带令牌时的 401 提示，以及 QuantMan 这层要不要抢在上游前面回 401。返回 (提示, 是否直接拦)。
+
+    自己配了 ``server.token``：上游没有宽限期、对谁都要令牌，而它的 401 正文只有 ``{"error": "unauthorized"}``，一句提示都没有——
+    文档却写「401 提示写明用的是这一枚」（2026-12-22 文档验证 D13-N3）。提示由这层给（写明用的是配置里的那一枚，
+    不指向不会生成的 var/server_token），并直接拦：状态码与上游相同，只多一句下一步。
+    机生令牌：宽限期内由 TokenForRemote 拦并给真实路径；宽限结束归上游。
+    """
+    own = str(((data.get("server") or {}) if isinstance(data.get("server"), dict) else {}).get("token") or "").strip()
+    if own:
+        return "远程访问要带访问令牌：就是 config.yaml 里 server.token 配的那一枚", True
+    return f"远程访问要带访问令牌：在跑着 QuantMan 的那台机器上执行 cat {token_file}", False
 
 
 # ───────── 宽限期内：非回环来源也要令牌 ─────────
@@ -298,12 +312,14 @@ class TokenForRemote:
     ``hint`` 是 401 里给用户的下一步：serve 按数据根拼真实路径（或说明用的是配置里的 server.token），缺省文案只给直接拿这层做用例的人。
     """
 
-    def __init__(self, app, auth: _UpstreamAuth, *, hint: str = "远程访问要带访问令牌：在跑着 QuantMan 的那台机器上执行 cat <数据根>/var/server_token") -> None:
-        self.app, self.auth, self.hint = app, auth, hint
+    def __init__(self, app, auth: _UpstreamAuth, *, hint: str = "远程访问要带访问令牌：在跑着 QuantMan 的那台机器上执行 cat <数据根>/var/server_token",
+                 enforce: bool = False) -> None:
+        self.app, self.auth, self.hint, self.enforce = app, auth, hint, enforce
 
     async def __call__(self, scope, receive, send) -> None:
+        # enforce：自己配了 server.token（上游没有宽限期、对谁都要令牌）——这层照样拦，为的是 401 里带上提示
         if scope.get("type") == "http" and _protected_path(str(scope.get("path") or "")) \
-                and not _is_loopback(_client_ip(scope)) and self.auth.grace_active() \
+                and not _is_loopback(_client_ip(scope)) and (self.enforce or self.auth.grace_active()) \
                 and not self.auth.authenticated(scope):
             from starlette.responses import JSONResponse
 
