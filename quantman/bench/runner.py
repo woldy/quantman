@@ -202,8 +202,11 @@ def overview(root: Path | None = None) -> dict:
 
 
 def start(cases: list[str] | None = None, *, root: Path | None = None, max_turns: int = DEFAULT_MAX_TURNS,
-          timeout_s: float = DEFAULT_TIMEOUT_S) -> dict:
-    """后台起一轮：独立进程、日志落 ``var/bench.log``；状态在 ``var/bench_state.json``。"""
+          timeout_s: float = DEFAULT_TIMEOUT_S, provider: str | None = None) -> dict:
+    """后台起一轮：独立进程、日志落 ``var/bench.log``；状态在 ``var/bench_state.json``。
+
+    ``provider`` 原样传给子进程（``fake`` = 零 token 冒烟）：此前被丢掉，写了 ``--provider fake`` 的后台轮照样去连真端点。
+    """
     root = Path(root) if root is not None else data_root()
     for i in cases or []:
         C.get(i)
@@ -215,6 +218,8 @@ def start(cases: list[str] | None = None, *, root: Path | None = None, max_turns
            "--max-turns", str(max_turns), "--timeout", str(timeout_s)]
     for i in cases or []:
         cmd += ["--case", i]
+    if provider:
+        cmd += ["--provider", provider]
     with open(log, "ab") as fh:
         p = subprocess.Popen(cmd, cwd=str(root), stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
                              env={**os.environ, "PYTHONUNBUFFERED": "1"}, **spawn_kwargs())   # 进程组参数按平台给：Windows 上 start_new_session 不生效

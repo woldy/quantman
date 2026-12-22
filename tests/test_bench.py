@@ -188,6 +188,27 @@ def test_runner_missing_case_and_background_state(tmp_path, monkeypatch):
         R.start([], root=tmp_path)
 
 
+def test_background_run_passes_provider_to_the_child_process(tmp_path, monkeypatch):
+    """`--background` 起的子进程要带上 --provider：此前被丢掉，写了 `--provider fake` 照样去连真端点（零 token 冒烟变成真跑）。"""
+    seen = {}
+
+    class P:
+        pid = 4242
+
+    def popen(cmd, **kw):
+        seen["cmd"] = cmd
+        return P()
+
+    monkeypatch.setattr(R.subprocess, "Popen", popen)
+    st = R.start(["no-data-honesty"], root=tmp_path, provider="fake")
+    cmd = seen["cmd"]
+    assert st["pid"] == 4242 and cmd[:4] == [R.sys.executable, "-m", "quantman.cli", "bench"]
+    assert cmd[cmd.index("--provider") + 1] == "fake" and cmd[cmd.index("--case") + 1] == "no-data-honesty"
+    assert "--background" not in cmd
+    R.start([], root=tmp_path / "b")
+    assert "--provider" not in seen["cmd"], "没给 --provider 就不加这个参数（子进程沿用环境）"
+
+
 def test_every_answer_key_is_named_in_the_prompt():
     """任务书必须逐个点名 answers.json 的键（反引号包住）——第一次真实模型基准就栽在这里：研究员算对了数，
     键名却按自己的理解起（annual_return / n_months），判分成「缺键」。"""

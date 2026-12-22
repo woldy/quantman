@@ -983,7 +983,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 |---|---|
 | `--home <home>` | 数据根（结果落 <数据根>/bench/last.json，研究工作区落 research/） |
 | `--case <case>` | 只跑点名的用例（可重复）；缺省全部 |
-| `--provider <provider>` | HELMOPC_PROVIDER（测试用 fake） |
+| `--provider <provider>` | 研究用的 provider；fake = 零 token 冒烟：不连模型端点，只确认链路通不通（fake 不写 answers.json，得分不作数）。数据根里配了模型端点时以端点为准——只设环境变量 HELMOPC_PROVIDER=fake 不算，要写在这里 |
 | `--max-turns <max_turns>` | 每题最多多少轮（缺省 40） |
 | `--timeout <timeout>` | 每题的墙钟上限秒（缺省 1800） |
 | `--force` | 重建沙盒数据（缺省复用已生成的——数据是确定性的） |

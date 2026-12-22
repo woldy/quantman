@@ -24,8 +24,23 @@
 ## 权限
 
 **打开面板全是 401，页面上提示要访问令牌**
-令牌在 `<数据根>/var/server_token`（缺省数据根是 `~/.quantman`），`quantman serve` 首次启动会打印它的路径。把令牌填进页头即可；
-要换一枚用 `helmopc-web token rotate`。全新部署起服后的 14 天内不带令牌也能进（宽限期，日志里有告警）。
+令牌在 `<数据根>/var/server_token`（缺省数据根是 `~/.quantman`），`quantman serve` 首次启动会打印它的路径。把令牌填进页头即可。
+自己在 `config.yaml` 里配了 `server.token` 的，用的是配置里那一枚——服务这时不再生成令牌文件，已有的那一枚也不作数
+（排查见[按现象排错](troubleshooting.md)）。
+全新部署起服后的 14 天内，**在本机（回环地址）打开**不带令牌也能进（宽限期，日志里有告警；这段时间本机不校验令牌，填错的也放行）；
+从别的机器访问从第一天起就要令牌。
+
+**怎么换掉或作废访问令牌**
+服务只在启动时读一次令牌，所以换完都要重启 `quantman serve`，重启之前旧令牌一直有效（实测：换完文件不重启，旧的 200、新的 401）。
+
+- 用机生令牌（没配 `server.token`）：往 `<数据根>/var/server_token` 写一枚新的（一行、权限 0600），或者直接删掉这个文件——
+  重启后服务会重新生成一枚；两种做法旧令牌都在重启后立刻失效。新文件的修改时间是「现在」，本机免令牌的 14 天宽限期会从这时重新算。
+  写一枚新的可照抄：
+  `umask 077 && python3 -c "import secrets; print(secrets.token_urlsafe(32))" > <数据根>/var/server_token`
+- 自己配了 `server.token`：改 `config.yaml` 里那一枚再重启。这条路没有宽限期，本机也从第一天起就要令牌。
+- `helmopc-web token rotate` 换的是引擎控制面自己数据根（缺省 `~/.helmopc-data`）里的那一枚，**对 QuantMan 不起作用**；带上
+  `HELMOPC_WEBUI_HOME=<数据根>` 才换得到 QuantMan 的令牌文件，换完同样要重启。
+- 怀疑令牌泄露、要立刻让旧令牌全部失效：在 `config.yaml` 里配一枚新的 `server.token` 并重启（不重开宽限期）。
 
 **Docker 相关命令报权限错误**
 一键脚本在开头用 `docker info` 检查过：报错通常是当前用户没有操作 Docker 守护进程的权限。把用户加进 `docker` 组后
@@ -56,7 +71,8 @@ QuantMan 自己不做推理，模型在你的端点那一侧。只有把本机�
 
 **支持哪些操作系统、哪些 Python 版本**
 Linux 实测过 pip、Docker Compose 与镜像内的 finhack；macOS / Windows 做了命令行与进程层适配，没有真机验证。
-Python 要求 3.11–3.12。完整表格见[安装与排错](install.md)「支持边界」与[版本兼容矩阵](compatibility.md)。
+Python 要 3.11 起才装得上（包元数据只设了下界 `>=3.11`，3.10 上 `pip` 直接拒装）；实测支持的是 3.11–3.12，3.13 及以上没有验证——
+装得上不等于能用。完整表格见[安装与排错](install.md)「支持边界」与[版本兼容矩阵](compatibility.md)。
 
 **pip 装到的 HelmOPC 版本，和文档里写的不一样**
 `pip` 会装依赖范围内的最新版 HelmOPC（`pip show helmopc` 看装到了哪一版）；仓库的 `constraints.txt` 钉的是逐项验证过的那一版。
@@ -77,9 +93,13 @@ Python 要求 3.11–3.12。完整表格见[安装与排错](install.md)「支�
 401 是密钥错或没带；404 多半是地址不对；429 是账户限速或用量上限——按[模型端点配置](llm.md)「常见报错」处理。
 
 **研报说「完成」，内容却是空的或乱码**
-这是引擎空转，门禁会判出来（记录里标 `degenerate`），不会算作通过。看那次研究的 `work/stderr.log` 与
-[研究门禁](tasks.md)的说明。
+这类「报了完成、其实没做研究」的输出由研究收尾时的退化识别来判（`quantman/degenerate.py`，不是 `quantman gate check` 那几道门）：
+正文里出现研究文本不该有的文字系统（西里尔 / 阿拉伯 / 假名等乱码），或者只跑一两轮、一个文件都没写——都按异常中断处理，
+`quantman research` 退出码 6、不会算作通过，运行记录标「模型输出退化」（`session.json` 的 `degenerate`），`quantman status` 里显示「退化(6)」。
+「只跑一两轮、没写文件」只对任务下发（`task run`）和基准这类无人值守的运行判：自己用 `quantman research "…"` 问一句、它不落盘就回答，算正常。
+纯中英词沙拉认不出（见[研究基准](bench.md)）。处理办法：看那次研究的 `work/stderr.log`，续跑（`--resume`）或换端点再跑。
 
 **`quantman archive export` 导出的包里为什么没有 `secrets.yaml`**
-导出包缺省不带各工作区的密钥文件——包会被拷走、发给别人。确实要带（比如做冷备份）加 `--include-secrets`；
-清理归档前的核对会同步跳过它。
+导出包缺省不带密钥文件——包会被拷走、发给别人。按文件名认：工作区里**任意层级**的 `secrets.yaml`（顶层的、`work/` 下的、更深一层的，
+连同叫这个名字的符号链接）都不进包，别的文件名不受影响。没带的在包旁 `.manifest.json` 的 `excluded` 里按相对路径逐个列出，
+清理归档前的核对会同步跳过它们。确实要带（比如做冷备份）加 `--include-secrets`。
