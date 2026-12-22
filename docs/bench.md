@@ -29,7 +29,7 @@
 quantman bench list              # 有哪些用例、各考什么、上一轮的结果
 quantman bench run               # 全部七题：每题在隔离的数据根里走一遍真实研究流程（用的是你配的模型端点）
 quantman bench run --case lookahead-planted --case no-data-honesty
-quantman bench run --provider fake   # 零 token 冒烟：不连模型端点，只确认链路通不通（实测七题约 10 秒）
+quantman bench run --provider fake   # 零 token 冒烟：不连模型端点，只确认链路通不通（实测七题 12 秒左右）
 quantman bench run --background  # 后台：日志 var/bench.log，状态 var/bench_state.json；dashboard「基准」页能看进度
 quantman bench report [--history]
 ```
