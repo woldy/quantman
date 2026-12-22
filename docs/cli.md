@@ -310,7 +310,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 
 ### `lab`
 
-数值栈配方：market-data / pricing / asset-pricing / portfolio / volatility / options（数字员工与脚本走这个入口；研究员侧是同名 Quant* 工具）
+数值栈配方：market-data / pricing / asset-pricing / portfolio / volatility / options / attribution / factor / performance / signals / open-data / datasets（数字员工与脚本走这个入口；研究员侧是同名 Quant* 工具）
 
 位置参数：`<recipe>`（配方名）
 
