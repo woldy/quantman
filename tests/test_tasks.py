@@ -411,12 +411,12 @@ def test_task_list_data_open_and_summary(tmp_path, capsys, monkeypatch):
 
 
 def test_builtin_library_reports_how_many_run_on_open_data():
-    """内置任务库的真实数字：33 个里 24 个有开源行情就能跑（写死数字——任务书改了依赖，这里要跟着看一眼）。"""
+    """内置任务库的真实数字：33 个里 13 个有开源行情就能跑（写死数字——任务书改了依赖，这里要跟着看一眼）。"""
     from quantman import tasks as tk
     from quantman.paths import packs_dir
 
     ts = tk.load_tasks(root=packs_dir())  # 内置库：从 packs 读，不看本机数据根里可能过期的副本
-    assert len(ts) == 33 and sum(t.open_data_ready for t in ts) == 24
+    assert len(ts) == 33 and sum(t.open_data_ready for t in ts) == 13
     assert {t.id for t in ts if t.id in ("factor-ic-decay", "portfolio-cvar-vs-variance", "ma-signal-warmup")
             and t.open_data_ready} == {"factor-ic-decay", "portfolio-cvar-vs-variance", "ma-signal-warmup"}, \
         "三个新任务只要开源行情就能跑"

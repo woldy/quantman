@@ -26,7 +26,7 @@ features:
     details: A deterministic gate — not the model's own judgement — decides whether a study passes — required attestations, versioned backtest rules, delisted stocks in the universe, no look-ahead, and every decimal in the report traceable to a result file or a registered piece of evidence.
   - icon: 📚
     title: 33 built-in research tasks
-    details: Options, futures, factors, portfolios, volatility, convertible bonds and funds, macro, cross-asset. Every task states what data it needs, where it writes and how it is accepted. 24 of them run on open market data alone.
+    details: Options, futures, factors, portfolios, volatility, convertible bonds and funds, macro, cross-asset. Every task states what data it needs, where it writes and how it is accepted. 13 of them run on open market data alone.
   - icon: 🔬
     title: Independent review, not self-assessment
     details: Two reviewer agents — an auditor and a risk officer — check each study — is the conclusion supported, does the method hold up, are costs and sensitivities handled. Their timeouts, turn limits and budgets are configurable.

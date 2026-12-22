@@ -44,7 +44,7 @@ def test_readme_task_counts_match_the_library():
 
 
 def test_split_counts_match_the_library():
-    """「33 个任务里 30 个」「30/33 个任务」「其中 24 个只要有开源行情」——拆开写的每个数都要对。"""
+    """「33 个任务里 30 个」「30/33 个任务」「其中 13 个只要有开源行情」——拆开写的每个数都要对。"""
     total, no_finhack, open_n = _counts()
     bad: list[str] = []
     for p in _files():

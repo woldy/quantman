@@ -2,7 +2,7 @@
 id: momentum-reversal
 title: 动量与反转：12-1 月动量和 1 月反转在 A 股的横截面表现
 domain: equity-factor
-needs: [market, analysis-python]
+needs: [market, delisted, analysis-python]
 gate: required
 writes: workspace
 ---
@@ -16,6 +16,7 @@ writes: workspace
      （`time` 是 09:30 时间戳；**2026-10-28 整天重复入库，必须按 (time, code) 去重**）；
    - 复权因子：同目录 `reference/cn_stock/cn_stock_adj.csv`（code,date,adj_factor）；收益一律用后复权收盘价；
    - 上市日期：`reference/cn_stock/cn_stock_list.csv`（`list_date`），剔除上市不满 12 个月的样本。
+   - **开源数据做不了这项研究**：开源日线只有拉取时还在上市的股票，没有退市股、上市日期表与复权因子表——本任务需要数据中枢（`quantman task list --data open` 里没有它）。
 2. **因子**（每月最后一个交易日计算）：动量 = t−12 月末到 t−1 月末的复权收益；反转 = t−1 月末到 t 月末的复权收益。
 3. **组合**：月末按因子值五等分，等权持有一个月，月末调仓，不计成本（主口径）；另给单边 0.3% 成本的版本。
 4. **评价**（2010–2026，分年度）：月度 Rank IC 的均值、ICIR、t 值；Q1–Q5 年化收益；多空（Q5−Q1）年化与最大回撤。

@@ -14,6 +14,10 @@ writes: workspace
 1. **数据**：只读行情目录 `$QUANTMAN_HOME/finhack_project/data/market` 下
    `kline/codebased/cn_index/1d/<年>.parquet` 的 000001.SH（上证指数）与 000300.SH 收盘价，用 `$QUANTMAN_PYTHON` 读。
    000300.SH 从 2005 年起，000001.SH 从 2000 年起，分别写明。
+   **没有数据中枢的机器**（上面那个目录不存在）：先
+   `quantman data fetch-open --market cn_index --codes 000001.SH,000300.SH --start 2000-01-01` 把开源日线拉到数据根，
+   读 `$QUANTMAN_HOME/data/open/cn_index/1d/<年>.parquet`（列同上；`quantman data catalog` 看已有哪些）——
+   直接换路径读，把「用的是开源数据、不复权、口径以数据源为准」写进研报的数据一节。
 2. **月份效应**：各月份的平均收益、中位数、上涨比例；对「平均收益不为 0」做 t 检验。
 3. **周内效应**：星期一到星期五的平均收益与上涨比例。
 4. **长假前后**：春节与国庆前各 5 个交易日、后各 5 个交易日的逐日平均收益。

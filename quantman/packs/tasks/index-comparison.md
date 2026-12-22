@@ -15,6 +15,10 @@ beginner: true
 1. **数据**：只读行情目录 `$QUANTMAN_HOME/finhack_project/data/market` 下的
    `kline/codebased/cn_index/1d/<年>.parquet`（列 time/code/open/high/low/close/volume/amount），用 `$QUANTMAN_PYTHON` 读。
    先核对五个指数各自的首末日期；起点不一致的，主口径从公共起点开始，并写明。
+   **没有数据中枢的机器**（上面那个目录不存在）：先
+   `quantman data fetch-open --market cn_index --codes 000016.SH,000300.SH,399001.SZ,399006.SZ,000688.SH --start 2005-01-01` 把开源日线拉到数据根，
+   读 `$QUANTMAN_HOME/data/open/cn_index/1d/<年>.parquet`（列同上；`quantman data catalog` 看已有哪些）——
+   直接换路径读，把「用的是开源数据、不复权、口径以数据源为准」写进研报的数据一节。
 2. **指标**（全样本 + 分年度）：累计收益、年化收益、年化波动、最大回撤、夏普（无风险利率取 0，写明）、
    最差单日与最差单月。
 3. **相关性**：日收益相关系数矩阵；滚动 60 日相关的均值与最低值。

@@ -32,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 ```
 
 - 确认：`docker compose -f ~/quantman/compose.yaml exec quantman quantman doctor`——`llm`、`engine`、`engine_seams`、`finhack` 四个必需项都 ✓。
-  `llm` 那一项取决于你填的密钥：没填时它是 ✗，补好 `~/quantman/.env` 再 `docker compose -f ~/quantman/compose.yaml up -d`。
+  `llm` 那一项取决于你填的密钥：没填时它是 `!`（没有 api_key，研究任务会被网关 401），补好 `~/quantman/.env` 再 `docker compose -f ~/quantman/compose.yaml up -d`。
 
 ## 路二：pip 安装（PyPI；不用源码，也不用 Node）
 
@@ -72,6 +72,8 @@ docker compose exec quantman quantman demo seed     # 可选：示例数据，�
 - 缺省镜像自带 finhack（独立环境 `/opt/fh`），不需要宿主上另装；构建机要能访问 GitHub 与 PyPI。细节与离线包见 [部署](deploy.md)。
 - 构建要从 PyPI 与 GitHub 拉几百 MB 的依赖，慢的网络要等很久——只是想用的话走路一（预构建镜像）。
 - 确认：`docker compose exec quantman quantman doctor`——`llm`、`engine`、`engine_seams`、`finhack` 四个必需项都 ✓。
+  `cp .env.example .env` 之后要把 `HELMOPC_API_KEY=REPLACE_ME` 换成你自己的密钥：不换的话 `llm` 是 ✗（占位值不是密钥），
+  换完 `docker compose up -d` 让它生效。
 
 ## 路四：pip（源码检出，开发者）
 
@@ -88,7 +90,7 @@ python3.12 -m venv .venv                                 # 要 Python 3.11–3.1
 Windows：`python3.12` → `py -3.12`，`.venv/bin/` → `.venv\Scripts\`。
 
 finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](finhack-environment.md) 自建一个环境（Python 3.11.5–3.13，从源码装），
-或直接用带 finhack 的 Docker 镜像。没有 finhack 时 33 个内置任务里 30 个不依赖 finhack（`quantman task list --no-finhack`；其中 24 个只要有开源行情就能跑：`quantman task list --data open`）；
+或直接用带 finhack 的 Docker 镜像。没有 finhack 时 33 个内置任务里 30 个不依赖 finhack（`quantman task list --no-finhack`；其中 13 个只要有开源行情就能跑：`quantman task list --data open`）；
 其中哪些在你这台机器上跑得动，还取决于有没有对应的行情 / 面板 / 期权数据——任务清单每行的「需要：」写着它要什么，
 只有开源数据时先 `quantman data fetch-open` 把日线拉到数据根。
 

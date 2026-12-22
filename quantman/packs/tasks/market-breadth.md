@@ -2,7 +2,7 @@
 id: market-breadth
 title: 市场宽度看未来：站上均线的股票比例能预示指数涨跌吗
 domain: equity-timing
-needs: [market, analysis-python]
+needs: [market, delisted, analysis-python]
 gate: required
 writes: workspace
 ---
@@ -15,6 +15,7 @@ writes: workspace
    - 个股日线：`$QUANTMAN_HOME/finhack_project/data/market/kline/codebased/cn_stock/1d/<年>.parquet`
      （`time` 是 09:30 时间戳；**2026-10-28 整天重复入库，必须按 (time, code) 去重**；含退市股）；
    - 指数日线：同目录 `kline/codebased/cn_index/1d/<年>.parquet` 的 000300.SH。
+   - **开源数据做不了这项研究**：开源日线只有拉取时还在上市的股票，没有退市股——「含退市股」的宽度做不出来——本任务需要数据中枢（`quantman task list --data open` 里没有它）。
 2. **宽度指标**（每月末计算，2010–2026）：
    - 收盘价高于自身 200 日均线的股票占比（均线不满 200 日的股票剔除）；
    - 收盘价创 250 日新高的股票占比；

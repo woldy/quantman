@@ -15,7 +15,7 @@ quantman task show low-vol-factor    # the task text handed to the researcher
 quantman task run data-health --yolo # launch it
 ```
 
-The built-in library (33 tasks; 30 of them do not need finhack, 24 run on open data alone) covers four kinds of work:
+The built-in library (33 tasks; 30 of them do not need finhack, 13 run on open data alone) covers four kinds of work:
 
 - **data checks** — market coverage, panel structure, delisted-stock estimate, point-in-time availability of fields;
 - **factor studies** — low-volatility, 49 alpha191 factors, FF3 + momentum, IC decay on sector ETFs, momentum and reversal,
@@ -196,6 +196,11 @@ Definition of done: …; if it does not hold or is not significant, say so.
 State four things clearly and the agent does well: the research question (falsifiable), method constraints (convention,
 window, in/out of sample), artefacts (where, named what) and the definition of done (the gate / which sentences must be
 there). Ask it to mark anything uncertain as "to be confirmed" instead of guessing.
+
+`needs` is a hint for people and the UI, and it decides which list a task shows up in: `market` (daily bars are enough),
+`analysis-python`, `panel`, `options-data`, `unitrader`, `finhack`, plus `delisted` (delisted stocks), `hub-tables` (base
+tables) and `global-market` (FX / crypto / convertible bonds) for data only the private data hub has. Only tasks whose needs
+are limited to the first two count as "runs on open data alone" (`quantman task list --data open`).
 
 You can also launch a single sentence without a task file: `quantman research "your research question" --yolo`.
 

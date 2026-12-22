@@ -38,8 +38,8 @@ curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 ```
 
 - Confirm: `docker compose -f ~/quantman/compose.yaml exec quantman quantman doctor` — the four required probes `llm`, `engine`,
-  `engine_seams`, `finhack` all show ✓. The `llm` probe depends on the key you entered: without one it is ✗ — fill in `~/quantman/.env`
-  and run `docker compose -f ~/quantman/compose.yaml up -d` again.
+  `engine_seams`, `finhack` all show ✓. The `llm` probe depends on the key you entered: without one it is `!` (no api_key; research
+  tasks get a 401 from the gateway) — fill in `~/quantman/.env` and run `docker compose -f ~/quantman/compose.yaml up -d` again.
 
 ## Route 2: pip install (PyPI; no source checkout, no Node)
 
@@ -83,7 +83,8 @@ docker compose exec quantman quantman demo seed     # optional: sample data, to 
 - The build pulls several hundred MB of dependencies from PyPI and GitHub — on a slow network this takes a long time.
   If you just want to use QuantMan, take Route 1 (prebuilt image).
 - Confirm: `docker compose exec quantman quantman doctor` — the four required probes `llm`, `engine`,
-  `engine_seams`, `finhack` all show ✓.
+  `engine_seams`, `finhack` all show ✓. After `cp .env.example .env`, replace `HELMOPC_API_KEY=REPLACE_ME` with your own key:
+  left as is, `llm` is ✗ (a placeholder is not a key); run `docker compose up -d` again for the change to take effect.
 
 ## Route 4: pip (source checkout, for developers)
 
@@ -101,7 +102,7 @@ Windows: `python3.12` → `py -3.12`, `.venv/bin/` → `.venv\Scripts\`.
 
 finhack is not installed by pip: to run backtest tasks, build an environment following
 [finhack environment](../finhack-environment.md) (Python 3.11.5–3.13, from source), or use the Docker image that ships it.
-Without finhack, 30 of the 33 built-in tasks do not depend on it (`quantman task list --no-finhack`; 24 of them run on open data
+Without finhack, 30 of the 33 built-in tasks do not depend on it (`quantman task list --no-finhack`; 13 of them run on open data
 alone: `quantman task list --data open`). Which of those run on your machine still depends on the market / panel / options data
 you have — the "needs:" part of each line in the task list says what it wants. With open data only, run `quantman data fetch-open`
 first to pull daily bars into the data root.

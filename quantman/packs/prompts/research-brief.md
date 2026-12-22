@@ -18,9 +18,12 @@
 - finhack 自带 HTTP 服务：`{{FINHACK_SERVER}}`——`FinhackAPI` 工具只读查询。
 - 带 numpy / pandas / pyarrow / scipy / statsmodels（装了数值栈时还有 arch / cvxpy / QuantLib）的分析解释器：`{{PYTHON}}`
   用法：`PYTHONDONTWRITEBYTECODE=1 "$QUANTMAN_PYTHON" work/<脚本>.py`（脚本与产物只写本工作区）。
-- **没有数据中枢的机器**（开源数据）：先 `quantman data fetch-open --market cn_index --codes 000300.SH --start 2005-01-01`
-  把开源日线（akshare）拉到数据根，`QuantMarketData` 的 kline 自动读取（返回里的 `source` 写明用的是中枢还是开源数据；
-  开源数据只覆盖日线，复权与换月口径由数据源决定——研报里要写明）。
+- **行情在哪（两种环境）**：有数据中枢时是 `$QUANTMAN_HOME/finhack_project/data/market`（任务书里写的就是它）；
+  **没有数据中枢的机器**（上面那个目录不存在——`ls` 一下就知道，不用反复找）用开源日线
+  `$QUANTMAN_HOME/data/open/<市场>/1d/<年>.parquet`（`quantman data catalog` 看已有哪些市场与年份；没有就先
+  `quantman data fetch-open --market cn_index --codes 000300.SH --start 2005-01-01` 拉到数据根）。任务书里的路径找不到就直接
+  换成开源日线的路径读，或用 `QuantMarketData` 的 kline（两种来源同一套入参，返回里的 `source` 写明用的是哪一个）；
+  这不是「口径待确认」——把「用的是开源数据、复权与换月口径由数据源决定」写进研报的数据一节即可（开源数据只覆盖日线）。
 - 数值栈（期权与固收定价、资产定价、组合优化、波动率、期权策略、多资产数据）：研究员侧是 `QuantPricing` /
   `QuantAssetPricing` / `QuantPortfolio` / `QuantVol` / `QuantOptions` / `QuantMarketData` 六个工具；
   命令行等价入口 `quantman lab <recipe> --json '{…}'`（recipe：pricing / asset-pricing / portfolio / volatility /

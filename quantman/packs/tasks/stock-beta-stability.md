@@ -19,6 +19,11 @@ beta 靠不靠谱？
    - 指数日线：同目录 `kline/codebased/cn_index/1d/<年>.parquet` 的 000300.SH；
    - 复权因子：同目录 `reference/cn_stock/cn_stock_adj.csv`；个股收益用后复权收盘价。
    每只股票写明各自的样本区间（上市晚的从上市满 250 个交易日后开始）。
+   **没有数据中枢的机器**（上面那个目录不存在）：
+   `quantman data fetch-open --market cn_stock --codes 600036.SH,000001.SZ,600519.SH,300750.SZ,601318.SH,002594.SZ --adjust hfq --start 2013-01-01`
+   与 `--market cn_index --codes 000300.SH --start 2013-01-01`，读 `$QUANTMAN_HOME/data/open/<市场>/1d/<年>.parquet`：
+   开源日线直接给复权价（`adjust=hfq`），不再乘复权因子；没有上市日期表——上市晚的代码从它第一条数据起、
+   满 250 个交易日后开始，写明。
 2. **滚动估计**：每月末用过去 250 个交易日的日收益做 OLS，得 beta 与相关系数；再用过去 60 日做一版。
 3. **稳定性**：每只股票 beta 的均值、最小、最大、最近一期的值；相邻两期 beta 的自相关系数。
 4. **可预测性**：把股票按上期 beta 分成高低两组，看下一期 beta 是否还分得开（分组均值差与 t 检验）。

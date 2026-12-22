@@ -2,7 +2,7 @@
 id: stat-arb-pairs
 title: 黑色系期货的协整配对（螺纹—铁矿—焦炭等）还能不能做
 domain: futures
-needs: [market, analysis-python]
+needs: [market, hub-tables, analysis-python]
 gate: required
 writes: workspace
 ---
@@ -14,6 +14,8 @@ writes: workspace
 **主口径自己建序列**：每个交易日、每个品种取「距交割 ≥ 30 天且当日有成交的合约里持仓量最大」的合约结算价，换月当日新旧合约价差计入损益。
 数据源的主力连续只作对照，并在研报里说明两者差异有多大。
 
+
+**开源数据做不了这项研究**：开源数据只有期货主力连续的日线，没有逐合约的结算价 / 持仓量与品种基础表——本任务需要数据中枢（`quantman task list --data open` 里没有它）。
 做法：
 
 1. 价格取对数。品种两两在形成窗（过去 2 年）上做 Engle-Granger 协整检验（`QuantAssetPricing pairs`：`basket` 给 5 个品种、

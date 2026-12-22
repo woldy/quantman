@@ -2,7 +2,7 @@
 id: convertible-bond-double-low
 title: 可转债双低策略 2018 年以来的表现与坑
 domain: funds
-needs: [market, analysis-python]
+needs: [market, global-market, analysis-python]
 gate: required
 writes: workspace
 ---
@@ -12,6 +12,8 @@ writes: workspace
 数据：`QuantMarketData`——`kline`（market=cn_cb，日线）取收盘价；`table`（`cb_basic`：正股代码、转股价、转换期、赎回条款；
 `astock_price_daily`：正股日线）。
 
+
+**开源数据做不了这项研究**：开源数据没有接入可转债行情，也没有转股价、转股期的基础表——本任务需要数据中枢（`quantman task list --data open` 里没有它）。
 做法：
 
 1. 每月末计算每只转债的转股溢价率 = 转债收盘价 /（100 / 转股价 × 正股收盘价）− 1；双低值 = 收盘价 + 转股溢价率 × 100。

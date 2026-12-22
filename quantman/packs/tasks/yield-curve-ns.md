@@ -2,7 +2,7 @@
 id: yield-curve-ns
 title: 美债收益率曲线的 Nelson-Siegel 拟合与关键期限的久期风险
 domain: macro
-needs: [market, analysis-python]
+needs: [market, hub-tables, analysis-python]
 gate: required
 writes: workspace
 ---
@@ -19,6 +19,8 @@ writes: workspace
 **开工先做口径核对**（写进研报的「数据」一节）：取 2022-02-28、2023-10-31、2025-02-28 三个日期的 y10，
 与公开历史核对（约 1.97% / 4.96% / 4.24%）；对不上就停下来写明，不要往下拟合。
 
+
+**开源数据做不了这项研究**：开源数据只有六个市场的日线，没有美债收益率曲线表——本任务需要数据中枢（`quantman task list --data open` 里没有它）。
 做法：
 
 1. 每月取一个交易日（月末），把 11 个期限点（1 个月到 30 年）喂给 `QuantPricing curve`：`model=nelson_siegel` 与 `svensson`，看 rmse 与 max_fit_error；

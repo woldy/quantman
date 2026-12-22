@@ -2,7 +2,7 @@
 id: futures-trend-following
 title: 商品期货时序动量（CTA）在 2016 年以后还赚钱吗
 domain: futures
-needs: [market, analysis-python]
+needs: [market, hub-tables, analysis-python]
 gate: required
 writes: workspace
 ---
@@ -13,6 +13,8 @@ writes: workspace
 `futures_daily` 取结算价与持仓量）。品种池取 10 个流动性好的：RB、CU、AL、AU、M、Y、C、TA、MA、IF（不够 10 个就如实写）。
 先 `contracts` 看每个品种有哪些合约、何时上市。
 
+
+**开源数据做不了这项研究**：开源数据只有期货主力连续的日线，没有逐合约的日线、结算价 / 持仓量与品种基础表——本任务需要数据中枢（`quantman task list --data open` 里没有它）。
 做法：
 
 1. **自建连续合约**：每个交易日、每个品种，在「距交割月首日 ≥ 30 天且当日有成交」的合约里选持仓量最大的作为主力；

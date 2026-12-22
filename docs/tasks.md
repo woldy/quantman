@@ -264,6 +264,10 @@ writes: workspace              # read-only / workspace（只写研究工作区�
 任务书里**写清楚**四件事，agent 才做得好：研究问题（可证伪）、方法约束（口径、区间、样本内外）、
 产物（放哪、叫什么）、完成判据（门禁 / 哪些话必须说）。不确定的事要求它标「待确认」而不是猜。
 
+`needs` 是给人和界面看的提示，也决定任务进哪个清单：`market`（日线就能满足的行情）、`analysis-python`（分析解释器）、
+`panel`、`options-data`、`unitrader`、`finhack`，以及要数据中枢独有数据的 `delisted`（含退市股的行情）、`hub-tables`（基础表）、
+`global-market`（外汇 / 加密 / 可转债）。只写了前两项的任务才算「只要有开源行情就能跑」（`quantman task list --data open`）。
+
 不给任务书也可以直接下发一句话：`quantman research "你的研究问题" --yolo`。
 
 ## 设计说明

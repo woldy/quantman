@@ -2,7 +2,7 @@
 id: liquidity-premium
 title: 流动性溢价：越「难交易」的股票收益越高吗
 domain: equity-factor
-needs: [market, analysis-python]
+needs: [market, delisted, analysis-python]
 gate: required
 writes: workspace
 ---
@@ -16,6 +16,7 @@ writes: workspace
      （`time` 是 09:30 时间戳；**2026-10-28 整天重复入库，必须按 (time, code) 去重**）；
    - 复权因子：同目录 `reference/cn_stock/cn_stock_adj.csv`；收益用后复权收盘价；
    - 上市日期：`reference/cn_stock/cn_stock_list.csv`，剔除上市不满 12 个月的样本。
+   - **开源数据做不了这项研究**：开源日线只有拉取时还在上市的股票，没有退市股、上市日期表与复权因子表——本任务需要数据中枢（`quantman task list --data open` 里没有它）。
 2. **因子**（每月末计算）：Amihud = 过去 21 个交易日 |日收益| ÷ 当日成交额 的均值（成交额用 `amount`）。
    规模代理 = 过去 21 日成交额均值（`amount`），没有流通市值数据，写明这是替代。
 3. **组合**：月末按因子五等分，等权持有一个月，月末调仓；不计成本为主口径，另给单边 0.3% 的版本。

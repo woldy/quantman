@@ -2,7 +2,7 @@
 id: cross-asset-correlation
 title: 跨资产相关性：股 / 债 / 金 / 美元 / 比特币在压力期还分散吗
 domain: cross-asset
-needs: [market, analysis-python]
+needs: [market, global-market, analysis-python]
 gate: required
 writes: workspace
 ---
@@ -13,6 +13,8 @@ writes: workspace
 global_cryptospot（BTCUSDT）、us_stock 或 cn_index 里能代表纳指的代码（先 `kline` 核对存在性与起止日期）。
 各资产交易日历不同：按日期内连接（取所有资产都有报价的日子）与各自日历对齐后填充两种口径各算一次，说明差异。
 
+
+**开源数据做不了这项研究**：开源数据没有接入外汇与加密行情——本任务需要数据中枢（`quantman task list --data open` 里没有它）。
 做法：
 
 1. 日收益的相关矩阵（全样本）；滚动 60 日相关的时序；压力期定义三种——510300 单日跌超 2%、511010 单日跌超 0.3%、

@@ -115,9 +115,15 @@ export const NEED_LABELS: Record<string, string> = {
   finhack: '内置回测引擎',
   unitrader: '账户网关',
   'options-data': '期权行情库',
+  delisted: '含退市股的行情',
+  'hub-tables': '数据中枢的基础表',
+  'global-market': '外汇 / 加密 / 可转债',
 }
 // 需要用户自备的依赖（开源行情 + 数值栈之外的）：任务卡上用提醒色，鼠标放上去写明要准备什么
 export const NEED_SELF_PROVIDED: Record<string, string> = {
+  delisted: '含退市股的行情与上市 / 退市日期表（数据中枢；开源日线只有现在还在的股票）',
+  'hub-tables': '数据中枢的基础表（基金、期货逐合约、宏观利率等；开源数据没有）',
+  'global-market': '外汇 / 加密 / 可转债等开源数据没有接入的行情（数据中枢）',
   panel: 'A 股面板（私有数据中枢，需自备）',
   'options-data': '期权行情库（需 tushare 令牌采集）',
   unitrader: '账户网关（本机需有）',
