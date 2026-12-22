@@ -25,8 +25,7 @@ QuantMan 自有的 HTTP 接口都挂在控制面的 `/api/qm/` 下，给 dashboa
   - 鉴权层与路由层的拒绝不带 `detail`：`401` / `403` 是 `{"error": "<代号>", "hint": "<怎么办>"}`（`hint` 可缺），
     找不到路由的 `404` 是 `{"error": "not found"}`，方法不对是 `405`（`{"detail": "Method Not Allowed"}`）。
 - **密钥类字段只返回指纹**：模型密钥是首尾各 4 位，端点池里是首尾各 3 位；地址里嵌的凭证（`https://user:口令@host`）同样只留指纹。
-- 时间是带时区的 ISO 8601（`+0800` 或 `+00:00`）。唯一的例外：`/research` 的 `when` 是列表用的短格式 `MM-DD HH:MM`
-  （截自 `started_at`，同一时区，不带年份与时区偏移）——要完整时间用同一条的 `started_at` / `finished_at`。
+- 时间是带时区的 ISO 8601（`+0800` 或 `+00:00`）。
 
 ## 示例
 
@@ -64,7 +63,7 @@ curl -s -X POST -H "Authorization: Bearer <访问令牌>" http://127.0.0.1:8793/
 |---|---|---|---|---|
 | GET | `/api/qm/bench` | 研究基准：有哪些用例、最近一轮逐键结果、历史得分、这一轮的状态。 | `—` | 200 |
 | POST | `/api/qm/bench/run` | 后台起一轮基准（独立进程）。用的是你配的模型端点：七题 × 几十轮工具调用。 | `body! {cases:list[str] \| None?, max_turns:int=40, timeout_s:float=1800}` | 202 |
-| GET | `/api/qm/capabilities` | QuantMan 会什么：工具矩阵、工作流与门禁、技能、数字员工、数据地图、运行环境。慢的两块（数据地图、运行环境）在后台算： 就绪前回 ``status: loading``，超过 60 秒算不出来回 ``status: error`` 与原因，不会永久「加载中」。 | `—` | 200 |
+| GET | `/api/qm/capabilities` | QuantMan 会什么：工具矩阵、工作流与门禁、技能、数字员工、数据地图、运行环境。慢的两块（数据地图、运行环境）在后台算： 就绪前回 `status: loading`，超过 60 秒算不出来回 `status: error` 与原因，不会永久「加载中」。 | `—` | 200 |
 | GET | `/api/qm/config` | 运行期非敏感配置（给 dashboard 用；不含任何密钥）。 | `—` | 200 |
 | GET | `/api/qm/data-jobs` | 全部下载任务：定义、是否在跑、下次到期、最近一次运行。 | `—` | 200 |
 | POST | `/api/qm/data-jobs` | 新建下载任务：`id` 必填（小写字母、数字、连字符），缺了 400；PATCH 里带了 `id` 也忽略（id 不动）。 最小可用示例 `{"id":"idx","source":"open","market":"cn_index","codes":["000300.SH"],"start":"2024-01-01","cadence":"daily","at":"18:30"}` （开源日线要给 `market` 与 `start`；`cadence` 不是 manual 时要给 `at`）。字段白名单；令牌不进任务文件 （tushare 的令牌放数据根 config.yaml 或环境变量）。 | `body! {id:str \| None?, title:str \| None?, source:str \| None?, market:str \| None?, codes:list[str] \| str \| None?, exchanges:list[str] \| str \| None?, start:str \| None?, end:str \| None?, adjust:str \| None?, cadence:str \| None?, at:str \| None?, enabled:bool \| None?, notes:str \| None?}` | 200 |
@@ -83,10 +82,10 @@ curl -s -X POST -H "Authorization: Bearer <访问令牌>" http://127.0.0.1:8793/
 | GET | `/api/qm/files/trash` | 回收站：从哪删的、什么时候、多大。旧式的研究回收站（整次研究）只列出来，不能在这里恢复。 | `—` | 200 |
 | POST | `/api/qm/files/upload` | 把一个文件放进数据区（data/uploads/）：CSV / parquet 会出现在数据集总目录里。不覆盖同名文件，上限 500 MB。 | `file:UploadFile` | 200 |
 | GET | `/api/qm/files/usage` | 各区域占多少磁盘、最大的几个工作区 / 会话、最大的几个文件。 | `top:int=10` | 200 |
-| GET | `/api/qm/finhack/{path:path}` | 只读反代 finhack 自带 HTTP 服务：/api/qm/finhack/vendors → finhack /api/vendors。只放行只读前缀（/api/markets、 /api/factors、/api/backtests、/api/vendors 等，与 FinhackAPI 工具同一套白名单），触发类与删除类一律 400；配了引擎而服务 不可达才 503。没配内置引擎（pip 安装的常态：找不到 finhack 可执行文件）回 200 与 ``unavailable: true`` 的说明，不是 503。 | `—` | 200 |
+| GET | `/api/qm/finhack/{path:path}` | 只读反代 finhack 自带 HTTP 服务：/api/qm/finhack/vendors → finhack /api/vendors。只放行只读前缀（/api/markets、 /api/factors、/api/backtests、/api/vendors 等，与 FinhackAPI 工具同一套白名单），触发类与删除类一律 400；配了引擎而服务 不可达才 503。没配内置引擎（pip 安装的常态：找不到 finhack 可执行文件）回 200 与 `unavailable: true` 的说明，不是 503。 | `—` | 200 |
 | GET | `/api/qm/health` | QuantMan 面探活：身份、版本、依赖的 loadn 版本。无副作用。 | `—` | 200 |
 | GET | `/api/qm/lessons` | 教训库：按状态 / 领域筛，附带各状态的条数。status 给了不认识的值返回 400。 | `status:str \| None=None；domain:str \| None=None` | 200 |
-| POST | `/api/qm/lessons` | 往教训库加一条（一句话、触发条件、证据）；写不进去返回 400 并说明原因。带 ``evidence`` 时每一项都要是 ``source_run`` 工作区里真实存在的相对路径（如 ``artifacts/report.md``），那次研究也要存在，否则 400。 | `body! {lesson:str, domain:str, trigger:str='', evidence:list[str] \| None?, source_run:str='', body:str=''}` | 201 |
+| POST | `/api/qm/lessons` | 往教训库加一条（一句话、触发条件、证据）；写不进去返回 400 并说明原因。带 `evidence` 时每一项都要是 `source_run` 工作区里真实存在的相对路径（如 `artifacts/report.md`），那次研究也要存在，否则 400。 | `body! {lesson:str, domain:str, trigger:str='', evidence:list[str] \| None?, source_run:str='', body:str=''}` | 201 |
 | POST | `/api/qm/lessons/{lesson_id}/status` | 改一条教训的状态（采纳 / 驳回）；没有这条教训或状态值不认识时返回 4xx 并说明原因。 | `body! {status:str}` | 200 |
 | GET | `/api/qm/llm` | 当前生效的模型端点（密钥只给指纹）。dashboard「设置」页与命令行 `quantman model show` 同一份。 | `—` | 200 |
 | POST | `/api/qm/llm` | 写入模型端点（落 config.yaml，0600）。写完要重启控制面才生效于已存在的会话。 | `body! {provider:str \| None?, base_url:str \| None?, model:str \| None?, api_key:str \| None?}` | 200 |
@@ -95,17 +94,17 @@ curl -s -X POST -H "Authorization: Bearer <访问令牌>" http://127.0.0.1:8793/
 | POST | `/api/qm/llm/endpoints/{name}/test` | 只测池里的某一个端点（真打一次：列模型 + 一条极短对话）。 | `—` | 200 |
 | GET | `/api/qm/llm/pool` | 端点池现状：每个端点是否可用、还要冷却多久、最近二十条冷却事件。密钥只给指纹。 | `—` | 200 |
 | POST | `/api/qm/llm/test` | 真打一次端点（列模型 + 一条极短对话）。失败时带可操作提示。 | `—` | 200 |
-| GET | `/api/qm/research` | 研究运行（命令行与网页下发的都在内）：结果、轮次、token；``gate=1`` 时带门禁结论。 ``when`` 是给列表用的短格式（``MM-DD HH:MM``，截自 ``started_at``、同一时区，不带年份与时区）——要完整时间用 ``started_at`` / ``finished_at``。 | `limit:int=8；gate:int=0` | 200 |
-| GET | `/api/qm/research/{slug}/export` | 把研报导出成**自包含**的 HTML（图片内联、样式内嵌），发给同事直接双击就能看。``format`` 只支持 ``html``（缺省）， 其它值回 400——不留一个看似可选、实际不生效的旋钮（此前 ``format=docx`` 照样回 HTML，2026-12-22 净室实测）。 | `format:str='html'` | 200 |
-| GET | `/api/qm/research/{slug}/file` | 读研究工作区白名单内的一个文件；``render=html`` 把 Markdown 转成消毒过的自包含 HTML。 | `path:str；render:str=''` | 200 |
-| GET | `/api/qm/research/{slug}/files` | 研究工作区的产物清单（只读）：只看 ``artifacts/``、``notes/`` 与顶层 ``attestations.json``。 | `—` | 200 |
+| GET | `/api/qm/research` | 研究运行（命令行与网页下发的都在内）：结果、轮次、token；`gate=1` 时带门禁结论。 `when` 是这次研究开始的时间，带时区的 ISO 8601（此前是 `MM-DD HH:MM` 这种不带年份与时区的短格式，与约定不符；dashboard 不读这个字段）。 | `limit:int=8；gate:int=0` | 200 |
+| GET | `/api/qm/research/{slug}/export` | 把研报导出成**自包含**的 HTML（图片内联、样式内嵌），发给同事直接双击就能看。`format` 只支持 `html`（缺省）， 其它值回 400——不留一个看似可选、实际不生效的旋钮（此前 `format=docx` 照样回 HTML，2026-12-22 净室实测）。 | `format:str='html'` | 200 |
+| GET | `/api/qm/research/{slug}/file` | 读研究工作区白名单内的一个文件；`render=html` 把 Markdown 转成消毒过的自包含 HTML。 | `path:str；render:str=''` | 200 |
+| GET | `/api/qm/research/{slug}/files` | 研究工作区的产物清单（只读）：只看 `artifacts/`、`notes/` 与顶层 `attestations.json`。 | `—` | 200 |
 | GET | `/api/qm/research/{slug}/series` | 把工作区里的一份 CSV 读成数值序列给 dashboard 画图（只读；只放行 artifacts/ notes/ work/ 下的 .csv）。 | `path:str` | 200 |
 | GET | `/api/qm/runs` | 研究运行（给 dashboard 的「研究任务 / 案例」视图）：任务标题、领域、头条结论、门禁结论、是否在跑。 | `limit:int=40` | 200 |
-| GET | `/api/qm/runs/compare` | 实验对比：2–6 次研究并排（基本信息 / 结论 / 门禁逐关 / 同名 CSV）。``slugs`` 逗号分隔。 | `slugs:str` | 200 |
-| DELETE | `/api/qm/runs/{slug}` | 删一次研究：**移进 ``research/.trash/`` 而不是真删**（可手工捞回）；控制面下发的任务还在跑时拒绝（409，先到「任务运行」里取消）。 | `—` | 200 |
-| GET | `/api/qm/runs/{slug}` | 一次研究的过程时间线、声明与证据、各道门的结果、产物清单。slug 不合法或不存在返回 404。 ``running`` / ``steer_pending`` 与 ``/runs/{slug}/steer`` 同一判据（控制面下发、此刻在跑的才算在跑）。 | `—` | 200 |
+| GET | `/api/qm/runs/compare` | 实验对比：2–6 次研究并排（基本信息 / 结论 / 门禁逐关 / 同名 CSV）。`slugs` 逗号分隔。 | `slugs:str` | 200 |
+| DELETE | `/api/qm/runs/{slug}` | 删一次研究：**移进 `research/.trash/` 而不是真删**（可手工捞回）；控制面下发的任务还在跑时拒绝（409，先到「任务运行」里取消）。 | `—` | 200 |
+| GET | `/api/qm/runs/{slug}` | 一次研究的过程时间线、声明与证据、各道门的结果、产物清单。slug 不合法或不存在返回 404。 `running` / `steer_pending` 与 `/runs/{slug}/steer` 同一判据（控制面下发、此刻在跑的才算在跑）。 | `—` | 200 |
 | GET | `/api/qm/runs/{slug}/context` | 这次研究的上下文构成：按轮次、按引擎轮统计工具结果 / 助手输出 / 思考的字节数与 token 用量。只有长度，没有内容。 | `—` | 200 |
-| POST | `/api/qm/runs/{slug}/reproduce` | 同一任务书、同一口径再跑一次，结果进「对比」：任务库里的研究重新下发；基准用例重跑该题； 命令行自由研究没有可重放的任务书——如实拒绝。原研究用到的数据文件变过时带 ``data_changed`` 提示。 | `body? {任意 JSON}` | 202 |
+| POST | `/api/qm/runs/{slug}/reproduce` | 同一任务书、同一口径再跑一次，结果进「对比」：任务库里的研究重新下发；基准用例重跑该题； 其余的（命令行自由研究、`demo seed` 的示例研究）没有可重放的任务书——回 409 如实拒绝，要复现先「存为任务」； 同一任务已有一份下发在跑、或这一题已从基准里下线，也是 409。原研究用到的数据文件变过时带 `data_changed` 提示。 | `body? {任意 JSON}` | 202 |
 | POST | `/api/qm/runs/{slug}/save-task` | 把一次研究沉淀成任务书模板（G5）：聊出一个好问题，应该能一键变成可复用的东西。 | `body? {任意 JSON}` | 200 |
 | GET | `/api/qm/runs/{slug}/steer` | 这次研究的插话：全部、已消费、待消费。 | `—` | 200 |
 | POST | `/api/qm/runs/{slug}/steer` | 给正在跑的研究插一句话：引擎在下一轮调用模型前消费。只对控制面下发、此刻在跑的研究有效。 | `body! {text:str}` | 200 |
@@ -114,7 +113,7 @@ curl -s -X POST -H "Authorization: Bearer <访问令牌>" http://127.0.0.1:8793/
 | POST | `/api/qm/task-runs/{token}/cancel` | 取消一次在跑的下发：给整个进程组发终止信号，宽限期后还没退再强杀；返回这条下发的最新记录。没有这次下发返回 404。 | `—` | 200 |
 | GET | `/api/qm/tasks` | 任务库 + 哪些任务此刻有下发在跑。 | `—` | 200 |
 | POST | `/api/qm/tasks/{task_id}/run` | 下发任务库里的一个任务（独立进程组；日志落盘；同一任务同时只许一份）。 | `body! {yolo:bool=False, max_turns:int \| None?, attempts:int \| None?, timeout_s:float=14400, resume:bool=False, note:str \| None?}` | 202 |
-| GET | `/api/qm/topics` | 按研究问题聚合：每个问题几次尝试、几次过门禁、最新结论。首回可能要算几秒（后台线程），``computing`` 为真时先回上一份。 | `—` | 200 |
+| GET | `/api/qm/topics` | 按研究问题聚合：每个问题几次尝试、几次过门禁、最新结论。首回可能要算几秒（后台线程），`computing` 为真时先回上一份。 | `—` | 200 |
 | GET | `/api/qm/topics/detail` | 一个问题的全部尝试：每次的门禁 / 结论 / 花费、逐轮血缘（指令摘要）、用到的数据。 | `key:str` | 200 |
 
 <!-- api:auto-end -->

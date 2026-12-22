@@ -351,3 +351,20 @@ def test_capabilities_block_that_never_finishes_reports_error_within_a_minute(cl
         time.sleep(0.05)
     env = client.get("/api/qm/capabilities").json()["env"]
     assert env["status"] == "ready" and env["blocked"] is True, "后台算完了就给结果"
+
+
+# ------------------------------------------------------------------ 时间约定
+def test_research_when_is_a_full_timestamp_with_timezone(client, monkeypatch, tmp_path):
+    """/research 的 when 是带时区的 ISO 8601——此前是 "01-01 09:00" 这种不带年份与时区的短格式，与约定不符
+    （dashboard 不读这个字段：网页上的时间都是拿 started_at / finished_at 自己排的）。"""
+    import datetime as dt
+
+    from quantman import sessions
+
+    ws = tmp_path / "research" / "20260101-090000-demo"
+    ws.mkdir(parents=True)
+    monkeypatch.setattr(sessions, "load_runs", lambda limit=8: [sessions.RunInfo(
+        workspace=ws, slug="20260101-090000-demo", started_at="2026-01-01T09:00:00+0800", finished_at="2026-01-01T09:06:00+0800")])
+    row = client.get("/api/qm/research").json()["runs"][0]
+    assert row["when"] == "2026-01-01T09:00:00+0800", "when 要与 started_at 同形：带年份与时区"
+    assert dt.datetime.fromisoformat(row["when"]).utcoffset() == dt.timedelta(hours=8)

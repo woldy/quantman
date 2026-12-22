@@ -328,7 +328,7 @@ def cancel_task_run(token: str) -> dict[str, Any]:
 @router.get("/research")
 def research_runs(limit: int = 8, gate: int = 0) -> dict[str, Any]:
     """研究运行（命令行与网页下发的都在内）：结果、轮次、token；``gate=1`` 时带门禁结论。
-    ``when`` 是给列表用的短格式（``MM-DD HH:MM``，截自 ``started_at``、同一时区，不带年份与时区）——要完整时间用 ``started_at`` / ``finished_at``。
+    ``when`` 是这次研究开始的时间，带时区的 ISO 8601（此前是 ``MM-DD HH:MM`` 这种不带年份与时区的短格式，与约定不符；dashboard 不读这个字段）。
 
     门禁核对要读回测结果文件（每个一两秒），页面轮询不带，需要时单独请求。
     """
@@ -342,7 +342,8 @@ def research_runs(limit: int = 8, gate: int = 0) -> dict[str, Any]:
     return {
         "total": len(load_runs()),
         "runs": [{
-            "name": r.name, "when": r.when, "finished_at": r.finished_at, "result": r.subtype or "-",
+            # when 给带时区的完整时间：RunInfo.when 是给命令行列表对齐列用的短格式（不带年份与时区），不符合接口约定
+            "name": r.name, "when": r.started_at, "finished_at": r.finished_at, "result": r.subtype or "-",
             "rounds": r.rounds, "turns": r.turns, "input_tokens": r.input_tokens, "output_tokens": r.output_tokens,
             "cache_read_tokens": r.cache_read_tokens, "duration_s": r.duration_s,
             "workspace": str(r.workspace), "slug": r.slug,
@@ -611,7 +612,8 @@ def run_verify(slug: str) -> dict[str, Any]:
 @router.post("/runs/{slug}/reproduce", status_code=202)
 def run_reproduce(slug: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
     """同一任务书、同一口径再跑一次，结果进「对比」：任务库里的研究重新下发；基准用例重跑该题；
-    命令行自由研究没有可重放的任务书——如实拒绝。原研究用到的数据文件变过时带 ``data_changed`` 提示。"""
+    其余的（命令行自由研究、``demo seed`` 的示例研究）没有可重放的任务书——回 409 如实拒绝，要复现先「存为任务」；
+    同一任务已有一份下发在跑、或这一题已从基准里下线，也是 409。原研究用到的数据文件变过时带 ``data_changed`` 提示。"""
     from . import evidence, launcher
     from .bench import runner
     from .paths import data_root

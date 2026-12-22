@@ -53,8 +53,7 @@ QuantMan 自有的 HTTP 接口都挂在控制面的 `/api/qm/` 下，给 dashboa
   - 鉴权层与路由层的拒绝不带 `detail`：`401` / `403` 是 `{"error": "<代号>", "hint": "<怎么办>"}`（`hint` 可缺），
     找不到路由的 `404` 是 `{"error": "not found"}`，方法不对是 `405`（`{"detail": "Method Not Allowed"}`）。
 - **密钥类字段只返回指纹**：模型密钥是首尾各 4 位，端点池里是首尾各 3 位；地址里嵌的凭证（`https://user:口令@host`）同样只留指纹。
-- 时间是带时区的 ISO 8601（`+0800` 或 `+00:00`）。唯一的例外：`/research` 的 `when` 是列表用的短格式 `MM-DD HH:MM`
-  （截自 `started_at`，同一时区，不带年份与时区偏移）——要完整时间用同一条的 `started_at` / `finished_at`。
+- 时间是带时区的 ISO 8601（`+0800` 或 `+00:00`）。
 
 ## 示例
 
@@ -116,6 +115,7 @@ def _fields(model: type) -> str:
 def _summary(doc: str | None) -> str:
     """docstring 的第一段（到第一个空行），各行接起来。只取首行会把以「，」「；」收尾的半句当成用途（2026-12-22 净室实测）。"""
     first = re.split(r"\n\s*\n", (doc or "").strip(), maxsplit=1)[0]
+    first = re.sub(r"``(.+?)``", r"`\1`", first)     # docstring 里的 RST 写法 ``x`` 在 Markdown 表格里原样露出来，收成 `x`
     return " ".join(ln.strip() for ln in first.splitlines() if ln.strip())
 
 
