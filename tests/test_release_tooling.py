@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import base64
 import importlib.util
+import io
+import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -47,9 +50,12 @@ def make_tree(tmp_path: Path, changelog: str = CHANGELOG) -> Path:
         "SECURITY.md": f"最新正式版本是 [v{OLD}]（{OLD_DATE}）。\n",
         "site/docs/index.md": f"当前版本 v{OLD}。\n",
         "site/docs/en/index.md": f"Current release: v{OLD}.\n",
+        "docs/tool-integration.md": f"QuantMan {OLD} · 外部工具 13 项\n",
         BADGE: f"<title>release: v{OLD}</title>\n",
         "CHANGELOG.md": changelog,
         "ROADMAP.md": f"- [x] 发 {OLD}\n",
+        "docs/maintainers.md": f"- **新版本号**：如 `{OLD}`（只递增补丁号）\n",
+        ".github/workflows/release-one-click.yml": f"    # 第一次真发版（v{OLD}）就停在这里\n",
     }
     for rel, text in files.items():
         p = tmp_path / rel
@@ -87,6 +93,54 @@ def test_bump_replaces_the_current_version_everywhere_and_nothing_else(tmp_path)
         "句末的句点不是版本号的一部分（本机预演时站点英文首页就是这样漏改的）"
     assert f"Try {OLD}.1 too." in plan["writes"]["README.en.md"], "四段的版本串不算当前版本"
     assert R.current_version(tree) == OLD, "算计划不落盘"
+    assert plan["writes"]["docs/tool-integration.md"] == f"QuantMan {NEW} · 外部工具 13 项\n", "tools doctor 的原样输出跟着当前版本走"
+    assert not {"docs/maintainers.md", ".github/workflows/release-one-click.yml"} & set(plan["writes"]), \
+        "示例与当时的记录不换"
+
+
+def _next_patch(version: str) -> str:
+    a, b, c = (int(x) for x in version.split("."))
+    return f"{a}.{b}.{c + 1}"
+
+
+def test_bump_rehearsal_on_this_checkout_never_stops_on_the_lists(tmp_path, capsys):
+    """在仓库的任意提交上预演改版本号（一键发版的第一步）：不许停在「这些文件也提到当前版本，却不在清单里」。
+    2026-12-22 在分支头上点发版，第一步就停在这里——三个文件提到当前版本，两张清单里都没有它们。"""
+    summary = tmp_path / "summary.txt"
+    summary.write_text("预演：这一版含什么。\n", encoding="utf-8")
+    files = [*R.doc_like_files(REPO), "CHANGELOG.md"]
+    before = {rel: (REPO / rel).read_bytes() for rel in files}
+    rc = R.main(["bump", "--version", _next_patch(R.current_version(REPO)), "--summary-file", str(summary)])
+    out = capsys.readouterr().out
+    assert {rel: (REPO / rel).read_bytes() for rel in files} == before, "预演不落盘"
+    assert "不在清单里" not in out, out
+    if "没有可发布的内容" in out:                      # 刚发完版、[Unreleased] 还空着：停下来是对的
+        pytest.skip(out.strip())
+    assert rc == 0, out
+
+
+def test_bump_then_check_passes_on_a_clean_export_of_the_current_commit(tmp_path, capsys):
+    """把当前提交导出成一棵干净的树，真走一遍「改版本号 → 重新生成徽章 → 核对」：一步都不许停。
+    导出的是提交里的内容（不是工作区里没提交的改动），写盘只落在这棵导出的树上。"""
+    r = subprocess.run(["git", "-C", str(REPO), "archive", "--format=tar", "HEAD"], capture_output=True)
+    if r.returncode != 0:
+        pytest.skip("不在 git 检出里跑，导不出当前提交")
+    export = tmp_path / "tree"
+    export.mkdir()
+    with tarfile.open(fileobj=io.BytesIO(r.stdout)) as tf:
+        try:
+            tf.extractall(export, filter="data")
+        except TypeError:                               # Python 3.11.4 之前没有 filter 参数
+            tf.extractall(export)
+    summary = tmp_path / "summary.txt"
+    summary.write_text("这一版修了 X。", encoding="utf-8")
+    new = _next_patch(R.current_version(export))
+    args = ["--version", new, "--summary-file", str(summary), "--date", DATE, "--tree", str(export)]
+    assert R.main(["bump", *args, "--write"]) == 0, capsys.readouterr().out
+    (export / BADGE).write_bytes(f"<title>release: v{new}</title>\n".encode())      # 真流程里由 make_badges.py 生成
+    assert R.main(["check", "--tree", str(export)]) == 0, capsys.readouterr().out
+    tools_doc = (export / "docs" / "tool-integration.md").read_text(encoding="utf-8")
+    assert f"QuantMan {new} · 外部工具" in tools_doc, "tools doctor 的原样输出换成了新版本号"
 
 
 @pytest.mark.parametrize(("mutate", "new", "summary", "needle"), [
@@ -97,6 +151,7 @@ def test_bump_replaces_the_current_version_everywhere_and_nothing_else(tmp_path)
     (lambda t: None, "0.2.0", "x", "只递增补丁号"),
     (lambda t: None, "0.1.4rc1", "x", "X.Y.Z"),
     (lambda t: (t / "GOVERNANCE.md").unlink(), NEW, "x", "清单烂了"),
+    (lambda t: (t / "docs/maintainers.md").unlink(), NEW, "x", "清单烂了"),
     (lambda t: (t / "CHANGELOG.md").write_bytes(CHANGELOG.replace(f"## [{OLD}] — {OLD_DATE}", "## [0.1.2] — 2026-12-20").encode()),
      NEW, "x", "第一条版本标题"),
     (lambda t: None, NEW, "  \n\n", "引言是空的"),
