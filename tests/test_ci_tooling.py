@@ -6,8 +6,11 @@
 """
 from __future__ import annotations
 
+import http.server
 import importlib.util
 import re
+import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -537,3 +540,55 @@ def test_dockerfile_declares_every_build_arg_the_docs_tell_you_to_pass():
     for name in ("finhack", "app-slim"):
         assert re.search(r'^ARG PIP_INDEX_URL=""$', bodies[name], re.M), f"{name} 阶段没有声明 ARG PIP_INDEX_URL"
         assert re.search(r"^ENV PIP_INDEX_URL=\$\{PIP_INDEX_URL\}$", bodies[name], re.M), f"{name} 阶段没有把它交给 pip"
+
+
+class _TokenGate(http.server.BaseHTTPRequestHandler):
+    """控制面的令牌门（只留这个用例要的部分）：界面外壳不要令牌；接口要 `Authorization: Bearer <令牌>`，否则 401。"""
+
+    def do_GET(self) -> None:
+        if self.path != "/" and self.headers.get("Authorization") != "Bearer t0ken":
+            self.send_response(401)
+            self.end_headers()
+            return
+        body = b'{"ok": true}' * 40
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args: object) -> None:
+        pass
+
+
+def _run_probe(source: str, port: int, args: list[str], token: str) -> str:
+    """把一段探针原文交给解释器跑（stdin 就是脚本，和 heredoc 一样），令牌只经环境变量 TOKEN 给。"""
+    env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", **({"TOKEN": token} if token else {})}
+    r = subprocess.run([sys.executable, "-", str(port), *args], input=source, capture_output=True, text=True, env=env, timeout=60)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def test_image_smoke_probes_send_the_token_and_expect_401_without_it():
+    """`deploy/finhack-image-smoke.sh` 的 C 段从宿主经发布端口探服务：请求经 Docker 网桥进来，是「非回环来源」，控制面要访问令牌。
+    此前三段探针都不带令牌等 200，现版本必红（2026-12-22 文档验证 D16-5）。整段要行情目录、会重建镜像，这里不跑整段——
+    把 C 段三段探针的原文放到一个「接口要令牌」的假服务上跑：带令牌 200、不带 401。"""
+    import threading
+
+    text = (REPO / "deploy" / "finhack-image-smoke.sh").read_text(encoding="utf-8")
+    probes = re.findall(r"python3 - \"\$PORT\"[^\n]*<<'PY'\n(.*?)\nPY\n", text, re.S)
+    assert len(probes) == 3, f"C 段的探针数变了（等就绪 / 三条接口 / 宿主核令牌门），跟着改这里：{len(probes)}"
+    assert "cat /data/var/server_token" in text, "令牌从容器里读（/data/var/server_token），不写死、不打日志"
+    wait, paths, host = probes
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _TokenGate)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = int(srv.server_address[1])
+        assert _run_probe(wait, port, [], "") == "401", "等就绪那段：不带令牌拿到的是 401"
+        assert _run_probe(wait, port, [], "t0ken") == "200", "等就绪那段：带上令牌才 200"
+        assert _run_probe(paths, port, ["/api/qm/health"], "").startswith("401"), "三条接口那段：不带令牌是 401"
+        assert _run_probe(paths, port, ["/api/qm/health"], "t0ken").startswith("200"), "三条接口那段：带上令牌 200"
+        assert _run_probe(host, port, [], "t0ken") == "200 401", "宿主核令牌门那段：界面 200、接口不带令牌 401"
+    finally:
+        srv.shutdown()
+        srv.server_close()
