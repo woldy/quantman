@@ -41,7 +41,7 @@ python -m quantman.lab pricing --params params.json --out out.json     # 结果�
 是否必需，以及 QuantMan 的哪个工具在用它。`quantman tools doctor` 逐条只读探测：
 
 ```
-QuantMan 0.1.4 · 外部工具 13 项
+QuantMan 0.1.5 · 外部工具 13 项
 [✓] finhack         cli     rw 必需  /path/to/venv-finhack/bin/finhack → finhack 0.0.3.dev2
 [✓] finhack-server  http    r  可选  http://127.0.0.1:5000/api/vendors HTTP 200（地址 ← config.yaml 的 quantman.finhack_server）
 [✓] quantlab        adapter rw 可选  适配器可用：quantman.adapters.quantlab → /path/to/venv/bin/python3

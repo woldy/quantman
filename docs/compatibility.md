@@ -5,7 +5,7 @@
 
 | 组件 | 已验证版本 | 最低要求 | 许可证 | 说明 |
 |---|---|---|---|---|
-| QuantMan | 0.1.4 | — | GPL-3.0-or-later | 本表对应提交见 CHANGELOG |
+| QuantMan | 0.1.5 | — | GPL-3.0-or-later | 本表对应提交见 CHANGELOG |
 | HelmOPC（曾用名 loadn） | `>= 0.9.4, < 0.10`（PyPI；2026-12 由 loadn 更名，v0.9 起包名 helmopc。白标缝、完工自检修复、可配的 Task 子代理超时 `--task-timeout` 全系都带；0.9.2–0.9.4 是老装迁移的过渡期修复） | `< 0.10`（v1.0 上游要移除旧名兼容层——`import loadn` / `loadn` 命令 / `LOADN_*`；控制面与引擎的契约按 minor 版本走，上游有破坏性变更时在这里写明并抬上界） | Apache-2.0 | QuantMan 依赖 `server.frontend_dist` 与 entry point 组 `helmopc.webui.routers`（旧组名也读）；直接从 PyPI 装。只装了旧 loadn（0.7.x）的环境不经 pip 依赖也还能跑（代码按「helmopc 优先、loadn 兜底」解析）。控制面与引擎契约见 HelmOPC `docs/PROTOCOL.md` v1 |
 | Python | 3.12.14 | 3.11 | PSF-2.0 | HelmOPC 要求 ≥ 3.11；finhack 的解释器另算。3.11–3.12 已实测；3.13 及以上没有验证（包元数据未设上界） |
 | finhack | 0.0.3.dev2（宿主：独立检出的 finhack，Python 3.13.5；镜像：公开提交 `71e16e1`——v0.1.0 发布镜像所用的那个，Python 3.12.16，装在 `/opt/fh`） | 以 finhack 上游为准（Python 3.11.5–3.13） | GPL-3.0 / 商业双授权 | 外部程序，不 import；经命令行与 HTTP 接口调用。命令与结果结构按公开提交核对；更早的实测记录基于未公开提交 `f06219a`，两者的依赖锁略有差异（见 [部署](deploy.md)「源码从哪来」） |
