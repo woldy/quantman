@@ -712,8 +712,9 @@ def _model_pool_cmd(args: argparse.Namespace) -> int:
             print(f"{mark}{_pad(ep_name, 14)}{_pad(x['source'], 9)}{x['priority']:>6}  "
                   f"{_pad(state, 14)}{_pad(x['provider'], 15)}{x['model']}")
             # 端点池给的密钥是 mask_key 的指纹（与 model show 同一个：首尾各 4 位，过短的全遮），不是明文。
-            # codeql[py/clear-text-logging-sensitive-data]
-            print(f"  {' ' * 14}{x['base_url']}  密钥 {x['api_key'] or '（无）'}")
+            # 抑制注释要写在出现密钥的那一行上：单独成行的一句扫描器不认（#65 上这条告警就是这样漏出来的）
+            shown_key = x["api_key"] or "（无）"
+            print(f"  {' ' * 14}{x['base_url']}  密钥 {shown_key}")  # codeql[py/clear-text-logging-sensitive-data] 指纹，不是明文
         if len(st) == 1:
             print("\n只有一个端点：被网关限流时只能等它冷却。加一个备用——quantman model endpoint-add --name spare --preset <预设> --model <模型> --api-key-stdin")
         return 0

@@ -40,7 +40,8 @@ class Busy(RuntimeError):
 def _path(root: Path, task_id: str) -> Path:
     if not _TASK_ID.fullmatch(task_id or ""):
         raise Busy(f"任务 id 只能是小写字母、数字与连字符：{task_id!r}")
-    return Path(root) / "var" / "task_locks" / f"{task_id}.lock"
+    # 上面的白名单已经排除了路径分隔符与「..」；这里再只取基名——纵深防御，也让代码扫描看得见路径是干净的
+    return Path(root).joinpath("var", "task_locks", os.path.basename(f"{task_id}.lock"))
 
 
 def _try(fh) -> bool:

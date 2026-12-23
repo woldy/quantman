@@ -42,6 +42,11 @@ def test_lock_is_held_by_one_and_tells_who(tmp_path):
     with pytest.raises(tasklock.Busy, match="任务 id 只能是"):
         with tasklock.hold(tmp_path, "../etc"):
             pass
+    # 路径分隔符、「..」、大写、下划线、空串一律进不了锁目录；合法 id 的锁文件就在 var/task_locks/ 下
+    for bad in ("../etc", "a/b", "a\\b", "..", "", "A", "a_b"):
+        with pytest.raises(tasklock.Busy, match="任务 id 只能是"):
+            tasklock._path(tmp_path, bad)
+    assert tasklock._path(tmp_path, TASK) == tmp_path / "var" / "task_locks" / f"{TASK}.lock"
 
 
 def test_cli_refuses_while_another_run_holds_the_lock(tmp_path):
