@@ -49,7 +49,7 @@ services:
       # - /path/to/finhack-dev:/path/to/finhack-dev:ro
       # - /path/to/finhack-dev/demo_project/data/market:/mnt/market:ro
       # 并在 .env 里写：QUANTMAN_INIT_FLAGS=--finhack-bin /path/to/conda/envs/finhack-dev/bin/finhack --finhack-market /mnt/market
-      # 已有数据根（config.yaml 已存在）时 INIT_FLAGS 不再生效：用 docker compose run --rm quantman quantman init --finhack-bin … 补建
+      # 已有数据根（config.yaml 已存在）时 INIT_FLAGS 不再生效：用 docker compose run --rm quantman init --finhack-bin … 补建
 
 volumes:
   quantman-data:
