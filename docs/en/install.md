@@ -13,7 +13,7 @@ Four routes, easiest first. Each one says how to confirm it worked; if something
 
 **The easiest install**: `pip install "quantman[lab,lab-quantlib,open-data]"` (Python 3.11+; the brackets add the numerical stack, QuantLib and the open-data interfaces — drop what you do not need).
 The bare `pip install quantman` also works — chat and research run once an endpoint is configured — but it has no numerical stack
-(no indicators, no `lab` recipes), cannot download open data and cannot generate the demo data; when something is missing, the command
+(no indicators, no `lab` recipes), cannot download open data, cannot generate the demo data and cannot run the benchmark (`bench run`); when something is missing, the command
 tells you which group to install for your install form. To change the code or the image, use routes 3 / 4 below; a package of that name on
 another channel is not published by this project.
 
@@ -21,7 +21,7 @@ another channel is not published by this project.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo
-# open http://127.0.0.1:8793 when it finishes; the script prints the access token and the doctor result
+# open http://127.0.0.1:8793 when it finishes; the script prints the URL, the command that reads the access token, and the doctor result (not the token itself)
 ```
 
 The script does four things: checks for docker and compose; puts a `compose.yaml` (pulling the prebuilt image from
@@ -60,10 +60,12 @@ python3.12 -m venv .venv                                       # Python 3.11–3
 ```
 
 Two things look like a broken install but are expected: without finhack, `quantman init` skips creating the finhack project
-(one ⚠ line, exit code 0; add `--skip-finhack` to silence it); `quantman serve` prints the auto-generated access token at
-startup (the file is `var/server_token` under the data root, mode 0600) — loopback access needs no token during the grace
-period; from another machine, enter it when the page asks. The grace period is the 14 days after the token file was created;
-once it ends, loopback access needs the token too (`cat ~/.quantman/var/server_token`).
+(one ⚠ line, exit code 0; add `--skip-finhack` to silence it); at startup `quantman serve` prints
+where the auto-generated access-token **file** is, not the token itself — the line reads "访问令牌已生成：<data root>/var/server_token
+（0600；面板要令牌时在本机看它，不在这里打印）" (the command line prints Chinese; it says: token file created, mode 0600,
+read it on this machine, it is not printed here). To see the token: `cat ~/.quantman/var/server_token`. Loopback access needs
+no token during the grace period; from another machine, enter it when the page asks. The grace period is the 14 days after the
+token file was created; once it ends, loopback access needs the token too.
 
 Windows: `python3.12` → `py -3.12`, `.venv/bin/` → `.venv\Scripts\`. For the independent referees or HK/US data, add the extras
 inside the same brackets (`lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf`).
@@ -137,7 +139,7 @@ each row says what happens when the variable is unset. Container deployments put
 | `QUANTMAN_FINHACK_MARKET` | where the market data is mounted in the container | `/mnt/market` | only a warning when nothing is mounted |
 | `QUANTMAN_FINHACK_BIN` | finhack executable | auto-detected in common conda locations | set it with `quantman init --finhack-bin` / `doctor --finhack-bin` |
 | `QUANTMAN_FINHACK_SERVER` | base URL of finhack's built-in HTTP server | `http://127.0.0.1:5000` | same meaning as `finhack_server` under the `quantman:` section in the config; the variable wins |
-| `HELMOPC_PROVIDER` / `HELMOPC_BASE_URL` / `HELMOPC_API_KEY` / `HELMOPC_MODEL`, `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` (or `ANTHROPIC_API_KEY`) / `ANTHROPIC_MODEL` | model endpoint | the `engines.helmopc` section of `config.yaml` | for one field `HELMOPC_*` wins (the `LOADN_` prefix is the old name and still works); `ANTHROPIC_*` are the names shared with the claude CLI — the engine reads them too and they override the config |
+| `HELMOPC_PROVIDER` / `HELMOPC_BASE_URL` / `HELMOPC_API_KEY` / `HELMOPC_MODEL`, `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` (or `ANTHROPIC_API_KEY`) / `ANTHROPIC_MODEL` | model endpoint | the `engines.helmopc` section of `config.yaml` | for one field `HELMOPC_*` wins (the `LOADN_` prefix is the old name and still works); `ANTHROPIC_*` are the names shared with the claude CLI — the engine reads them too and they override the config. Containers: `.env`; source install: `quantman model set` |
 | `QUANTMAN_MARKET` | market data directory (read-only) | the mount point created by `quantman init` | a path that does not exist means "no data hub here" |
 | `QUANTMAN_DB` | the data hub's sqlite file (read-only) | `<data hub>/db/tushare.sqlite` | for pointing at a single database file |
 | `QUANTMAN_PANEL` | panel directory (read-only, private data) | the mount point in the data root | the panel is not part of the open-source release |
@@ -156,9 +158,11 @@ each row says what happens when the variable is unset. Container deployments put
 | `ALPHALENS_PYTHON` / `QUANTSTATS_PYTHON` / `QLIB_PYTHON` | interpreters holding the judge libraries / qlib | auto-detected | see tool integration (Chinese) |
 | `HELMOPC_ENGINE_BIN` | engine executable | `helmopc` on `PATH` (the old command name `loadn` also works) | only when swapping the engine |
 | `HELMOPC_TASK_TIMEOUT_S` | sub-agent timeout in seconds | engine default (3600) | two higher-priority entry points exist; see docs/tasks.md (Chinese) |
-| `HELMOPC_PROVIDER` / `HELMOPC_BASE_URL` / `HELMOPC_API_KEY` / `HELMOPC_MODEL` | model endpoint | none | containers: `.env`; source install: `quantman model set`. The v0.1.0 names `LOADN_*` keep working until upstream v1.0 |
+| `FINHACK_RULE_MODE` | which matching rules finhack backtests use (passed to the finhack child process) | backtests started by the research tools get `versioned` injected by QuantMan (match by the rule version valid on the simulated day) | the research gate requires this setting; on the `quantman finhack -- …` pass-through a value you set is forwarded as is, and an unset one is filled with `versioned` as well — the run record notes what was in effect |
+| `HELMOPC_SPEC` / `FINHACK_REF` | build arguments: which HelmOPC goes into the image and which finhack commit is taken (container build) | `helmopc[webui]>=0.9.4,<0.10` / the pinned upstream commit | put into `.env`, then `docker compose build`; to point at local source packages when PyPI / GitHub are unreachable, see "`docker compose build` cannot fetch things" below |
 | `QUANTMAN_UNIT` | service unit operated by the auto-restart after a merge into the online checkout (`deploy/restart-online.sh`) | `quantman.service` | read only by the hook script; see docs/deploy.md (Chinese) |
 | `QUANTMAN_SERVER_TOKEN` | access-token file used to check health after the auto-restart | `~/.quantman/var/server_token` | read-only, never printed; if unreadable the script does not restart |
+| `QUANTMAN_TRUST_PROXY` | behind a reverse proxy, take the client address from the `X-Forwarded-For` header | unset: the peer address of the connection is used | set it (to any value other than `0`, which counts as unset) only when the forwarder sits on the same machine and sends that header; without it the control plane only sees the proxy's loopback address and cannot tell local from external |
 
 The rows marked **internal** are not for users: two are written to the config by `quantman init` and injected when the engine starts, one is set by the control plane when it dispatches a task — they are listed only so that every variable the code reads has a documented home; never set them by hand.
 A test guards this table (`tests/test_docs_consistency.py`): when the code or a deploy script starts reading a new variable that is missing here, the test fails.
@@ -225,8 +229,9 @@ different ones. Ubuntu 22.04 ships 3.10; when `python3.12` is missing, install i
 
 **After `quantman init` you still get the "dashboard not built" placeholder page**
 A source checkout has to build the front end first (`cd web && npm ci && npm run build`), then run `quantman init` again —
-it switches the front-end directory in the config from the placeholder to `web/dist` (the output says
-"config.yaml updated (front-end directory: web_placeholder → dist)"). Older versions only printed the new directory on a
+it switches the front-end directory in the config from the placeholder to `web/dist`. The output is Chinese (so is
+the dashboard's own text); the line that matters reads `config.yaml   已更新（前端目录：web_placeholder → dist → <checkout>/web/dist）`
+("config.yaml updated: front-end directory web_placeholder → dist"). Older versions only printed the new directory on a
 re-run and did not change the config; upgrade to a version that contains the fix.
 
 **A launched task stops as soon as it ends; the detail page says the model endpoint refused the request**
@@ -244,7 +249,9 @@ When the link cannot be created it is only a warning — the config still record
 absolute path via `--panel`.
 
 **Port already in use**
-When `8793` (dashboard) or `5000` (finhack service) is taken, set `QUANTMAN_PORT=18793` / `FINHACK_HOST_PORT=15000` in `.env`.
+When `8793` (dashboard) is taken, set `QUANTMAN_PORT=18793` in `.env`. The finhack service only listens on `5000` inside the
+container network and is not published to the host, so a busy host port 5000 has nothing to do with it; `FINHACK_HOST_PORT`
+only applies to the standalone finhack image (see [deployment](../deploy.md#独立-finhack-镜像), Chinese).
 
 **Remote access needs a token**
 Inside the container the service listens on `0.0.0.0`; non-loopback addresses require an access token:

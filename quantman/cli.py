@@ -834,7 +834,24 @@ def _tools_custom_cmd(args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
-_DEMO_NEEDS = {"numpy", "pandas", "pyarrow"}     # 示例行情要用数值栈合成；只装核心的环境没有这几个
+_STACK_NEEDS = {"numpy", "pandas", "pyarrow"}    # 示例行情与研究基准的合成数据都由数值栈生成；只装核心的环境没有这几个
+
+
+def _stack_missing(what: str, e: ModuleNotFoundError) -> str | None:
+    """数值栈没装时给用户的一句话（demo seed 与 bench 共用，两处不会各说各的）；与数值栈无关的缺模块回 None——照旧抛出。
+
+    2026-12-22 净室实测：安装页写着「最省事：pip install quantman」，照做的人在 demo seed 上吃到一段回溯。
+    2026-12-23 文档验证（D15-01）：bench 的三个子命令（list / run / report）同样一段回溯、退出码 1——用例清单在模块
+    导入处就要 numpy。说清缺什么、按安装形态给命令（源码检出是 pip install -e ".[lab]"，pip 安装是 pip install "quantman[lab]"）。
+    """
+    if e.name not in _STACK_NEEDS:
+        return None
+    from .extras import install_hint
+
+    return (f"{what}要数值栈（numpy / pandas / pyarrow），当前环境没有（缺 {e.name}）。\n"
+            f"  装上再试：{install_hint('lab')}\n"
+            "  只装核心也能用 QuantMan：先 quantman model set 配模型端点，再 quantman research \"你的问题\"；"
+            "开源行情另装可选组 open-data（见 docs/data.md）")
 
 
 def _demo_cmd(args: argparse.Namespace) -> int:
@@ -855,16 +872,10 @@ def _demo_cmd(args: argparse.Namespace) -> int:
         print(str(e), file=sys.stderr)
         return 2
     except ModuleNotFoundError as e:
-        if e.name not in _DEMO_NEEDS:
+        why = _stack_missing("示例数据", e)
+        if why is None:
             raise
-        # 2026-12-22 净室实测：安装页写着「最省事：pip install quantman」，照做的人在 demo seed 上吃到一段回溯。
-        # 说清缺什么、按安装形态给命令（源码检出是 pip install -e ".[lab]"，pip 安装是 pip install "quantman[lab]"）。
-        from .extras import install_hint
-
-        print(f"示例数据要数值栈（numpy / pandas / pyarrow），当前环境没有（缺 {e.name}）。\n"
-              f"  装上再试：{install_hint('lab')}\n"
-              "  只装核心也能用 QuantMan：先 quantman model set 配模型端点，再 quantman research \"你的问题\"；"
-              "开源行情另装可选组 open-data（见 docs/data.md）", file=sys.stderr)
+        print(why, file=sys.stderr)
         return 2
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
@@ -882,13 +893,22 @@ def _demo_cmd(args: argparse.Namespace) -> int:
 
 def _bench_cmd(args: argparse.Namespace) -> int:
     """quantman bench <list|run|report>：研究基准。"""
-    from .bench import cases as C
-    from .bench import runner as R
-
-    home = _home(args) or data_root()
     if args.bcmd is None:
         print("用法：quantman bench list | run [--case id …] [--background] | report [--history]", file=sys.stderr)
         return 2
+    # 用例清单在模块导入处就要数值栈（合成数据模块 import numpy）：三个子命令都在这里拦——起跑前就点名，
+    # 不留半截沙盒，也不让 --background 起一个马上死于回溯的子进程
+    try:
+        from .bench import cases as C
+    except ModuleNotFoundError as e:
+        why = _stack_missing("研究基准", e)
+        if why is None:
+            raise
+        print(why, file=sys.stderr)
+        return 2
+    from .bench import runner as R
+
+    home = _home(args) or data_root()
     if args.bcmd == "list":
         if args.json:
             print(json.dumps([{"id": c.id, "title": c.title, "tests": c.tests, "domain": c.domain, "keys": list(c.schema)}

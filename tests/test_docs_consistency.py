@@ -432,9 +432,9 @@ def test_task_table_in_the_chinese_doc_matches_the_library():
     assert not bad, "总表的「需要 / 写入 / 门禁」与任务书不一致（以 quantman task list 为准）：\n" + "\n".join(bad)
 
 
-# 已经登记、但不在这一单的可改清单里的断行（docs/install.md 的环境变量表中间多一个空行）：文件 → 那一行的开头。
-# 登记的那一行修好了还留在这里，用例判红——修好就把这一项删掉
-_CUT_OFF_KNOWN = {"docs/install.md": "| `QUANTMAN_UNIT` |"}
+# 表格断行的登记项：文件 → 那一行的开头。目前为空（2026-12-23 文档验证 D15-06 修好了 docs/install.md 环境变量表中间的空行）：
+# 新的断行直接判红，不再登记。登记的那一行修好了还留在这里的话用例判红——修好就把那一项删掉
+_CUT_OFF_KNOWN: dict[str, str] = {}
 
 
 def test_no_table_row_is_cut_off_from_its_header():
@@ -526,20 +526,51 @@ def _env_names_in_code() -> dict[str, str]:
     return out
 
 
+# 安装页环境变量表的两份（中文为主，英文同步）：小节标题 → 下一节的标题
+_ENV_TABLE_SECTIONS = {"docs/install.md": ("## 环境变量一览", "## 支持边界"),
+                       "docs/en/install.md": ("## Environment variables at a glance", "## Support boundary")}
+# QUANTMAN_ 前缀以外、面向用户的变量：模型端点（旧名 LOADN_* 在同一行里说明，不单列）、finhack 规则模式与两个构建参数。端点的名字在代码里是按前后缀拼出来读的，
+# 上面的字面量扫描找不到，所以列在这里；每个名字都要在代码或部署文件里仍然出现（删了变量忘了删这一行 → 判红）。
+_OTHER_USER_VARS = (
+    "HELMOPC_PROVIDER", "HELMOPC_BASE_URL", "HELMOPC_API_KEY", "HELMOPC_MODEL",
+    "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL",
+    "HELMOPC_TASK_TIMEOUT_S", "HELMOPC_SPEC", "FINHACK_REF", "FINHACK_RULE_MODE",
+    "TUSHARE_TOKEN", "ALPHALENS_PYTHON", "QUANTSTATS_PYTHON", "QLIB_PYTHON",
+)
+
+
+def _env_table_names(doc: str) -> list[str]:
+    """安装页环境变量表的各行第一格里列的变量名（一行可以用「/」「、」并列几个）。"""
+    begin, end = _ENV_TABLE_SECTIONS[doc]
+    section = (REPO / doc).read_text(encoding="utf-8").split(begin, 1)[1].split(end, 1)[0]
+    return [n for ln in section.splitlines() if ln.startswith("| `")
+            for n in re.findall(r"`([A-Z][A-Z0-9_]+)`", ln.split("|")[1])]
+
+
 def test_every_env_var_the_code_reads_is_in_the_install_table():
-    """安装页的环境变量表要覆盖源码与部署脚本读取的每一个变量。
+    """安装页的环境变量表要覆盖源码与部署脚本读取的每一个变量——中英两份各自成表。
 
     开源项目自检 F-02：有 5 个变量全仓文档都没提，要读源码才知道它们存在。表靠人记必然再漏——
     这里让「代码新读了一个变量而文档没跟上」直接判红。
+    2026-12-22 文档验证 D15-06：此前只认 QUANTMAN_ 前缀，而且「页面上任何地方提到过」就算数——英文页的表里没有
+    QUANTMAN_TRUST_PROXY，只因排错段提到它就过了；FINHACK_RULE_MODE / HELMOPC_SPEC / FINHACK_REF 谁都没管；
+    HELMOPC_* 那一行中英各出现两次、「不设时」还互相矛盾。现在：名字必须在表里有自己的一行，两份都是；
+    非 QUANTMAN_ 前缀的用户向变量按 _OTHER_USER_VARS 对；同一张表里一个变量只能有一行。
     """
     names = _env_names_in_code()
     stale = sorted(set(_NOT_AN_ENV_VAR) - set(names))
     assert not stale, f"_NOT_AN_ENV_VAR 里有代码里已经不存在的名字，删掉它：{stale}"
-    for doc in ("docs/install.md", "docs/en/install.md"):
-        text = (REPO / doc).read_text(encoding="utf-8")
-        missing = [f"{n}（第一次出现在 {loc}）" for n, loc in sorted(names.items())
-                   if n not in _NOT_AN_ENV_VAR and not re.search(rf"\b{n}\b", text)]
-        assert not missing, f"{doc} 的环境变量表漏了：" + "；".join(missing)
+    scanned = [p.read_text(encoding="utf-8", errors="replace")
+               for pat in _CODE_GLOBS for p in REPO.glob(pat) if p.is_file() and p.stat().st_size <= 2_000_000]
+    gone = [n for n in _OTHER_USER_VARS if not any(re.search(rf"\b{n}\b", t) for t in scanned)]
+    assert not gone, f"_OTHER_USER_VARS 里有代码和部署文件都不再读的名字，删掉它：{gone}"
+    want = {n for n in names if n not in _NOT_AN_ENV_VAR} | set(_OTHER_USER_VARS)
+    for doc in _ENV_TABLE_SECTIONS:
+        listed = _env_table_names(doc)
+        dup = sorted({n for n in listed if listed.count(n) > 1})
+        missing = sorted(want - set(listed))
+        assert not dup, f"{doc} 的环境变量表里这些变量各出现了不止一行（合成一行，别各说各的）：{dup}"
+        assert not missing, f"{doc} 的环境变量表漏了：" + "、".join(missing)
 
 
 def test_api_reference_routes_are_generated_not_hand_copied():
