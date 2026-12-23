@@ -1,7 +1,8 @@
 """QuantMan dashboard 真浏览器冒烟（playwright + chromium，零 token：控制面以 fake provider 起引擎）。
 
 流程：
-  概览（是什么、统计、怎么工作）→「它能做什么」（工作流、门禁、17 个工具）→ 研究记录（三种看法的切换条、侧栏没有
+  概览（是什么、统计、怎么工作）→「它能做什么」（工作流、门禁、17 个工具；数据地图 / 运行环境两块算不出来时写出原因，
+  只有加载中才说「稍等几秒」）→ 研究记录（三种看法的切换条、侧栏没有
   引擎原始数据的入口）→ 新建会话 → 发消息（fake 引擎先写产物、建清单，再回文本）→ 实时流里看到工具调用 → 侧栏出现
   任务清单与产物 → 产物预览 → 刷新后历史回看仍在 → 审批卡（拒绝）→ 另开一个「先出计划」的会话 → 计划卡（改选项、
   批准执行）→ 任务库：任务书按领域分组、可读、预置研究在运行记录里 → 研究详情（统一详情头；结果 / 过程 / 证据 / 文件，
@@ -107,6 +108,42 @@ with sync_playwright() as p:
     report["capabilities_tools"] = page.locator(".toolcard").count() == 17
     report["capabilities_flow"] = page.locator(".flow > div").count() == 4 and "五道门" in body and "数字可溯源" in body
     report["capabilities_brand_leak"] = leaks(body)
+
+    # ---- 它能做什么：数据地图 / 运行环境算不出来时（接口回 status: error 与原因），原因要写出来——
+    # 此前运行环境一块对任何非 ready 状态都说「稍等几秒」（2026-12-22 净室实测：没配引擎的机器上后台 60 秒没出结果，页面还让人等）。
+    # 真后端要 60 秒才回 error，冒烟等不起：拿真实应答把两块换成 error，用路由换进去（数据地图带 note，运行环境只带 reason——
+    # 两条读法都要通）；再换成 loading 看反向：只有 loading 才说「稍等几秒」。
+    why = "后台算了超过 60 秒还没出结果（冒烟用的应答）"
+    routed = False
+    try:
+        _st, caps = api("GET", "/api/qm/capabilities")
+        caps["data"] = {"status": "error", "reason": why, "note": why, "error": why}
+        caps["env"] = {"status": "error", "reason": why}
+        page.route("**/api/qm/capabilities",
+                   lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(caps, ensure_ascii=False)))
+        routed = True
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("text=环境体检没出结果", timeout=15000)
+        page.wait_for_selector("text=数据地图没算出来", timeout=15000)
+        page.wait_for_timeout(1500)
+        body = page.inner_text("body")
+        report["capabilities_error_reason_shown"] = (body.count(why) == 2 and "稍等几秒" not in body)
+        caps["data"] = {"status": "loading"}
+        caps["env"] = {"status": "loading"}
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("text=数据地图在后台统计", timeout=15000)
+        page.wait_for_selector("text=环境体检在后台跑", timeout=15000)
+        body = page.inner_text("body")
+        report["capabilities_loading_still_waits"] = (body.count("稍等几秒") == 2 and why not in body)
+    except Exception as e:  # noqa: BLE001
+        report["capabilities_error_reason_shown"] = False
+        report["capabilities_loading_still_waits"] = False
+        report["capabilities_block_state_error"] = str(e)[:300]
+    finally:
+        if routed:
+            page.unroute("**/api/qm/capabilities")
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector(".toolcard", timeout=15000)
 
     # ---- 研究记录：一个入口三种看法（全部记录 / 案例 / 按问题）；系统会话默认隐藏（本机 54 个「心跳巡检」曾把这一页变成噪声墙）
     page.click("nav a:has-text('研究记录')")
@@ -589,13 +626,27 @@ with sync_playwright() as p:
             "[data-testid=data-job-row]")
         page.click("[data-testid=data-job-run]")
         page.wait_for_selector("text=已让「e2e-index」在后台跑", timeout=10000)
-        # 这台机器没装数据源（akshare）：跑一次会很快失败，运行记录里是如实的原因，不是假成功
-        page.wait_for_selector("[data-testid=data-job-row] >> text=失败", timeout=90000)
+        # 跑一次要留下如实的运行记录，不是假成功。不假设这台机器连不连得上数据源（2026-12-23 实测：连得上开源日线时
+        # 22 秒跑完、是「成功」，只等「失败」会白等 90 秒）：连不上（净室、没装数据源）是「失败」+ 原因、新增 0 行；
+        # 连得上是「成功」+ 新增的行数。状态徽标、触发起因、行数三样都要对得上。
+        page.wait_for_selector("[data-testid=data-job-row] >> text=/成功|部分失败|没留下结果|失败/", timeout=90000)
+        status = page.locator("[data-testid=data-job-row] .badge").filter(
+            has_text=re.compile(r"^(成功|部分失败|没留下结果|失败)$")).first.inner_text().strip()
+        report["data_job_run_status"] = status
+        row = page.inner_text("[data-testid=data-job-row]")
         page.click("[data-testid=data-job-history]")
-        page.wait_for_selector("[data-testid=data-job-history-box] >> text=新增 0 行", timeout=10000)
-        report["data_job_run_recorded"] = (
-            "手动" in page.inner_text("[data-testid=data-job-history-box]")
-            and not page.locator("[data-testid=data-job-row] >> text=成功").count())
+        page.wait_for_selector("[data-testid=data-job-history-box]", timeout=10000)
+        page.wait_for_selector("[data-testid=data-job-history-box] .badge", timeout=10000)   # 记录是打开后才取的：等那一条出来再读
+        history = page.inner_text("[data-testid=data-job-history-box]")
+        if status == "成功":
+            report["data_job_run_recorded"] = (
+                "手动" in history and "还没跑过" not in row and "成功" in history
+                and bool(re.search(r"新增 [1-9]\d* 行", history) or "已是最新" in history))
+        else:
+            report["data_job_run_recorded"] = (
+                "手动" in history and status in history and "还没跑过" not in row
+                and ("新增 0 行" in history or page.locator("[data-testid=data-job-history-box] .clamp").count() > 0)
+                and not page.locator("[data-testid=data-job-row] >> text=成功").count())
         page.click("[data-testid=data-job-edit]")
         page.wait_for_selector("[data-testid=data-job-form]", timeout=10000)
         page.select_option("[data-testid=data-job-cadence]", "daily")
@@ -649,7 +700,7 @@ with sync_playwright() as p:
 report["seconds"] = round(time.time() - t0, 1)
 checks = [
     "overview_has_engine_version", "overview_explains_product", "overview_stats",
-    "capabilities_tools", "capabilities_flow",
+    "capabilities_tools", "capabilities_flow", "capabilities_error_reason_shown", "capabilities_loading_still_waits",
     "tool_line_seen", "turn_finished_line", "reply_seen",
     "tool_line_kept_after_turn", "todos_seen", "artifact_preview_seen", "history_after_reload",
     "todos_after_reload", "artifacts_after_reload", "approval_card_seen", "approval_card_gone",

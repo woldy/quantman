@@ -3,7 +3,7 @@
 // 页尾另有一块「内置回测引擎的原始记录」（排错用，展开才取数）：它只是工具箱里的一件，不配一级入口。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { categoryIcon, Icon } from './icons'
-import type { Capabilities } from './types'
+import type { BlockFailure, Capabilities } from './types'
 import { Empty, ErrorNote, PageHead, Section, fmtRows, useApi, usePolling } from './ui'
 import { DataTable } from './views'
 
@@ -98,9 +98,26 @@ const OPEN_ARG: Record<string, string> = {
   cn_stock: '600036.SH', cn_index: '000300.SH', cn_fund: '510300.SH', cn_future: 'RB.SHF', hk_stock: '00700.HK', us_stock: 'AAPL.OQ',
 }
 
+/** 算不出来的一块的原因：同一句在 note（给界面）/ reason / error（给旧界面）三处，哪个有读哪个。 */
+function whyOf(block: BlockFailure, fallback: string): string {
+  return block.note || block.reason || block.error || fallback
+}
+
+/** 后台算的一块没算出来（status: error）：把接口说的原因原样写出来，不再说「稍等几秒」。
+ *  本页每 6 秒重取一次——后台真算完了，下一次请求就换成结果，所以这里只说「会自动重试」，不放刷新按钮。 */
+function BlockError({ title, block, fallback }: { title: string; block: BlockFailure; fallback: string }): ReactNode {
+  return (
+    <Empty title={title}>
+      <p style={{ margin: '4px 0 0' }}>{whyOf(block, fallback)}</p>
+      <p className="muted small" style={{ margin: '6px 0 0' }}>页面每 6 秒重取一次；后台算完了会自动换成结果。</p>
+    </Empty>
+  )
+}
+
 function DataMap({ data }: { data: Capabilities['data'] }): ReactNode {
   if (data.status === 'loading') return <p className="skel">数据地图在后台统计各市场的行数，稍等几秒…</p>
-  if (data.status !== 'ready') return <Empty title="数据地图不可用">{data.note || '数值栈没装，或数据中枢不在本机。'}</Empty>
+  if (data.status === 'error') return <BlockError title="数据地图没算出来" block={data} fallback="后台没算出结果，稍后再试。" />
+  if (data.status !== 'ready') return <Empty title="数据地图不可用">{whyOf(data, '数值栈没装，或数据中枢不在本机。')}</Empty>
   const rows = data.markets ?? []
   const open = data.open?.markets ?? []
   const sources = data.open_sources ?? []
@@ -305,7 +322,10 @@ export function CapabilitiesPage({ raw }: { raw?: RawId }): ReactNode {
             <DataMap data={c.data} />
           </Section>
           <Section title="运行环境" sub="体检每 5 分钟刷新一次">
-            {c.env.status !== 'ready' ? (
+            {/* 三个状态分开说：error 写接口给的原因（60 秒算不完 / 中途出错）；只有 loading 才是「稍等几秒」 */}
+            {c.env.status === 'error' ? (
+              <BlockError title="环境体检没出结果" block={c.env} fallback="后台没算出结果，稍后再试。" />
+            ) : c.env.status !== 'ready' ? (
               <p className="skel">环境体检在后台跑（起几个子进程），稍等几秒…</p>
             ) : (
               <div className="card">

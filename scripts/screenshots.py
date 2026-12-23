@@ -2,7 +2,8 @@
 """用真浏览器给 README 截图：在一个全新的数据根上 init → demo seed → serve（fake provider），逐页截图到
 docs/assets/screenshots/。不含任何私有研究内容——示例数据是确定性的合成数据。
 
-    /usr/bin/python3 scripts/screenshots.py          # 需要解释器里有 playwright（.venv 里没有）
+    python3 scripts/screenshots.py                    # 起 serve 用仓库的 .venv；运行本脚本的解释器里要有 playwright
+    python3 scripts/screenshots.py --python ~/.venvs/qm/bin/python   # 仓库没有 .venv 时，指定一个装了 quantman 依赖的解释器
 """
 import json
 import os
@@ -18,8 +19,21 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 REPO = Path(__file__).resolve().parents[1]
-PY = REPO / ".venv" / "bin" / "python"
 OUT = REPO / "docs" / "assets" / "screenshots"
+
+
+def _server_python() -> Path:
+    """起 init / demo seed / serve 的解释器：--python 指定 > 仓库的 .venv > 运行本脚本的这个（它得装了 quantman 的依赖）。"""
+    if "--python" in sys.argv:
+        i = sys.argv.index("--python")
+        if i + 1 >= len(sys.argv):
+            raise SystemExit("--python 后面要跟解释器的路径")
+        return Path(sys.argv[i + 1])
+    venv = REPO / ".venv" / "bin" / "python"
+    return venv if venv.is_file() else Path(sys.executable)
+
+
+PY = _server_python()
 # 端口现找：开发机上常有上一轮巡检留下的 serve 还占着固定端口，连上去会截到别的数据根
 with socket.socket() as _s:
     _s.bind(("127.0.0.1", 0))
