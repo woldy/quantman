@@ -137,7 +137,7 @@ python3.12 -m venv .venv
 .venv/bin/quantman demo seed                 # 可选：示例数据，先看看产品长什么样
 .venv/bin/quantman model set --preset deepseek --api-key-stdin   # 等你粘贴密钥后回车（不回显）
 .venv/bin/quantman doctor                    # pip 安装没带 finhack：这一项 ✗ 属预期；上一步没配上密钥时 llm 也是 ✗
-.venv/bin/quantman serve                     # http://127.0.0.1:8793；启动时会打印自动生成的访问令牌（数据根 var/server_token）
+.venv/bin/quantman serve                     # http://127.0.0.1:8793；启动时打印自动生成的访问令牌文件的位置（数据根 var/server_token；令牌本身不打印，看它：cat ~/.quantman/var/server_token）
 ```
 
 `pip install "quantman[lab,lab-quantlib,open-data]"`（Python 3.11+；方括号里是数值栈与开源行情接口）就能装。要改代码、要改镜像里的东西，见[安装](/docs/install)里的源码两条路；

@@ -347,9 +347,10 @@
   基准判；基准的零 token 冒烟要写 `--provider fake`（只设环境变量会被配置里的端点盖掉）；`annualization-trap` 误当日频年化是 1452.8%
   （文档与 `quantman bench list` 里这一题的说明原写 1458%，说明一并改对）；判分细则写明数字字符串与带 `%` 的写法怎么读。命令行参考按帮助文案重新生成。
 - **安装页、README 与维护者指南按实测改对**（文档验证 D15 / D16）：启动时打印的是访问令牌**文件的位置**，令牌本身不打印（中英 README、
-  中英安装页与一键安装那句都改准）；排错「端口被占」只认 `QUANTMAN_PORT`——根 compose 与 `install.sh` 都不读 `FINHACK_HOST_PORT`，缺省部署
+  中英安装页、官网中英首页与一键安装那句都改准）；排错「端口被占」只认 `QUANTMAN_PORT`——根 compose 与 `install.sh` 都不读 `FINHACK_HOST_PORT`，缺省部署
   也不往宿主发布 5000，它只属于独立 finhack 镜像；环境变量表补 `QUANTMAN_TRUST_PROXY`（英文页）、`FINHACK_RULE_MODE` 与构建行
-  `HELMOPC_SPEC` / `FINHACK_REF`，`HELMOPC_*` 重复的两行合成一行，中文页被空行截成两张的表接上——守表的用例改成「名字必须在表里、
+  `HELMOPC_SPEC` / `FINHACK_REF`（新增的几行逐格对过代码与实际输出：`finhack --` 透传不设规则模式时也补成 `versioned`，
+  `QUANTMAN_TRUST_PROXY=0` 等于不设），`HELMOPC_*` 重复的两行合成一行，中文页被空行截成两张的表接上——守表的用例改成「名字必须在表里、
   中英各自成表、一个变量只许一行」；侧栏「十二个入口」括号里补上「概览」（中英四处）；英文 README 的文件头与状态表与中文对齐，
   并注明是节译、以中文为准；英文快速开始第 0 步补上装 Python 3.12 的命令（英文安装页的两处指引不再是循环引用）；英文安装页引号里的
   输出换成命令行实际打印的中文原话。维护者指南：示例版本号改成不随版本变的写法（否则 `bump` 会停）、「合并后重点」补完、

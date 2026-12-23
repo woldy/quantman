@@ -155,11 +155,11 @@ finhack 不随 pip 安装：要跑回测类任务，按 [finhack 环境准备](f
 | `ALPHALENS_PYTHON` / `QUANTSTATS_PYTHON` / `QLIB_PYTHON` | 对拍库、qlib 所在的解释器 | 自动探测 | 见 [工具接入](tool-integration.md) |
 | `HELMOPC_ENGINE_BIN` | 引擎可执行文件 | `PATH` 上的 `helmopc`（旧命令名 `loadn` 也认） | 换一份引擎时才需要 |
 | `HELMOPC_TASK_TIMEOUT_S` | 子代理的超时秒数 | 引擎缺省（3600） | 另有两个更高优先级的入口，见 [给它任务](tasks.md) |
-| `FINHACK_RULE_MODE` | finhack 回测按哪套撮合规则（传给 finhack 子进程） | 研究工具发起的回测由 QuantMan 注入 `versioned`（按模拟当日有效的规则版本撮合） | 研究门禁要求这一口径；`quantman finhack -- …` 命令行透传时，设了就原样带过去，不设用 finhack 自己的缺省——运行记录如实写下当时的环境 |
+| `FINHACK_RULE_MODE` | finhack 回测按哪套撮合规则（传给 finhack 子进程） | 研究工具发起的回测由 QuantMan 注入 `versioned`（按模拟当日有效的规则版本撮合） | 研究门禁要求这一口径；`quantman finhack -- …` 命令行透传时，设了就原样带过去，不设也补成 `versioned`——运行记录如实写下当时的环境 |
 | `HELMOPC_SPEC` / `FINHACK_REF` | 构建参数：镜像里装哪个 HelmOPC、取 finhack 的哪个提交（容器构建） | `helmopc[webui]>=0.9.4,<0.10` / 钉住的上游提交 | 写进 `.env` 再 `docker compose build`；到不了 PyPI / GitHub 时指到本地源码包，见排错「`docker compose build` 拉不到东西」 |
 | `QUANTMAN_UNIT` | 线上目录合并后自动重启时操作的服务单元（`deploy/restart-online.sh`） | `quantman.service` | 只在钩子脚本里读；怎么挂见[部署](deploy.md) |
 | `QUANTMAN_SERVER_TOKEN` | 自动重启后核对健康用的访问令牌文件 | `~/.quantman/var/server_token` | 只读文件、不打印；读不到就不重启（重启之后没法核对） |
-| `QUANTMAN_TRUST_PROXY` | 经反向代理访问时，按请求头 `X-Forwarded-For` 判定访问来源 | 不设：按连接的对端地址算 | 转发器在同一台机器上、会带这个头时才设（任何非空值）；不设时控制面只看得到代理的回环地址，分不出本机与外网 |
+| `QUANTMAN_TRUST_PROXY` | 经反向代理访问时，按请求头 `X-Forwarded-For` 判定访问来源 | 不设：按连接的对端地址算 | 转发器在同一台机器上、会带这个头时才设（设成非 `0` 的值；`0` 等于不设）；不设时控制面只看得到代理的回环地址，分不出本机与外网 |
 
 标「内部变量」的三行不面向用户：两行由 `quantman init` 写进配置、启动引擎时再注入，一行由控制面下发任务时设——列在这里只为源码读到的每个变量都有出处，不用手设。
 这张表由用例守着（`tests/test_docs_consistency.py`）：源码或部署脚本里新读一个变量而没写进表，测试直接判红。
