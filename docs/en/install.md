@@ -61,8 +61,8 @@ python3.12 -m venv .venv                                       # Python 3.11–3
 
 Two things look like a broken install but are expected: without finhack, `quantman init` skips creating the finhack project
 (one ⚠ line, exit code 0; add `--skip-finhack` to silence it); at startup `quantman serve` prints
-where the auto-generated access-token **file** is, not the token itself — the line reads "访问令牌已生成：<data root>/var/server_token
-（0600；面板要令牌时在本机看它，不在这里打印）" (the command line prints Chinese; it says: token file created, mode 0600,
+where the auto-generated access-token **file** is, not the token itself — the line reads
+`访问令牌已生成：<数据根>/var/server_token（0600；面板要令牌时在本机看它，不在这里打印）` (the command line prints Chinese; it says: token file created, mode 0600,
 read it on this machine, it is not printed here). To see the token: `cat ~/.quantman/var/server_token`. Loopback access needs
 no token during the grace period; from another machine, enter it when the page asks. The grace period is the 14 days after the
 token file was created; once it ends, loopback access needs the token too.

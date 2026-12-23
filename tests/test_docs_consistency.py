@@ -502,6 +502,30 @@ def test_no_inline_code_span_runs_across_lines():
     assert not bad, "\n".join(bad)
 
 
+_RAW_HTML_ALLOWED = {"video", "source", "a", "img", "br", "details", "summary", "p", "b", "i", "em", "strong", "sub", "sup", "kbd"}
+
+
+def test_no_bare_angle_bracket_placeholder_in_site_docs():
+    """代码跨度之外的 `<data root>` 这类占位符会被 VitePress 当成一个没闭合的 HTML 标签——站点构建直接失败
+    （2026-12-23 英文安装页就是这样让「site · build」红了，而本地各道门都不构建站点）。占位符一律放进反引号。"""
+    bad: list[str] = []
+    for p in sorted((REPO / "docs").rglob("*.md")):
+        fenced = False
+        for i, ln in _lines(p):
+            if ln.lstrip().startswith("```"):
+                fenced = not fenced
+                continue
+            if fenced:
+                continue
+            text = re.sub(r"`[^`]*`", "", ln)
+            for m in re.finditer(r"</?([A-Za-z][A-Za-z0-9-]*)", text):
+                if m.group(1).lower() in _RAW_HTML_ALLOWED or text[m.end():m.end() + 3] in ("://", "mailto:") \
+                        or text[m.end():m.end() + 1] == "@":
+                    continue
+                bad.append(f"{p.relative_to(REPO)}:{i}: {text[max(0, m.start() - 20):m.end() + 20].strip()}")
+    assert not bad, "\n".join(bad)
+
+
 _ENV_TOKEN = re.compile(r"\bQUANTMAN_[A-Z0-9_]+\b")
 # 同形但不是环境变量的记号：quantstats 适配器的子进程用这个前缀标记它的输出行
 _NOT_AN_ENV_VAR = {
