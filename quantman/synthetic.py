@@ -88,7 +88,7 @@ def describe(info: dict[str, Any] | None, *, legacy: bool = False) -> dict[str, 
     if legacy:
         return {"synthetic": True, "synthetic_legacy": True,
                 "note": "示例行情（按形状认出：v0.1.4 及更早的 demo seed 生成的合成数据，不是真实行情）"}
-    return {"synthetic": True, "note": f"示例行情（{(info or {}).get('by', '合成数据生成器')}生成的合成数据，不是真实行情）"}
+    return {"synthetic": True, "note": f"示例行情（{(info or {}).get('by', '合成数据生成器')} 生成的合成数据，不是真实行情）"}
 
 
 def clear(root: Path, market: str) -> list[str]:

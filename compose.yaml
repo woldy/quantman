@@ -17,7 +17,7 @@ services:
         #   HELMOPC_SPEC=helmopc[webui] @ file:///tmp/helmopc-src/helmopc-<commit>.tar.gz
         HELMOPC_SPEC: ${HELMOPC_SPEC:-helmopc[webui]>=0.9.4,<0.10}
         # finhack 源码：缺省从 GitHub 取这个公开提交的源码包（与 Dockerfile 一致）；构建网络到不了 GitHub 时
-        #   deploy/make-finhack-tarball.sh <commit> 生成 deploy/finhack/finhack-src.tar.gz，构建自动优先用它
+        #   deploy/make-finhack-tarball.sh <commit> <finhack 仓库路径> 生成 deploy/finhack/finhack-src.tar.gz，构建自动优先用它
         FINHACK_REF: ${FINHACK_REF:-71e16e1cd56717284c8b32ff9e9debed68f3ac48}
     image: quantman:local
     restart: unless-stopped

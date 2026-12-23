@@ -101,22 +101,36 @@ def sortino_ddr(r: pd.Series, rf: float = 0.0, ppy: int = 252) -> float | None:
 def drawdown(r: pd.Series) -> pd.Series:
     """回撤序列：历史峰值含起点净值 1.0——开局亏损也是回撤（empyrical / quantstats 同口径）。
 
-    ``portfolio.metrics`` 算的是 nav / nav.cummax() − 1：cummax 不含起点，序列开头连跌时第一段亏损不算回撤
-    （收益 [−5%, +1%, −2%]：净值 0.95 → 0.9595 → 0.9403，它报 −2.0%，empyrical 报 −5.97%）。绩效配方与对拍
-    一律用这里的口径，卡玛与回撤最低点的日期跟着重算。
+    ``portfolio.metrics`` 曾经算的是 nav / nav.cummax() − 1：cummax 不含起点，序列开头连跌时第一段亏损不算回撤
+    （收益 [−5%, +1%, −2%]：净值 0.95 → 0.9595 → 0.9403，它报 −2.0%，empyrical 报 −5.97%）；2026-12-22 起
+    两处同一个口径。绩效配方与对拍一律用这里的口径，卡玛与回撤的起止日期（:func:`drawdown_dates`）跟着它算。
     """
     nav = (1 + r.astype(float)).cumprod()
     return nav / nav.cummax().clip(lower=1.0) - 1.0
 
 
+def drawdown_dates(r: pd.Series) -> tuple[str | None, str | None]:
+    """(回撤起点, 谷底) 的日期：起点是谷底之前净值最高的那一天，净值从一开始就没回到 1 的记序列第一天。
+
+    ``max_dd_start`` 此前写的是谷底日期（``dd.idxmin()``），字段名与内容对不上（2026-12-24 终验复验 F3-libs-N1）；
+    现在它是真正的峰值日，谷底另给 ``max_dd_trough``。索引不是日期时两个都是 None。
+    """
+    nav = (1 + r.astype(float)).cumprod()
+    dd = nav / nav.cummax().clip(lower=1.0) - 1.0
+    trough = dd.idxmin()
+    before = nav.loc[:trough]
+    peak = before.idxmax() if float(before.max()) >= 1.0 else before.index[0]
+    fmt = lambda x: str(x.date()) if hasattr(x, "date") else None  # noqa: E731
+    return fmt(peak), fmt(trough)
+
+
 def drawdown_metrics(m: dict, r: pd.Series) -> dict:
-    """把 ``portfolio.metrics`` 的结果换成含起点净值的回撤 / 卡玛（其余指标不动）。"""
+    """把 ``portfolio.metrics`` 的结果换成含起点净值的回撤 / 卡玛（其余指标不动），并给出回撤的起点与谷底日期。"""
     dd = drawdown(r)
     mdd = float(dd.min())
     m["max_drawdown"] = mdd
     m["calmar"] = float(m["annual_return"] / abs(mdd)) if mdd < 0 else None
-    trough = dd.idxmin()
-    m["max_dd_start"] = str(trough.date()) if hasattr(trough, "date") else None
+    m["max_dd_start"], m["max_dd_trough"] = drawdown_dates(r)
     return m
 
 

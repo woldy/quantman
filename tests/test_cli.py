@@ -432,3 +432,14 @@ def test_open_status_lists_each_year_once(tmp_path, monkeypatch):
     pd.DataFrame({"time": pd.to_datetime(["2023-01-03", "2023-01-04"]), "code": ["000300.SH", "000300.SH"]}).to_parquet(
         d / "2023.parquet", index=False)
     assert opendata._catalog()["markets"][0]["years"] == ["2023", "2024"]
+
+
+def test_no_such_task_message_closes_its_parenthesis(capsys, tmp_path):
+    """全角左括号配半角右括号（2026-12-24 终验复验 F6d-N4）。"""
+    from quantman import bootstrap
+
+    home = tmp_path / "home"
+    bootstrap.init(home, skip_finhack=True)
+    assert cli.main(["task", "show", "no-such-task", "--home", str(home)]) == 2
+    err = capsys.readouterr().err
+    assert "no-such-task" in err and err.count("（") == err.count("）") and ")" not in err, err

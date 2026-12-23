@@ -33,7 +33,7 @@ m = {"sharpe": num(qs.stats.sharpe, r, rf=rf, periods=ppy),
      "sortino": num(qs.stats.sortino, r, rf=rf, periods=ppy),
      "max_drawdown": num(qs.stats.max_drawdown, r),
      "calmar": num(qs.stats.calmar, r),
-     "volatility_annual": num(qs.stats.volatility, r, rf=rf, periods=ppy),
+     "volatility_annual": num(qs.stats.volatility, r, periods=ppy),   # volatility() 没有 rf 参数：减常数不改变标准差
      "cagr": num(qs.stats.cagr, r, rf=rf, periods=ppy)}
 print("QUANTMAN_QS " + json.dumps({"metrics": m, "version": qs.__version__}))
 '''

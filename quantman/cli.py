@@ -1842,7 +1842,7 @@ def _task_show_or_run(args: argparse.Namespace, tasks: list, problems: list) -> 
     if task is None:
         print(f"quantman task：没有任务 {args.id!r}（`quantman task list` 看有哪些"
               + (f"；另有 {len(problems)} 份写错的任务书没有加载，原因见 `quantman task list`" if problems else "")
-              + ")", file=sys.stderr)
+              + "）", file=sys.stderr)
         return 2
     if args.kcmd == "show":
         print(task.body)
@@ -2075,7 +2075,7 @@ def _effective_task_timeout_s(root: Path, args_timeout: float | None, task_timeo
     环境变量写坏时引擎告警后回缺省，这里照实记缺省。``agent.research`` 只记它拿到的显式值，环境变量层一直是 null
     （2026-12-22 文档验证 D10-07）。
     """
-    from .agent import TASK_TIMEOUT_MAX_S
+    from .agent import TASK_TIMEOUT_MAX_S, TASK_TIMEOUT_MIN_S
     from .bootstrap import llm_overrides
     from .engine import both_prefixes, get_env
 
@@ -2087,7 +2087,8 @@ def _effective_task_timeout_s(root: Path, args_timeout: float | None, task_timeo
     env.update(llm_overrides(root, dict(os.environ)))
     raw = get_env("TASK_TIMEOUT_S", env)
     try:
-        ok = bool(raw) and 0 < float(raw) <= TASK_TIMEOUT_MAX_S
+        # 下限与旗标、任务书两层一样是 30 秒：此前环境变量这一层只判 > 0，写 10 也照用（2026-12-24 终验复验 F6d-N2）
+        ok = bool(raw) and TASK_TIMEOUT_MIN_S <= float(raw) <= TASK_TIMEOUT_MAX_S
     except ValueError:
         ok = False
     if ok:

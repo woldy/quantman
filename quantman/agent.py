@@ -15,6 +15,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -269,6 +270,39 @@ def kill_group(p: subprocess.Popen, grace_s: float = 5.0) -> None:
     terminate_group(p, grace_s)
 
 
+def _fmt_secs(x: float) -> str:
+    """墙钟秒数的人话写法：10 秒以上不带小数，1–10 秒一位小数，不足 1 秒两位有效数字
+    （此前一律 :.0f，`--timeout 0.2` 的提示写成「超过 0s」——2026-12-24 终验复验 F6d-N5）。"""
+    return f"{x:.0f}s" if x >= 10 else (f"{x:.1f}s" if x >= 1 else f"{x:.2g}s")
+
+
+def _install_cancel_handler(p: subprocess.Popen, grace_s: float = 2.0):
+    """取消下发时把引擎一起带走：给主线程装 SIGTERM 处理——先终止引擎所在的进程组，再把信号原样转达。
+
+    引擎是用 ``start_new_session`` 起的，自成一会话 / 进程组：下发器取消时 ``killpg(<这次下发的 pid>)`` 只杀得到
+    ``task run`` 这一层，够不着引擎；而 SIGTERM 的缺省处理是进程立刻退出、不走 ``finally`` 里的 kill_group——
+    引擎就成了孤儿，继续烧 token、继续往那个工作区里写（2026-12-24 终验复验 F6d-N1：网页取消后四五分钟引擎还在）。
+    不在主线程、或平台没有进程组时返回 None（装不了）；返回值是原来的处理函数，引擎收尾后还原。
+    """
+    from ._proc import HAS_PROCESS_GROUP
+
+    if not HAS_PROCESS_GROUP or threading.current_thread() is not threading.main_thread():
+        return None
+
+    def _on_term(signum: int, _frame: object) -> None:
+        kill_group(p, grace_s)
+        try:
+            signal.signal(signum, signal.SIG_DFL)
+            os.kill(os.getpid(), signum)        # 原样转达：下发记录里仍是「死于 SIGTERM」
+        except (OSError, ValueError):
+            raise SystemExit(128 + signum) from None
+
+    try:
+        return signal.signal(signal.SIGTERM, _on_term)
+    except (OSError, ValueError):                # 有的线程 / 平台不许装
+        return None
+
+
 def detect_degenerate(ws: Path, result: dict[str, Any], last_text: str = "") -> dict[str, Any] | None:
     """引擎报了成功，这一轮到底做没做事：最后一段话是多语种乱码，或只跑了一两轮且一个文件都没写。
     2026-12-14 基准实测七题里五题如此、result 仍是 success——门禁管不了「根本没有研究」。返回原因或 None。"""
@@ -433,6 +467,9 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
         p = subprocess.Popen(cmd, cwd=str(ws), env=env, **spawn_kwargs(),
                              stdout=subprocess.PIPE, stderr=err, text=True)
         assert p.stdout is not None
+        # 取消时把引擎也带走（见 _install_cancel_handler）：引擎自成一会话 / 进程组，下发器 cancel 的 killpg 够不着它，
+        # 而 SIGTERM 的缺省处理是立刻退出、不走下面的 finally
+        prev_term = _install_cancel_handler(p)
         timed_out = threading.Event()
 
         def _on_timeout() -> None:
@@ -462,6 +499,8 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
                     model_seen = str(d["model"])
             rc = p.wait()
         finally:
+            if prev_term is not None:
+                signal.signal(signal.SIGTERM, prev_term)      # 取消处理只管引擎在跑的这段时间
             if timer is not None:
                 timer.cancel()
             kill_group(p)      # 已退出则无操作；Ctrl-C / 异常时不给引擎留孤儿
@@ -473,7 +512,7 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
         # 墙钟超时优先于一切：引擎自报的 success 不算做完。退出码就是 124——不许再被 success 盖成 0
         # （D1：端点连不上时引擎重试后发了一条 0 轮的 success 然后挂着不退，此前命令行以 0 退出）
         rc = 124
-        out(f"[超时] 引擎超过 {timeout_s:.0f}s 仍未收工，已终止其进程组——这一轮没做完（退出码 124）；"
+        out(f"[超时] 引擎超过 {_fmt_secs(float(timeout_s or 0))} 仍未收工，已终止其进程组——这一轮没做完（退出码 124）；"
             "产物留在工作区，可续跑（--resume）")
         if why:
             out(f"[原因] {why}")

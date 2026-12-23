@@ -620,7 +620,14 @@ def pairs(params: dict, cwd: Path) -> dict:
         raise LabError(f"y 与 x 是同一列（{y}）：拿一个价格配对自己没有意义")
     test = _coint_test(f[y].to_numpy(dtype=float), f[x].to_numpy(dtype=float))
     beta = float(test["hedge_beta"])
+    if not np.isfinite(beta):
+        # 形成窗太短（不足 60 期）时回归没有唯一解：此前 beta 是 nan、价差全是 nan，被当成「价差是常数」
+        # 照样出一份各数 null、rc=0 的结果（2026-12-24 终验复验 F1-N1）。与 basket 模式同一句：做不出检验就说清为什么
+        raise LabError(f"{y}/{x} 在形成窗（前 {formation} 期）上做不出协整检验：{test.get('note') or '回归没有唯一解'}"
+                       "——形成窗至少 60 期，或换一对")
     spread = sub[y] - beta * sub[x]
+    if not np.isfinite(spread.to_numpy(dtype=float)).all():
+        raise LabError(f"{y}/{x} 的对数价差里有 inf / nan（价格溢出或含缺失）：对冲比率 {beta:.4g}——检查这两列的价格")
     mu, sd = float(spread.iloc[:formation].mean()), float(spread.iloc[:formation].std(ddof=1))
     # 价差是常数（极差不超过数值容差）时 z 分数没有定义：不交易。以前只看 sd > 0，1e-16 量级的舍入噪声照样算出满屏信号
     spread_const = not float(np.ptp(spread.to_numpy(dtype=float))) > _CONST_TOL * max(1.0, abs(mu))

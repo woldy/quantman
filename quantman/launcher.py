@@ -200,7 +200,12 @@ def launch(task_id: str, *, yolo: bool, root: Path | None = None, max_turns: int
         raise UnknownTask(_unknown_task(task_id, allowed_ids))
     running = [x for x in launches(root) if x.task_id == task_id and x.running]
     if running:
-        raise LaunchError(f"任务 {task_id!r} 已有一份下发在跑（pid {running[0].pid}），等它结束或先取消")
+        # 点名占着的那一份是哪条路下发的：锁文件里记着来源（见 tasklock._describe）——文档说「拒绝文案点名来源」，
+        # 此前这条路先被下发器自己的记录检查拦下，文案里只有 pid（2026-12-24 终验复验 F6d-N3）
+        from . import tasklock
+
+        who = tasklock.holder(root, task_id) or f"pid {running[0].pid}"
+        raise LaunchError(f"任务 {task_id!r} 已有一份下发在跑（{who}），等它结束或先取消")
     # 命令行 task run 不经下发器、上面那条看不到它：再探一下按任务加的运行锁（三条下发路共用，见 quantman/tasklock.py）
     from . import tasklock
 

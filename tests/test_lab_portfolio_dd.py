@@ -63,3 +63,19 @@ def test_in_sample_and_tail_risk_drawdown_use_the_same_peak():
     ref = float(_dd_indep(R @ w).min())
     assert ref == pytest.approx(-0.01, abs=1e-15) and P._max_drawdown_of(R, w) == pytest.approx(ref, abs=1e-15), "开局 −1% 之前不算回撤"
     assert P.metrics(R @ w, 252, 0.0)["max_drawdown"] == pytest.approx(ref, abs=1e-15)
+
+
+def test_max_dd_start_is_the_peak_day_and_the_trough_is_given_separately():
+    """``max_dd_start`` 是回撤的起点（谷底之前净值最高的那一天），谷底另给 ``max_dd_trough``。
+
+    此前 ``max_dd_start`` 写的是谷底日期（``dd.idxmin()``），字段名与内容对不上（2026-12-24 终验复验 F3-libs-N1）。"""
+    idx = pd.bdate_range("2023-01-02", periods=40)
+    opening = pd.Series([-0.05, -0.04, -0.03, -0.02, -0.01, -0.03] + [0.0] * 34, index=idx)   # 一开局就连跌，谷底在第 6 期
+    m = P.metrics(opening, 252)
+    assert m["max_dd_start"] == "2023-01-02" and m["max_dd_trough"] == str(idx[5].date())
+    pm = PERF.drawdown_metrics(dict(m), opening)
+    assert (pm["max_dd_start"], pm["max_dd_trough"]) == ("2023-01-02", str(idx[5].date())), "绩效配方与组合同一个口径"
+    rise_then_fall = pd.Series([0.02, 0.03, -0.10, -0.05, 0.0] + [0.0] * 35, index=idx)
+    m2 = P.metrics(rise_then_fall, 252)
+    assert m2["max_dd_start"] == str(idx[1].date()) and m2["max_dd_trough"] == str(idx[3].date()), "先涨后跌：起点是峰值日"
+    assert P.metrics(pd.Series([0.01] * 10, index=pd.RangeIndex(10)), 12)["max_dd_start"] is None, "索引不是日期：两个都留空"

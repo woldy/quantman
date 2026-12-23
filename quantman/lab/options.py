@@ -199,8 +199,13 @@ def import_csv(params: dict, cwd: Path) -> dict:
     path = _store_path(f"opt_{kind}_{ex}")
     old = _load(path)
     allx = pd.concat([old, df], ignore_index=True) if old is not None else df
-    _save(allx, path, ["ts_code", "trade_date"] if kind == "daily" else ["ts_code"])
-    return {"kind": kind, "exchange": ex, "imported": int(len(df)), "rows_total": int(len(allx)), "path": str(path)}
+    keys = ["ts_code", "trade_date"] if kind == "daily" else ["ts_code"]
+    _save(allx, path, keys)
+    # rows_total 是落盘后的行数（按主键去重之后）；rows_added 是这次真正新增的——重复导入同一个文件时
+    # 此前 rows_total 是去重前的行数，脚本会把它当成库里真有那么多（2026-12-24 终验复验 F1-N2）
+    stored = allx.drop_duplicates(subset=keys, keep="last")
+    return {"kind": kind, "exchange": ex, "imported": int(len(df)), "rows_total": int(len(stored)),
+            "rows_added": int(len(stored) - (len(old) if old is not None else 0)), "path": str(path)}
 
 
 def status(_: dict, __: Path) -> dict:

@@ -118,7 +118,10 @@ if [ "$START" = 1 ]; then
   fi
   say "体检（必需项四个 ✓ 才算装好）"
   ( cd "$DIR" && docker compose exec -T quantman quantman doctor ) || true
-  say "打开 http://127.0.0.1:$(grep -E '^QUANTMAN_PORT=' "$DIR/.env" 2>/dev/null | tail -1 | cut -d= -f2 || echo 8793)"
+  # .env 里没写 QUANTMAN_PORT（缺省就是这样）时上面那条命令替换的结果是空串、`|| echo` 不触发——打印出「打开 http://127.0.0.1:」
+  # （2026-12-24 终验复验 F5-deploy-maint-N1）；生成的 compose 用的是 ${QUANTMAN_PORT:-8793}，这里跟它同一个兜底
+  port=$(grep -E '^QUANTMAN_PORT=' "$DIR/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "[:space:]")
+  say "打开 http://127.0.0.1:${port:-8793}"
   say "远程访问要令牌：docker compose -f $DIR/compose.yaml exec quantman cat /data/var/server_token"
   if key_missing; then say "模型端点没填：编辑 $DIR/.env 填上 HELMOPC_API_KEY，再 docker compose up -d"; fi
 else
