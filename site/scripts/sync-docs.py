@@ -4,6 +4,9 @@
 - docs/<name>.md → site/docs/docs/<name>.md（站点「文档」区；首页是站点自己写的 index.md）；
 - docs/en/<name>.md → site/docs/en/<name>.md（英文文档区：目前译了上手三篇；英文首页 index.md 是站点自己写的，不覆盖）；
 - docs/assets/screenshots/* → site/docs/public/assets/screenshots/（文档里按站点根路径 /assets/… 引用）；
+- docs/assets/recordings/* → site/docs/public/assets/recordings/；文档里的 <video> 在仓库里按相对路径写（assets/recordings/…），
+  同步时改写成站点根路径 /assets/recordings/…；仓库里另给的「只给 GitHub 看」的封面链接（<!-- github-only --> … <!-- /github-only -->）
+  站点上整段去掉；
 - 文档里指向仓库其他文件的相对链接（../web/…、../quantman/…）改写成 GitHub 的固定链接（跟着 main）；
 - 中文文档里互链的 .md 保持相对（同在 docs/ 下，vitepress 会解析成站内路由）；
   英文文档里指向中文文档的相对链接（../install.md）改成站点上的 ../docs/install.md。
@@ -55,6 +58,12 @@ NAV_EN = [
 
 LINK = re.compile(r"\]\((\.\./(?P<path>[^)#\s]+))(?P<frag>#[^)]*)?\)")
 BLOB_BASE = "https://github.com/woldy/quantman/blob/main/"   # 指向仓库其他文件的相对链接改写到这里
+GITHUB_ONLY = re.compile(r"<!-- github-only -->.*?<!-- /github-only -->\n*", re.S)   # 只给 GitHub 看的封面链接
+ASSET = re.compile(r"""(src|poster|href)="(assets/)""")      # 录屏在仓库里按相对路径写，站点上在 public/ 下
+
+
+def _for_site(raw: str) -> str:
+    return ASSET.sub(r'\1="/\2', GITHUB_ONLY.sub("", raw))
 
 
 def _github(m: re.Match) -> str:
@@ -65,7 +74,7 @@ def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     n = 0
     for md in sorted(DOCS.glob("*.md")):
-        text = LINK.sub(_github, md.read_text(encoding="utf-8"))
+        text = _for_site(LINK.sub(_github, md.read_text(encoding="utf-8")))
         (OUT / md.name).write_text(text, encoding="utf-8")
         n += 1
 
@@ -90,15 +99,25 @@ def main() -> int:
     missing += [f"en/{name}" for name, _ in NAV_EN if not (OUT_EN / name).is_file()]
     if missing:
         raise SystemExit(f"同步后缺文档：{missing}")
-    shots = DOCS / "assets" / "screenshots"
-    if shots.is_dir():
-        dst = PUBLIC / "screenshots"
+    counts = []
+    for kind in ("screenshots", "recordings"):
+        src = DOCS / "assets" / kind
+        if not src.is_dir():
+            continue
+        dst = PUBLIC / kind
         dst.mkdir(parents=True, exist_ok=True)
-        for f in shots.iterdir():
+        names = set()
+        for f in src.iterdir():
             if f.is_file():
                 shutil.copy2(f, dst / f.name)
+                names.add(f.name)
+        # 目标目录里源目录已经没有的文件删掉（改过文件名的旧录屏 / 旧截图）：文档不再引用，留着只会白占站点体积
+        stale = [f for f in dst.iterdir() if f.is_file() and f.name not in names]
+        for f in stale:
+            f.unlink()
+        counts.append(f"{kind} {len(names)} 个" + (f"（清掉旧文件 {len(stale)} 个）" if stale else ""))
     print(f"synced {n} docs → {OUT.relative_to(REPO)}，{n_en} 篇英文 → {OUT_EN.relative_to(REPO)}；"
-          f"截图 {len(list((PUBLIC / 'screenshots').glob('*')))} 张")
+          + "，".join(counts))
     return 0
 
 

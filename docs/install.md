@@ -56,6 +56,17 @@ python3.12 -m venv .venv                                       # 要 Python 3.11
 「访问令牌已生成：<数据根>/var/server_token（0600；面板要令牌时在本机看它，不在这里打印）」；要看令牌：`cat ~/.quantman/var/server_token`。
 本机回环访问在宽限期内不需要令牌，从别的机器访问时按页面提示输入它（宽限期是令牌文件生成后的 14 天；结束后本机访问也要令牌）。
 
+<video controls src="assets/recordings/install-and-first-look.mp4" poster="assets/recordings/install-and-first-look.jpg" style="width: 100%; max-width: 960px"></video>
+
+上面是从 pip 安装到面板打开的录屏（不到一分钟）。终端那一段是 2026-12-22 / 23 在 Debian 13 · Python 3.12 容器里**真实命令与输出的回放**
+（密钥指纹以 `••••`、本机路径以 `~` 代替）；`doctor` 的 `finhack` 一项是 ✗、退出码 1，属预期；最后打开的面板是同一版本的真实界面。
+
+<!-- github-only -->
+[![从安装到打开面板（录屏封面）](assets/recordings/install-and-first-look.jpg)](assets/recordings/install-and-first-look.mp4)
+
+（GitHub 上不内嵌视频：点上面的封面打开 mp4；网页版 <https://quantman.cn/docs/install> 里直接播放。）
+<!-- /github-only -->
+
 Windows：`python3.12` → `py -3.12`，`.venv/bin/` → `.venv\Scripts\`。要独立裁判或港美股数据，安装时把 extras 加进同一个方括号
 （`lab-factor,lab-perf,lab-portfolio,lab-talib,open-data-yf`）。
 

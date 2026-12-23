@@ -57,6 +57,20 @@ quantman task run data-health --yolo # 下发
 「含退市股的行情（delisted）」「基础表（hub-tables）」「外汇 / 加密 / 可转债（global-market）」的，开源数据没有，要自备数据中枢
 （词表见下文「自己写任务」）。标「研究工作区」的任务不跑 finhack 回测，研报里的 `rule_mode` 声明须明写「未回测」。
 
+## 在 dashboard 里走一遍
+
+<video controls src="assets/recordings/tasks-and-compare.mp4" poster="assets/recordings/tasks-and-compare.jpg" style="width: 100%; max-width: 960px"></video>
+
+一分钟、原速：任务库按领域分组，卡片上标着「开源数据可跑」的任务 → 打开一份任务书 → 从页面下发一个只读任务、看着它跑完
+（假模型不写研报，详情页如实写着「未记录门禁」「这次研究没有产出研报」）→ 回到研究记录勾选两次研究并排对比。
+演示用的是假模型（`HELMOPC_PROVIDER=fake`）与示例数据，不含任何密钥与真实研究内容。
+
+<!-- github-only -->
+[![任务库与对比（录屏封面）](assets/recordings/tasks-and-compare.jpg)](assets/recordings/tasks-and-compare.mp4)
+
+（GitHub 上不内嵌视频：点上面的封面打开 mp4；网页版 <https://quantman.cn/docs/tasks> 里直接播放。）
+<!-- /github-only -->
+
 ## 怎么跑
 
 ```bash

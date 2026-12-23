@@ -28,6 +28,9 @@ More: [task library](docs/assets/screenshots/tasks.jpg) · [cases](docs/assets/s
 
 Screenshots come from a demo data root made by `quantman demo seed` (synthetic data, no real research content).
 
+Screencasts of the key flows (install → first look, first research, data & files, tasks & compare) are embedded in the Chinese docs —
+[安装](docs/install.md) · [给它任务](docs/tasks.md) · [数据与文件管理](docs/data.md) — with the video files under `docs/assets/recordings/`.
+
 ## How it is put together
 
 | Layer | What | License |

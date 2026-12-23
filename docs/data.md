@@ -20,6 +20,18 @@ CSV / parquet（缓存也会列出来，标成「缓存」）。每个数据集�
 开源日线还会点名**掉队的代码**（最后一天早于全表最后一天一周以上）。一个文件坏了只点名它自己，别的照常列出。
 目录里不出现任何一台机器的绝对路径。
 
+<video controls src="assets/recordings/data-and-files.mp4" poster="assets/recordings/data-and-files.jpg" style="width: 100%; max-width: 960px"></video>
+
+dashboard 的「数据」页与「文件」页走一遍（不到一分钟）：数据集总目录（示例行情那一行标着「示例行情（合成数据）」）→ 查看 → 体检 →
+新建下载任务 → 立即运行 → 运行记录；文件页上传 → 检索 → 删除进回收站 → 恢复。录屏取自 `quantman demo seed` 的示例数据根，
+不含任何真实研究内容。
+
+<!-- github-only -->
+[![数据与文件（录屏封面）](assets/recordings/data-and-files.jpg)](assets/recordings/data-and-files.mp4)
+
+（GitHub 上不内嵌视频：点上面的封面打开 mp4；网页版 <https://quantman.cn/docs/data> 里直接播放。）
+<!-- /github-only -->
+
 `quantman demo seed` 放进数据根的示例行情是**确定性合成数据**，不是真实行情：总目录里标成「示例行情（合成数据）」，行情工具读到它时
 结果里带 `synthetic` 与一句说明。之后往同一个市场拉真实行情（`fetch-open` 或下载任务），示例行情被整库替换、运行记录里写明
 （`replaced_synthetic`：替换了几个分片、一句说明）；`demo seed --force` 不会覆盖已经是真实行情的库。
