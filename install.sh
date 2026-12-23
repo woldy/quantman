@@ -1,5 +1,5 @@
 #!/bin/sh
-# QuantMan 一键安装（预构建镜像）：检查 docker → 在 ~/quantman 放 compose.yaml 与 .env → 问模型端点 → 起服务。
+# QuantMan 一键安装（预构建镜像）：检查 docker → 在 ~/quantman 放 compose.yaml 与 .env → 问模型端点（有终端就问）→ 起服务。
 #
 #   curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh
 #   sh install.sh --dir ~/quantman --image ghcr.io/woldy/quantman:latest --no-start
@@ -25,6 +25,17 @@ done
 
 say() { printf '\033[1;34m[quantman]\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m[quantman]\033[0m %s\n' "$*" >&2; exit 1; }
+# 有没有终端可以问：stdin 就是终端，或者 /dev/tty 打得开（curl … | sh 这样管道进来时 stdin 是脚本本身，终端还在）。
+have_tty() { [ -t 0 ] && return 0; ( : </dev/tty ) 2>/dev/null; }
+key_missing() { grep -q '^HELMOPC_API_KEY=$' "$DIR/.env"; }
+# 问模型端点：一律从 /dev/tty 读，不经 stdin（stdin 可能是管道，读它读不到人敲的字）。
+ask_endpoint() {
+  say "填模型端点（直接回车跳过，之后手改 $DIR/.env）"
+  printf '  OpenAI 兼容地址 [https://api.deepseek.com/v1]: '; read -r base </dev/tty || true
+  printf '  模型名 [deepseek-chat]: '; read -r model </dev/tty || true
+  stty -echo </dev/tty 2>/dev/null || true       # 先关回显再出提示：提示出现后敲的字不会被终端回显
+  printf '  密钥（输入不回显）: '; read -r key </dev/tty || true; stty echo </dev/tty 2>/dev/null || true; printf '\n'
+}
 
 command -v docker >/dev/null 2>&1 || die "没有 docker：先装 Docker Engine（https://docs.docker.com/engine/install/）"
 docker compose version >/dev/null 2>&1 || die "没有 docker compose 插件：docker compose version 看一下"
@@ -83,14 +94,11 @@ YAML
 sed -i "s|__IMAGE__|$IMAGE|" "$DIR/compose.yaml"
 
 if [ "$START" = 1 ]; then
-  if [ -t 0 ] && grep -q '^HELMOPC_API_KEY=$' "$DIR/.env"; then
-    say "填模型端点（直接回车跳过，之后手改 $DIR/.env）"
-    printf '  OpenAI 兼容地址 [https://api.deepseek.com/v1]: '; read -r base || true
-    printf '  模型名 [deepseek-chat]: '; read -r model || true
-    printf '  密钥（输入不回显）: '; stty -echo 2>/dev/null || true; read -r key || true; stty echo 2>/dev/null || true; printf '\n'
-    [ -n "$base" ] && sed -i "s|^HELMOPC_BASE_URL=.*|HELMOPC_BASE_URL=$base|" "$DIR/.env"
-    [ -n "$model" ] && sed -i "s|^HELMOPC_MODEL=.*|HELMOPC_MODEL=$model|" "$DIR/.env"
-    [ -n "$key" ] && sed -i "s|^HELMOPC_API_KEY=$|HELMOPC_API_KEY=$key|" "$DIR/.env"
+  if grep -q '^HELMOPC_API_KEY=$' "$DIR/.env" && have_tty; then
+    ask_endpoint
+    [ -n "${base:-}" ] && sed -i "s|^HELMOPC_BASE_URL=.*|HELMOPC_BASE_URL=$base|" "$DIR/.env"
+    [ -n "${model:-}" ] && sed -i "s|^HELMOPC_MODEL=.*|HELMOPC_MODEL=$model|" "$DIR/.env"
+    [ -n "${key:-}" ] && sed -i "s|^HELMOPC_API_KEY=$|HELMOPC_API_KEY=$key|" "$DIR/.env"
   fi
   say "拉镜像并启动（第一次要几分钟）"
   if docker pull "$IMAGE" >/dev/null 2>&1; then
@@ -112,6 +120,8 @@ if [ "$START" = 1 ]; then
   ( cd "$DIR" && docker compose exec -T quantman quantman doctor ) || true
   say "打开 http://127.0.0.1:$(grep -E '^QUANTMAN_PORT=' "$DIR/.env" 2>/dev/null | tail -1 | cut -d= -f2 || echo 8793)"
   say "远程访问要令牌：docker compose -f $DIR/compose.yaml exec quantman cat /data/var/server_token"
+  if key_missing; then say "模型端点没填：编辑 $DIR/.env 填上 HELMOPC_API_KEY，再 docker compose up -d"; fi
 else
   say "没有启动（--no-start）。启动：cd $DIR && docker compose up -d"
+  if key_missing; then say "模型端点没填：编辑 $DIR/.env 填上 HELMOPC_API_KEY，再 docker compose up -d"; fi
 fi

@@ -412,3 +412,109 @@ def test_both_compose_files_pass_the_entrypoint_every_variable_it_reads():
         for key in sorted(reads):
             assert str(env[key]).startswith("${" + key + ":-") and str(env[key]).endswith("}"), \
                 f"{name}: {key} 应写成 ${{{key}:-<缺省值}}（取值来自 .env），现在是 {env[key]}"
+
+
+FAKE_DOCKER = """#!/bin/sh
+# install.sh 用例的假 docker：只记下每一条调用，全部回 0
+echo "$*" >> "$FAKE_DOCKER_LOG"
+case "$1" in
+  info | pull) exit 0 ;;
+  compose)
+    case "$2" in version | up | exec) exit 0 ;; esac
+    ;;
+esac
+echo "意料之外的 docker 调用：$*" >&2
+exit 1
+"""
+
+
+def _run_install(tmp_path: Path, tty_answers: list[str] | None) -> tuple[int, str, Path]:
+    """在隔离环境里跑一遍 install.sh（假 docker；HOME 与安装目录都在临时目录），返回 (退出码, 输出, 安装目录)。
+
+    tty_answers 是 None：没有控制终端、stdin 不是终端（定时任务 / 容器里跑的形态）。
+    给了答案：子进程有一个伪终端当控制终端，stdin 却接一根已经读完的管道——照文档 `curl … | sh` 跑就是这个形态；
+    看到一条提示才敲一行答案。"""
+    import os
+    import pty
+    import select
+    import signal
+    import subprocess
+    import time
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    (bin_dir / "docker").write_text(FAKE_DOCKER, encoding="utf-8")
+    (bin_dir / "docker").chmod(0o755)
+    target = tmp_path / "home" / "q"
+    env = {"HOME": str(tmp_path / "home"), "PATH": f"{bin_dir}:/usr/bin:/bin", "LANG": "C.UTF-8",
+           "FAKE_DOCKER_LOG": str(tmp_path / "docker.log")}
+    cmd = [str(REPO / "install.sh"), "--dir", str(target), "--image", "img:tag"]
+    if tty_answers is None:
+        r = subprocess.run(["sh", *cmd], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env,
+                           start_new_session=True, timeout=60)
+        return r.returncode, r.stdout + r.stderr, target
+    try:
+        pid, master = pty.fork()
+    except OSError as exc:
+        import pytest
+
+        pytest.skip(f"这台机器开不了伪终端：{exc}")
+    if pid == 0:                                        # 子进程：伪终端是控制终端；stdin 换成一根写完了的管道
+        read_end, write_end = os.pipe()
+        os.dup2(read_end, 0)
+        os.close(read_end)
+        os.close(write_end)
+        os.execve("/bin/sh", ["sh", *cmd], env)
+    prompts = ["OpenAI 兼容地址", "模型名", "密钥"]
+    out = b""
+    fed = 0
+    deadline = time.monotonic() + 90
+    while True:
+        left = deadline - time.monotonic()
+        assert left > 0, "install.sh 90 秒内没有退出"
+        ready, __, _ = select.select([master], [], [], min(left, 1.0))
+        if not ready:
+            continue
+        try:
+            chunk = os.read(master, 4096)
+        except OSError:                                 # 另一头关了（子进程已退出）
+            break
+        if not chunk:
+            break
+        out += chunk
+        while fed < len(prompts) and fed < len(tty_answers) and prompts[fed].encode() in out:
+            time.sleep(0.3)                             # 等脚本把这条提示之后的准备做完（密钥那条要先关回显再读）
+            os.write(master, tty_answers[fed].encode() + b"\n")
+            fed += 1
+    _, status = os.waitpid(pid, 0)
+    os.close(master)
+    if not os.WIFEXITED(status):
+        os.kill(pid, signal.SIGKILL)
+        raise AssertionError(f"install.sh 没有正常退出：{status}")
+    text = out.decode("utf-8", "replace").replace("\r", "")
+    return os.waitstatus_to_exitcode(status), text + f"\n（敲进去 {fed} 条答案）", target
+
+
+def test_install_script_asks_for_the_endpoint_whenever_there_is_a_terminal_even_if_stdin_is_a_pipe(tmp_path):
+    """文档给的一键安装是 `curl … | sh -s -- --with-demo`：stdin 是脚本本身，不是终端。install.sh 此前只在 stdin 是终端时才问
+    模型端点——照文档跑，三个提示一个都不出，密钥留空就起服务，第一条研究任务 401（2026-12-22 文档验证 D15-03 / D16-10）。
+    现在：有控制终端就从 /dev/tty 读；实在没有终端才跳过，并在结尾说清去哪补。"""
+    rc, out, target = _run_install(tmp_path / "pipe", ["https://example.test/v1", "mymodel", "sk-test"])
+    env = (target / ".env").read_text(encoding="utf-8")
+    assert rc == 0, out
+    assert "HELMOPC_BASE_URL=https://example.test/v1\n" in env and "HELMOPC_MODEL=mymodel\n" in env
+    assert "HELMOPC_API_KEY=sk-test\n" in env, "密钥写进了 .env（不回显：输出里不能有它）"
+    assert "sk-test" not in out and "模型端点没填" not in out, out
+    assert oct((target / ".env").stat().st_mode & 0o777) == "0o600"
+    assert "compose up -d" in (tmp_path / "pipe" / "docker.log").read_text(encoding="utf-8")
+
+    rc, out, target = _run_install(tmp_path / "notty", None)
+    assert rc == 0, out
+    assert "填模型端点" not in out, "没有终端就别干等"
+    assert "模型端点没填：编辑 " + str(target / ".env") in out, out
+    assert "HELMOPC_API_KEY=\n" in (target / ".env").read_text(encoding="utf-8")
+
+    (target / ".env").write_text("HELMOPC_API_KEY=sk-already\n", encoding="utf-8")      # 上一步那个目录：已填过（或 --no-start 之后手填）
+    rc, out, _target = _run_install(tmp_path / "notty", [])
+    assert rc == 0 and "填模型端点" not in out, out
+    assert "HELMOPC_API_KEY=sk-already\n" in (target / ".env").read_text(encoding="utf-8"), "已有的 .env 不覆盖"
