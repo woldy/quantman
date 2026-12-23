@@ -45,9 +45,17 @@ CURRENT_FILES = (
     "docs/install.md", "docs/en/install.md", "docs/deploy.md", "docs/compatibility.md",
     "GOVERNANCE.md", "SECURITY.md",
     "site/docs/index.md", "site/docs/en/index.md",
+    # 「QuantMan 0.1.4 · 外部工具 13 项」是 tools doctor 的原样输出：跟着当前版本走（放进历史清单，check 会判「还写着上一个版本」）
+    "docs/tool-integration.md",
 )
-# 允许继续提到旧版本号的文件：变更记录是当时的事实，路线图里已勾选的条目是历史。
-HISTORY_FILES = ("CHANGELOG.md", "ROADMAP.md")
+# 允许继续提到当前版本号的文件（不换、不拦）：变更记录是当时的事实，路线图里已勾选的条目是历史；发版流程自己的文档与
+# 工作流里写的是示例或当时的记录。每个带一句理由——「示例」哪天被写成「现在这一版」，就从这里挪到 CURRENT_FILES。
+HISTORY_FILES: dict[str, str] = {
+    "CHANGELOG.md": "变更记录是当时的事实",
+    "ROADMAP.md": "已勾选的条目是历史",
+    ".github/workflows/release-one-click.yml": "「第一次真发版（v0.1.4）就停在这里」是当时的记录；输入提示与报错里的「如 0.1.4」是示例",
+    "docs/maintainers.md": "「新版本号：如 0.1.4」是填什么的示例，不是「现在这一版」",
+}
 # 生成物：不在上面两张清单里，由 site/scripts/make_badges.py 与 sync-docs.py 重新生成，check 子命令核对。
 GENERATED = ("site/docs/public/badges/release.svg",)
 # 「像文档或配置」的文件——与 tests/test_docs_consistency.py 的扫描集同一口径
@@ -134,9 +142,9 @@ def plan_bump(tree: Path, new: str, summary: str, date: str) -> dict[str, Any]:
     if stray:
         raise Stop("这些文件也提到当前版本，却不在清单里——是历史提法就加进 HISTORY_FILES，是要跟着改的就加进 CURRENT_FILES："
                    + "、".join(f"{k}（{v} 处）" for k, v in stray.items()))
-    missing = [rel for rel in CURRENT_FILES if not (tree / rel).is_file()]
+    missing = [rel for rel in (*CURRENT_FILES, *HISTORY_FILES) if not (tree / rel).is_file()]
     if missing:
-        raise Stop(f"CURRENT_FILES 里有不存在的文件（清单烂了）：{missing}")
+        raise Stop(f"清单里有不存在的文件（清单烂了）：{missing}")
 
     # 变更记录：顶部是 [Unreleased]，其下第一条版本标题是当前版本；[Unreleased] 下面必须有东西
     cl = _read(tree, "CHANGELOG.md")

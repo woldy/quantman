@@ -8,7 +8,8 @@
 #   B 独立 finhack 镜像（docker build --target finhack）：首次启动自动建项目到卷 → /api/vendors 200 →
 #     finhack --version → 只读挂行情后数据体检
 #   C compose 一条命令路径：临时项目名 + 临时卷 + 临时端口 → docker compose up -d --build →
-#     入口脚本自动用镜像里的 finhack 初始化 → /api/qm/health 与 /api/qm/finhack/vendors 200 → down -v
+#     入口脚本自动用镜像里的 finhack 初始化 → 带访问令牌（容器里读 /data/var/server_token）经发布端口请求
+#     /api/qm/health、/api/qm/finhack/vendors、/api/qm/finhack/backtests 200；不带令牌是 401 → down -v
 #
 # 用法（仓库根目录）：deploy/finhack-image-smoke.sh [完整镜像] [独立镜像] <行情目录>
 #   镜像缺省 quantman:local 与 quantman-finhack:local（与两份 compose 文件同名）；行情目录必须给——行情在哪只有你自己知道，
@@ -93,12 +94,18 @@ if ! docker compose -p "$PROJ" up -d --build > "$CLOG" 2>&1; then
   fail=1
 else
   up=0
+  # 宿主经发布端口的请求是「非回环来源」（经 Docker 网桥进来）：控制面要访问令牌，不带令牌是 401——此前这里不带令牌等 200，必红。
+  # 令牌从容器里读（/data/var/server_token；serve 起来之后才有），只经环境变量 TOKEN 交给探针：不进命令行参数、不打印。
+  TOKEN=""; export TOKEN
   for _ in $(seq 1 45); do
     code=$(python3 - "$PORT" <<'PY'
-import sys, urllib.error, urllib.request
+import os, sys, urllib.error, urllib.request
 op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+req = urllib.request.Request(f"http://127.0.0.1:{sys.argv[1]}/api/qm/finhack/vendors")
+if os.environ.get("TOKEN"):
+    req.add_header("Authorization", "Bearer " + os.environ["TOKEN"])
 try:
-    with op.open(f"http://127.0.0.1:{sys.argv[1]}/api/qm/finhack/vendors", timeout=6) as r:
+    with op.open(req, timeout=6) as r:
         print(r.status)
 except urllib.error.HTTPError as e:
     print(e.code)
@@ -107,15 +114,18 @@ except OSError:
 PY
 )
     if [ "$code" = "200" ]; then up=1; break; fi
+    [ -n "$TOKEN" ] || TOKEN=$(docker compose -p "$PROJ" exec -T quantman cat /data/var/server_token 2>/dev/null | tr -d '\n')
     sleep 2
   done
-  if [ "$up" = 1 ]; then echo "  ✓ 入口脚本自动初始化并起 finhack 服务，/api/qm/finhack/vendors 200"; else echo "  ✗ 90 秒内 /api/qm/finhack/vendors 没通（最后状态码 $code）"; fail=1; fi
+  if [ "$up" = 1 ]; then echo "  ✓ 入口脚本自动初始化并起 finhack 服务，带令牌 /api/qm/finhack/vendors 200"; else echo "  ✗ 90 秒内 /api/qm/finhack/vendors 没通（最后状态码 ${code:-无}）"; fail=1; fi
   for p in /api/qm/health /api/qm/finhack/vendors /api/qm/finhack/backtests; do
     out=$(python3 - "$PORT" "$p" <<'PY'
-import sys, urllib.error, urllib.request
+import os, sys, urllib.error, urllib.request
 op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+req = urllib.request.Request(f"http://127.0.0.1:{sys.argv[1]}{sys.argv[2]}")
+req.add_header("Authorization", "Bearer " + os.environ.get("TOKEN", ""))
 try:
-    with op.open(f"http://127.0.0.1:{sys.argv[1]}{sys.argv[2]}", timeout=40) as r:
+    with op.open(req, timeout=40) as r:
         print(r.status, len(r.read()))
 except urllib.error.HTTPError as e:
     print(e.code, "HTTPError")
@@ -123,9 +133,26 @@ except OSError as e:
     print(0, repr(e)[:80])
 PY
 )
-    echo "  $p → $out"
+    echo "  带令牌 $p → $out"
     case "$out" in 200*) ;; *) fail=1 ;; esac
   done
+  # 宿主这一侧核两件事：发布端口通不通（界面外壳不要令牌）、令牌门在不在（接口不带令牌必须 401）
+  host=$(python3 - "$PORT" <<'PY'
+import sys, urllib.error, urllib.request
+op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def code(path):
+    try:
+        with op.open(f"http://127.0.0.1:{sys.argv[1]}{path}", timeout=20) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except OSError:
+        return 0
+print(code("/"), code("/api/qm/health"))
+PY
+)
+  echo "  宿主经发布端口：/ → ${host% *}；不带令牌 /api/qm/health → ${host#* }（应为 401：非回环来源要令牌）"
+  case "$host" in "200 401") echo "  ✓ 发布端口可达，接口对不带令牌的请求回 401" ;; *) echo "  ✗ 期望「/ 200、接口 401」，实际「$host」"; fail=1 ;; esac
   docker compose -p "$PROJ" logs --no-log-prefix quantman 2>&1 | grep -E "^\[quantman\]" | head -n 6 | cut -c1-200 | sed 's/^/  入口日志｜/'
   docker compose -p "$PROJ" exec -T quantman quantman doctor --json 2>/dev/null > /tmp/finhack-image-smoke-C-doctor.$$.json
   python3 - /tmp/finhack-image-smoke-C-doctor.$$.json <<'PY'

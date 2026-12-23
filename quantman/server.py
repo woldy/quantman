@@ -159,8 +159,38 @@ def preflight_config(root: Path) -> tuple[dict, list[str]]:
     return (load_config_strict(root) if notes else data), notes
 
 
+def serve_lock_path(root: Path, config_mod: object) -> Path:
+    """上游单实例闸的锁文件：<控制面的运行目录>/serve.lock（它的 PATHS["run"]，缺省是 <数据根>/var/run）。"""
+    run = (getattr(config_mod, "PATHS", None) or {}).get("run")
+    return Path(run) / "serve.lock" if run else root / "var" / "run" / "serve.lock"
+
+
+def serve_lock_held(path: Path) -> bool:
+    """另一个实例是否正持有这把锁。探不了（开不了文件、没有 fcntl）就不拦，交给上游那一层。
+
+    flock 认的是「打开文件描述」：同一进程里再开一次也拿不到，所以探到没被持有就立刻放手——锁由随后启动的上游控制面自己拿。
+    放手到它上锁之间挤进来第三个实例的可能性交给上游兜底（它拿不到锁照样干净退出）。"""
+    try:
+        import fcntl
+    except ImportError:                                 # 没有 flock 的平台
+        return False
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(path, "a")
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return True
+    finally:
+        fh.close()
+    return False
+
+
 def serve(root: Path | None = None, *, host: str | None = None, port: int | None = None) -> int:
-    """启动服务（阻塞）。没 init 过 / 配置读不了 / 缺的键补不上：一句话说清、退出码 2，不带坏配置去用上游缺省。"""
+    """启动服务（阻塞）。没 init 过 / 配置读不了 / 缺的键补不上：一句话说清、退出码 2，不带坏配置去用上游缺省。
+    已有实例在跑（单实例锁被持有）：不打印地址、退出码 6，不说成服务起来了。"""
     root = Path(root) if root is not None else data_root()
     if not (root / CONFIG_NAME).exists():
         print(f"{root / CONFIG_NAME} 不存在：先执行 `quantman init`", flush=True)
@@ -183,13 +213,20 @@ def serve(root: Path | None = None, *, host: str | None = None, port: int | None
 
     # 必须在设好环境变量之后再导入控制面包（它的配置在导入期读取）；用正式包名、不经兼容壳
     ui = webui()
+    config_mod = importlib.import_module(f"{ui.__name__}.config")
+    # 单实例闸抢在打印地址之前。上游在启动期对 serve.lock 取排他锁，拿不到就「干净退出」且退出码 0（配 systemd 的
+    # Restart=on-failure 用）——此前第二个实例先打印「QuantMan → http://…」再一行 WARNING 退出，人和脚本看到 0 与那行地址，
+    # 以为服务起来了（2026-12-22 文档验证 D15-11）。
+    lock = serve_lock_path(root, config_mod)
+    if serve_lock_held(lock):
+        print(f"已有 quantman serve 在跑（{lock} 正被另一个实例持有）：本实例不启动，没有起第二个服务。", file=sys.stderr)
+        return 6
     app = importlib.import_module(f"{ui.__name__}.api.app").app
     # /docs 与 openapi.json 的标题是上游 FastAPI 应用自带的产品名：这里装配的是 QuantMan，改这个应用对象的标题
     # （不动上游源码）；schema 按标题缓存，清掉让它按新标题重生成
     if isinstance(getattr(app, "title", None), str) and app.title != "QuantMan":
         app.title = "QuantMan"
         app.openapi_schema = None
-    config_mod = importlib.import_module(f"{ui.__name__}.config")
     CONFIG, ensure_dirs = config_mod.CONFIG, config_mod.ensure_dirs
 
     ensure_dirs()
