@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import importlib.util
 import io
+import re
 import subprocess
 import tarfile
 from pathlib import Path
@@ -119,12 +120,11 @@ def test_bump_rehearsal_on_this_checkout_never_stops_on_the_lists(tmp_path, caps
     assert rc == 0, out
 
 
-def test_bump_then_check_passes_on_a_clean_export_of_the_current_commit(tmp_path, capsys):
-    """把当前提交导出成一棵干净的树，真走一遍「改版本号 → 重新生成徽章 → 核对」：一步都不许停。
-    导出的是提交里的内容（不是工作区里没提交的改动），写盘只落在这棵导出的树上。"""
+def _export_head(tmp_path: Path) -> Path | None:
+    """把当前提交导出成一棵干净的树（不是工作区里没提交的改动）；不在 git 检出里就回 None。"""
     r = subprocess.run(["git", "-C", str(REPO), "archive", "--format=tar", "HEAD"], capture_output=True)
     if r.returncode != 0:
-        pytest.skip("不在 git 检出里跑，导不出当前提交")
+        return None
     export = tmp_path / "tree"
     export.mkdir()
     with tarfile.open(fileobj=io.BytesIO(r.stdout)) as tf:
@@ -132,15 +132,66 @@ def test_bump_then_check_passes_on_a_clean_export_of_the_current_commit(tmp_path
             tf.extractall(export, filter="data")
         except TypeError:                               # Python 3.11.4 之前没有 filter 参数
             tf.extractall(export)
+    return export
+
+
+def _seed_unreleased(export: Path) -> bool:
+    """导出树的 [Unreleased] 是空的就补一条（只写在这棵导出的树上），回「补没补」。
+
+    发版分支上 [Unreleased] 刚被收走、是空的，bump 会按设计停下——预演用例要验的是「任意提交上预演不停」，
+    「没有可发布的内容就停」由 test_bump_stops_and_touches_nothing 守住。2026-12-23 发 v0.1.5 时这条用例
+    就在发版分支上红了，一键发版停在「等必需检查全绿」那一步。
+    """
+    changelog = export / "CHANGELOG.md"
+    text = changelog.read_text(encoding="utf-8")
+    head = re.search(r"^## \[Unreleased\]\n", text, re.M)
+    if not head:
+        return False
+    first = re.search(r"^## \[", text[head.end():], re.M)
+    if first is None or text[head.end():head.end() + first.start()].strip():
+        return False
+    changelog.write_text(text[:head.end()] + "\n- 预演用的一条。\n" + text[head.end():], encoding="utf-8")
+    return True
+
+
+def _bump(export: Path, tmp_path: Path, new: str) -> list[str]:
     summary = tmp_path / "summary.txt"
     summary.write_text("这一版修了 X。", encoding="utf-8")
+    return ["--version", new, "--summary-file", str(summary), "--date", DATE, "--tree", str(export)]
+
+
+def test_bump_then_check_passes_on_a_clean_export_of_the_current_commit(tmp_path, capsys):
+    """把当前提交导出成一棵干净的树，真走一遍「改版本号 → 重新生成徽章 → 核对」：一步都不许停。
+    导出的是提交里的内容（不是工作区里没提交的改动），写盘只落在这棵导出的树上。"""
+    export = _export_head(tmp_path)
+    if export is None:
+        pytest.skip("不在 git 检出里跑，导不出当前提交")
+    _seed_unreleased(export)
     new = _next_patch(R.current_version(export))
-    args = ["--version", new, "--summary-file", str(summary), "--date", DATE, "--tree", str(export)]
+    args = _bump(export, tmp_path, new)
     assert R.main(["bump", *args, "--write"]) == 0, capsys.readouterr().out
     (export / BADGE).write_bytes(f"<title>release: v{new}</title>\n".encode())      # 真流程里由 make_badges.py 生成
     assert R.main(["check", "--tree", str(export)]) == 0, capsys.readouterr().out
     tools_doc = (export / "docs" / "tool-integration.md").read_text(encoding="utf-8")
     assert f"QuantMan {new} · 外部工具" in tools_doc, "tools doctor 的原样输出换成了新版本号"
+
+
+def test_bump_preview_passes_again_right_after_a_bump(tmp_path, capsys):
+    """发版分支上 [Unreleased] 刚被收走、是空的：预演照样要走通（不依赖这条用例恰好在哪个分支上跑）。"""
+    export = _export_head(tmp_path)
+    if export is None:
+        pytest.skip("不在 git 检出里跑，导不出当前提交")
+    _seed_unreleased(export)
+    first = _next_patch(R.current_version(export))
+    assert R.main(["bump", *_bump(export, tmp_path, first), "--write"]) == 0, capsys.readouterr().out
+    text = (export / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert f"## [{first}]" in text and "## [Unreleased]" in text, "第一次改版本号把上一版的 [Unreleased] 收成了版本标题"
+    # 不补内容：空 [Unreleased] 按设计停
+    second = _next_patch(first)
+    with pytest.raises(R.Stop, match="没有可发布的内容"):
+        R.plan_bump(export, second, "这一版修了 X。", DATE)
+    assert _seed_unreleased(export) is True, "补了一条待发布内容"
+    assert R.main(["bump", *_bump(export, tmp_path, second), "--write"]) == 0, capsys.readouterr().out
 
 
 @pytest.mark.parametrize(("mutate", "new", "summary", "needle"), [
