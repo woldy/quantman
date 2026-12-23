@@ -907,3 +907,27 @@ def test_non_ascii_api_key_gets_a_plain_message_not_a_latin1_traceback(monkeypat
                        config_path="/dev/null")
     assert "非 ASCII" not in endpoint_test(ok_cfg, timeout=3).detail
     assert len(sent) == 1
+
+
+def test_model_test_refuses_a_template_placeholder_key_before_sending(monkeypatch):
+    """模板里的占位密钥（REPLACE_ME 一类，纯 ASCII）此前原样当密钥发出去，回的是「连接失败 / 鉴权失败」——
+    看着像网络或权限问题，真相是密钥没换（2026-12-23 终验复验 F6c-N1）。doctor 对同一份配置早就判 ✗ 占位值，两处口径要一样。"""
+    sent = []
+
+    class _Opener:
+        def open(self, *a, **k):
+            sent.append(a)
+            raise RuntimeError("替身：请求发出去了")
+
+    monkeypatch.setattr(llm, "build_opener", lambda: _Opener())
+    for provider, url in ((OPENAI_COMPAT, "https://api.example.com/v1"), (ANTHROPIC, "https://api.example.com")):
+        cfg = LLMConfig(provider=provider, base_url=url, api_key="REPLACE_ME", model="m", config_path="/dev/null")
+        res = endpoint_test(cfg, timeout=3)
+        assert not res.ok and res.detail == "填的是模板里的占位密钥，不是自己的密钥", res.detail
+        assert "api-key-stdin" in res.hint and "连接失败" not in res.detail
+    assert sent == []
+    # 本机 / 内网的推理服务不校验密钥：占位值照旧发请求（这里打到只会抛错的替身，算「发出去了」）
+    local = LLMConfig(provider=OPENAI_COMPAT, base_url="http://127.0.0.1:11434/v1", api_key="REPLACE_ME", model="m",
+                      config_path="/dev/null")
+    assert "占位密钥" not in endpoint_test(local, timeout=3).detail
+    assert len(sent) == 1

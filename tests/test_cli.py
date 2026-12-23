@@ -297,3 +297,15 @@ def test_web_only_equals_serve_without_arguments(capsys):
     with pytest.raises(SystemExit):
         cli.main(["--help"])
     assert "不带参数的 serve" in capsys.readouterr().out, "顶层帮助里把 web 的真实身份说清楚"
+
+
+def test_doctor_help_states_where_the_finhack_server_address_comes_from(capsys):
+    """``doctor --finhack-server`` 的帮助此前只写「缺省 127.0.0.1:5000」，漏了实际优先的环境变量那一层——
+    照帮助去改配置的人不明白为什么环境变量盖过了它（2026-12-23 终验复验 F6c-N2）。与 resolve_finhack_server 的口径一致。"""
+    with pytest.raises(SystemExit) as e:
+        cli.main(["doctor", "--help"])
+    out = capsys.readouterr().out
+    assert e.value.code == 0
+    start = out.rindex("--finhack-server")            # 用法行里也有一次；要看的是选项说明里的那一次
+    chunk = out[start:start + 500]
+    assert chunk.index("QUANTMAN_FINHACK_SERVER") < chunk.index("quantman.finhack_server") < chunk.index("127.0.0.1:5000"), chunk

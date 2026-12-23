@@ -748,6 +748,11 @@ def test_endpoint(cfg: LLMConfig | None = None, *, timeout: float = TEST_TIMEOUT
         return TestResult(False, "fail", "密钥里有非 ASCII 字符：多半是粘错了",
                           hint="api_key 只能是网关给的那一串（字母、数字、- 与 _）；示例里的 <你的密钥> 是占位符，"
                                "换成自己的密钥（quantman model set --api-key-stdin）")
+    if cfg.key_is_placeholder and not is_private_endpoint(cfg.base_url):
+        # 模板里的占位值（REPLACE_ME 一类）此前原样当密钥发出去，回来的是「连接失败 / 鉴权失败」——看着像网络或权限问题，
+        # 真相是密钥没换（2026-12-23 终验复验 F6c-N1）。不发请求，直接说清；本机 / 内网的推理服务不校验密钥，照旧放行
+        return TestResult(False, "fail", "填的是模板里的占位密钥，不是自己的密钥",
+                          hint="换成网关给的那一串（quantman model set --api-key-stdin）；.env.example 里的 REPLACE_ME 要换掉")
     provider = cfg.provider or (ANTHROPIC if "anthropic" in cfg.base_url else OPENAI_COMPAT)
     headers = {"Content-Type": "application/json", "User-Agent": "quantman-model-test"}
     if provider == ANTHROPIC:

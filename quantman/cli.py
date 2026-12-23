@@ -53,7 +53,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="顺带真打一次模型端点（GET /models，6 秒超时；缺省只查配置，离线可跑）")
     p.add_argument("--finhack-bin", help="finhack 可执行文件路径（缺省读数据根配置，再缺省自动探测）")
     p.add_argument("--finhack-server", default=None,
-                   help="finhack HTTP 服务地址（缺省读数据根配置，再缺省 127.0.0.1:5000）")
+                   help="finhack HTTP 服务地址（这个选项 > 环境变量 QUANTMAN_FINHACK_SERVER > 数据根 config.yaml 的 quantman.finhack_server "
+                        "> 缺省 127.0.0.1:5000；体检只探测，不发请求以外的任何东西）")
 
     p = sub.add_parser("init", help="建数据根、写配置、安装工具包、自建 finhack 项目（幂等）")
     p.add_argument("--home", help="数据根（缺省 QUANTMAN_HOME 或 ~/.quantman）")
@@ -179,7 +180,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=5, help="列最近几次（缺省 5）")
     p.add_argument("--finhack-bin", help="finhack 可执行文件路径（缺省自动探测）")
     p.add_argument("--finhack-server", default=DEFAULT_FINHACK_SERVER,
-                   help="finhack HTTP 服务地址（缺省 %(default)s；体检只探测，不发请求以外的任何东西）")
+                   help="finhack HTTP 服务地址（这个选项 > 环境变量 QUANTMAN_FINHACK_SERVER > 数据根 config.yaml 的 quantman.finhack_server "
+                        "> 缺省 %(default)s；体检只探测，不发请求以外的任何东西）")
 
     p = sub.add_parser("lab", help="数值栈配方：market-data / pricing / asset-pricing / portfolio / volatility / options / attribution /"
                                    " factor / performance / signals / open-data / datasets"

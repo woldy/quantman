@@ -62,7 +62,7 @@
 | `--json` | 输出 JSON |
 | `--online` | 顺带真打一次模型端点（GET /models，6 秒超时；缺省只查配置，离线可跑） |
 | `--finhack-bin <finhack_bin>` | finhack 可执行文件路径（缺省读数据根配置，再缺省自动探测） |
-| `--finhack-server <finhack_server>` | finhack HTTP 服务地址（缺省读数据根配置，再缺省 127.0.0.1:5000） |
+| `--finhack-server <finhack_server>` | finhack HTTP 服务地址（这个选项 > 环境变量 QUANTMAN_FINHACK_SERVER > 数据根 config.yaml 的 quantman.finhack_server > 缺省 127.0.0.1:5000；体检只探测，不发请求以外的任何东西） |
 
 ### `init`
 
@@ -306,7 +306,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 | `--home <home>` | 数据根 |
 | `--limit <limit>` | 列最近几次（缺省 5） |
 | `--finhack-bin <finhack_bin>` | finhack 可执行文件路径（缺省自动探测） |
-| `--finhack-server <finhack_server>` | finhack HTTP 服务地址（缺省 http://127.0.0.1:5000；体检只探测，不发请求以外的任何东西） |
+| `--finhack-server <finhack_server>` | finhack HTTP 服务地址（这个选项 > 环境变量 QUANTMAN_FINHACK_SERVER > 数据根 config.yaml 的 quantman.finhack_server > 缺省 http://127.0.0.1:5000；体检只探测，不发请求以外的任何东西） |
 
 ### `lab`
 

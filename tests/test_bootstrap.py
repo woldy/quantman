@@ -652,10 +652,16 @@ def test_generated_config_header_says_which_keys_need_a_restart(tmp_path, monkey
         monkeypatch.delenv(key, raising=False)
     root = tmp_path / "home"
     init(root, skip_finhack=True)
-    first = (root / CONFIG_NAME).read_text(encoding="utf-8").splitlines()[0]
+    lines = (root / CONFIG_NAME).read_text(encoding="utf-8").splitlines()
+    first = lines[0]
     assert "编辑后重启生效" not in first, first
     for needle in ("engines.helmopc", "engines.endpoints", "立即生效", "重启"):
         assert needle in first, (needle, first)
+    # 第 2 行把人指去「HelmOPC 文档 docs/CONFIG.md」却不给地址：要给出仓库地址，并指到本仓库 configuration.md 的那一节
+    # （2026-12-23 终验复验 F6c-N4）
+    second = lines[1]
+    for needle in ("https://github.com/helmopc/helmopc", "docs/configuration.md", "配置从哪儿来"):
+        assert needle in second, (needle, second)
 
 
 def test_init_does_not_report_a_project_the_binary_never_created(tmp_path):
