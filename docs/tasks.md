@@ -66,9 +66,10 @@ quantman task run data-health --yolo # 下发
 演示用的是假模型（`HELMOPC_PROVIDER=fake`）与示例数据，不含任何密钥与真实研究内容。
 
 <!-- github-only -->
-[![任务库与对比（录屏封面）](assets/recordings/tasks-and-compare.jpg)](assets/recordings/tasks-and-compare.mp4)
+![任务库与对比（GIF，3 帧 / 秒）](assets/recordings/tasks-and-compare.gif)
 
-（GitHub 上不内嵌视频：点上面的封面打开 mp4；网页版 <https://quantman.cn/docs/tasks> 里直接播放。）
+（GitHub 的 Markdown 不内嵌视频：上面是 3 帧 / 秒的 GIF 动图；原画质视频在网页版 <https://quantman.cn/docs/tasks> 里内嵌播放，
+原文件是 `assets/recordings/tasks-and-compare.mp4`。）
 <!-- /github-only -->
 
 ## 怎么跑

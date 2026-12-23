@@ -62,9 +62,10 @@ python3.12 -m venv .venv                                       # 要 Python 3.11
 （密钥指纹以 `••••`、本机路径以 `~` 代替）；`doctor` 的 `finhack` 一项是 ✗、退出码 1，属预期；最后打开的面板是同一版本的真实界面。
 
 <!-- github-only -->
-[![从安装到打开面板（录屏封面）](assets/recordings/install-and-first-look.jpg)](assets/recordings/install-and-first-look.mp4)
+![从安装到打开面板（GIF，3 帧 / 秒）](assets/recordings/install-and-first-look.gif)
 
-（GitHub 上不内嵌视频：点上面的封面打开 mp4；网页版 <https://quantman.cn/docs/install> 里直接播放。）
+（GitHub 的 Markdown 不内嵌视频：上面是 3 帧 / 秒的 GIF 动图；原画质视频在网页版 <https://quantman.cn/docs/install> 里内嵌播放，
+原文件是 `assets/recordings/install-and-first-look.mp4`。）
 <!-- /github-only -->
 
 Windows：`python3.12` → `py -3.12`，`.venv/bin/` → `.venv\Scripts\`。要独立裁判或港美股数据，安装时把 extras 加进同一个方括号

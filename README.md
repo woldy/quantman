@@ -21,13 +21,14 @@
 |---|---|
 | ![按问题](docs/assets/screenshots/topics.jpg) | ![基准](docs/assets/screenshots/bench.jpg) |
 
-录屏（v0.1.5 的真实界面，每段一分钟左右、原速；点封面看视频，网页版 <https://quantman.cn> 里内嵌播放）：
+录屏（v0.1.5 的真实界面，每段不到一分钟、原速。GitHub 的 Markdown 不内嵌视频，下面是 3 帧 / 秒的 GIF 动图；
+原画质视频在网页版 <https://quantman.cn> 里内嵌播放）：
 
-| [![从安装到打开面板](docs/assets/recordings/install-and-first-look.jpg)](docs/assets/recordings/install-and-first-look.mp4) | [![第一次研究](docs/assets/recordings/first-research.jpg)](docs/assets/recordings/first-research.mp4) |
+| ![从安装到打开面板（GIF，3 帧 / 秒）](docs/assets/recordings/install-and-first-look.gif) | ![第一次研究（GIF，3 帧 / 秒）](docs/assets/recordings/first-research.gif) |
 |---|---|
 | **从安装到打开面板**：pip 安装 → init → 示例数据 → 配端点 → doctor → serve（终端那一段是真实命令与输出的回放） | **第一次研究**：新建对话 → 发一句话 → 实时流里的工具调用 → 侧栏产物 → 研究详情（结果 / 过程 / 证据） |
 
-[数据与文件](docs/assets/recordings/data-and-files.mp4)（总目录 → 查看 → 体检 → 下载任务；上传 → 检索 → 回收站 → 恢复） ·
+另两段（GIF 在各自的文档页里，这里给原画质视频）：[数据与文件](docs/assets/recordings/data-and-files.mp4)（总目录 → 查看 → 体检 → 下载任务；上传 → 检索 → 回收站 → 恢复） ·
 [任务库与对比](docs/assets/recordings/tasks-and-compare.mp4)（按领域分组 → 读任务书 → 从页面下发 → 并排对比）。
 录屏里的对话由演示用的假模型驱动（`HELMOPC_PROVIDER=fake`），数据是示例行情（合成数据），不含任何密钥与真实研究内容。
 

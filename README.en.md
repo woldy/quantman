@@ -29,7 +29,9 @@ More: [task library](docs/assets/screenshots/tasks.jpg) · [cases](docs/assets/s
 Screenshots come from a demo data root made by `quantman demo seed` (synthetic data, no real research content).
 
 Screencasts of the key flows (install → first look, first research, data & files, tasks & compare) are embedded in the Chinese docs —
-[安装](docs/install.md) · [给它任务](docs/tasks.md) · [数据与文件管理](docs/data.md) — with the video files under `docs/assets/recordings/`.
+[安装](docs/install.md) · [给它任务](docs/tasks.md) · [数据与文件管理](docs/data.md) — with the files under `docs/assets/recordings/`.
+GitHub's Markdown does not embed video, so the pages carry 3 fps GIFs there; the website <https://quantman.cn> plays the full-quality video inline.
+The dashboard in them is the real v0.1.5 interface; conversations are driven by a fake demo provider and the data is synthetic.
 
 ## How it is put together
 
