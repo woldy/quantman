@@ -27,9 +27,10 @@ dashboard 的「数据」页与「文件」页走一遍（不到一分钟）：�
 不含任何真实研究内容。
 
 <!-- github-only -->
-[![数据与文件（录屏封面）](assets/recordings/data-and-files.jpg)](assets/recordings/data-and-files.mp4)
+![数据与文件（GIF，3 帧 / 秒）](assets/recordings/data-and-files.gif)
 
-（GitHub 上不内嵌视频：点上面的封面打开 mp4；网页版 <https://quantman.cn/docs/data> 里直接播放。）
+（GitHub 的 Markdown 不内嵌视频：上面是 3 帧 / 秒的 GIF 动图；原画质视频在网页版 <https://quantman.cn/docs/data> 里内嵌播放，
+原文件是 `assets/recordings/data-and-files.mp4`。）
 <!-- /github-only -->
 
 `quantman demo seed` 放进数据根的示例行情是**确定性合成数据**，不是真实行情：总目录里标成「示例行情（合成数据）」，行情工具读到它时

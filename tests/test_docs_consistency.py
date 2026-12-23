@@ -526,6 +526,59 @@ def test_no_bare_angle_bracket_placeholder_in_site_docs():
     assert not bad, "\n".join(bad)
 
 
+_RECORDING_FILE = re.compile(r"assets/recordings/([A-Za-z0-9_.-]+\.(?:mp4|jpg|gif))")
+_RECORDING_HOME = ("README.md", "README.en.md", "site/docs/index.md", "site/docs/en/index.md")   # 手写的首页；站点文档区是生成的，不扫
+
+
+def _recording_refs() -> dict[str, set[str]]:
+    """文档里（代码跨度之外）引用到的录屏文件 → 引用它的文档。代码跨度里的文件名是给人看的说明（「原文件是 `…mp4`」），不算引用。"""
+    refs: dict[str, set[str]] = {}
+    for p in [*(REPO / n for n in _RECORDING_HOME), *sorted((REPO / "docs").rglob("*.md"))]:
+        text = re.sub(r"`[^`]*`", "", p.read_text(encoding="utf-8"))
+        for name in _RECORDING_FILE.findall(text):
+            refs.setdefault(name, set()).add(str(p.relative_to(REPO)))
+    return refs
+
+
+def test_recording_files_match_what_the_docs_embed():
+    """录屏文件与文档里的引用对得上。GitHub 的 Markdown 不内嵌 <video>：仓库里的文档给 GIF 动图，网页版给 mp4——
+    所以每段录屏 mp4 / 封面 jpg / GIF 三样要齐；引用的文件都得在，录屏目录里不留文档不再引用的孤儿文件。"""
+    refs = _recording_refs()
+    assert refs, "README 与 docs/ 里没有引用任何录屏文件"
+    on_disk = {p.name for p in (REPO / "docs" / "assets" / "recordings").iterdir() if p.is_file()}
+    missing = sorted(set(refs) - on_disk)
+    assert not missing, f"文档引用了不存在的录屏文件：{missing}"
+    orphans = sorted(on_disk - set(refs))
+    assert not orphans, f"录屏目录里这些文件没有文档引用（删掉，或补进文档）：{orphans}"
+    for stem in sorted({name.rsplit(".", 1)[0] for name in on_disk}):
+        have = {n for n in on_disk if n.rsplit(".", 1)[0] == stem}
+        assert have == {f"{stem}.mp4", f"{stem}.jpg", f"{stem}.gif"}, f"{stem}：mp4 / 封面 jpg / GIF 要齐（现有 {sorted(have)}）"
+    for name, where in sorted(refs.items()):
+        if name.endswith(".gif"):
+            assert any(w in _RECORDING_HOME or w.startswith("docs/") for w in where), f"{name} 只在站点副本里被引用：{where}"
+
+
+def test_gifs_are_not_shipped_to_the_site(tmp_path):
+    """GIF 只给 GitHub 看：同步脚本不把 .gif 复制进站点（站点内嵌的是原画质 mp4），上一版留在站点里的 gif 也要清掉；
+    整个录屏目录不进镜像与构建上下文。"""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("qm_sync_docs_gif", REPO / "site" / "scripts" / "sync-docs.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert ".gif" in getattr(mod, "RECORDING_SKIP", ()), "同步脚本要把 .gif 列进不复制到站点的后缀"
+    src, dst = tmp_path / "recordings", tmp_path / "public" / "recordings"
+    src.mkdir()
+    for name in ("a.mp4", "a.jpg", "a.gif", "b.gif"):
+        (src / name).write_bytes(b"x")
+    names, stale = mod.sync_assets(src, dst, mod.RECORDING_SKIP)
+    assert names == {"a.mp4", "a.jpg"} and stale == [] and not list(dst.glob("*.gif"))
+    (dst / "old.gif").write_bytes(b"x")
+    _names, stale = mod.sync_assets(src, dst, mod.RECORDING_SKIP)
+    assert stale == ["old.gif"] and not list(dst.glob("*.gif"))
+    assert "docs/assets/recordings" in (REPO / ".dockerignore").read_text(encoding="utf-8"), "录屏目录要整个排除在镜像与构建上下文之外"
+
+
 _ENV_TOKEN = re.compile(r"\bQUANTMAN_[A-Z0-9_]+\b")
 # 同形但不是环境变量的记号：quantstats 适配器的子进程用这个前缀标记它的输出行
 _NOT_AN_ENV_VAR = {

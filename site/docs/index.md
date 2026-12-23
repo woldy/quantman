@@ -51,6 +51,13 @@ features:
   <img src="/assets/screenshots/overview.jpg" alt="QuantMan dashboard 概览：研报数量、覆盖领域、研究流程与最近过门禁的研究">
 </p>
 
+<p class="qm-hero-shot">
+  <video controls preload="metadata" src="/assets/recordings/first-research.mp4" poster="/assets/recordings/first-research.jpg" style="width: 100%; max-width: 960px"></video>
+</p>
+
+四十秒看一次研究：新建对话 → 发一句话 → 实时流里的工具调用 → 侧栏产物 → 研究详情（结果 / 过程 / 证据）。演示用假模型与示例数据，不含任何密钥与真实研究内容；
+从安装到打开面板、数据与文件管理、任务库与对比的录屏在[安装](/docs/install)、[数据](/docs/data)、[给它任务](/docs/tasks)三篇文档里。
+
 <!-- 徽章是随站点一起发布的静态 SVG（site/scripts/make_badges.py 生成）。不直接引用 shields.io 与 github.com 的图片：
      那两处对中国大陆的访客经常很慢或超时，徽章位置长时间空白，还会拖住首页的 load 事件。
      CI 的实时状态会变，所以徽章上不写「通过」，只链到 Actions 页面。 -->
