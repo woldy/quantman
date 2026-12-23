@@ -8,7 +8,7 @@
 
 | 你想做什么 | 命令 | 详见 |
 |---|---|---|
-| 初始化数据根、体检、启动 | `quantman init`、`quantman doctor`、`quantman serve` | [安装与排错](install.md)、[部署](deploy.md) |
+| 初始化数据根、体检、启动 | `quantman init`、`quantman doctor`、`quantman serve`（`web` 是它不带参数的别名） | [安装与排错](install.md)、[部署](deploy.md) |
 | 配模型端点；多个端点排队、被限流时换端点 | `quantman model …` | [模型端点配置](llm.md) |
 | 跑一次研究、下发任务书、看跑过什么与花了多少 | `quantman research`、`quantman task …`、`quantman sessions` / `cost` / `status` | [给它任务](tasks.md) |
 | 门禁裁决、复核证据有没有被动过、现在封存 | `quantman gate check` / `verify` / `seal` | [给它任务](tasks.md)、[研究基准](bench.md) |
@@ -33,7 +33,8 @@
   `{"action":"price",…}` 只对 `pricing` 配方成立。
 - 密钥：模型密钥用 `--api-key-stdin` 或 `--api-key-env <变量名>` 给，不进 shell 历史；交互终端里什么都不给时会问一次（不回显）。带了 `--api-key-stdin` 而标准输入读到空行（或什么都没喂）会报错退出（`2`），配置不动；显式给了 `--api-key` 而只有空白同样报错退出。
 - 退出码：`0` 成功；`1` 没做成、但不是用法问题——体检有必需项不过、门禁不通过、研究没跑完、文件没删成、finhack 命令被守卫拒绝，
-  以及 `bench report` / `model show` 这类「还没有结果 / 还没配置」；`2` 用法错误、找不到对象（没有这个任务 / 数据集 / 工作区 / 回收站条目）、
+  以及 `bench report`（带不带 `--history` 都一样）/ `model show` / `model endpoints`（端点池是空的）这类「还没有结果 / 还没配置」；
+  `2` 用法错误、取值不对（如 `lesson list --status` 给了词表外的值）、找不到对象（没有这个任务 / 数据集 / 工作区 / 回收站条目）、
   环境没到位（没配模型端点、数据根不存在、没装 finhack）。`task run` 另有 `3`（停下来等你回答）、
   `4`（端点都在冷却且指定了 `--no-wait-endpoints`）、`5`（token 预算用完）、`6`（同一任务已有一份在跑）、`124`（墙钟超时）——含义见[给它任务](tasks.md)；
   `research` 的墙钟超时同样是 `124`、模型输出退化（乱码 / 空转收工）是 `6`。尚未并入口径的两处：`lesson` 找不到教训仍是 `1`，
@@ -73,7 +74,7 @@
 | `--home <home>` | 数据根（缺省 QUANTMAN_HOME 或 ~/.quantman） |
 | `--port <port>` | dashboard 端口（缺省 8793） |
 | `--finhack-bin <finhack_bin>` | finhack 可执行文件路径（缺省自动探测） |
-| `--finhack-server <finhack_server>` |  |
+| `--finhack-server <finhack_server>` | finhack HTTP 服务地址（写进 config.yaml 的 quantman.finhack_server；不给就用缺省 127.0.0.1:5000） |
 | `--finhack-market <finhack_market>` | 只读挂接的行情目录（不传就不挂；没有数据中枢时行情走开源数据 fetch-open） |
 | `--force` | 重写 config.yaml |
 | `--skip-finhack` | 不创建 finhack 项目 |
@@ -86,8 +87,8 @@
 
 | 选项 | 说明 |
 |---|---|
-| `--home <home>` |  |
-| `--host <host>` |  |
+| `--home <home>` | 数据根（缺省 QUANTMAN_HOME 或 ~/.quantman） |
+| `--host <host>` | 监听地址（不给取 config.yaml 的 server.host）；设 0.0.0.0 可从别的机器访问，非回环来源要访问令牌 |
 | `--port <port>` | 端口（缺省取 config.yaml） |
 
 ### `research`
@@ -263,8 +264,8 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 
 | 选项 | 说明 |
 |---|---|
-| `--json` |  |
-| `--finhack-bin <finhack_bin>` |  |
+| `--json` | 输出 JSON |
+| `--finhack-bin <finhack_bin>` | 按这个 finhack 可执行文件体检（不给读数据根配置，再缺省自动探测） |
 
 #### `tools custom`
 
@@ -514,7 +515,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 
 一个任务的定义与最近几次运行
 
-位置参数：`<id>`（）
+位置参数：`<id>`（任务名（quantman data job list 里的名字））
 
 | 选项 | 说明 |
 |---|---|
@@ -525,7 +526,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 
 改任务（只改给了的项；--end today 表示每次跑到当天）
 
-位置参数：`<id>`（）
+位置参数：`<id>`（任务名（quantman data job list 里的名字））
 
 | 选项 | 说明 |
 |---|---|
@@ -548,7 +549,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 
 打开定时
 
-位置参数：`<id>`（）
+位置参数：`<id>`（任务名（quantman data job list 里的名字））
 
 | 选项 | 说明 |
 |---|---|
@@ -558,7 +559,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 
 停掉定时（还能手动跑）
 
-位置参数：`<id>`（）
+位置参数：`<id>`（任务名（quantman data job list 里的名字））
 
 | 选项 | 说明 |
 |---|---|
@@ -568,7 +569,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 
 删掉任务与它的运行记录（不动已下载的数据）
 
-位置参数：`<id>`（）
+位置参数：`<id>`（任务名（quantman data job list 里的名字））
 
 | 选项 | 说明 |
 |---|---|
@@ -592,7 +593,7 @@ helmopc 的别名（引擎的曾用名；v0.1.0 的写法）
 
 最近的运行记录（新的在前）
 
-位置参数：`<id>`（）
+位置参数：`<id>`（任务名（quantman data job list 里的名字））
 
 | 选项 | 说明 |
 |---|---|

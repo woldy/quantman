@@ -309,3 +309,126 @@ def test_doctor_help_states_where_the_finhack_server_address_comes_from(capsys):
     start = out.rindex("--finhack-server")            # 用法行里也有一次；要看的是选项说明里的那一次
     chunk = out[start:start + 500]
     assert chunk.index("QUANTMAN_FINHACK_SERVER") < chunk.index("quantman.finhack_server") < chunk.index("127.0.0.1:5000"), chunk
+
+
+def test_task_run_without_an_endpoint_refuses_before_creating_a_workspace(capsys, tmp_path, monkeypatch):
+    """没配模型端点时 ``task run``：不起引擎、不建工作区、退出码 2 并指路（与 ``quantman research`` 同一处判法）。
+
+    此前先建一个空工作区、跑两轮门禁，以「门禁结论：不通过」退出码 1 收场，全文没有一句「没配端点」——
+    同一数据根上 ``research`` 是退出码 2（2026-12-24 终验复验 F2-cli-N2）。"""
+    from quantman import bootstrap
+    from quantman import tasks as tk
+
+    for key in ("HELMOPC_PROVIDER", "LOADN_PROVIDER", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL",
+                "OPENAI_API_KEY", "OPENAI_BASE_URL", "HELMOPC_API_KEY", "LOADN_API_KEY", "HELMOPC_BASE_URL", "LOADN_BASE_URL"):
+        monkeypatch.delenv(key, raising=False)
+    home = tmp_path / "home"
+    bootstrap.init(home, skip_finhack=True)
+    task_id = sorted(t.id for t in tk.load_tasks(home))[0]
+    rc = cli.main(["task", "run", task_id, "--home", str(home)])
+    err = capsys.readouterr().err
+    assert rc == 2 and "未配置模型端点" in err and "model set" in err, err
+    assert not (home / "research").exists() or not any((home / "research").iterdir()), "没配端点就不该留下空工作区"
+    # fake 引擎不需要端点：照旧起（这里只验它不是被「没配端点」拦下的——带上 --max-turns 1，几十秒内跑完）
+    monkeypatch.setenv("HELMOPC_TASK_TIMEOUT_S", "120")
+    rc = cli.main(["task", "run", task_id, "--home", str(home), "--provider", "fake", "--max-turns", "1", "--attempts", "1"])
+    assert "未配置模型端点" not in capsys.readouterr().err
+    assert rc in (0, 1), rc       # 门禁过不过另说；这里只看没有被端点拦下、工作区建出来了
+    assert (home / "research").is_dir() and any((home / "research").iterdir())
+
+
+def test_every_option_and_positional_has_a_help_string():
+    """命令行参考由入口反射生成：说明为空的选项在文档里是空格子（2026-12-24 终验复验 G-90：从 22 个补到 11 个之后由这里守住）。"""
+    ap = cli.build_parser()
+    empty: list[str] = []
+
+    def walk(parser, prefix: str) -> None:
+        for a in parser._actions:
+            if a.__class__.__name__ == "_SubParsersAction":
+                for name, sub in a.choices.items():
+                    walk(sub, f"{prefix}{name} ")
+                continue
+            if a.dest == "help":
+                continue
+            if not (a.help or "").strip():
+                empty.append(prefix + (" / ".join(a.option_strings) or f"<{a.dest}>"))
+
+    walk(ap, "")
+    assert not empty, empty
+
+
+def test_bench_report_history_without_runs_says_so_and_exits_1(capsys, tmp_path):
+    """没跑过基准时 ``bench report --history`` 与不带 --history 同一句话、同一个退出码（文档的约定：「还没有结果」是 1）；
+    此前带 --history 什么都不打印、退出码 0（2026-12-24 终验复验 F2-cli-N4）。"""
+    assert cli.main(["bench", "report", "--home", str(tmp_path)]) == 1
+    assert "还没跑过" in capsys.readouterr().out
+    assert cli.main(["bench", "report", "--history", "--home", str(tmp_path)]) == 1
+    assert "还没跑过" in capsys.readouterr().out
+    assert cli.main(["bench", "report", "--history", "--json", "--home", str(tmp_path)]) == 1
+    assert json.loads(capsys.readouterr().out) == []
+
+
+def test_model_endpoints_empty_pool_exits_1_with_and_without_json(capsys, tmp_path):
+    """端点池是空的（也没有缺省端点）：文本与 --json 同一个退出码 1（与 model show 未配置时一致）；
+    此前 --json 回 0、文本回 1（2026-12-24 终验复验 F2-cli-N5）。JSON 照常打印。"""
+    from quantman import bootstrap
+
+    home = tmp_path / "home"
+    bootstrap.init(home, skip_finhack=True)
+    assert cli.main(["model", "endpoints", "--home", str(home)]) == 1
+    assert "端点池是空的" in capsys.readouterr().out
+    assert cli.main(["model", "endpoints", "--home", str(home), "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["endpoints"] == []
+
+
+def test_lesson_list_with_an_unknown_status_is_a_usage_error(capsys, tmp_path):
+    """取值不对是用法错误（退出码 2）；文档此前只点名了两处遗留，漏了这一处（2026-12-24 终验复验 G-85）。"""
+    from quantman import bootstrap
+
+    home = tmp_path / "home"
+    bootstrap.init(home, skip_finhack=True)
+    assert cli.main(["lesson", "list", "--status", "bogus", "--home", str(home)]) == 2
+    assert "status 须是" in capsys.readouterr().err
+
+
+def test_data_job_without_a_subcommand_gives_the_usage_line(capsys, tmp_path, monkeypatch):
+    """不带子命令：一句人话 + 退出码 2，不再是 argparse 的原文「the following arguments are required: jcmd」（F2 组 G-88）。"""
+    monkeypatch.setenv("QUANTMAN_HOME", str(tmp_path))
+    assert cli.main(["data", "job"]) == 2
+    err = capsys.readouterr().err
+    assert "quantman data job <子命令>" in err and "required: jcmd" not in err
+
+
+def test_data_inspect_does_not_create_a_missing_data_root(capsys, tmp_path):
+    """标称只读的 data inspect 在数据根不存在时报错、不把目录建出来（同类的 catalog / open-status 早已如此；F2-cli-N3）。"""
+    home = tmp_path / "no-such-root"
+    assert cli.main(["data", "inspect", "nope", "--home", str(home)]) == 2
+    assert "数据根还不存在" in capsys.readouterr().err
+    assert not home.exists()
+
+
+def test_session_id_in_use_gets_a_resume_hint(tmp_path):
+    """复用已有的 --session-id（不带 --resume）：引擎只给英文原文「Session ID already in use」——终端要跟着说清用 --resume（F2-cli-N6）。"""
+    log = tmp_path / "stderr.log"
+    log.write_text("Some noise\nError: Session ID already in use\n", encoding="utf-8")
+    note = cli._engine_stderr_note([f"[失败] 引擎退出码 1 ——见 {log}"])
+    assert "already in use" in note and "--resume" in note and "--session-id" in note
+    log.write_text("Error: something else\n", encoding="utf-8")
+    assert "--resume" not in cli._engine_stderr_note([f"[失败] 引擎退出码 1 ——见 {log}"])
+
+
+def test_open_status_lists_each_year_once(tmp_path, monkeypatch):
+    """开源数据现状里的 years：只有一年的分片时此前给 ['2024', '2024']（2026-12-24 终验复验 G-87）。"""
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    from quantman.lab import opendata
+
+    monkeypatch.setenv("QUANTMAN_HOME", str(tmp_path))
+    d = tmp_path / "data" / "open" / "cn_index" / "1d"
+    d.mkdir(parents=True)
+    pd.DataFrame({"time": pd.to_datetime(["2024-01-02", "2024-01-03"]), "code": ["000300.SH", "000300.SH"]}).to_parquet(
+        d / "2024.parquet", index=False)
+    assert opendata._catalog()["markets"][0]["years"] == ["2024"]
+    pd.DataFrame({"time": pd.to_datetime(["2023-01-03", "2023-01-04"]), "code": ["000300.SH", "000300.SH"]}).to_parquet(
+        d / "2023.parquet", index=False)
+    assert opendata._catalog()["markets"][0]["years"] == ["2023", "2024"]

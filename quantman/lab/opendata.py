@@ -342,7 +342,8 @@ def _catalog() -> dict[str, Any]:
             markets.append({"name": mdir.name, "desc": MARKETS.get(mdir.name, ""), "rows": int(len(df)),
                             **_synthetic_note(mdir.name, str(df["time"].min().date()), str(df["time"].max().date()),
                                               int(df["code"].nunique()), [f.stem for f in files]),
-                            "years": [files[0].stem, files[-1].stem], "codes": int(df["code"].nunique()),
+                            # 只有一年的分片时首尾是同一个：此前给 ['2024', '2024']（2026-12-24 终验复验 G-87）
+                            "years": sorted({f.stem for f in files}), "codes": int(df["code"].nunique()),
                             "first": str(df["time"].min()), "last": str(df["time"].max())})
     return {"root": str(root), "markets": markets, "source": "akshare（公开数据接口，抓取时落盘；不是实时）"}
 

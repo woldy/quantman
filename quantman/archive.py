@@ -55,14 +55,14 @@ def _started(ws: Path) -> str:
 
 
 def _report(ws: Path) -> tuple[bool, str]:
+    from .sessions import recorded_verdict
+
     has = any((ws / "artifacts").glob("*.md")) if (ws / "artifacts").is_dir() else False
-    verdict = ""
-    try:
-        d = json.loads((ws / "work" / "verdict.json").read_text(encoding="utf-8"))
-        verdict = "通过" if d.get("passed") else "不通过"
-    except (OSError, ValueError):
-        pass
-    return has, verdict
+    # 与 gate check / sessions 同一份记录、同一个读法（verdict.json 的键是 verdict: pass | fail）。
+    # 此前这里读的是文件里并不存在的 passed 键：所有研究在 archive list 里都显示「不通过」，
+    # 同一时刻 gate check 与 sessions 都是「通过」（2026-12-24 终验复验 F2-cli-N1）
+    verdict, _at = recorded_verdict(ws)
+    return has, verdict.split("（", 1)[0]
 
 
 def items(research: Path) -> list[Item]:

@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+### Fixed — 2026-12-24：终验复验命令行组的新发现与遗留
+
+- **`archive list` 的门禁列把所有研究都显示成「不通过」**：读的是裁决文件里并不存在的 `passed` 键。改成与 `gate check` / `sessions`
+  同一份记录、同一个读法。
+- **没配模型端点时 `task run` 报「门禁结论：不通过」**（退出码 1），还留下一个空工作区和一条假的「不通过」记录；现在与
+  `quantman research` 同一处判法——不起引擎、不建工作区、退出码 2 并指路（端点池里有端点时照旧按池走；续跑先看上一轮的产物
+  过不过门禁，真要起引擎才看端点）。
+- **退出码与说法对齐文档的约定**：没跑过基准时 `bench report --history` 也说「还没跑过」、退出码 1（此前什么都不打印、退出码 0）；
+  端点池是空的时 `model endpoints --json` 与文本同一个退出码 1（此前 0）；`lesson list --status` 给了词表外的值是退出码 2（此前 1）。
+- **`quantman data job` 不带子命令**：一句人话 + 退出码 2，不再是 argparse 的原文「the following arguments are required: jcmd」。
+- **只读的 `data inspect`** 在数据根不存在时报错、不把目录建出来（同类的 catalog / open-status / options-status 早已如此）。
+- **复用已有的 `--session-id`（不带 `--resume`）**：引擎的英文原文之后补一句「用 `--resume` 接着那次研究跑」。
+- **开源数据现状里的 `years`**：只有一年的分片时不再给 `['2024', '2024']`，改成逐个不重复的年份。
+- **命令行参考**：9 个选项与位置参数的说明补齐（`serve --home / --host`、`init --finhack-server`、`tools doctor --json / --finhack-bin`、
+  `data job` 六个子命令的 `<id>`），并由新用例守住「说明格不许为空」；「按用途找命令」补上 `web`；退出码一节写明
+  `bench report --history`、`model endpoints` 与「取值不对」这几处。
+
 ### Fixed — 2026-12-24：v0.1.5 发出后做终验复验，接口与 MCP、配置两组的新发现
 
 - **下发跨过秒边界时，在跑的研究拦不住删除**（0.1.5 里「在跑的研究不挪进回收站」的回归）：下发令牌是下发器起的，
