@@ -621,6 +621,10 @@ with sync_playwright() as p:
         page.fill("[data-testid=data-job-codes]", "000300.SH")
         page.select_option("[data-testid=data-job-cadence]", "manual")
         page.click("[data-testid=data-job-submit]")
+        # 刚建好的任务先就地显示：总目录重取完之前，「已建任务」不能与「还没有下载任务」同屏（2026-12-23 录屏时看到）。
+        # 提示与就地显示的那一行是同时出现的——要在等列表重取之前判，等 data-job-row 出现再判就晚了
+        page.wait_for_selector("text=已建任务「e2e-index」", timeout=10000)
+        report["data_job_fresh_shown_at_once"] = page.locator("text=还没有下载任务").count() == 0
         page.wait_for_selector("[data-testid=data-job-row]", timeout=10000)
         report["data_job_created"] = "e2e-index" in page.inner_text("[data-testid=data-job-row]") and "还没跑过" in page.inner_text(
             "[data-testid=data-job-row]")
@@ -688,12 +692,15 @@ with sync_playwright() as p:
         page.click("[data-testid=files-trash-restore]")
         page.wait_for_selector("[data-testid=files-row]", timeout=10000)
         report["files_upload_delete_restore"] = page.locator("[data-testid=files-row]", has_text="e2e-upload.csv").count() == 1
+        # 恢复之后提示要跟着变：不能再写着「已移进回收站」（2026-12-23 录屏时看到）
+        page.wait_for_selector("text=已从回收站恢复", timeout=10000)
+        report["files_restore_notice"] = page.locator(".notice.ok", has_text="已移进回收站").count() == 0
         # 再删一次留着：下一轮冒烟不该因为上一轮的残留而判错（上传不覆盖同名文件）
         page.click("[data-testid=files-row-delete]")
         page.wait_for_selector("text=已移进回收站", timeout=10000)
     except Exception as e:  # noqa: BLE001
         report["files_page_error"] = str(e)[:300]
-        for key in ("files_page_hides_system_files", "files_upload_delete_restore"):
+        for key in ("files_page_hides_system_files", "files_upload_delete_restore", "files_restore_notice"):
             report.setdefault(key, False)
     browser.close()
 
@@ -712,8 +719,8 @@ checks = [
     "run_drawer_result", "run_drawer_steps", "run_drawer_evidence", "research_artifacts_seen",
     "launch_running_card", "launch_log_button", "launch_finished",
     "wide_detail_two_columns", "narrow_detail_single_column", "wide_task_grid_columns", "narrow_task_sections_single_column", "cases_page",
-    "data_page_honest", "data_audit_direct_click", "data_job_id_pattern", "data_job_created", "data_job_run_recorded", "data_job_edit_and_toggle", "data_job_removed",
-    "files_page_hides_system_files", "files_upload_delete_restore",
+    "data_page_honest", "data_audit_direct_click", "data_job_id_pattern", "data_job_created", "data_job_fresh_shown_at_once", "data_job_run_recorded", "data_job_edit_and_toggle", "data_job_removed",
+    "files_page_hides_system_files", "files_upload_delete_restore", "files_restore_notice",
 ]
 report["failed_checks"] = [c for c in checks if report.get(c) is not True]
 report["PASS"] = bool(

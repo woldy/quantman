@@ -359,6 +359,12 @@ function JobsTab(props: { jobs: Job[]; ready: boolean; onError: (e: string) => v
   const { jobs, onError } = props
   const [history, setHistory] = useState<Run[]>([])
   const [busy, setBusy] = useState('')
+  // 刚建好的任务先就地显示：总目录重取要一两秒，此前这段时间「已建任务」与「还没有下载任务」会同屏（2026-12-23 录屏时看到）
+  const [fresh, setFresh] = useState<Job | null>(null)
+  useEffect(() => {
+    if (fresh && jobs.some((j) => j.id === fresh.id)) setFresh(null)      // 重取到了就交还给总目录的数据
+  }, [jobs, fresh])
+  const shownJobs = fresh && !jobs.some((j) => j.id === fresh.id) ? [...jobs, fresh] : jobs
   const historyRunning = Boolean(historyOf && jobs.find((j) => j.id === historyOf)?.running)
 
   useEffect(() => {
@@ -405,7 +411,7 @@ function JobsTab(props: { jobs: Job[]; ready: boolean; onError: (e: string) => v
           任务定义在数据根 data/jobs/ 里，令牌不写进去（tushare 的令牌放 config.yaml 或环境变量）。定时的任务每天到点后拉库里没有的日子。
         </span>
       </div>
-      {!props.ready ? <Empty title="加载中…" /> : props.jobs.length === 0 ? (
+      {!props.ready ? <Empty title="加载中…" /> : shownJobs.length === 0 ? (
         <Empty title="还没有下载任务">比如建一个：A 股指数 000300.SH，从 2015 年起，每天 18:30 之后更新。</Empty>
       ) : (
         <div className="table-wrap">
@@ -420,7 +426,7 @@ function JobsTab(props: { jobs: Job[]; ready: boolean; onError: (e: string) => v
               </tr>
             </thead>
             <tbody>
-              {props.jobs.map((j) => j.broken ? (
+              {shownJobs.map((j) => j.broken ? (
                 <tr key={j.id}><td colSpan={5} className="small" style={{ color: 'var(--bad)' }}>{j.id}：任务文件坏了 — {j.broken}</td></tr>
               ) : (
                 <tr key={j.id} data-testid="data-job-row">
@@ -486,14 +492,14 @@ function JobsTab(props: { jobs: Job[]; ready: boolean; onError: (e: string) => v
         </div>
       )}
       {creating && <JobForm onClose={() => setCreating(false)} onError={props.onError}
-        onDone={(msg) => { setCreating(false); props.onNotice(msg); props.onChanged() }} />}
+        onDone={(msg, created) => { setCreating(false); if (created) setFresh(created); props.onNotice(msg); props.onChanged() }} />}
       {editing && <JobForm job={editing} onClose={() => setEditing(null)} onError={props.onError}
         onDone={(msg) => { setEditing(null); props.onNotice(msg); props.onChanged() }} />}
     </>
   )
 }
 
-function JobForm(props: { job?: Job; onClose: () => void; onError: (e: string) => void; onDone: (m: string) => void }): ReactNode {
+function JobForm(props: { job?: Job; onClose: () => void; onError: (e: string) => void; onDone: (m: string, created?: Job) => void }): ReactNode {
   const { job } = props
   const [source, setSource] = useState<'open' | 'options'>(job?.source ?? 'open')
   const [market, setMarket] = useState(job?.market ?? 'cn_index')
@@ -524,8 +530,8 @@ function JobForm(props: { job?: Job; onClose: () => void; onError: (e: string) =
         await patch(`/api/qm/data-jobs/${encodeURIComponent(job.id)}`, body)
         props.onDone(`已改「${job.id}」`)
       } else {
-        await post('/api/qm/data-jobs', { id: id.trim(), ...body })
-        props.onDone(`已建任务「${id.trim()}」`)
+        const r = await post<{ job: Job }>('/api/qm/data-jobs', { id: id.trim(), ...body })
+        props.onDone(`已建任务「${id.trim()}」`, r.job)
       }
     } catch (err) {
       props.onError(err instanceof ApiError ? err.message : String(err))

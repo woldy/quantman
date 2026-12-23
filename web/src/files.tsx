@@ -121,8 +121,10 @@ export function FilesPage(): ReactNode {
   const restore = async (id: string) => {
     setBusy(true)
     setError('')
+    setNotice('')          // 「已移进回收站」的提示不能再留着：那个文件已经回来了（2026-12-23 录屏时看到）
     try {
-      await post('/api/qm/files/restore', { id })
+      const r = await post<{ restored: string }>('/api/qm/files/restore', { id })
+      setNotice(`已从回收站恢复：${r.restored}`)
       trash.reload()
       list.reload()
       usage.reload()
