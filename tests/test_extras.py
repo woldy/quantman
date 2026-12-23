@@ -102,6 +102,25 @@ def test_demo_and_bench_give_the_same_sentence(tmp_path):
     assert _why_lines(a) == _why_lines(b), "demo seed 与 bench 缺数值栈时各说各的：\n" + a.stderr + "\n---\n" + b.stderr
 
 
+def test_the_install_command_is_the_one_data_fetch_open_gives(monkeypatch):
+    """「按安装形态给安装命令」与 data fetch-open 是同一条：那个入口找不到数值解释器时的提示（quantman.lab.runtime._missing_message）
+    括号里的命令，与 demo / bench 的「装上再试」逐字相同，两种安装形态都是。
+
+    首句各说各的对象——示例数据 / 研究基准在 QuantMan 自己的解释器里 import 数值栈，fetch-open 是另起数值解释器、可以借用别的环境——
+    所以不整句照搬 fetch-open 那句（它的后半「或设 QUANTMAN_LAB_PYTHON」对这两个入口不成立）；命令不许各写各的。"""
+    from quantman.cli import _stack_missing
+    from quantman.lab.runtime import _missing_message
+
+    no_numpy = ModuleNotFoundError("No module named 'numpy'", name="numpy")
+    for direct_url in (None, json.dumps({"dir_info": {"editable": True}, "url": "file:///x/quantman"})):
+        _fake_distribution(monkeypatch, direct_url)
+        cmd = extras.install_hint("lab")
+        assert f"（{cmd}）" in _missing_message(None, (), pinned=False), "data fetch-open 的提示换了写法：这一条跟着改"
+        for what in ("示例数据", "研究基准"):
+            why = _stack_missing(what, no_numpy)
+            assert f"装上再试：{cmd}\n" in why and why.count("pip install") == 1, why
+
+
 def test_other_missing_modules_still_raise(tmp_path):
     r = _seed_without(tmp_path / "b", "quantman.demo")
     assert r.returncode not in (0, 2) and "Traceback" in r.stderr and "示例数据要数值栈" not in r.stderr, r.stderr[-800:]
