@@ -518,3 +518,22 @@ def test_install_script_asks_for_the_endpoint_whenever_there_is_a_terminal_even_
     rc, out, _target = _run_install(tmp_path / "notty", [])
     assert rc == 0 and "填模型端点" not in out, out
     assert "HELMOPC_API_KEY=sk-already\n" in (target / ".env").read_text(encoding="utf-8"), "已有的 .env 不覆盖"
+
+
+def test_dockerfile_declares_every_build_arg_the_docs_tell_you_to_pass():
+    """文档里让人 `--build-arg 名字=值` 的每个名字，Dockerfile 都得声明 ARG：没声明的构建参数被构建器直接忽略——命令不报错，
+    也不生效。安装页给构建换 PyPI 镜像的 `--build-arg PIP_INDEX_URL=…` 就是这样不生效的（2026-12-22 文档验证 D15-05）。
+    跑 pip 的每个阶段还得把它交给 pip（ENV），否则声明了也只是个摆设。"""
+    dockerfile = (REPO / "Dockerfile").read_text(encoding="utf-8")
+    declared = set(re.findall(r"^ARG\s+([A-Z_][A-Z0-9_]*)", dockerfile, re.M))
+    used: set[str] = set()
+    for doc in ("docs/install.md", "docs/en/install.md", "docs/deploy.md", "docs/maintainers.md"):
+        used |= set(re.findall(r"--build-arg\s+([A-Z_][A-Z0-9_]*)=", (REPO / doc).read_text(encoding="utf-8")))
+    assert "PIP_INDEX_URL" in used, f"文档里的 --build-arg 写法变了，跟着改这里：{sorted(used)}"
+    assert used <= declared, f"文档让人传、Dockerfile 却没声明的构建参数：{sorted(used - declared)}"
+    stages = re.split(r"^FROM .+ AS (\S+)[ \t]*$", dockerfile, flags=re.M)
+    bodies = dict(zip(stages[1::2], stages[2::2], strict=True))
+    assert len(bodies) == dockerfile.count(" AS ") + 0, "每个阶段都认出来了"
+    for name in ("finhack", "app-slim"):
+        assert re.search(r'^ARG PIP_INDEX_URL=""$', bodies[name], re.M), f"{name} 阶段没有声明 ARG PIP_INDEX_URL"
+        assert re.search(r"^ENV PIP_INDEX_URL=\$\{PIP_INDEX_URL\}$", bodies[name], re.M), f"{name} 阶段没有把它交给 pip"

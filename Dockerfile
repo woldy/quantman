@@ -29,6 +29,9 @@ RUN npm run build
 FROM python:3.12-slim-bookworm AS finhack
 ARG FINHACK_REF=71e16e1cd56717284c8b32ff9e9debed68f3ac48
 ARG FINHACK_URL=https://codeload.github.com/FinHackCN/finhack/tar.gz/${FINHACK_REF}
+# 构建换 PyPI 镜像：docker compose build --build-arg PIP_INDEX_URL=https://…/simple（不传时是空值，pip 照旧走默认源）
+ARG PIP_INDEX_URL=""
+ENV PIP_INDEX_URL=${PIP_INDEX_URL}
 # lightgbm 的原生扩展要系统库 libgomp.so.1，精简基础镜像里没有：pip 装得干干净净，import 才崩
 # （2026-12-14 实测：数据体检与回测都不碰 lightgbm 所以一路绿，到 `finhack server run` 才报缺库）。
 RUN apt-get update \
@@ -72,6 +75,9 @@ FROM python:3.12-slim-bookworm AS app-slim
 #      HELMOPC_SPEC="helmopc[webui] @ file:///tmp/helmopc-src/helmopc-<commit>.tar.gz"
 COPY deploy/helmopc/ /tmp/helmopc-src/
 ARG HELMOPC_SPEC="helmopc[webui]>=0.9.4,<0.10"
+# 构建换 PyPI 镜像：docker compose build --build-arg PIP_INDEX_URL=https://…/simple（不传时是空值，pip 照旧走默认源）
+ARG PIP_INDEX_URL=""
+ENV PIP_INDEX_URL=${PIP_INDEX_URL}
 # git 只在从 VCS 源装引擎时需要：装完即卸，不留在最终镜像
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
