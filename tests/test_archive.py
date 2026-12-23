@@ -59,6 +59,22 @@ def test_items_skip_hidden_dirs_and_render_mentions_size(tmp_path):
     assert "研报" in text and "MB" in text
 
 
+def test_list_gate_column_reads_the_recorded_verdict(tmp_path):
+    """archive list 的门禁列与 gate check / sessions 读同一份裁决（verdict.json 的键是 verdict: pass | fail）。
+
+    此前读的是文件里并不存在的 passed 键：所有研究都显示「不通过」，而同一时刻 gate check 与 sessions 都是「通过」
+    （2026-12-24 终验复验 F2-cli-N1）。没落盘裁决的研究照实留空。"""
+    _mk(tmp_path, "2026-12-01-pass", "2026-12-01T00:00:00+0800")
+    (tmp_path / "research" / "2026-12-01-pass" / "work" / "verdict.json").write_text(
+        json.dumps({"verdict": "pass", "at": "2026-12-01T00:01:00+0800", "gates": [{"gate": "g", "passed": True}]}), encoding="utf-8")
+    _mk(tmp_path, "2026-12-02-fail", "2026-12-02T00:00:00+0800")
+    (tmp_path / "research" / "2026-12-02-fail" / "work" / "verdict.json").write_text(
+        json.dumps({"verdict": "fail", "at": "2026-12-02T00:01:00+0800", "gates": [{"gate": "numbers", "passed": False}]}), encoding="utf-8")
+    _mk(tmp_path, "2026-12-03-none", "2026-12-03T00:00:00+0800")
+    got = {x.slug: x.verdict for x in arch.items(tmp_path / "research")}
+    assert got == {"2026-12-01-pass": "通过", "2026-12-02-fail": "不通过", "2026-12-03-none": ""}, got
+
+
 def test_workspace_without_started_at_is_never_archived(tmp_path):
     """手工建的工作区没有开始时间——不知道多老，就不动它。"""
     ws = tmp_path / "research" / "handmade"

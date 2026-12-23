@@ -60,7 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--home", help="数据根（缺省 QUANTMAN_HOME 或 ~/.quantman）")
     p.add_argument("--port", type=int, default=DEFAULT_PORT, help="dashboard 端口（缺省 %(default)s）")
     p.add_argument("--finhack-bin", help="finhack 可执行文件路径（缺省自动探测）")
-    p.add_argument("--finhack-server", default=None)
+    p.add_argument("--finhack-server", default=None,
+                   help="finhack HTTP 服务地址（写进 config.yaml 的 quantman.finhack_server；不给就用缺省 127.0.0.1:5000）")
     p.add_argument("--finhack-market",
                    help="只读挂接的行情目录（不传就不挂；没有数据中枢时行情走开源数据 fetch-open）")
     p.add_argument("--force", action="store_true", help="重写 config.yaml")
@@ -70,8 +71,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="别人的研究目录：agent 不读其脚本与笔记（引擎拒绝规则，--yolo 也不豁免；可重复传）")
 
     p = sub.add_parser("serve", help="启动 dashboard 与控制面（阻塞）")
-    for flag in ("--home", "--host"):
-        p.add_argument(flag)
+    p.add_argument("--home", help="数据根（缺省 QUANTMAN_HOME 或 ~/.quantman）")
+    p.add_argument("--host", help="监听地址（不给取 config.yaml 的 server.host）；设 0.0.0.0 可从别的机器访问，非回环来源要访问令牌")
     p.add_argument("--port", type=int, help="端口（缺省取 config.yaml）")
 
     p = sub.add_parser("research", help="以 HelmOPC 引擎跑一次研究（终端流式输出）")
@@ -161,11 +162,11 @@ def build_parser() -> argparse.ArgumentParser:
     tsub = p.add_subparsers(dest="tcmd")
     tsub.add_parser("list", help="列出登记的外部工具")
     d = tsub.add_parser("doctor", help="逐条只读探测")
-    d.add_argument("--json", action="store_true")
+    d.add_argument("--json", action="store_true", help="输出 JSON")
     tc = tsub.add_parser("custom", help="声明式自定义工具：数据根 tools.d/*.yaml 里写了什么、哪些能用、哪些写错了")
     tc.add_argument("--home", help="数据根")
     tc.add_argument("--json", action="store_true", help="输出 JSON")
-    d.add_argument("--finhack-bin")
+    d.add_argument("--finhack-bin", help="按这个 finhack 可执行文件体检（不给读数据根配置，再缺省自动探测）")
 
     sub.add_parser("web", help="不带参数的 serve：不认 serve 的 --home / --host / --port，要传参数用 quantman serve")
 
@@ -254,27 +255,27 @@ def build_parser() -> argparse.ArgumentParser:
 
     j = dsub.add_parser("job", help="数据下载任务：把要下的数据存成任务（数据根 data/jobs/<名字>.yaml），能改、能手动跑、"
                                    "能定时跑、能看每次的结果（add / list / show / edit / enable / disable / remove / run / history）")
-    jsub = j.add_subparsers(dest="jcmd", required=True)
+    jsub = j.add_subparsers(dest="jcmd")      # 不带子命令时的用法提示由 _data_job_cmd 说（argparse 的原文是 the following arguments are required: jcmd）
     ja = jsub.add_parser("add", help="新建任务")
     _job_flags(ja, new=True)
     jl = jsub.add_parser("list", help="全部任务与最近一次运行")
     jl.add_argument("--home", help="数据根")
     jl.add_argument("--json", action="store_true", help="输出 JSON")
     jsh = jsub.add_parser("show", help="一个任务的定义与最近几次运行")
-    jsh.add_argument("id")
+    jsh.add_argument("id", help="任务名（quantman data job list 里的名字）")
     jsh.add_argument("--home", help="数据根")
     jsh.add_argument("--json", action="store_true", help="输出 JSON")
     je = jsub.add_parser("edit", help="改任务（只改给了的项；--end today 表示每次跑到当天）")
-    je.add_argument("id")
+    je.add_argument("id", help="任务名（quantman data job list 里的名字）")
     _job_flags(je, new=False)
     jen = jsub.add_parser("enable", help="打开定时")
-    jen.add_argument("id")
+    jen.add_argument("id", help="任务名（quantman data job list 里的名字）")
     jen.add_argument("--home", help="数据根")
     jdi = jsub.add_parser("disable", help="停掉定时（还能手动跑）")
-    jdi.add_argument("id")
+    jdi.add_argument("id", help="任务名（quantman data job list 里的名字）")
     jdi.add_argument("--home", help="数据根")
     jrm = jsub.add_parser("remove", help="删掉任务与它的运行记录（不动已下载的数据）")
-    jrm.add_argument("id")
+    jrm.add_argument("id", help="任务名（quantman data job list 里的名字）")
     jrm.add_argument("--home", help="数据根")
     jrun = jsub.add_parser("run", help="跑一个任务（缺省增量：库里已有的日子不重拉）；--due 跑所有到期的")
     jrun.add_argument("id", nargs="?", help="任务名；与 --due 二选一")
@@ -284,7 +285,7 @@ def build_parser() -> argparse.ArgumentParser:
     jrun.add_argument("--timeout", type=float, default=6 * 3600.0, help="墙钟上限（秒），缺省 %(default)s")
     jrun.add_argument("--home", help="数据根")
     jh = jsub.add_parser("history", help="最近的运行记录（新的在前）")
-    jh.add_argument("id")
+    jh.add_argument("id", help="任务名（quantman data job list 里的名字）")
     jh.add_argument("--limit", type=int, default=20, help="看最近多少次（缺省 %(default)s）")
     jh.add_argument("--home", help="数据根")
     jh.add_argument("--json", action="store_true", help="输出 JSON")
@@ -700,7 +701,9 @@ def _model_pool_cmd(args: argparse.Namespace) -> int:
         if args.json:
             print(json.dumps({"endpoints": st, "active": active.name if active else None,
                               "wait_s": round(pool_mod.wait_seconds(home))}, ensure_ascii=False, indent=2))
-            return 0
+            # 空池时与文本形态、与 model show 未配置时同一个退出码（文档的约定：「还没配置」是 1）；
+            # 此前 --json 回 0、文本回 1（2026-12-24 终验复验 F2-cli-N5）。JSON 照常打印，脚本仍能解析
+            return 0 if st else 1
         if not st:
             print("端点池是空的，也没有可用的缺省端点——先 quantman model set 配一个")
             return 1
@@ -819,7 +822,8 @@ def _lesson_cmd(args: argparse.Namespace) -> int:
         return 0
     except L.LessonError as e:
         print(f"quantman lesson：{e}", file=sys.stderr)
-        return 1
+        # 取值不对是用法错误（退出码 2，与「找不到对象」同一档）；找不到教训那一处仍按文档说的 1（2026-12-24 终验复验 G-85）
+        return 2 if str(e).startswith("status 须是") else 1
 
 
 def _tools_custom_cmd(args: argparse.Namespace) -> int:
@@ -940,6 +944,14 @@ def _bench_cmd(args: argparse.Namespace) -> int:
         return 0
     if args.history:
         rows = R.history(home)
+        if not rows:
+            # 与不带 --history 时同一句话、同一个退出码（文档的约定：bench report「还没有结果」是 1）；
+            # 此前带 --history 时什么都不打印、退出码 0（2026-12-24 终验复验 F2-cli-N4）
+            if args.json:
+                print("[]")
+            else:
+                print("还没跑过：quantman bench run")
+            return 1
         if args.json:
             print(json.dumps(rows, ensure_ascii=False, indent=2))
             return 0
@@ -1143,6 +1155,12 @@ def _run_line(rec: dict) -> str:
 
 def _data_job_cmd(args: argparse.Namespace) -> int:
     """quantman data job：数据下载任务的增删改查与运行。任何定义上的问题都报原因、退出码 2，不动文件。"""
+    if getattr(args, "jcmd", None) is None:
+        # 不带子命令时 argparse 的原文是「the following arguments are required: jcmd」——与 quantman data / files 同一句人话
+        # （2026-12-24 终验复验 G-88）
+        print("用法：quantman data job <子命令>：add / list / show / edit / enable / disable / remove / run / history"
+              "（quantman data job --help 看各个的参数）", file=sys.stderr)
+        return 2
     from . import datajobs
 
     home = _home(args) or data_root()
@@ -1240,7 +1258,7 @@ def _human(n: object) -> str:
 
 KIND_NAMES = {"open": "开源日线", "options": "期权行情", "file": "用户文件", "cache": "缓存", "hub": "数据中枢（只读）"}
 # 这几条只读命令在数据根不存在时必须报错而不是把目录建出来（数值栈那边的配方会 mkdir）
-_DATA_READ_ONLY = ("catalog", "open-status", "options-status")
+_DATA_READ_ONLY = ("catalog", "inspect", "open-status", "options-status")   # inspect 也会经数值栈把目录建出来（2026-12-24 终验复验 F2-cli-N3）
 
 
 
@@ -1832,11 +1850,18 @@ def _task_show_or_run(args: argparse.Namespace, tasks: list, problems: list) -> 
     from . import lessons as lessons_mod
     from . import pool as pool_mod
     from . import steer as steer_mod
-    from .agent import new_workspace, research
+    from .agent import missing_endpoint, new_workspace, research
     from .ctxstats import usage_so_far
 
     root = _home(args)
     base = root if root is not None else data_root()
+
+    def _no_endpoint() -> str:
+        """没配端点就不起引擎（判法与 quantman research 同一处）。端点池里有端点时按池走，不看缺省端点；fake 引擎不需要。"""
+        if (args.provider or "").lower() == "fake" or pool_mod.endpoints(base):
+            return ""
+        return missing_endpoint(base, args.provider)
+
     sid = str(uuid.uuid4())
     idea = task.body
     attempt = 1
@@ -1892,6 +1917,12 @@ def _task_show_or_run(args: argparse.Namespace, tasks: list, problems: list) -> 
                 f"- {x['text']}" for x in missed)
             print(f"[插话] 上一轮有 {len(missed)} 条插话没被消费，已带回这一轮的任务")
     else:
+        # 先看端点再建工作区：此前先建一个空工作区、跑两轮门禁，以「门禁结论：不通过」退出码 1 收场，全文没有一句
+        # 「没配端点」；同一数据根上 quantman research 是退出码 2 并指路（2026-12-24 终验复验 F2-cli-N2）
+        missing = _no_endpoint()
+        if missing:
+            print(f"quantman task run：{missing}", file=sys.stderr)
+            return 2
         ws = (Path(args.workspace).expanduser() if args.workspace else new_workspace(base, task.id))
         if note:
             idea = task.body + "\n\n---\n\n用户对本任务的补充要求：\n\n" + note
@@ -1904,6 +1935,11 @@ def _task_show_or_run(args: argparse.Namespace, tasks: list, problems: list) -> 
         print("提示：这个任务要写文件，引擎默认会逐次请求权限；无人值守请加 --yolo。")
     # 端点池：fake 引擎不参与。有端点但全在限流冷却 → 等到最早恢复（缺省）或按 --no-wait-endpoints 停下
     fake = (args.provider or "").lower() == "fake"
+    if args.resume:                      # 续跑前面没有拦（要先看上一轮的产物过不过门禁）；真要起引擎了才看端点
+        missing = _no_endpoint()
+        if missing:
+            print(f"quantman task run：{missing}", file=sys.stderr)
+            return 2
     ep = None if fake else pool_mod.pick(base)
     if not fake and ep is None and pool_mod.endpoints(base):
         w = pool_mod.wait_seconds(base)
@@ -2298,7 +2334,14 @@ def _engine_stderr_note(shown: list[str]) -> str:
         return ""
     lines = [_SECRETISH_RE.sub("…", ln)[:200] for ln in stderr_tail(Path(path)).splitlines()]
     lines = [ln.strip() for ln in lines if ln.strip()][-3:]
-    return (f"引擎 stderr 的最后几行（原文见 {path}）：\n  " + "\n  ".join(lines)) if lines else ""
+    if not lines:
+        return ""
+    note = f"引擎 stderr 的最后几行（原文见 {path}）：\n  " + "\n  ".join(lines)
+    if any("already in use" in ln.lower() for ln in lines):
+        # 复用已有的 --session-id（不带 --resume）只给出引擎的英文原文；要接着那次研究跑得用 --resume（2026-12-24 终验复验 F2-cli-N6）
+        note += ("\n这个会话 id 已经在用：要接着那次研究跑，用 quantman research \"<这一轮要做什么>\" --resume <会话 id>"
+                 "（--session-id 是给新会话指定 id，不能复用已有的）")
+    return note
 
 
 def _dispatch(argv: list[str] | None = None) -> int:
