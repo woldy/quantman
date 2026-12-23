@@ -9,8 +9,10 @@
 """
 from __future__ import annotations
 
+import calendar
 import json
 import re
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -426,12 +428,52 @@ def _task_slug(task_id: str) -> str:
     return _slug(task_id)
 
 
+def _epoch_s(text15: str) -> int | None:
+    """``YYYYMMDD-HHMMSS`` → 秒数（只用来比两个戳差几秒；一律按 UTC 算，时区与夏令时不影响差值）。认不出回 None。"""
+    try:
+        return calendar.timegm(time.strptime(text15, "%Y%m%d-%H%M%S"))
+    except (ValueError, OverflowError):
+        return None
+
+
+def _stamp_from_s(seconds: int) -> str:
+    return time.strftime("%Y%m%d-%H%M%S", time.gmtime(seconds))
+
+
+_LAUNCH_SKEW_S = 2    # 下发令牌与它的工作区目录名的戳最多差几秒还算同一次下发
+
+
+def _near_stamps(text15: str) -> list[str]:
+    """同一戳与前后两秒（认不出戳就只有它自己）。"""
+    sec = _epoch_s(text15)
+    if sec is None:
+        return [text15]
+    return [_stamp_from_s(sec + d) for d in range(-_LAUNCH_SKEW_S, _LAUNCH_SKEW_S + 1)]
+
+
+def _same_launch(slug: str, rec: Any) -> bool:
+    """工作区目录名是不是这个下发起的那一个：任务段对得上，戳相同或只差一两秒。
+
+    令牌是下发器起的（``<YYYYMMDD-HHMMSS>-<任务id>-<随机>``），工作区目录名是子进程起来后自己取的
+    （``<YYYYMMDD-HHMMSS>-<任务 slug>``）——下发跨过秒边界时两者差一秒。此前这里只认「同戳」：这种研究详情按任务兜底
+    说「在跑」，插话却回 409、DELETE 照样把它挪进回收站，引擎还往被挪走的目录里写（2026-12-23 终验复验 F6b-N1）。
+    """
+    token = str(getattr(rec, "token", "") or "")
+    if not slug[16:].startswith(_task_slug(rec.task_id)):
+        return False
+    if slug[:15] == token[:15]:
+        return True
+    a, b = _epoch_s(slug[:15]), _epoch_s(token[:15])
+    return a is not None and b is not None and abs(a - b) <= _LAUNCH_SKEW_S
+
+
 def live_launch(slug: str, task_id: str, launches: list[Any]) -> Any | None:
     """这次研究此刻的下发记录——「在跑」的判据只有这一处，列表 / 详情 / 插话 / 删除共用。
 
-    ① 工作区目录名与下发令牌同戳（``<YYYYMMDD-HHMMSS>-<任务 slug>`` 对 ``<YYYYMMDD-HHMMSS>-<任务id>-<随机>``），
-    且目录名里的任务段与这个下发的任务对得上：控制面新下发的研究——它的 ``work/session.json`` 要等这一轮结束才落盘，
-    此前详情只认会话记录，在跑的研究在详情里显示「不在跑」、待消费插话恒为 0，与插话接口自相矛盾（2026-12-22 净室实测）；
+    ① 工作区目录名与下发令牌是同一次下发的戳（``<YYYYMMDD-HHMMSS>-<任务 slug>`` 对 ``<YYYYMMDD-HHMMSS>-<任务id>-<随机>``；
+    跨过秒边界时差一秒也算，见 :func:`_same_launch`），且目录名里的任务段与这个下发的任务对得上：控制面新下发的研究——
+    它的 ``work/session.json`` 要等这一轮结束才落盘，此前详情只认会话记录，在跑的研究在详情里显示「不在跑」、
+    待消费插话恒为 0，与插话接口自相矛盾（2026-12-22 净室实测）；
     ② 同一任务有没收尾的下发：续跑沿用的是上一次的工作区，令牌是新戳、对不上目录名，只能按任务认。
     ``task_id`` 给空串时只认 ①（插话 / 删除要的是「引擎正在往这个目录里写」）。
     认不出的情形如实返回 None：命令行手起的研究、用 ``--workspace`` 指定了自定义目录的下发。
@@ -440,7 +482,7 @@ def live_launch(slug: str, task_id: str, launches: list[Any]) -> Any | None:
         token = str(getattr(x, "token", "") or "")
         if not x.running or len(token) < 16:
             continue
-        if slug[:15] == token[:15] and slug[16:].startswith(_task_slug(x.task_id)):
+        if _same_launch(slug, x):
             return x
     if task_id:
         return next((x for x in launches if x.task_id == task_id and not x.finished_at), None)
@@ -486,7 +528,8 @@ def _json_file(p: Path) -> dict | None:
 
 def _unfinished_workspaces(ls: list[Any], known: set[Path], base: Path) -> list[RunInfo]:
     """在跑但还没写会话记录的研究（work/session.json 要等这一轮结束才落盘）：
-    按下发记录的时间戳找它的工作区（工作区名 = <YYYYMMDD-HHMMSS>-<slug>，与下发令牌同戳），补一条进行中的运行。"""
+    按下发记录的时间戳找它的工作区（工作区名 = <YYYYMMDD-HHMMSS>-<slug>，与下发令牌同戳；跨过秒边界时差一秒，
+    所以前后两秒也找，并核对任务段——见 :func:`_same_launch`），补一条进行中的运行。"""
     out: list[RunInfo] = []
     research = base / "research"
     for rec in ls:
@@ -499,7 +542,9 @@ def _unfinished_workspaces(ls: list[Any], known: set[Path], base: Path) -> list[
             continue
         if len(stamp) != 15:
             continue
-        cands = sorted(p for p in research.glob(f"{stamp}-*") if p.is_dir()) if research.is_dir() else []
+        want = _task_slug(rec.task_id)
+        cands = sorted({p for s in _near_stamps(stamp) for p in research.glob(f"{s}-*")
+                        if p.is_dir() and p.name[16:].startswith(want)}) if research.is_dir() else []
         cands = [p for p in cands if p not in known]
         if not cands:
             continue

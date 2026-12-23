@@ -189,7 +189,8 @@ def call_tool(name: str, arguments: dict, *, root: Path | None = None) -> tuple[
                     return f"max_turns 要在 1–500 之间（给了 {max_turns}）", True
             ids = [t.id for t in tk.load_tasks(r)]
             if tid not in ids:
-                return f"任务库里没有 {tid!r}。可用：{'、'.join(ids[:30])}", True
+                # 与网页下发同一句话：只点名名字最接近的两三个，不把整库灌进一条报错（2026-12-23 终验复验 F6b-N3）
+                return launcher._unknown_task(tid, ids), True
             rec = launcher.launch(tid, yolo=yolo, root=r, max_turns=max_turns, allowed_ids=ids,
                                   note=(str(args.get("note") or "").strip()[:4000] or None), source="mcp")
             return json.dumps({"token": rec.token, "log": rec.log, "started_at": rec.started_at, "yolo": yolo,

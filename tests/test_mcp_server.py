@@ -68,8 +68,10 @@ def test_readonly_tools_and_run_task_guard(tmp_path, monkeypatch):
     from quantman import launcher
 
     monkeypatch.setattr(launcher, "launch", fake_launch)
-    text, err = M.call_tool("quantman_run_task", {"task_id": "ghost"}, root=tmp_path)
-    assert err and "demo-x" in text, "不在库里：列出可用的"
+    text, err = M.call_tool("quantman_run_task", {"task_id": "demo-xx"}, root=tmp_path)
+    assert err and "demo-x" in text and "最接近" in text, "不在库里：只点名名字最接近的几个（与网页下发同一句话）"
+    text, err = M.call_tool("quantman_run_task", {"task_id": "zzzzzzzz"}, root=tmp_path)
+    assert err and "'zzzzzzzz'" in text and "可用：" not in text, "没有相近的就只说没有，不把整库灌进一条报错"
     assert M.call_tool("quantman_run_task", {"task_id": "demo-x", "max_turns": 0}, root=tmp_path)[1] is True
     assert M.call_tool("quantman_run_task", {"task_id": "demo-x", "max_turns": True}, root=tmp_path)[1] is True
     text, err = M.call_tool("quantman_run_task", {"task_id": "demo-x", "yolo": True, "note": "x" * 5000, "max_turns": 30}, root=tmp_path)
