@@ -626,13 +626,27 @@ with sync_playwright() as p:
             "[data-testid=data-job-row]")
         page.click("[data-testid=data-job-run]")
         page.wait_for_selector("text=已让「e2e-index」在后台跑", timeout=10000)
-        # 这台机器没装数据源（akshare）：跑一次会很快失败，运行记录里是如实的原因，不是假成功
-        page.wait_for_selector("[data-testid=data-job-row] >> text=失败", timeout=90000)
+        # 跑一次要留下如实的运行记录，不是假成功。不假设这台机器连不连得上数据源（2026-12-23 实测：连得上开源日线时
+        # 22 秒跑完、是「成功」，只等「失败」会白等 90 秒）：连不上（净室、没装数据源）是「失败」+ 原因、新增 0 行；
+        # 连得上是「成功」+ 新增的行数。状态徽标、触发起因、行数三样都要对得上。
+        page.wait_for_selector("[data-testid=data-job-row] >> text=/成功|部分失败|没留下结果|失败/", timeout=90000)
+        status = page.locator("[data-testid=data-job-row] .badge").filter(
+            has_text=re.compile(r"^(成功|部分失败|没留下结果|失败)$")).first.inner_text().strip()
+        report["data_job_run_status"] = status
+        row = page.inner_text("[data-testid=data-job-row]")
         page.click("[data-testid=data-job-history]")
-        page.wait_for_selector("[data-testid=data-job-history-box] >> text=新增 0 行", timeout=10000)
-        report["data_job_run_recorded"] = (
-            "手动" in page.inner_text("[data-testid=data-job-history-box]")
-            and not page.locator("[data-testid=data-job-row] >> text=成功").count())
+        page.wait_for_selector("[data-testid=data-job-history-box]", timeout=10000)
+        page.wait_for_selector("[data-testid=data-job-history-box] .badge", timeout=10000)   # 记录是打开后才取的：等那一条出来再读
+        history = page.inner_text("[data-testid=data-job-history-box]")
+        if status == "成功":
+            report["data_job_run_recorded"] = (
+                "手动" in history and "还没跑过" not in row and "成功" in history
+                and bool(re.search(r"新增 [1-9]\d* 行", history) or "已是最新" in history))
+        else:
+            report["data_job_run_recorded"] = (
+                "手动" in history and status in history and "还没跑过" not in row
+                and ("新增 0 行" in history or page.locator("[data-testid=data-job-history-box] .clamp").count() > 0)
+                and not page.locator("[data-testid=data-job-row] >> text=成功").count())
         page.click("[data-testid=data-job-edit]")
         page.wait_for_selector("[data-testid=data-job-form]", timeout=10000)
         page.select_option("[data-testid=data-job-cadence]", "daily")

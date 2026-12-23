@@ -96,11 +96,13 @@ def test_site_docs_come_from_docs():
     generated = REPO / "site" / "docs" / "docs"
     if not generated.is_dir():
         return
-    rewrite = lambda m: f"]({mod.BLOB_BASE}{m.group('path')}{m.group('frag') or ''})"  # noqa: E731 — 与同步脚本同一条改写
+    # 与同步脚本同一条改写：仓库链接改成 GitHub 固定链接，录屏的相对路径改成站点根路径、去掉只给 GitHub 看的封面链接
+    rewrite = lambda m: f"]({mod.BLOB_BASE}{m.group('path')}{m.group('frag') or ''})"  # noqa: E731
     edited = []
     for src in sorted((REPO / "docs").glob("*.md")):
         dst = generated / src.name
-        if dst.is_file() and mod.LINK.sub(rewrite, src.read_text(encoding="utf-8")) != dst.read_text(encoding="utf-8"):
+        synced = mod._for_site(mod.LINK.sub(rewrite, src.read_text(encoding="utf-8")))
+        if dst.is_file() and synced != dst.read_text(encoding="utf-8"):
             edited.append(src.name)
     assert not edited, (
         f"站点副本与 docs/ 不一致：{edited}。副本是生成的——改 docs/ 里的源文件，别改副本；"
