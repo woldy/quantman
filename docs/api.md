@@ -21,12 +21,15 @@ QuantMan 自有的 HTTP 接口都挂在控制面的 `/api/qm/` 下，给 dashboa
     `409` 现在的状态不允许（还在跑、已存在、没在跑）· `413` 文件超过 512 KB（`/file`，请用命令行取）· `503` 依赖的 finhack 服务不可达
     （只在配了内置引擎而服务没起时出现；没配引擎的 pip 安装回 200 + `unavailable: true`）。
   - 查询参数缺失 / 类型不对、请求体校验不过、写接口没带请求体：都是 `422`，`detail` 是 pydantic 的错误对象数组
-    `[{"type", "loc", "msg", "input"}]`（`msg` 是英文）。唯一的例外是 `GET /api/qm/runs/compare` 的条数校验：回 422、`detail`
-    却是一句话字符串，按字符串读。
+    `[{"type", "loc", "msg", "input"}]`（`msg` 是英文）。例外是几处**手写的校验**：同样回 422，`detail` 却是一句话字符串，按字符串读——
+    `GET /api/qm/runs/compare` 的条数（少于 2 次或多于 6 次）；`POST /api/qm/runs/{slug}/save-task` 的 `id` 不合法、`budget`
+    不是整数或越界、`gate` 不认识、写不成合法的任务书；`POST /api/qm/runs/{slug}/reproduce` 的 `max_turns` 不是整数
+    （这两处的其余业务规则——没有这个研究、任务书已存在——仍是 404 / 409）。
   - 鉴权层与路由层的拒绝不带 `detail`：`401` / `403` 是 `{"error": "<代号>", "hint": "<怎么办>"}`（`hint` 可缺），
-    找不到路由的 `404` 是 `{"error": "not found"}`。方法不对是 `405`（`{"detail": "Method Not Allowed"}`），但只对一个方向成立：
-    对有 GET 的接口用 POST / PUT / PATCH 才是 405；**只有 POST 的接口用 GET 访问回的是与找不到路由同形的 `404`**
-    （`{"error": "not found"}`——GET 落到了页面的兜底路由上，不是 405）。
+    找不到路由的 `404` 是 `{"error": "not found"}`。方法不对分两种：**接口没有声明 GET、却用 GET 访问**，回的是与找不到路由
+    同形的 `404`（`{"error": "not found"}`——GET 落到了页面的兜底路由上，不是 405；只有 POST 的 `/research`、只有 DELETE 的
+    `/llm/endpoints/{name}`、只有 PATCH / DELETE 的 `/data-jobs/{job_id}` 都是这样）；**其余没声明的方法**回 `405`
+    （`{"detail": "Method Not Allowed"}`——对只有 POST 的接口用 PUT / DELETE / PATCH，对 GET 接口用 POST 或 HEAD）。
 - **密钥类字段只返回指纹**：模型密钥与端点池里的密钥都是首尾各 4 位（过短的全遮成 `********`）；地址里嵌的凭证（`https://user:口令@host`）同样只留指纹。
 - 时间是带时区的 ISO 8601（`+0800` 或 `+00:00`）。
 

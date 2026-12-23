@@ -73,7 +73,7 @@ SKILLS_ENGINE_DIR = "engine_home/skills"
 
 CONFIG_TEMPLATE = """\
 # QuantMan 配置（`quantman init` 生成）——由 HelmOPC 控制面读取；手改后：模型端点 engines.helmopc.* 与端点池 engines.endpoints 立即生效（每次用的时候重读），server.* / security.* / quantman.finhack_server 要重启 quantman serve 才对服务生效（quantman 节其余键命令行与新起的研究每次都读）
-# 通用键说明见 HelmOPC 文档 docs/CONFIG.md；`quantman:` 节是 QuantMan 自己的，控制面会忽略
+# 通用键说明见 HelmOPC 文档 docs/CONFIG.md（https://github.com/helmopc/helmopc；与这里有关的键在仓库的 docs/configuration.md「配置从哪儿来」一节有摘述）；`quantman:` 节是 QuantMan 自己的，控制面会忽略
 server:
   host: 127.0.0.1          # 远程访问改 0.0.0.0：非回环地址强制要求 token，并把访问域名加入 extra_hosts
   port: {port}

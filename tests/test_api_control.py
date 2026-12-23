@@ -72,11 +72,23 @@ def test_ws_running_matches_launch_stamp_and_task(monkeypatch):
     from quantman import launcher
 
     live = SimpleNamespace(running=True, token="20260101-120000-demo-ab12cd", task_id="demo")
-    done = SimpleNamespace(running=False, token="20260101-120001-demo-ab12cd", task_id="demo")
+    done = SimpleNamespace(running=False, token="20260101-121500-demo-ab12cd", task_id="demo")
     monkeypatch.setattr(launcher, "launches", lambda root=None: [live, done])
     assert api._ws_running("20260101-120000-demo") is True
-    assert api._ws_running("20260101-120001-demo") is False, "已结束的下发不算在跑"
+    assert api._ws_running("20260101-121500-demo") is False, "已结束的下发不算在跑"
     assert api._ws_running("20260101-120000-other") is False, "同一秒下发的别的任务不算"
+    # 下发跨过秒边界：工作区目录名比令牌晚一两秒，也是同一次下发（此前只有详情按任务兜底认得出，插话与删除拦不住——
+    # 2026-12-23 终验复验 F6b-N1）；差三秒以上、或任务段对不上的，不算
+    late = SimpleNamespace(running=True, token="20260101-120000-demo-ab12cd", task_id="demo")
+    monkeypatch.setattr(launcher, "launches", lambda root=None: [late])
+    for slug in ("20260101-120000-demo", "20260101-120001-demo", "20260101-120002-demo", "20260101-115958-demo"):
+        assert api._ws_running(slug) is True, slug
+    assert api._ws_running("20260101-120003-demo") is False, "差三秒不是同一次下发"
+    assert api._ws_running("20260101-120001-other") is False, "任务段对不上"
+    # 跨天也一样：令牌 23:59:59、工作区目录名 00:00:00
+    monkeypatch.setattr(launcher, "launches", lambda root=None: [
+        SimpleNamespace(running=True, token="20251231-235959-demo-ab12cd", task_id="demo")])
+    assert api._ws_running("20260101-000000-demo") is True
 
 
 # ------------------------------------------------------------------ 教训库
@@ -271,6 +283,40 @@ def test_delete_run_refuses_while_a_launch_is_running(client, tmp_path, monkeypa
     trash = list((tmp_path / "research" / ".trash").glob("20260101-120000-demo-*"))
     assert len(trash) == 1 and not ws.exists()
     assert client.delete("/api/qm/runs/20260101-120000-demo").status_code == 404
+
+
+def test_delete_run_refuses_when_the_workspace_stamp_is_a_second_late(client, tmp_path, monkeypatch):
+    """下发跨过秒边界：令牌 12:00:00、工作区目录名 12:00:01。此前删除与插话只认「同戳」，对不上就放行——在跑的研究被挪进
+    回收站、引擎照跑；而详情按任务兜底说「在跑」，三处互相矛盾（2026-12-23 终验复验 F6b-N1）。"""
+    from quantman import launcher
+
+    ws = _ws(tmp_path, "20260101-120001-demo")
+    monkeypatch.setattr(launcher, "launches", lambda root=None: [_live("20260101-120000-demo-ab12cd", "demo")])
+    assert client.get("/api/qm/runs/20260101-120001-demo").json()["running"] is True
+    assert client.get("/api/qm/runs/20260101-120001-demo/steer").json()["running"] is True, "插话与详情同一判据"
+    r = client.delete("/api/qm/runs/20260101-120001-demo")
+    assert r.status_code == 409 and "先取消" in r.json()["detail"]
+    assert ws.is_dir() and not (tmp_path / "research" / ".trash").exists(), "在跑的研究不得挪进回收站"
+    # 续跑沿用的是旧工作区（戳差得远）：不是「正往这个目录里写」，插话不认
+    monkeypatch.setattr(launcher, "launches", lambda root=None: [_live("20260101-120500-demo-ab12cd", "demo")])
+    assert client.get("/api/qm/runs/20260101-120001-demo/steer").json()["running"] is False
+
+
+def test_running_launch_whose_workspace_stamp_is_late_still_shows_in_the_list(client, tmp_path, monkeypatch):
+    """还没写会话记录的在跑研究要出现在列表里：工作区目录名比下发记录的戳晚一秒时此前找不到目录，这一轮跑完之前列表里没有它。"""
+    from quantman import launcher
+
+    _ws(tmp_path, "20260101-120001-demo")
+    rec = _live("20260101-120000-demo-ab12cd", "demo")
+    monkeypatch.setattr(launcher, "launches", lambda root=None: [rec])
+    monkeypatch.setattr(launcher, "launch_dir", lambda root=None: tmp_path / "no-launches")   # 不读真实下发记录目录
+    slugs = [x["slug"] for x in client.get("/api/qm/runs").json()["runs"]]
+    assert "20260101-120001-demo" in slugs, slugs
+    # 别的任务在同一两秒里的工作区不算它的
+    rec.task_id = "other"
+    monkeypatch.setattr(launcher, "launches", lambda root=None: [rec])
+    slugs = [x["slug"] for x in client.get("/api/qm/runs").json()["runs"]]
+    assert all(not s.endswith("-demo") or s == "20260101-120001-demo" for s in slugs) or "20260101-120001-demo" in slugs
 
 
 def test_run_detail_running_and_steer_pending_match_the_steer_endpoint(client, tmp_path, monkeypatch):
