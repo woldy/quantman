@@ -268,8 +268,10 @@ RMW 是盈利高组减低组、CMA 是投资低组减高组，各取大小两半
 `pairs`（Engle-Granger 协整配对：对冲比率、半衰期、z 分数阈值进出的回测，可在 `basket` 里按
 形成窗的 p 值选对——样本内挑出来的最优对会高估；每个候选对各取两列都有值的行再截形成窗，篮子外的列有缺值不影响，没有一对可用时
 报错里逐对写原因）：输出 `estimation` 写明三个量的估计式——对冲比率是形成窗上对数价格的带截距 OLS 斜率，
-ADF 是形成窗残差的检验（带常数项、`maxlag=1`、AIC 选滞后），半衰期是全样本 Δs 对 s_(t−1) 的 OLS 斜率 b、取 −ln 2 / b；
-`half_life_periods` 为 null 时 `half_life_status` 说明是哪一种（`not_mean_reverting`：b ≥ 1e-12；`undefined`：样本不足 3 期、价差是常数
+ADF 是形成窗残差的检验（带常数项、`maxlag=1`、AIC 选滞后），半衰期是全样本 Δs 对 s_(t−1) 的 OLS 斜率 b、取 −ln 2 / ln|1+b|
+（偏离每期乘以 1+b，衰减到一半要几期；常见的近似式 −ln 2 / b 只在 |b| 很小时准——b = −0.1 时 6.93 对 6.58，b = −0.5 时 1.39 对 1.00，
+b ≤ −2 时过程根本不收敛它还给得出一个正数）；`half_life_periods` 为 null 时 `half_life_status` 说明是哪一种（`not_mean_reverting`：b ≥ 1e-12；
+`non_stationary`：b ≤ −2，冲击不收敛；`undefined`：样本不足 3 期、价差是常数
 ——极差不超过 1e-12×max(1, |均值|)——或 |b| ≤ 1e-12）；`x` / `y` 的对数价格是常数、或两列相同时直接报错。本页实测对数价差恒为
 −0.6931 的一对：`spread.sd` 2.1e-16、半衰期 null、状态 `undefined`，`half_life_note` 是「价差是常数（极差 3.33e-16 ≤ 容差 1e-12）：
 Δs 对 s_(t−1) 的回归没有唯一解，半衰期估不出，记 null」；两列完全相同报「y 与 x 是同一列（X1）：拿一个价格配对自己没有意义」。
@@ -294,7 +296,9 @@ quantman lab portfolio --json '{"action":"nested_cv","file":"ret6.csv","method":
 `robust`（均值不确定下的鲁棒均值方差，`kappa` 是均值错几个标准差）；`max_assets=k` 最多持有 k 只——子集不超过 3000 个时穷举、
 否则按权重裁剪重解，输出写明是哪一种；`expected_return_annual` / `expected_sharpe` / `port_vol_annual` / `risk_contributions` /
 `diversification_ratio` 一律按**约束后的最终权重**算，`cardinality.metrics_basis` 写明——`max_assets=1` 时风险贡献只有那一只资产、
-分散比恰为 1）；`black_litterman` 只给 `method` 不够，要另给观点 `bl: {P, Q}`——`P` 是 k×n 的观点矩阵（每行一个观点对各资产的暴露），
+分散比恰为 1）；`black_litterman` 只给 `method` 不够，要另给观点 `bl: {P, Q}`——`P` 是 k×n 的观点矩阵（每行一个观点对各资产的暴露；
+只有一个观点时 `P` 可以直接写成 n 个数的一维、`Q` 写一个数，当成 1×n，本页实测与写成 `[[…]]` 的权重逐位相同；一维但长度对不上资产数、
+或 `Q` 不止一个数，仍报「观点形状不对」并点明这一点），
 `Q` 是 k 个观点的预期收益（逐期小数；按年化给就加 `"q_annual": true`——**按 252 线性折到逐期**，即 Q ÷ 252，不是复利折算：本页
 实测它与直接给逐期 `Q` 的权重逐位相同，按 (1+Q)^(1/252)−1 折算则权重最大差 2.3e-2），`tau` / `omega` / `w_mkt` / `delta` 可省
 （缺省 0.05 / diag(P·τΣ·Pᵀ) / 等权 / 2.5），上面这条命令是「第一只比第二只年化多赚 10%」；

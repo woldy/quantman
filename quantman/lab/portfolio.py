@@ -194,7 +194,8 @@ def optimize(cov: np.ndarray, mu: np.ndarray | None, method: str, *, lb: float =
     if method == "black_litterman":
         if not bl:
             raise LabError(
-                "black_litterman 只给 method 不够：还要另给观点 bl: {P, Q}——P 是观点矩阵（k 行 n 列，每行一个观点对各资产的暴露），"
+                "black_litterman 只给 method 不够：还要另给观点 bl: {P, Q}——P 是观点矩阵（k 行 n 列，每行一个观点对各资产的暴露；"
+                "只有一个观点时可以直接写成 n 个数的一维），"
                 "Q 是每个观点的预期收益（k 个数，逐期小数；按年化给就加 \"q_annual\": true）。tau / omega / w_mkt / delta 可省"
                 "（缺省 0.05 / diag(P·τΣ·Pᵀ) / 等权 / 2.5）。"
                 "例：\"bl\": {\"P\": [[1, -1]], \"Q\": [0.002], \"q_annual\": true}")
@@ -204,9 +205,14 @@ def optimize(cov: np.ndarray, mu: np.ndarray | None, method: str, *, lb: float =
             raise LabError(f"black_litterman 的观点缺 {gone}：P 是 k×{n} 的观点矩阵（{n} 只资产），Q 是 k 个观点的预期收益")
         P_ = np.asarray(bl["P"], dtype=float)
         Q_ = np.asarray(bl["Q"], dtype=float).ravel()
+        if P_.ndim == 1 and len(P_) == n and len(Q_) == 1:
+            # 只有一个观点时 P 写成一维（n 个数）是顺手的写法：当成 1×n。长度不对或 Q 不止一个数仍按形状不对报错
+            P_ = P_[None, :]
+            bl["P"] = P_.tolist()
         if P_.ndim != 2 or P_.shape[1] != n or len(Q_) != P_.shape[0]:
+            hint = "；P 写成一维时只当一个观点用（n 个数、Q 一个数）" if np.ndim(bl["P"]) == 1 else ""
             raise LabError(f"black_litterman 的观点形状不对：P 须是 k×{n}（k 个观点、{n} 只资产），Q 须是 k 个数；"
-                           f"现有 P {list(P_.shape)}、Q {list(np.shape(bl['Q']))}")
+                           f"现有 P {list(P_.shape)}、Q {list(np.shape(bl['Q']))}{hint}")
         if bl.pop("q_annual", False):  # 观点按年化小数给：换成逐期
             bl["Q"] = (np.asarray(bl["Q"], dtype=float) / periods_per_year).tolist()
         mu_post = black_litterman(cov, periods_per_year, **bl)
@@ -264,10 +270,8 @@ def hrp_weights(corr: np.ndarray, vol: np.ndarray) -> np.ndarray:
 def black_litterman(cov: np.ndarray, periods_per_year: int, *, P: list, Q: list, tau: float = 0.05,
                     omega: list | None = None, w_mkt: list | None = None, delta: float = 2.5) -> np.ndarray:
     """BL 后验期望收益（逐期）。先验：δΣw_mkt；观点：P μ = Q + ε，Ω 缺省取 diag(P τΣ P')。"""
-    P_, Q_ = np.asarray(P, dtype=float), np.asarray(Q, dtype=float)
-    if Q_.ndim == 1:
-        Q_ = Q_[:, None]
-    Q_ = Q_[:, 0]
+    # Q 写成一个数、一行或一列都拉平成 k 个数（此前标量 Q 在这里 IndexError：`Q_[:, 0]` 对 0 维数组取不了）
+    P_, Q_ = np.asarray(P, dtype=float), np.asarray(Q, dtype=float).ravel()
     if w_mkt is None:
         w_mkt = np.full(len(cov), 1.0 / len(cov))
     w_ = np.asarray(w_mkt, dtype=float)

@@ -228,6 +228,16 @@ def test_black_litterman_view_validation_speaks_in_plain_words(tmp_path):
         P.run({**base, "bl": {"P": [[1.0, -1.0, 0.0]], "Q": [0.001, 0.002]}}, tmp_path)  # 一个观点配了两个数
     ok = P.run({**base, "bl": {"P": [[1.0, -1.0, 0.0]], "Q": [0.1], "q_annual": True}}, tmp_path)
     assert abs(ok["sum"] - 1) < 1e-6 and "Black-Litterman" in ok["solver"]
+    # 只有一个观点时 P 写成一维（n 个数）、Q 写成一个数：当成 1×n，与写成矩阵的结果逐位相同
+    flat = P.run({**base, "bl": {"P": [1.0, -1.0, 0.0], "Q": 0.001}}, tmp_path)
+    matrix = P.run({**base, "bl": {"P": [[1.0, -1.0, 0.0]], "Q": [0.001]}}, tmp_path)
+    assert flat["weights"] == matrix["weights"] and list(flat["weights"]) == list(matrix["weights"])
+    # 一维但长度对不上资产数 / Q 不止一个数：仍然报形状不对，并点明一维的用法
+    with pytest.raises(LabError, match="观点形状不对") as short:
+        P.run({**base, "bl": {"P": [1.0, -1.0], "Q": 0.001}}, tmp_path)
+    assert "一维时只当一个观点用" in str(short.value)
+    with pytest.raises(LabError, match="观点形状不对"):
+        P.run({**base, "bl": {"P": [1.0, -1.0, 0.0], "Q": [0.001, 0.002]}}, tmp_path)
 
 
 def test_optimize_action_routes_new_methods_and_reports_tail_risk(tmp_path):

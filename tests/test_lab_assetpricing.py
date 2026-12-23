@@ -145,7 +145,83 @@ def test_pairs_half_life_matches_the_generating_process_or_says_why_it_is_null(t
     assert r["pair"]["hedge_beta"] == pytest.approx(beta, abs=1e-6) and sp["ar1_slope"] == pytest.approx(slope, abs=1e-9)
     assert "形成窗" in r["estimation"]["hedge_beta"] and "maxlag=1" in r["estimation"]["adf"]
     if status == "ok":
-        assert slope < 0 and sp["half_life_periods"] == pytest.approx(-math.log(2) / slope, rel=1e-9)
-        assert sp["half_life_periods"] == pytest.approx(true_half, rel=0.25), "与生成过程的 AR(1) 速度对得上"
+        assert slope < 0 and sp["half_life_periods"] == pytest.approx(-math.log(2) / math.log(1 + slope), rel=1e-9)
+        assert sp["half_life_periods"] == pytest.approx(true_half, rel=0.2), "与生成过程的 AR(1) 速度对得上（精确式；余量留给斜率的抽样误差）"
     else:
         assert slope >= 0 and sp["half_life_periods"] is None and "不均值回复" in sp["half_life_note"]
+
+
+@pytest.mark.parametrize("b,expected,status", [
+    (-0.1, -math.log(2) / math.log(0.9), "ok"),      # 冲击每期乘 0.9：6.5788 期（近似式给 6.9315）
+    (-0.01, -math.log(2) / math.log(0.99), "ok"),    # 68.97 对近似的 69.31：|b| 小的时候两种写法才几乎一样
+    (-0.5, 1.0, "ok"),                               # 每期乘 0.5：恰好一期
+    (-1.0, 0.0, "ok"),                               # 下一期就归零
+    (-1.5, 1.0, "ok"),                               # 交替变号、每期幅度乘 0.5：也是一期
+    (-1.999, -math.log(2) / math.log(0.999), "ok"),  # 每期变号、幅度几乎不减（×0.999）：692.8 期
+    (-2.0, None, "non_stationary"),                  # |1+b| = 1：不收敛
+    (-2.5, None, "non_stationary"),                  # 近似式在这里会给 0.28 期——一个像模像样的正数
+    (0.01, None, "not_mean_reverting"),
+    (1e-13, None, "undefined"),
+    (-1e-13, None, "undefined"),
+    (None, None, "undefined"),
+])
+def test_half_life_from_slope_is_the_exact_decay_not_the_small_b_approximation(b, expected, status):
+    """半衰期的定义：偏离每期乘以 1+b，衰减到一半要 −ln 2 / ln|1+b| 期；按定义直接数出来应当一致。"""
+    half, got = A._half_life_from_slope(b)
+    assert got == status
+    assert half == (pytest.approx(expected, rel=1e-12, abs=1e-12) if expected is not None else None)
+    if status == "ok" and abs(1 + b) > 0.5:
+        # 按定义数：从 1 衰减到不高于一半要几期（离散期数是向上取整，所以落在 h−1 与 h 之间）
+        h = 0
+        shock = 1.0
+        while shock > 0.5:
+            shock *= abs(1 + b)
+            h += 1
+        assert h - 1 <= expected <= h
+
+
+def _oscillating_frame(n: int, phi: float, seed: int, noise: float = 0.02) -> pd.DataFrame:
+    """对数价差 s_t = φ·s_(t−1) + e_t（φ 可以是负的）；价格 X、Y = exp(·)，返回宽表与真实半衰期。"""
+    rng = np.random.default_rng(seed)
+    x = np.log(np.cumprod(1 + rng.normal(0.0003, 0.01, n)))
+    sp = np.zeros(n)
+    e = rng.normal(0, noise, n)
+    for j in range(1, n):
+        sp[j] = phi * sp[j - 1] + e[j]
+    df = pd.DataFrame({"X": np.exp(x), "Y": np.exp(0.8 * x + 0.3 + sp)}, index=pd.bdate_range("2019-01-01", periods=n))
+    df.index.name = "date"
+    return df, -math.log(2) / math.log(abs(phi))
+
+
+def test_pairs_half_life_of_an_oscillating_spread_counts_absolute_decay(tmp_path, monkeypatch):
+    """φ = −0.5 的价差：每期变号、幅度减半，真实半衰期 1 期。近似式 −ln 2 / b（b = −1.5）会说 0.46 期。"""
+    monkeypatch.chdir(tmp_path)
+    pytest.importorskip("statsmodels")
+    df, true_half = _oscillating_frame(6000, -0.5, seed=4)
+    df.to_csv("pairs.csv")
+    r = A.run({"action": "pairs", "file": "pairs.csv", "y": "Y", "x": "X", "formation": 3000}, tmp_path)
+    sp = r["spread"]
+    assert sp["half_life_status"] == "ok", sp["half_life_note"]
+    assert sp["ar1_slope"] == pytest.approx(-1.5, abs=0.05) and sp["half_life_periods"] == pytest.approx(true_half, abs=0.1)
+    assert "−ln 2 / ln|1+b|" in sp["half_life_note"]
+
+
+def test_pairs_explosive_oscillation_is_non_stationary_not_a_half_life(tmp_path, monkeypatch):
+    """尾段价差每期变号、幅度放大 5%（b ≈ −2.05）：不收敛，没有半衰期——近似式会给出 0.34 期。"""
+    monkeypatch.chdir(tmp_path)
+    pytest.importorskip("statsmodels")
+    n, t0 = 900, 770
+    rng = np.random.default_rng(6)
+    x = np.log(np.cumprod(1 + rng.normal(0.0003, 0.01, n)))
+    sp = rng.normal(0, 1e-6, n)  # 前段只是很小的噪声，尾段接上一个发散的交替序列
+    amp = 1e-3
+    for j in range(t0, n):
+        sp[j] = amp if (j - t0) % 2 == 0 else -amp
+        amp *= 1.05
+    df = pd.DataFrame({"X": np.exp(x), "Y": np.exp(0.8 * x + 0.3 + sp)}, index=pd.bdate_range("2019-01-01", periods=n))
+    df.index.name = "date"
+    df.to_csv("pairs.csv")
+    r = A.run({"action": "pairs", "file": "pairs.csv", "y": "Y", "x": "X", "formation": 600}, tmp_path)
+    sp_out = r["spread"]
+    assert sp_out["ar1_slope"] < -2.0 and sp_out["half_life_status"] == "non_stationary", sp_out["half_life_note"]
+    assert sp_out["half_life_periods"] is None and "不收敛" in sp_out["half_life_note"]

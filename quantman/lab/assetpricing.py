@@ -644,7 +644,7 @@ def pairs(params: dict, cwd: Path) -> dict:
     gross = held * (ret_y - beta * ret_x)  # 对数价差上的对数收益近似
     turnover = held.diff().abs().fillna(0.0)
     net = gross - turnover * (1.0 + abs(beta)) * cost_bps / 1e4
-    # 半衰期：全样本（形成窗 + 交易期）上 Δs_t = c + b·s_{t−1} 的 OLS 斜率 b，半衰期 = −ln 2 / b。
+    # 半衰期：全样本（形成窗 + 交易期）上 Δs_t = c + b·s_{t−1} 的 OLS 斜率 b，精确式见 _half_life_from_slope。
     # b ≥ 0 时价差在这个样本上不均值回复，半衰期没有定义——以前这里只是悄悄给 null，读者分不清是没算还是不收敛
     half, ar1, half_status = None, None, "undefined"
     tol_s = _CONST_TOL * max(1.0, abs(mu))
@@ -659,17 +659,18 @@ def pairs(params: dict, cwd: Path) -> dict:
         xs = lag.loc[ds.index].to_numpy(dtype=float)
         if beta == beta and len(xs) == len(ds) and len(ds) >= 3 and np.ptp(xs) > 0:
             ar1 = float(np.polyfit(xs, ds.to_numpy(dtype=float), 1)[0])
-        if ar1 is not None and ar1 < 0 and abs(ar1) > _CONST_TOL:
-            half, half_status = float(-math.log(2) / ar1), "ok"
-        elif ar1 is not None and ar1 >= _CONST_TOL:
-            half_status = "not_mean_reverting"
-        if half_status == "ok":
-            half_note = f"全样本上 Δs_t = c + b·s_(t−1) 的 OLS 斜率 b = {ar1:.4g}；半衰期 = −ln 2 / b"
+        half, half_status = _half_life_from_slope(ar1)
+        if half_status == "ok" and ar1 is not None:
+            half_note = (f"全样本上 Δs_t = c + b·s_(t−1) 的 OLS 斜率 b = {ar1:.4g}；冲击每期乘以 1+b，"
+                         f"半衰期 = −ln 2 / ln|1+b|（近似式 −ln 2 / b 会给 {-math.log(2) / ar1:.4g}）")
         elif half_status == "not_mean_reverting":
             half_note = f"同一条回归的斜率 b = {ar1:.4g} ≥ 0：价差在这段样本上不均值回复，半衰期无定义，记 null"
+        elif half_status == "non_stationary":
+            half_note = (f"同一条回归的斜率 b = {ar1:.4g} ≤ −2：|1+b| ≥ 1，冲击不收敛，价差在这段样本上不平稳，"
+                         "半衰期无定义，记 null")
         elif ar1 is not None:
             half_note = (f"同一条回归的斜率 b = {ar1:.3g}，绝对值不超过数值容差 {_CONST_TOL:g}："
-                         "−ln 2 / b 没有意义，半衰期估不出，记 null")
+                         "冲击几乎不衰减，与不均值回复分不开，半衰期估不出，记 null")
         else:
             half_note = "样本不足 3 期：这条回归没有唯一解，半衰期估不出，记 null"
     trades = int((turnover > 0).sum() // 2)
@@ -680,8 +681,9 @@ def pairs(params: dict, cwd: Path) -> dict:
                  "estimation": {"hedge_beta": f"形成窗（前 {formation} 期）上 log({y}) 对 log({x}) 带截距 OLS 的斜率",
                                 "adf": "形成窗残差的 ADF 检验：statsmodels adfuller，带常数项、maxlag=1、按 AIC 选滞后"
                                        "（没装 statsmodels 时没有 p 值）",
-                                "half_life": "全样本（形成窗 + 交易期）上 Δs_t = c + b·s_(t−1) 的 OLS；半衰期 = −ln 2 / b，"
-                                             "b ≥ 0 时为 null。它是诊断量，不参与信号"},
+                                "half_life": "全样本（形成窗 + 交易期）上 Δs_t = c + b·s_(t−1) 的 OLS；半衰期 = −ln 2 / ln|1+b|"
+                                             "（冲击每期乘以 1+b；近似式 −ln 2 / b 只在 |b| 很小时准），b ≥ 0 或 b ≤ −2 时为 null。"
+                                             "它是诊断量，不参与信号"},
                  "backtest": {"entry": entry, "exit": exit_, "cost_bps": cost_bps, "round_trips": trades,
                               "time_in_market": float((held != 0).mean()),
                               "total_return": float((1 + net).prod() - 1.0),
@@ -696,6 +698,25 @@ def pairs(params: dict, cwd: Path) -> dict:
         pd.DataFrame({"spread": spread, "z": z, "position": held.reindex(spread.index)}).to_csv(dest)
         out["written"] = str(dest.relative_to(cwd)) if dest.is_relative_to(cwd) else str(dest)
     return out
+
+
+def _half_life_from_slope(b: float | None) -> tuple[float | None, str]:
+    """Δs_t = c + b·s_(t−1) 的 OLS 斜率 b → (半衰期期数, 状态)。
+
+    价差对均值的偏离每期乘以 1+b，衰减到一半要 −ln 2 / ln|1+b| 期（b = −1 时下一期就归零，记 0）。常见的近似式 −ln 2 / b
+    只在 |b| 很小时准（b = −0.1：6.58 对 6.93；b = −0.5：1.00 对 1.39），b ≤ −2 时它还给得出一个正数而过程根本不收敛——
+    所以用精确式（与 QuantVol 的 GARCH 半衰期 ln 0.5 / ln(α+β) 同一个定义），并把不收敛单独标出来。
+    （2026-12-23 之前这里用近似式。）b 拿不到（样本不足 / 价差是常数）→ `undefined`。
+    """
+    if b is None:
+        return None, "undefined"
+    if b >= _CONST_TOL:
+        return None, "not_mean_reverting"
+    if abs(b) <= _CONST_TOL:
+        return None, "undefined"
+    if b <= -2.0:
+        return None, "non_stationary"
+    return (0.0 if b == -1.0 else float(-math.log(2) / math.log(abs(1.0 + b)))), "ok"
 
 
 def _coint_test(y: np.ndarray, x: np.ndarray) -> dict:
