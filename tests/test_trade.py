@@ -104,3 +104,24 @@ def test_guard_ignores_unrelated_servers_and_bad_shapes():
     cfg = {"mcpServers": {"other": {"command": "x"}, "broken": "not-a-dict", "nul": None}}
     assert tr.guard_mcp_config(cfg) == []
     assert tr.guard_mcp_config({}) == []
+
+
+def test_guard_mcp_config_refuses_non_dict_input_instead_of_passing_it():
+    """2026-12-22 净室实测（D9-13）：JSON 字符串（忘了 json.loads）带着交易开关进来，守卫此前返回空列表 = 合规。
+    非 dict 一律抛 TypeError（None 见下一例：同样抛）。"""
+    import json
+
+    text = json.dumps({"mcpServers": {"unitrader": {"command": "python", "args": ["x"],
+                                                    "env": {tr.TRADE_ENV_FLAG: "1"}}}})
+    assert tr.guard_mcp_config(json.loads(text)), "同一份配置解析成 dict：查得出交易开关"
+    for wrong in (text, [], "x", 1, True):
+        with pytest.raises(TypeError, match="dict"):
+            tr.guard_mcp_config(wrong)
+
+
+def test_guard_mcp_config_treats_none_like_any_other_non_dict():
+    """``guard_mcp_config(None)`` 此前返回空列表（等于判合规）：str / list 都抛 TypeError，None 没理由放行——
+    没有配置就别过守卫（或传 ``{}``）（2026-12-22 文档验证 D13-N6）。"""
+    with pytest.raises(TypeError, match="dict"):
+        tr.guard_mcp_config(None)
+    assert tr.guard_mcp_config({}) == []

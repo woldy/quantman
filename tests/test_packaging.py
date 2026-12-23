@@ -79,7 +79,7 @@ def test_wheel_ships_packs_and_the_dashboard(tmp_path, with_web):
     wheel = _build_wheel(tmp_path)
     names = zipfile.ZipFile(wheel).namelist()
     for need in ("quantman/py.typed", "quantman/packs/tasks/buyhold-benchmark.md", "quantman/packs/tools.yaml",
-                 "quantman/packs/prompts/research-brief.md"):
+                 "quantman/packs/prompts/research-brief.md", "quantman/adapters/xcheck/xcheck_alphalens_factor.py"):
         assert need in names, f"wheel 里缺 {need}"
     assert sum("/packs/skills/" in n and n.endswith("SKILL.md") for n in names) == 10, "十个技能都要随包分发"
     assert ("quantman/static/index.html" in names) is has_static, "界面产物：工作树里有则包里必须有，没有则不虚报"

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,9 +32,12 @@ def test_explicit_python_wins_and_bad_python_is_unavailable(tmp_path, monkeypatc
     fake.write_text("#!/bin/sh\nexit 0\n")
     fake.chmod(0o755)
     assert runtime.has_libs(str(fake)) is None
-    # 显式指定的解释器不替调用方探测：没有数值库的解释器跑不出结果，如实报「没有产出结果」而不是悄悄换人
-    res = runtime.run("pricing", PAYOFF, cwd=tmp_path, python=str(fake))
-    assert not res.ok and "没有产出结果" in res.data["error"]
+    # 显式指定的解释器自己没有数值栈：当场报错、不换人，也不靠 PYTHONPATH 借来的库静默跑（2026-12-22 净室复查）
+    runtime.missing_libs.cache_clear()
+    with pytest.raises(LabUnavailable, match="没有 numpy / pandas.*不替你换") as e:
+        runtime.run("pricing", PAYOFF, cwd=tmp_path, python=str(fake))
+    assert "[lab]" in str(e.value) and not (tmp_path / ".lab").exists(), "报错发生在起子进程之前"
+    assert "导不进 numpy / pandas" in runtime.describe(str(fake))
     monkeypatch.delenv("QUANTMAN_LAB_PYTHON", raising=False)
     monkeypatch.setattr(runtime, "lab_python", lambda explicit=None: None)
     with pytest.raises(LabUnavailable):
@@ -242,3 +246,69 @@ def test_needs_never_swaps_a_pinned_interpreter_and_says_what_is_missing(tmp_pat
     # 自己没有数值栈、finhack 的环境齐全：本来就是用 finhack 的解释器（不算「借用」）
     res = runtime.run("pricing", PAYOFF, cwd=tmp_path, needs=("zz_source_dep",))
     assert res.ok and res.python == str(_shell) and res.borrowed is True
+
+
+# ------------------------------------------------------------------ 2026-12-22 净室复查：显式解释器、参数名、严格 JSON
+def test_bare_interpreter_from_env_is_refused_not_silently_used(tmp_path, monkeypatch):
+    """QUANTMAN_LAB_PYTHON 指向没装 numpy 的 venv（净室 D2b-21 的原样复现）：此前 rc=0、正常出结果、一字不提——
+    执行时 PYTHONPATH 指向 quantman 所在的 site-packages，同版本的解释器借到了那边的 numpy。"""
+    bare = tmp_path / "bare"
+    made = subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(bare)], capture_output=True, text=True, timeout=300, check=False)
+    if made.returncode != 0:
+        pytest.skip(f"这台机器上建不了裸 venv：{made.stderr[-200:]}")
+    py = str(bare / "bin" / "python")
+    assert subprocess.run([py, "-c", "import numpy"], capture_output=True, check=False).returncode != 0
+    monkeypatch.setenv("QUANTMAN_LAB_PYTHON", py)
+    runtime.missing_libs.cache_clear()
+    runtime.has_libs.cache_clear()
+    with pytest.raises(LabUnavailable, match="显式指定的数值解释器 .* 没有 numpy / pandas.*不替你换") as e:
+        runtime.run("pricing", PAYOFF, cwd=tmp_path)
+    assert "[lab]" in str(e.value), "给安装提示"
+    assert "导不进 numpy / pandas" in runtime.describe(py)
+
+
+def test_unknown_params_are_rejected_by_the_entry_not_ignored(tmp_path):
+    """拼错 / 不存在的参数此前被静默忽略（净室 D2b-11）：入口按每个配方登记的 KNOWN_PARAMS 核对。"""
+    from quantman.lab import performance as PF
+    from quantman.lab import pricing as PR
+    from quantman.lab import signals as SG
+    from quantman.lab.__main__ import main, unknown_params
+
+    pin, pout = tmp_path / "p.json", tmp_path / "o.json"
+
+    def run(recipe, params):
+        pin.write_text(json.dumps(params), encoding="utf-8")
+        rc = main([recipe, "--params", str(pin), "--out", str(pout)])
+        return rc, json.loads(pout.read_text(encoding="utf-8"))
+
+    rc, data = run("pricing", {"action": "price", "kind": "call", "S": 100, "K": 100, "T": 1, "r": 0.05, "sigma": 0.2,
+                               "model": "heston", "xi": 0.02, "zzz_unknown_key": 1})
+    assert rc == 1 and data["type"] == "UsageError" and data["unknown_params"] == ["xi", "zzz_unknown_key"]
+    assert data["error"].startswith("不认识的参数：xi、zzz_unknown_key；action 'price' 认的是：") and "kappa" in data["error"]
+    assert "trace" not in data and "price" not in data, "不留下半截结果"
+    rc, data = run("performance", {"action": "stats", "engine": "quantstats"})
+    assert rc == 1 and data["unknown_params"] == ["engine"], "stats 不认 engine（那是 tearsheet 的）：此前给了就是没生效"
+    rc, data = run("pricing", {"action": "nope", "zzz": 1})
+    assert rc == 1 and "action 须是" in data["error"], "action 本身不认识：交给配方报它认哪些 action"
+    rc, data = run("pricing", PAYOFF)
+    assert rc == 0 and data["breakevens"] == pytest.approx([2.57]), "登记过的参数照常通过"
+    # 没手工登记参数面的配方按源码静态读出（D2b-11 第二轮）：signals 的 indicators 只读 indicators / specs，names 此前被静默忽略
+    assert unknown_params(SG, {"action": "indicators", "file": "x.csv", "names": ["boll(20,2)"]}) == ["names"]
+    assert set(PR.KNOWN_PARAMS) == {"price", "implied_vol", "surface", "sabr", "bond", "curve", "payoff"}
+    assert set(PF.KNOWN_PARAMS) == {"stats", "tearsheet"}
+
+
+def test_cli_stdout_is_strict_json_when_a_value_is_undefined(tmp_path, lab_py, capsys):
+    """隐含波动率越界：此前 stdout 是 {"implied_vol": NaN}（JS 的 JSON.parse 整段拒绝），且分不出「无解」与「算出来了」。"""
+    rc = cli.main(["lab", "pricing", "--json",
+                   json.dumps({"action": "implied_vol", "kind": "call", "S": 100, "K": 100, "T": 1, "r": 0.05, "q": 0, "price": 4.0}),
+                   "--cwd", str(tmp_path), "--home", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert rc == 0
+    data = json.loads(out, parse_constant=_reject_constant)  # 严格解析器：遇到 NaN / Infinity 字面量就抛
+    assert data["implied_vol"] is None and data["solved"] is False and "下界" in data["note"]
+    assert data["non_finite"]["values"] == ["implied_vol=NaN"]
+
+
+def _reject_constant(name):
+    raise ValueError(f"不是合法 JSON 数值: {name}")

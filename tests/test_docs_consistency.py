@@ -44,7 +44,7 @@ def test_readme_task_counts_match_the_library():
 
 
 def test_split_counts_match_the_library():
-    """「33 个任务里 30 个」「30/33 个任务」「其中 24 个只要有开源行情」——拆开写的每个数都要对。"""
+    """「33 个任务里 30 个」「30/33 个任务」「其中 13 个只要有开源行情」——拆开写的每个数都要对。"""
     total, no_finhack, open_n = _counts()
     bad: list[str] = []
     for p in _files():
@@ -96,11 +96,13 @@ def test_site_docs_come_from_docs():
     generated = REPO / "site" / "docs" / "docs"
     if not generated.is_dir():
         return
-    rewrite = lambda m: f"]({mod.BLOB_BASE}{m.group('path')}{m.group('frag') or ''})"  # noqa: E731 — 与同步脚本同一条改写
+    # 与同步脚本同一条改写：仓库链接改成 GitHub 固定链接，录屏的相对路径改成站点根路径、去掉只给 GitHub 看的封面链接
+    rewrite = lambda m: f"]({mod.BLOB_BASE}{m.group('path')}{m.group('frag') or ''})"  # noqa: E731
     edited = []
     for src in sorted((REPO / "docs").glob("*.md")):
         dst = generated / src.name
-        if dst.is_file() and mod.LINK.sub(rewrite, src.read_text(encoding="utf-8")) != dst.read_text(encoding="utf-8"):
+        synced = mod._for_site(mod.LINK.sub(rewrite, src.read_text(encoding="utf-8")))
+        if dst.is_file() and synced != dst.read_text(encoding="utf-8"):
             edited.append(src.name)
     assert not edited, (
         f"站点副本与 docs/ 不一致：{edited}。副本是生成的——改 docs/ 里的源文件，别改副本；"
@@ -400,12 +402,75 @@ def test_english_split_counts_match_the_library():
     assert seen >= 3 and not bad, "\n".join(bad) or "英文文档里的任务数写法变了：同步更新 _EN_SPLIT"
 
 
+# 任务总表各列的写法：「需要」按 needs 词表逐项写（词表里加一项，这里要跟着加），「写入」「门禁」是固定说法；
+# 「任务」一列是给人看的描述（比任务书的 title 更具体），不对账
+_NEED_CELL = {"market": "行情", "analysis-python": "分析解释器", "panel": "panel", "options-data": "期权数据",
+              "unitrader": "unitrader", "finhack": "finhack", "delisted": "含退市股的行情（delisted）",
+              "hub-tables": "基础表（hub-tables）", "global-market": "外汇 / 加密 / 可转债（global-market）"}
+_WRITES_CELL = {"read-only": "只读", "workspace": "研究工作区", "finhack-project": "自建 finhack 项目"}
+_GATE_CELL = {"required": "**必须通过**", "none": "无"}
+
+
 def test_task_table_in_the_chinese_doc_matches_the_library():
-    """docs/tasks.md 的任务总表逐个 id 对账：任务库加了任务没更新表（或删了没删行）就判红。"""
-    ids = {t.id for t in tk.load_tasks(REPO / "no-such-data-root")}
+    """docs/tasks.md 的任务总表逐个 id、逐列对账：任务库加了任务没更新表（或删了没删行）就判红；「需要」「写入」「门禁」
+    三列与任务书 front-matter 逐行一致——此前 11 行把要数据中枢（退市股 / 基础表 / 外汇·加密·可转债行情）的任务写成
+    「行情、分析解释器」，照表数有 23 个开源行情可跑，实际只有 13 个（2026-12-22 文档验证 D10-01）。"""
+    by_id = {t.id: t for t in tk.load_tasks(REPO / "no-such-data-root")}
+    assert set(_NEED_CELL) == tk.NEEDS, "needs 词表变了：_NEED_CELL 里补上它在总表里的写法"
     text = (REPO / "docs" / "tasks.md").read_text(encoding="utf-8").split("## 怎么跑", 1)[0]     # 只看「任务库」一节的总表
-    listed = set(re.findall(r"^\|\s*`([a-z0-9][a-z0-9-]*)`\s*\|", text, re.M))
-    assert listed == ids, f"总表与任务库不一致：表里有库里没有 {sorted(listed - ids)}；库里有表里没有 {sorted(ids - listed)}"
+    rows: dict[str, list[str]] = {}
+    for ln in text.splitlines():
+        cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+        if len(cells) == 5 and re.fullmatch(r"`[a-z0-9][a-z0-9-]*`", cells[0]):
+            rows[cells[0].strip("`")] = cells[1:]
+    listed = set(rows)
+    assert listed == set(by_id), f"总表与任务库不一致：表里有库里没有 {sorted(listed - set(by_id))}；库里有表里没有 {sorted(set(by_id) - listed)}"
+    bad = []
+    for tid, (_title, needs, writes, gate) in rows.items():
+        t = by_id[tid]
+        want = ("、".join(_NEED_CELL[n] for n in t.needs) or "—", _WRITES_CELL[t.writes], _GATE_CELL[t.gate])
+        if (needs, writes, gate) != want:
+            bad.append(f"{tid}: 表里写「{needs}｜{writes}｜{gate}」，任务书是「{'｜'.join(want)}」")
+    assert not bad, "总表的「需要 / 写入 / 门禁」与任务书不一致（以 quantman task list 为准）：\n" + "\n".join(bad)
+
+
+# 表格断行的登记项：文件 → 那一行的开头。目前为空（2026-12-23 文档验证 D15-06 修好了 docs/install.md 环境变量表中间的空行）：
+# 新的断行直接判红，不再登记。登记的那一行修好了还留在这里的话用例判红——修好就把那一项删掉
+_CUT_OFF_KNOWN: dict[str, str] = {}
+
+
+def test_no_table_row_is_cut_off_from_its_header():
+    """表格中间多一个空行，后面的行就脱离表头、渲染成带竖线的纯文本（2026-12-22 文档验证 D10-02）：
+    空行之后的第一行表格必须是表头——下一行是分隔行。"""
+    bad: list[tuple[str, int, str]] = []
+    for p in sorted(REPO.glob("docs/*.md")):
+        lines = p.read_text(encoding="utf-8").splitlines()
+        fenced = False
+        for i, ln in enumerate(lines):
+            if ln.lstrip().startswith("```"):
+                fenced = not fenced
+            if fenced or i == 0 or not ln.startswith("|") or lines[i - 1].strip():
+                continue
+            if not (i + 1 < len(lines) and re.match(r"^\|\s*:?-{3,}", lines[i + 1])):
+                bad.append((p.relative_to(REPO).as_posix(), i + 1, ln.strip()[:70]))
+    fixed = [k for k, row in _CUT_OFF_KNOWN.items() if not any(b[0] == k and b[2].startswith(row) for b in bad)]
+    assert not fixed, "登记在 _CUT_OFF_KNOWN 里的断行已经修好，把那一项删掉：" + "、".join(fixed)
+    unknown = [b for b in bad if not any(b[0] == k and b[2].startswith(row) for k, row in _CUT_OFF_KNOWN.items())]
+    assert not unknown, "这些表格行脱离了表头：\n" + "\n".join(f"{p}:{n}: {row}" for p, n, row in unknown)
+
+
+def test_mcp_help_says_what_it_does_and_where_the_data_root_is(capsys):
+    """`quantman mcp --help` 由 cli 的子解析器接管：要说清这条命令是干什么的、数据根缺省在哪——
+    此前只有「--home HOME 数据根」，mcp_server 里带缺省值的那句帮助显示不到终端（2026-12-22 文档验证 D7-4）。"""
+    import pytest
+
+    from quantman.cli import build_parser
+
+    with pytest.raises(SystemExit) as e:
+        build_parser().parse_args(["mcp", "--help"])
+    assert e.value.code == 0
+    out = capsys.readouterr().out
+    assert "MCP stdio 服务" in out and "数据根（缺省 QUANTMAN_HOME 或 ~/.quantman）" in out
 
 
 def test_english_docs_are_all_on_the_site_sidebar():
@@ -437,9 +502,38 @@ def test_no_inline_code_span_runs_across_lines():
     assert not bad, "\n".join(bad)
 
 
+_RAW_HTML_ALLOWED = {"video", "source", "a", "img", "br", "details", "summary", "p", "b", "i", "em", "strong", "sub", "sup", "kbd"}
+
+
+def test_no_bare_angle_bracket_placeholder_in_site_docs():
+    """代码跨度之外的 `<data root>` 这类占位符会被 VitePress 当成一个没闭合的 HTML 标签——站点构建直接失败
+    （2026-12-23 英文安装页就是这样让「site · build」红了，而本地各道门都不构建站点）。占位符一律放进反引号。"""
+    bad: list[str] = []
+    for p in sorted((REPO / "docs").rglob("*.md")):
+        fenced = False
+        for i, ln in _lines(p):
+            if ln.lstrip().startswith("```"):
+                fenced = not fenced
+                continue
+            if fenced:
+                continue
+            text = re.sub(r"`[^`]*`", "", ln)
+            for m in re.finditer(r"</?([A-Za-z][A-Za-z0-9-]*)", text):
+                if m.group(1).lower() in _RAW_HTML_ALLOWED or text[m.end():m.end() + 3] in ("://", "mailto:") \
+                        or text[m.end():m.end() + 1] == "@":
+                    continue
+                bad.append(f"{p.relative_to(REPO)}:{i}: {text[max(0, m.start() - 20):m.end() + 20].strip()}")
+    assert not bad, "\n".join(bad)
+
+
 _ENV_TOKEN = re.compile(r"\bQUANTMAN_[A-Z0-9_]+\b")
 # 同形但不是环境变量的记号：quantstats 适配器的子进程用这个前缀标记它的输出行
-_NOT_AN_ENV_VAR = {"QUANTMAN_QS": "quantman/adapters/quantstats.py：适配器子进程输出的行首标记"}
+_NOT_AN_ENV_VAR = {
+    "QUANTMAN_QS": "quantman/adapters/quantstats.py：适配器子进程输出的行首标记",
+    # 下发器交给自己起的子进程的内部变量（只认 web / mcp，用户不用设）。与 QUANTMAN_LAUNCH_REQUEST 同类——那一个在安装页的表里
+    # 有一行「内部变量」；这一行不在这一单的可改清单里，由主代理补，补上后从这里删掉这一项
+    "QUANTMAN_LAUNCH_SOURCE": "quantman/launcher.py → quantman/tasklock.py：下发器告诉子进程是网页 / MCP 下发的，运行锁据此标注来源",
+}
 # 会读环境变量的地方：源码、随包的注册表、部署脚本、编排文件、前端与它的端到端脚本
 _CODE_GLOBS = ("quantman/**/*.py", "quantman/**/*.yaml", "deploy/**/*", "scripts/*", "web/src/**/*.ts",
                "web/src/**/*.tsx", "web/e2e/*.py", "install.sh", "compose.yaml", "Dockerfile")
@@ -458,20 +552,51 @@ def _env_names_in_code() -> dict[str, str]:
     return out
 
 
+# 安装页环境变量表的两份（中文为主，英文同步）：小节标题 → 下一节的标题
+_ENV_TABLE_SECTIONS = {"docs/install.md": ("## 环境变量一览", "## 支持边界"),
+                       "docs/en/install.md": ("## Environment variables at a glance", "## Support boundary")}
+# QUANTMAN_ 前缀以外、面向用户的变量：模型端点（旧名 LOADN_* 在同一行里说明，不单列）、finhack 规则模式与两个构建参数。端点的名字在代码里是按前后缀拼出来读的，
+# 上面的字面量扫描找不到，所以列在这里；每个名字都要在代码或部署文件里仍然出现（删了变量忘了删这一行 → 判红）。
+_OTHER_USER_VARS = (
+    "HELMOPC_PROVIDER", "HELMOPC_BASE_URL", "HELMOPC_API_KEY", "HELMOPC_MODEL",
+    "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL",
+    "HELMOPC_TASK_TIMEOUT_S", "HELMOPC_SPEC", "FINHACK_REF", "FINHACK_RULE_MODE",
+    "TUSHARE_TOKEN", "ALPHALENS_PYTHON", "QUANTSTATS_PYTHON", "QLIB_PYTHON",
+)
+
+
+def _env_table_names(doc: str) -> list[str]:
+    """安装页环境变量表的各行第一格里列的变量名（一行可以用「/」「、」并列几个）。"""
+    begin, end = _ENV_TABLE_SECTIONS[doc]
+    section = (REPO / doc).read_text(encoding="utf-8").split(begin, 1)[1].split(end, 1)[0]
+    return [n for ln in section.splitlines() if ln.startswith("| `")
+            for n in re.findall(r"`([A-Z][A-Z0-9_]+)`", ln.split("|")[1])]
+
+
 def test_every_env_var_the_code_reads_is_in_the_install_table():
-    """安装页的环境变量表要覆盖源码与部署脚本读取的每一个变量。
+    """安装页的环境变量表要覆盖源码与部署脚本读取的每一个变量——中英两份各自成表。
 
     开源项目自检 F-02：有 5 个变量全仓文档都没提，要读源码才知道它们存在。表靠人记必然再漏——
     这里让「代码新读了一个变量而文档没跟上」直接判红。
+    2026-12-22 文档验证 D15-06：此前只认 QUANTMAN_ 前缀，而且「页面上任何地方提到过」就算数——英文页的表里没有
+    QUANTMAN_TRUST_PROXY，只因排错段提到它就过了；FINHACK_RULE_MODE / HELMOPC_SPEC / FINHACK_REF 谁都没管；
+    HELMOPC_* 那一行中英各出现两次、「不设时」还互相矛盾。现在：名字必须在表里有自己的一行，两份都是；
+    非 QUANTMAN_ 前缀的用户向变量按 _OTHER_USER_VARS 对；同一张表里一个变量只能有一行。
     """
     names = _env_names_in_code()
     stale = sorted(set(_NOT_AN_ENV_VAR) - set(names))
     assert not stale, f"_NOT_AN_ENV_VAR 里有代码里已经不存在的名字，删掉它：{stale}"
-    for doc in ("docs/install.md", "docs/en/install.md"):
-        text = (REPO / doc).read_text(encoding="utf-8")
-        missing = [f"{n}（第一次出现在 {loc}）" for n, loc in sorted(names.items())
-                   if n not in _NOT_AN_ENV_VAR and not re.search(rf"\b{n}\b", text)]
-        assert not missing, f"{doc} 的环境变量表漏了：" + "；".join(missing)
+    scanned = [p.read_text(encoding="utf-8", errors="replace")
+               for pat in _CODE_GLOBS for p in REPO.glob(pat) if p.is_file() and p.stat().st_size <= 2_000_000]
+    gone = [n for n in _OTHER_USER_VARS if not any(re.search(rf"\b{n}\b", t) for t in scanned)]
+    assert not gone, f"_OTHER_USER_VARS 里有代码和部署文件都不再读的名字，删掉它：{gone}"
+    want = {n for n in names if n not in _NOT_AN_ENV_VAR} | set(_OTHER_USER_VARS)
+    for doc in _ENV_TABLE_SECTIONS:
+        listed = _env_table_names(doc)
+        dup = sorted({n for n in listed if listed.count(n) > 1})
+        missing = sorted(want - set(listed))
+        assert not dup, f"{doc} 的环境变量表里这些变量各出现了不止一行（合成一行，别各说各的）：{dup}"
+        assert not missing, f"{doc} 的环境变量表漏了：" + "、".join(missing)
 
 
 def test_api_reference_routes_are_generated_not_hand_copied():

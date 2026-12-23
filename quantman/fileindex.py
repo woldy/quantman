@@ -49,6 +49,9 @@ UPLOAD_DIR = "uploads"
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024
 NAME_RE = re.compile(r"^[^/\\\x00]{1,120}$")
 LEGACY_PREFIX = "research-legacy/"
+# import 进数据区后哪些格式会出现在数据集总目录里：与 quantman.lab.datasets.FILE_SUFFIXES 同值
+# （那边要数值栈，这里不 import 它；用例 test_catalog_formats_match_the_dataset_catalog 守着两头一致）
+CATALOG_FORMATS = frozenset({".parquet", ".csv", ".tsv"})
 
 
 class FileError(ValueError):
@@ -240,6 +243,16 @@ def _research_running(slug: str) -> bool:
     return bool(_ws_running(slug))
 
 
+def _is_there(home: Path | str | None, area: str, rel: str) -> bool:
+    """这个相对路径在区域根下有没有东西（普通文件，或符号链接——后者留给 resolve 逐项点名）。只回答「在不在」，
+    白名单、隐藏文件、符号链接仍由 resolve 核对。"""
+    parts = _parts(rel)
+    if not parts:
+        return False
+    p = area_root(home, area).joinpath(*parts)
+    return p.is_symlink() or p.is_file()
+
+
 def delete(home: Path | str | None, items: list[dict[str, str]]) -> dict[str, Any]:
     """删一批文件：能删的进回收站，不能删的逐条说原因（不动它）。数据区走数据集目录的规则。"""
     home = _home(home)
@@ -269,6 +282,9 @@ def delete(home: Path | str | None, items: list[dict[str, str]]) -> dict[str, An
                 manifest = datasets.remove(home, dataset_id)
                 moved.append({"area": area, "path": rel, "trash": manifest["id"]})
                 continue
+            if not _is_there(home, area, rel):
+                # 先说没这个文件，再说白名单：此前不存在的路径报的是「只开放 artifacts、notes、work…」
+                raise FileError(f"没有这个文件：{rel!r}")
             target = resolve(home, area, rel)
             entry = next((e for e in index(home, area)["items"] if e["path"] == rel), None)
             if entry is None or not entry["deletable"]:
@@ -283,7 +299,8 @@ def delete(home: Path | str | None, items: list[dict[str, str]]) -> dict[str, An
 
 
 def upload(home: Path | str | None, filename: str, data: bytes) -> dict[str, Any]:
-    """把一个文件放进数据区（data/uploads/）：放进来的 CSV / parquet 会出现在数据集总目录里。不覆盖已有的同名文件。"""
+    """把一个文件放进数据区（data/uploads/）：放进来的 CSV / TSV / parquet（CATALOG_FORMATS）会出现在数据集总目录里，
+    别的格式只落在数据区。不覆盖已有的同名文件。"""
     home = _home(home)
     name = Path(str(filename).replace("\\", "/")).name.strip()
     if not name or not NAME_RE.match(name) or name.startswith(".") or _forbidden(name):

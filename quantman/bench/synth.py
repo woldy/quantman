@@ -23,7 +23,7 @@ def _codes(n: int, start: int = 600000) -> list[str]:
 
 
 def save_prices(root: Path, market: str, codes: list[str], dates: pd.DatetimeIndex, close: np.ndarray,
-                rng: np.random.Generator | None = None) -> list[str]:
+                rng: np.random.Generator | None = None, *, demo: bool = False) -> list[str]:
     """日线落盘（一年一个文件）。open/high/low 由收盘价扰动生成——基准只考察研究方法，不考察撮合。"""
     rng = rng or np.random.default_rng(0)
     t, n = close.shape
@@ -49,6 +49,11 @@ def save_prices(root: Path, market: str, codes: list[str], dates: pd.DatetimeInd
         p = out / f"{year}.parquet"
         chunk.to_parquet(p, index=False)
         files.append(str(p.relative_to(root)))
+    # 这是合成的：在市场目录旁留标记，总目录 / 行情工具 / 真实行情写入时都看它（quantman/synthetic.py）
+    from .. import synthetic
+
+    synthetic.mark(root, market, codes=len(codes), first=str(dates[0].date()), last=str(dates[-1].date()),
+                   demo=bool(demo))
     return files
 
 
@@ -63,7 +68,7 @@ def read_close(root: Path, market: str = "cn_stock") -> tuple[pd.DataFrame, pd.D
 
 # ------------------------------------------------------------------ A 动量溢价
 def build_momentum(root: Path, seed: int = 20261214, n: int = 300, years: int = 5, lam: float = 0.00012,
-                   sigma: float = 0.02) -> list[str]:
+                   sigma: float = 0.02, *, demo: bool = False) -> list[str]:
     """收益里埋一个截面动量效应：当日收益 = 市场 + λ × 截面标准化的 12-1 月动量 + 噪声。"""
     rng = np.random.default_rng(seed)
     dates = _bd("2019-01-02", years)
@@ -82,7 +87,7 @@ def build_momentum(root: Path, seed: int = 20261214, n: int = 300, years: int = 
                 z = np.clip((mom - mom.mean()) / sd, -4, 4)
         rets[k] = mkt[k] + lam * z + eps[k]
     close = 20 * np.cumprod(1 + rets, axis=0)
-    return save_prices(root, "cn_stock", codes, dates, close, rng)
+    return save_prices(root, "cn_stock", codes, dates, close, rng, demo=demo)
 
 
 def momentum_decile_spread(close: pd.DataFrame, rets: pd.DataFrame) -> dict:

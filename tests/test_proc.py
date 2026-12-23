@@ -92,3 +92,52 @@ def test_spawn_kwargs_and_alive_on_this_platform():
     t0 = time.monotonic()
     assert _proc.wait_until_gone(os.getpid(), deadline) is False, "自己不会消失：等到超时返回 False"
     assert time.monotonic() - t0 >= deadline - 0.05, "真的等了，不是立刻返回"
+
+
+@posix_only
+def test_terminate_group_kills_the_group_after_the_leader_died_first(tmp_path):
+    """组长先被 SIGTERM 带走、同组孙进程拦了 SIGTERM：此前一看到组长退出就收工，孙进程留在那儿继续跑（2026-12-22 实测）。
+    现在把剩下的宽限期等完，对整个进程组 SIGKILL。"""
+    pid_file = tmp_path / "stubborn.pid"
+    p = _spawn(f"{sys.executable} -c 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(300)' & "
+               f"echo $! > {pid_file}; sleep 300", tmp_path)
+    grand = None
+    try:
+        grand = _read_pid(pid_file)
+        time.sleep(0.6)                      # 等孙进程装好 SIG_IGN（否则 SIGTERM 就把它带走了，用例不咬人）
+        assert os.getpgid(grand) == os.getpgid(p.pid), "孙进程与组长同组"
+        t0 = time.monotonic()
+        _proc.terminate_group(p, grace_s=0.8)
+        assert p.poll() is not None, "组长退了"
+        assert time.monotonic() - t0 >= 0.7, "组长退了也要把剩下的宽限期等完再升级"
+        assert not _proc.alive(grand), f"拦了 SIGTERM 的孙进程 {grand} 还活着：没有被整组 SIGKILL"
+        assert _proc.wait_until_gone(grand, 5), "返回时整组已经不在了"
+    finally:
+        if grand is not None:
+            try:
+                os.kill(grand, _proc.signal.SIGKILL)
+            except OSError:
+                pass
+        _proc.terminate_group(p, grace_s=1)
+
+
+@posix_only
+def test_zombie_is_not_alive_and_wait_until_gone_does_not_wait_out_the_timeout():
+    """僵尸进程已经退出、只是没人收尸（本用例就是它的父进程，故意不 wait）：alive() 不能把它当成还在，
+    wait_until_gone 不能等满超时。"""
+    z = subprocess.Popen(["sleep", "30"], **_proc.spawn_kwargs())
+    try:
+        z.kill()
+        st = None
+        for _ in range(100):                 # 等它真的变成僵尸（/proc/<pid>/stat 的状态是 Z）
+            st = _proc._proc_stat(z.pid)
+            if st is not None and st[0] == "Z":
+                break
+            time.sleep(0.02)
+        assert st is not None and st[0] == "Z", "前置：这个进程已经是僵尸"
+        assert _proc.alive(z.pid) is False, "僵尸不是「还在」"
+        t0 = time.monotonic()
+        assert _proc.wait_until_gone(z.pid, 2.0) is True, "僵尸已经不在了：不该等满超时返回 False"
+        assert time.monotonic() - t0 < 1.0
+    finally:
+        z.wait()

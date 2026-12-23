@@ -48,6 +48,7 @@ MAX_CSV_SCAN_BYTES = 200 * 1024 * 1024            # 再大的 CSV 只列表头�
 FILE_STATS_MAX_BYTES = 16 * 1024 * 1024
 STALE_DAYS = 7
 MARKET_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+MIDNIGHT_RE = re.compile(r"^\d{4}-\d{2}-\d{2} 00:00:00(?:[+-]\d{2}:\d{2})?$")   # 零点的时间戳（日线，可能带时区）：样例里只留日期
 STEM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 # 数据中枢：目录每次都被界面轮询，逐市场读「最新一年日线分片」的 time / code 要花钱——带墙钟预算，结果按分片签名缓存
 HUB_SAMPLE_BUDGET_S = 8.0
@@ -72,10 +73,33 @@ def _pick(columns: list[str], names: tuple[str, ...]) -> str | None:
     return None
 
 
+_YMD_DIGITS = r"\d{8}"
+
+
+def _to_datetime(s: pd.Series) -> pd.Series:
+    """时间列 → 日期时间。tushare 口径的 ``trade_date`` 是 ``YYYYMMDD`` 的整数 / 字符串：整列都是这种形状就先按日期格式认。
+
+    不先认会怎样：``pd.to_datetime`` 把 20240102 当成 1970 年起算的纳秒数，总目录里的日期范围显示 1970-01-01
+    （2026-12-22 净室实测）。其余形状（``2024-01-02``、带时区的 …）照旧交给 pandas 解析。
+    """
+    non_null = s.dropna()
+    if len(non_null):
+        try:
+            if pd.api.types.is_numeric_dtype(s):
+                ymd = bool(non_null.between(19000101, 21001231).all())
+            else:
+                ymd = bool(non_null.astype(str).str.fullmatch(_YMD_DIGITS).all())
+            if ymd:
+                return pd.to_datetime(s, format="%Y%m%d", errors="coerce")
+        except (TypeError, ValueError):      # 认不出就按原样交给 pandas
+            pass
+    return pd.to_datetime(s, errors="coerce")
+
+
 def _stats(df: pd.DataFrame, time_col: str | None, code_col: str | None) -> dict[str, Any]:
     out: dict[str, Any] = {"rows": int(len(df))}
     if time_col is not None and time_col in df.columns:
-        t = pd.to_datetime(df[time_col], errors="coerce").dropna()
+        t = _to_datetime(df[time_col]).dropna()
         out["range"] = [str(t.min().date()), str(t.max().date())] if len(t) else None
     if code_col is not None and code_col in df.columns:
         out["codes"] = int(df[code_col].nunique())
@@ -84,7 +108,7 @@ def _stats(df: pd.DataFrame, time_col: str | None, code_col: str | None) -> dict
 
 def _per_code(df: pd.DataFrame, time_col: str, code_col: str, cap: int = 300) -> list[dict[str, Any]]:
     d = df[[time_col, code_col]].copy()
-    d["t"] = pd.to_datetime(d[time_col], errors="coerce")
+    d["t"] = _to_datetime(d[time_col])
     d = d.dropna(subset=["t"])
     rows: list[dict[str, Any]] = []
     for code, g in d.groupby(code_col, sort=True):
@@ -110,14 +134,24 @@ def _open_entry(mdir: Path) -> dict[str, Any] | None:
     df = pd.concat(frames, ignore_index=True)
     per = _per_code(df, "time", "code", cap=10**9)
     newest = max((r["last"] for r in per), default=None)
+    oldest = min((r["first"] for r in per), default=None)
     stale = [r["code"] for r in per if newest and r["last"] < str((pd.Timestamp(newest) - pd.Timedelta(days=STALE_DAYS)).date())]
-    return {"id": f"open:{mdir.name}", "kind": "open", "name": mdir.name, "market": mdir.name, "path": f"data/open/{mdir.name}",
-            "format": "parquet", "years": [files[0].stem, files[-1].stem], "rows": rows, "columns": list(types), "types": types,
-            "codes": len(per), "range": [min((r["first"] for r in per), default=None), newest],
-            "size": size, "updated": _iso(updated), "deletable": True, "auditable": True,
-            "note": "开源日线（akshare / yfinance 抓取时落盘，不是实时）",
-            "stale_codes": len(stale), "stale_examples": stale[:5],
-            "stale_rule": f"最后一天早于全表最后一天 {STALE_DAYS} 天以上的代码"}
+    entry = {"id": f"open:{mdir.name}", "kind": "open", "name": mdir.name, "market": mdir.name, "path": f"data/open/{mdir.name}",
+             "format": "parquet", "years": [files[0].stem, files[-1].stem], "rows": rows, "columns": list(types), "types": types,
+             "codes": len(per), "range": [oldest, newest],
+             "size": size, "updated": _iso(updated), "deletable": True, "auditable": True,
+             "note": "开源日线（akshare / yfinance 抌取时落盘，不是实时）",
+             "stale_codes": len(stale), "stale_examples": stale[:5],
+             "stale_rule": f"最后一天早于全表最后一天 {STALE_DAYS} 天以上的代码"}
+    # 示例 / 基准用的合成行情不是真实行情：目录里必须说清（有标记看标记；v0.1.4 的示例行情没有标记，按形状认）
+    from .. import synthetic
+
+    # 数据根就是 home()（mdir 是 <数据根>/data/open/<市场>）：2026-12-22 净室复验抓到过按parent 数层数多数一层，
+    # 标记永远读不到、带标记的合成库在目录里仍被标成「开源日线」——默认示例数据只是碰巧被「按形状认」兜住。
+    info = synthetic.read(home(), mdir.name)
+    if info or synthetic.is_legacy_demo(oldest, newest, len(per), [f.stem for f in files]):
+        entry.update(synthetic.describe(info, legacy=not info))
+    return entry
 
 
 def _options_entry(p: Path) -> dict[str, Any]:
@@ -229,6 +263,11 @@ def _hub_layout(root: Path, errors: list[dict[str, str]]) -> list[tuple[str, dic
     base = root / "kline" / "codebased"
     try:
         names = sorted(p.name for p in base.iterdir() if p.is_dir() and not p.name.startswith("."))
+    except FileNotFoundError:
+        # 配置里的行情目录在、但不是数据中枢的布局（没有 kline/codebased）——最常见的是 init --finhack-market 指了一个
+        # 目录而 finhack 还没装、挂接点没建。这是「没有数据」不是「读不了」：不进报错行（此前总目录多一行内部路径的
+        # FileNotFoundError），权限不够这类真读不了的错误照旧点名。
+        return []
     except OSError as e:
         errors.append({"path": f"{HUB_LABEL}kline/codebased", "error": f"{type(e).__name__}: {_scrub(str(e), root)}"})
         return []
@@ -544,10 +583,22 @@ def _load(entry: dict[str, Any]) -> pd.DataFrame:
 
 
 def _records(df: pd.DataFrame, n: int) -> list[dict[str, Any]]:
+    """前几行（给命令行与界面看的样例；值都是字符串或空）。零点的时间戳只留日期：日线显示 ``2019-01-02``。
+
+    2026-12-22 净室实测：``str(Timestamp)`` 给出 ``2015-01-05 00:00:00``，命令行的列宽把它截成 ``2015-01-05 00:00:0``，
+    像是数据有问题；带时分秒的（分钟线）原样显示。列的类型另在 ``types`` 里，这里不丢信息。
+    """
     out = []
     for row in df.head(n).to_dict("records"):
-        out.append({str(k): (None if v is None or (not isinstance(v, (list, dict)) and pd.isna(v)) else str(v)) for k, v in row.items()})
+        out.append({str(k): _cell(v) for k, v in row.items()})
     return out
+
+
+def _cell(v: Any) -> str | None:
+    if v is None or (not isinstance(v, (list, dict)) and pd.isna(v)):
+        return None
+    s = str(v)
+    return s[:10] if MIDNIGHT_RE.match(s) else s
 
 
 def detail(params: dict, __: Path) -> dict[str, Any]:
@@ -559,10 +610,14 @@ def detail(params: dict, __: Path) -> dict[str, Any]:
         return _hub_market_detail(entry, rows)
     df = _load(entry)
     time_col, code_col = _pick(list(df.columns), TIME_COLS), _pick(list(df.columns), CODE_COLS)
+    empty = not len(df)          # 0 行（只有表头）：isna().mean() 给的是 nan 不是 0，此前显示成「空值比例 nan%」
     out: dict[str, Any] = {"dataset": entry, "head": _records(df, rows),
                            "types": {str(c): str(t) for c, t in df.dtypes.items()},
-                           "nulls": {str(c): round(float(v), 4) for c, v in df.isna().mean().items() if v}}
+                           "nulls": {} if empty else
+                           {str(c): round(float(v), 4) for c, v in df.isna().mean().items() if v}}
     out["rows"] = int(len(df))
+    if empty:
+        out["note"] = "这个数据集是 0 行（只有表头，或还没有数据）：没有空值比例可算"
     if time_col and code_col:
         out["per_code"] = _per_code(df, time_col, code_col)
     return out

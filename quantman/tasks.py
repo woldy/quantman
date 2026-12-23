@@ -28,13 +28,21 @@ _FRONT_MATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*\n?(.*)\Z", re.S)
 # 「有开源行情就能跑」：任务书的「需要」只有行情目录与分析解释器——行情目录用 quantman data fetch-open
 # 拉到数据根即可满足。面板 / 期权行情库 / 账户网关 / finhack 要用户自己另备。净室实测：只说「27 个不依赖 finhack」
 # 对只有开源数据的机器是过度承诺（内置 30 个里真正开源数据可跑的是 21 个，其余 6 个还要面板 / 期权库 / 账户网关）——按数据依赖分级说清楚。
+# 「market」指日线就能满足的行情（开源数据有六个市场的日线）；要数据中枢独有东西的任务必须再点一个标记，否则又成了过度承诺
+# （2026-12-22 净室复验：写成 24 个，其中 10 个要退市股 / 基础表 / 外汇·加密·可转债——开源数据没有，实跑时第一步就断）。
 OPEN_DATA_NEEDS = frozenset({"market", "analysis-python"})
+# needs 的词表：上面两个 + 下面 NEED_DESC 的键。写了词表外的值（多半是 analysis-python 这类笔误）点名拒绝加载——
+# 此前任务照常加载，只是悄悄掉出「有开源行情就能跑」的清单，没有任何提示（2026-12-22 文档验证 D10-06）
 NEED_DESC = {
     "panel": "A 股面板（私有数据中枢，需自备）",
     "options-data": "期权行情库（需 tushare 令牌采集）",
     "unitrader": "账户网关（本机需有）",
     "finhack": "finhack 环境（自建，或用自带 finhack 的镜像）",
+    "delisted": "含退市股的行情与上市 / 退市日期表（数据中枢；开源日线只有拉取时还在上市的股票）",
+    "hub-tables": "数据中枢的基础表（基金、期货逐合约、宏观利率等；开源数据没有）",
+    "global-market": "外汇 / 加密 / 可转债等开源数据没有接入的行情（数据中枢）",
 }
+NEEDS = OPEN_DATA_NEEDS | NEED_DESC.keys()
 
 
 class TaskError(ValueError):
@@ -156,6 +164,10 @@ def parse_task(text: str, source: str = "") -> Task:
         problems.append(f"writes 须是 {' / '.join(WRITES)}")
     if not body:
         problems.append("正文（任务书）为空")
+    outside = sorted(set(needs) - NEEDS)
+    if outside:
+        # 与 gate / writes 写错同一口径：点名拒绝。悄悄放过会让这个任务无声地从 --data open 清单里消失
+        problems.append(f"needs 里有词表外的值：{'、'.join(outside)}（词表：{' / '.join(sorted(NEEDS))}）")
     if problems:
         raise TaskError(f"{source}：" + "；".join(problems))
     return Task(id=tid, title=title, needs=needs, gate=gate, writes=writes, body=body, source=source,

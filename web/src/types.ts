@@ -191,9 +191,16 @@ export interface Probe {
   detail: string
 }
 
-export interface DataCatalog {
-  status: string
+/** 后台算的一块（数据地图 / 运行环境）算不出来时，接口回 ``status: error``，同一句原因放三处：
+ *  note 给现有界面、reason 是接口说的名字、error 给旧界面——读哪个都行。 */
+export interface BlockFailure {
   note?: string
+  reason?: string
+  error?: string
+}
+
+export interface DataCatalog extends BlockFailure {
+  status: 'loading' | 'ready' | 'unavailable' | 'error' | string
   markets?: { name: string; desc: string; rows: number | null; years: string[] | null; minute: boolean }[]
   tables?: number
   tables_with_desc?: { name: string; rows: number | null; desc: string }[]
@@ -212,5 +219,12 @@ export interface Capabilities {
   skills: { id: string; name: string; description: string }[]
   agents: { id: string; description: string; tools: string }[]
   data: DataCatalog
-  env: { status: string; version?: string; engine?: string; engine_version?: string; loadn?: string; probes?: Probe[] }
+  env: BlockFailure & {
+    status: 'loading' | 'ready' | 'unavailable' | 'error' | string
+    version?: string
+    engine?: string
+    engine_version?: string
+    loadn?: string
+    probes?: Probe[]
+  }
 }

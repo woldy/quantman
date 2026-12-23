@@ -23,6 +23,7 @@ type Dataset = {
   size?: number
   updated?: string
   stale_codes?: number
+  synthetic?: boolean            // 示例 / 基准用的合成行情（不是真实行情）：徽标与说明都换
   stale_examples?: string[]
   by_exchange?: Record<string, number>
   years?: [string, string] | null
@@ -148,7 +149,9 @@ function DatasetsTab(props: { data: Catalog | null; loading: boolean; onError: (
   useEffect(() => {
     let alive = true
     setDetail(null)
-    setAudit(null)
+    // 只在换了数据集时清体检结果：runAudit 是先 setAudit 再 setOpenId，这里无条件清空会把刚拿到的结果抹掉
+    // （2026-12-22 净室实测：没先点过「查看」的行直接点「体检」，请求成功了、结果永远不显示）
+    setAudit((a) => (a && a.dataset === openId ? a : null))
     if (!openId) return
     get<Detail>(`/api/qm/datasets/detail?id=${encodeURIComponent(openId)}&rows=12`)
       .then((d) => alive && setDetail(d))
@@ -219,7 +222,7 @@ function DatasetsTab(props: { data: Catalog | null; loading: boolean; onError: (
               {data.datasets.map((d) => (
                 <tr key={d.id} data-testid="data-dataset-row">
                   <td className="wrap" style={{ maxWidth: 360 }}>
-                    <b>{d.name ?? d.id}</b> <span className="badge neutral">{KIND[d.kind] ?? d.kind}</span>
+                    <b>{d.name ?? d.id}</b> <span className="badge neutral">{d.synthetic ? '示例行情（合成）' : (KIND[d.kind] ?? d.kind)}</span>
                     <div className="muted small" title={d.id}>{d.id}</div>
                     {d.stale_codes ? (
                       <div className="small" style={{ color: 'var(--bad)', marginTop: 2 }}
@@ -356,6 +359,12 @@ function JobsTab(props: { jobs: Job[]; ready: boolean; onError: (e: string) => v
   const { jobs, onError } = props
   const [history, setHistory] = useState<Run[]>([])
   const [busy, setBusy] = useState('')
+  // 刚建好的任务先就地显示：总目录重取要一两秒，此前这段时间「已建任务」与「还没有下载任务」会同屏（2026-12-23 录屏时看到）
+  const [fresh, setFresh] = useState<Job | null>(null)
+  useEffect(() => {
+    if (fresh && jobs.some((j) => j.id === fresh.id)) setFresh(null)      // 重取到了就交还给总目录的数据
+  }, [jobs, fresh])
+  const shownJobs = fresh && !jobs.some((j) => j.id === fresh.id) ? [...jobs, fresh] : jobs
   const historyRunning = Boolean(historyOf && jobs.find((j) => j.id === historyOf)?.running)
 
   useEffect(() => {
@@ -402,7 +411,7 @@ function JobsTab(props: { jobs: Job[]; ready: boolean; onError: (e: string) => v
           任务定义在数据根 data/jobs/ 里，令牌不写进去（tushare 的令牌放 config.yaml 或环境变量）。定时的任务每天到点后拉库里没有的日子。
         </span>
       </div>
-      {!props.ready ? <Empty title="加载中…" /> : props.jobs.length === 0 ? (
+      {!props.ready ? <Empty title="加载中…" /> : shownJobs.length === 0 ? (
         <Empty title="还没有下载任务">比如建一个：A 股指数 000300.SH，从 2015 年起，每天 18:30 之后更新。</Empty>
       ) : (
         <div className="table-wrap">
@@ -417,7 +426,7 @@ function JobsTab(props: { jobs: Job[]; ready: boolean; onError: (e: string) => v
               </tr>
             </thead>
             <tbody>
-              {props.jobs.map((j) => j.broken ? (
+              {shownJobs.map((j) => j.broken ? (
                 <tr key={j.id}><td colSpan={5} className="small" style={{ color: 'var(--bad)' }}>{j.id}：任务文件坏了 — {j.broken}</td></tr>
               ) : (
                 <tr key={j.id} data-testid="data-job-row">
@@ -483,14 +492,14 @@ function JobsTab(props: { jobs: Job[]; ready: boolean; onError: (e: string) => v
         </div>
       )}
       {creating && <JobForm onClose={() => setCreating(false)} onError={props.onError}
-        onDone={(msg) => { setCreating(false); props.onNotice(msg); props.onChanged() }} />}
+        onDone={(msg, created) => { setCreating(false); if (created) setFresh(created); props.onNotice(msg); props.onChanged() }} />}
       {editing && <JobForm job={editing} onClose={() => setEditing(null)} onError={props.onError}
         onDone={(msg) => { setEditing(null); props.onNotice(msg); props.onChanged() }} />}
     </>
   )
 }
 
-function JobForm(props: { job?: Job; onClose: () => void; onError: (e: string) => void; onDone: (m: string) => void }): ReactNode {
+function JobForm(props: { job?: Job; onClose: () => void; onError: (e: string) => void; onDone: (m: string, created?: Job) => void }): ReactNode {
   const { job } = props
   const [source, setSource] = useState<'open' | 'options'>(job?.source ?? 'open')
   const [market, setMarket] = useState(job?.market ?? 'cn_index')
@@ -521,8 +530,8 @@ function JobForm(props: { job?: Job; onClose: () => void; onError: (e: string) =
         await patch(`/api/qm/data-jobs/${encodeURIComponent(job.id)}`, body)
         props.onDone(`已改「${job.id}」`)
       } else {
-        await post('/api/qm/data-jobs', { id: id.trim(), ...body })
-        props.onDone(`已建任务「${id.trim()}」`)
+        const r = await post<{ job: Job }>('/api/qm/data-jobs', { id: id.trim(), ...body })
+        props.onDone(`已建任务「${id.trim()}」`, r.job)
       }
     } catch (err) {
       props.onError(err instanceof ApiError ? err.message : String(err))
@@ -536,7 +545,7 @@ function JobForm(props: { job?: Job; onClose: () => void; onError: (e: string) =
       <form onSubmit={(e) => void submit(e)} className="form" data-testid="data-job-form">
         {!job && (
           <label>任务名<input value={id} onChange={(e) => setId(e.target.value.toLowerCase())} placeholder="cn-index-daily" required
-            pattern={'[a-z0-9][a-z0-9-]{0,47}'} data-testid="data-job-id" /></label>
+            pattern={'[a-z0-9][a-z0-9\\-]{0,47}'} data-testid="data-job-id" /></label>
         )}
         <label>一句话说明<input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="沪深 300 与中证 500 日线" /></label>
         <label>数据来源

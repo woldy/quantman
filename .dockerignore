@@ -23,3 +23,5 @@ deploy
 !deploy/finhack/finhack-src.tar.gz.sha256
 .env
 *.key
+# 文档的录屏（mp4 与封面 jpg）：只给文档站用，不进镜像与构建上下文
+docs/assets/recordings

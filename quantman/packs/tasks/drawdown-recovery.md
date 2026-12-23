@@ -13,6 +13,10 @@ writes: workspace
 
 1. **数据**：只读行情目录 `$QUANTMAN_HOME/finhack_project/data/market` 下
    `kline/codebased/cn_index/1d/<年>.parquet` 的 000300.SH 收盘价，用 `$QUANTMAN_PYTHON` 读；写明起止日期。
+   **没有数据中枢的机器**（上面那个目录不存在）：先
+   `quantman data fetch-open --market cn_index --codes 000300.SH --start 2005-01-01` 把开源日线拉到数据根，
+   读 `$QUANTMAN_HOME/data/open/cn_index/1d/<年>.parquet`（列同上；`quantman data catalog` 看已有哪些）——
+   直接换路径读，把「用的是开源数据、不复权、口径以数据源为准」写进研报的数据一节。
 2. **回撤事件**：从前高回撤达到 10% 记为一次事件，列出前高日、谷底日、修复日（收盘重新回到前高）、
    深度、下跌交易日数、修复交易日数；尚未修复的单独标出。
 3. **汇总**：深度的中位数与最大值、下跌与修复时长的中位数和分布；深度与修复时长的关系（散点数据落 JSON）。

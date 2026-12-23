@@ -121,3 +121,23 @@ def test_recorded_verdict_wins_over_engine_exit_and_names_the_task(tmp_path, cap
     assert ss.recorded_verdict(ws)[0] == "不通过（numbers）"
     (ws / "work" / "verdict.json").write_text("{broken", encoding="utf-8")
     assert ss.recorded_verdict(ws) == ("", "") and ss.load_runs(tmp_path)[0].outcome == "error_during_execution"
+
+
+def test_status_and_sessions_use_the_same_gate_column(tmp_path, capsys):
+    """2026-12-22 净室实测（D6-10）：同一个工作区有落盘的裁决、没有声明文件时，sessions 写「通过」、status 写「—（未声明）」。
+    两处同一判据：有落盘裁决先认它，没有才现算，既没裁决也没声明才是「未声明」。"""
+    home = tmp_path / "home"
+    ws = home / "research" / "20260101-000000-demo-x"
+    _fake_run(ws)
+    assert ss.has_attestations(ws) is False
+    (ws / "work" / "verdict.json").write_text(json.dumps({
+        "verdict": "pass", "code": 0, "at": "2026-12-22T21:24:00+0800", "by": "x",
+        "gates": [{"gate": "numbers", "passed": True, "detail": "可溯源"}]}), encoding="utf-8")
+    assert main(["status", "--home", str(home), "--finhack-bin", "/nonexistent/finhack"]) == 1
+    line = [ln for ln in capsys.readouterr().out.splitlines() if "demo-x" in ln][0]
+    assert "通过*（已落盘）" in line and "未声明" not in line
+    main(["sessions", "--home", str(home)])
+    assert "通过" in capsys.readouterr().out
+    (ws / "work" / "verdict.json").unlink()
+    assert main(["status", "--home", str(home), "--finhack-bin", "/nonexistent/finhack"]) == 1
+    assert "未声明" in capsys.readouterr().out, "没有裁决也没有声明：才是「未声明」"

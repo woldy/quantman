@@ -24,34 +24,52 @@ quantman task run data-health --yolo # 下发
 | `dca-vs-lumpsum` | 定投还是一次性买入：沪深 300 滚动 3 / 5 / 10 年 | 行情、分析解释器 | 研究工作区 | **必须通过** |
 | `drawdown-recovery` | 沪深 300 历史回撤事件全表：深度、下跌与修复时长、当前位置 | 行情、分析解释器 | 研究工作区 | **必须通过** |
 | `seasonality` | 日历效应：月份、星期、春节与国庆前后；样本内外对照 | 行情、分析解释器 | 研究工作区 | **必须通过** |
-| `momentum-reversal` | 12-1 月动量与 1 月反转：全市场月度五分组、IC、分行情 | 行情、分析解释器 | 研究工作区 | **必须通过** |
-| `liquidity-premium` | 流动性溢价：Amihud 非流动性五分组，含剔规模后的残差版 | 行情、分析解释器 | 研究工作区 | **必须通过** |
-| `survivorship-bias` | 幸存者偏差有多大：含退市股的全样本 vs 只看现存股票 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `momentum-reversal` | 12-1 月动量与 1 月反转：全市场月度五分组、IC、分行情 | 行情、含退市股的行情（delisted）、分析解释器 | 研究工作区 | **必须通过** |
+| `liquidity-premium` | 流动性溢价：Amihud 非流动性五分组，含剔规模后的残差版 | 行情、含退市股的行情（delisted）、分析解释器 | 研究工作区 | **必须通过** |
+| `survivorship-bias` | 幸存者偏差有多大：含退市股的全样本 vs 只看现存股票 | 行情、含退市股的行情（delisted）、分析解释器 | 研究工作区 | **必须通过** |
 | `alpha191-screen` | 49 个 alpha191 因子初筛：IC / ICIR 榜单与前 10 名稳定性 | panel、分析解释器 | 研究工作区 | **必须通过** |
-| `market-breadth` | 市场宽度看未来：站上均线比例、新高比例、成交额趋势与下月收益 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `market-breadth` | 市场宽度看未来：站上均线比例、新高比例、成交额趋势与下月收益 | 行情、含退市股的行情（delisted）、分析解释器 | 研究工作区 | **必须通过** |
 | `stock-beta-stability` | 六只代表性个股对沪深 300 的滚动 beta：稳不稳、可不可预测 | 行情、分析解释器 | 研究工作区 | **必须通过** |
 | `buyhold-duel` | 宁德时代 vs 招商银行三年买入持有；跟踪误差 / 信息比率口径复核 | finhack | 自建 finhack 项目 | **必须通过** |
 | `option-iv-surface` | 50ETF 期权隐含波动率：平值期限结构、微笑 / 偏斜、两段大波动期对比 | 行情、分析解释器、期权数据 | 研究工作区 | **必须通过** |
 | `option-covered-call` | 备兑开券 / 领口 / 保护性认沽相对持有 50ETF：收益、回撤、保险费与敏感性 | 行情、分析解释器、期权数据 | 研究工作区 | **必须通过** |
-| `futures-trend-following` | 商品期货时序动量 CTA：自建持仓量换月的连续合约、成本、分年分品种 | 行情、分析解释器 | 研究工作区 | **必须通过** |
-| `futures-term-structure` | 商品期货期限结构与展期收益（carry）：横截面与时序两种口径、IC、分腿归因 | 行情、分析解释器 | 研究工作区 | **必须通过** |
-| `factor-model-ff3` | A 股三因子（市场 / 规模 / 价值）+ 动量：2×3 构建、指数与组合的时序回归、多重检验 | panel、分析解释器 | 研究工作区 | **必须通过** |
+| `futures-trend-following` | 商品期货时序动量 CTA：自建持仓量换月的连续合约、成本、分年分品种 | 行情、基础表（hub-tables）、分析解释器 | 研究工作区 | **必须通过** |
+| `futures-term-structure` | 商品期货期限结构与展期收益（carry）：横截面与时序两种口径、IC、分腿归因 | 行情、基础表（hub-tables）、分析解释器 | 研究工作区 | **必须通过** |
+| `factor-model-ff3` | A 股三因子（市场 / 规模 / 价值）+ 动量：2×3 构建、指数与组合的时序回归、多重检验 | 行情、分析解释器、panel | 研究工作区 | **必须通过** |
 | `portfolio-risk-parity` | 股 / 债 / 金 / 商四类 ETF 的风险平价 vs 等权 / 最小方差 / HRP：走样本外与敏感性 | 行情、分析解释器 | 研究工作区 | **必须通过** |
 | `volatility-garch-targeting` | GARCH / EWMA / HAR 的波动率预测评价与 10% 目标波动策略 | 行情、分析解释器 | 研究工作区 | **必须通过** |
-| `convertible-bond-double-low` | 可转债双低策略：转股溢价率、过滤条件、分年与敏感性；转股价历史值缺口 | 行情、分析解释器 | 研究工作区 | **必须通过** |
-| `fund-style-analysis` | 三只主动基金的收益归因、滚动风格暴露与风格复制组合 | 行情、分析解释器 | 研究工作区 | **必须通过** |
-| `cross-asset-correlation` | 股 / 债 / 金 / 美元 / 比特币的相关性：平时与压力期、分块 bootstrap 置信区间 | 行情、分析解释器 | 研究工作区 | **必须通过** |
-| `yield-curve-ns` | 美债收益率曲线的 Nelson-Siegel / Svensson 拟合、形态时序与债券久期风险 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `convertible-bond-double-low` | 可转债双低策略：转股溢价率、过滤条件、分年与敏感性；转股价历史值缺口 | 行情、外汇 / 加密 / 可转债（global-market）、分析解释器 | 研究工作区 | **必须通过** |
+| `fund-style-analysis` | 三只主动基金的收益归因、滚动风格暴露与风格复制组合 | 行情、基础表（hub-tables）、分析解释器 | 研究工作区 | **必须通过** |
+| `cross-asset-correlation` | 股 / 债 / 金 / 美元 / 比特币的相关性：平时与压力期、分块 bootstrap 置信区间 | 行情、外汇 / 加密 / 可转债（global-market）、分析解释器 | 研究工作区 | **必须通过** |
+| `yield-curve-ns` | 美债收益率曲线的 Nelson-Siegel / Svensson 拟合、形态时序与债券久期风险 | 行情、基础表（hub-tables）、分析解释器 | 研究工作区 | **必须通过** |
 | `factor-ic-decay` | 一个动量因子在行业 ETF 上的 IC、换手与信息半衰期（`QuantFactor`，lag=0 与 lag=1 对照） | 行情、分析解释器 | 研究工作区 | **必须通过** |
 | `portfolio-cvar-vs-variance` | 最小方差 vs 最小 CVaR / CDaR：尾部风险、持仓只数约束、走样本外与嵌套验证 | 行情、分析解释器 | 研究工作区 | **必须通过** |
 | `ma-signal-warmup` | 均线金叉死叉在沪深 300 上还有没有用：先把指标的 warm-up 量清楚（`QuantSignals`） | 行情、分析解释器 | 研究工作区 | **必须通过** |
-| `stat-arb-pairs` | 黑色系期货的协整配对：Engle-Granger 矩阵、走样本外的配对策略、样本内挑配对的高估 | 行情、分析解释器 | 研究工作区 | **必须通过** |
+| `stat-arb-pairs` | 黑色系期货的协整配对：Engle-Granger 矩阵、走样本外的配对策略、样本内挑配对的高估 | 行情、基础表（hub-tables）、分析解释器 | 研究工作区 | **必须通过** |
 
 标了「期权数据」的任务依赖 QuantMan 数据根 `data/options/` 里已采集的期权行情（共享行情目录里只有零星几条）：
 `quantman data fetch-options --exchanges SSE`（需要 tushare 令牌），或 `quantman data import-options` 导入同口径的 CSV；
 `quantman data options-status` 看现状。数值栈工具的用法见 [多品种量化](multi-asset.md)。
 
-「行情」指只读挂接的行情目录（`quantman.finhack_market_readonly`，经自建 finhack 项目的 `data/market` 访问），「分析解释器」指带 pandas / pyarrow 的 `$QUANTMAN_PYTHON`。标「研究工作区」的任务不跑 finhack 回测，研报里的 `rule_mode` 声明须明写「未回测」。
+「行情」指只读挂接的行情目录（`quantman.finhack_market_readonly`，经自建 finhack 项目的 `data/market` 访问），「分析解释器」指带 pandas / pyarrow 的 `$QUANTMAN_PYTHON`。
+「需要」一列与任务书 front-matter 的 `needs` 逐项对应（有用例对账，以 `quantman task list` 为准）：`行情` 即 `market`、
+`分析解释器` 即 `analysis-python`，带括号的是 `needs` 里的原词。只写「行情、分析解释器」的任务只要有开源日线就能跑；还多出
+「含退市股的行情（delisted）」「基础表（hub-tables）」「外汇 / 加密 / 可转债（global-market）」的，开源数据没有，要自备数据中枢
+（词表见下文「自己写任务」）。标「研究工作区」的任务不跑 finhack 回测，研报里的 `rule_mode` 声明须明写「未回测」。
+
+## 在 dashboard 里走一遍
+
+<video controls src="assets/recordings/tasks-and-compare.mp4" poster="assets/recordings/tasks-and-compare.jpg" style="width: 100%; max-width: 960px"></video>
+
+一分钟、原速：任务库按领域分组，卡片上标着「开源数据可跑」的任务 → 打开一份任务书 → 从页面下发一个只读任务、看着它跑完
+（假模型不写研报，详情页如实写着「未记录门禁」「这次研究没有产出研报」）→ 回到研究记录勾选两次研究并排对比。
+演示用的是假模型（`HELMOPC_PROVIDER=fake`）与示例数据，不含任何密钥与真实研究内容。
+
+<!-- github-only -->
+[![任务库与对比（录屏封面）](assets/recordings/tasks-and-compare.jpg)](assets/recordings/tasks-and-compare.mp4)
+
+（GitHub 上不内嵌视频：点上面的封面打开 mp4；网页版 <https://quantman.cn/docs/tasks> 里直接播放。）
+<!-- /github-only -->
 
 ## 怎么跑
 
@@ -64,17 +82,18 @@ echo $?                                         # 0 = 完成（required 任务 =
 ```
 
 - **`--yolo`**：引擎默认逐次请求权限才能写文件与执行命令；无人值守要加 `--yolo`。命令行形态下**没有平台策略层兜底**，
-  约束来自引擎守则（`$QUANTMAN_HOME/AGENT.md`：只写工作区与自建 finhack 项目、行情只读、不直接敲 finhack、交易只读）
+  约束来自引擎守则（`$HELMOPC_HOME/AGENT.md`，即 `<数据根>/engine_home/AGENT.md`：只写工作区与自建 finhack 项目、行情只读、不直接敲 finhack、交易只读）
   与引擎拒绝规则（下文）。事件流落在 `work/stream.jsonl`，事后可审计每一次工具调用。
 - **工作区**：每次研究一个目录 `~/.quantman/research/<时间戳-slug>/`——`artifacts/` 交付物、`notes/` 过程记录、
   `work/` 脚本与结果文件（回测运行记录在 `work/finhack_runs/`）。
 - **退出码**：required 任务的裁决归门禁——研究跑完后自动执行 `quantman gate check <工作区>`，以其退出码收口，
   裁决落盘到 `work/verdict.json`（`quantman sessions` / `status` 与 dashboard 以它为准）。引擎说「做完了」不算做完：
   实测见过模型输出退化成乱码后仍以 success 收工，是门禁拦下的；反过来，引擎被网关限流打断但产物已过门禁，算完成。
-  非门禁任务的退出码取引擎的。
+  非门禁任务的退出码取引擎的——撞 `--timeout` 被掐停的那一轮是 `124`；required 任务超时后**仍以门禁裁决收口**（通常是 `1`），
+  是不是超时看 `work/session.json` 的 `exit_code`（`124`）与 `timed_out`。
 - **回灌续跑**（`--attempts`，缺省 2）：门禁不过，或引擎撞上 `--max-turns` 被截停、撞上 `--timeout` 被终止，
   就把逐门结果作为新指令回灌给**同一个会话**续跑（事件流追加，审计链不断）。`--resume` 则是人工接着上一次跑。
-- **墙钟上限** `--timeout <秒>`：引擎在自己的进程组里跑，超时整组终止（不留孤儿）、退出码 124。实测遇到过模型网关
+- **墙钟上限** `--timeout <秒>`：引擎在自己的进程组里跑，超时整组终止（不留孤儿）、这一轮的退出码 124（required 任务命令行的最终退出码仍归门禁，见上一条）。实测遇到过模型网关
   连续 5 次首响超时后引擎挂着不退——没有墙钟就得人工去杀。网页下发缺省 4 小时。
 
 ## 别人的研究目录（部署在自有研究旁边时必设）
@@ -102,7 +121,8 @@ quantman init --private-dir /path/to/their/research --private-dir /path/to/their
 `quantman serve` 之后打开「研究任务」页：任务库里的任务可以看任务书、点「下发」。几条硬约束写在代码里：
 
 - **只能下发任务库里的任务**（网页端不接受任意提示词，也就没有「任意指令 + 跳过权限」的入口）；
-- **同一任务同时只许一份**（同一个自建 finhack 项目与工作区命名经不起并发写）；
+- **同一任务同时只许一份**（同一个自建 finhack 项目与工作区命名经不起并发写）——命令行、网页、MCP 三条下发路共用一把按任务加的
+  运行锁：命令行在跑时网页 / MCP 再下发会被拒，命令行自己再跑一次退出码 `6`；拒绝文案点名占着锁的那一份是命令行、网页还是 MCP 下发的；锁随进程退出自动释放；
 - 下发是独立进程组，控制面重启不连带杀掉它；日志落 `~/.quantman/var/task-runs/<token>.log`，页面可看、可取消
   （整组 SIGTERM，宽限后 SIGKILL——引擎可能带着回测或分析子进程）；
 - 「允许自主执行」不勾选时引擎无权写文件，除只读任务外都会卡在权限上；勾选后没有平台策略层兜底，
@@ -213,15 +233,15 @@ quantman init --private-dir /path/to/their/research --private-dir /path/to/their
 其中九成来自「用了 YTM 久期而不是曲线平行位移久期」。**教训**：数据地图里的表名要带口径说明，任务书指表时要附核对基准——
 研究员照做了，还纠正了基准本身。
 
-### 追加：开源金融工具的三个任务（2026-12-15）
+### 追加：开源金融工具的任务（2026-12-15）
 
-任务库扩到 33 个后，三个只要开源行情就能跑的新任务书经下发接口**串行**真实开跑（每个 100 轮，限流守卫；glm-5.4）。
-每个任务的头条数字都用 `quantman lab` 命令行独立重算过。
+任务库扩到 33 个后，三个只要开源行情就能跑的新任务书（`factor-ic-decay` / `portfolio-cvar-vs-variance` / `ma-signal-warmup`）经下发接口
+**串行**真实开跑（每个 100 轮，限流守卫；glm-5.4）。
+下表是前两个的头条结论，数字都用 `quantman lab` 命令行独立重算过。
 
 | 任务 | 门禁 | 头条结论 |
 |---|---|---|
 | `factor-ic-decay` | **通过**（首轮 100 轮撞顶 → 门禁四过一不过（证据登记：脚本改后没重跑、CSV 证据读不出 JSON）→ 自动回灌续跑 82 轮 → 五道全过；合计 182 轮、61.1 万 / 13.8 万 tokens、70 分钟） | 20 只行业 / 主题 ETF、2018–2026：过去 20 日收益**没有可检测的预测力**——持有 1 / 5 / 10 / 20 日的 IC 0.00268 / 0.00079 / 0.00968 / −0.00075（t = 0.31 / 0.09 / 1.11 / −0.09），五分组不单调（0.20），多空年化 −0.58%（t = −0.07）；换手极高（头组日换手 19.37%，单边年化 48.8 倍），扣 10bp 成本年化 −10.34%；mom60、2020 / 2024 分段、剔除最活跃 5 只全部不显著，20 个规格 BH 校正后最小 p = 0.979。**不显著是结论**。 |
-
 | `portfolio-cvar-vs-variance` | **通过**（首轮 100 轮撞顶 → 自动回灌续跑 → 五道全过） | 6 只股 / 债 / 金 / 商 ETF、2019-12–2026-12：**样本内「最小 CVaR」没有跑赢「最小方差」**（CVaR 0.285% 对 0.285%，权重几乎相同：九成国债 ETF），样本外（2021 起、季度调仓、10bp）反而更差（实现 CVaR 差 9.94%、最大回撤 −1.99% 对 −1.24%，但块自助置信区间跨零——只能说「没有证据表明它更好」）；「最小 CDaR」样本内把回撤砍一半（CDaR 1.573% 对 3.278%）、代价是波动高 24%，样本外优势消失；「最多持有 2 只」几乎不花代价；19 折嵌套验证里 β 的选择没有一阶影响，**内层分数比样本外高 0.6 个夏普**。 |
 
 实跑逼出来的东西（都已修或写进文档）：
@@ -247,7 +267,7 @@ quantman init --private-dir /path/to/their/research --private-dir /path/to/their
 ---
 id: my-factor-check            # 小写字母 / 数字 / 连字符，与文件名一致
 title: 一句话标题
-needs: [panel, analysis-python]  # 可选：提示这个任务依赖什么
+needs: [panel, analysis-python]  # 可选：提示这个任务依赖什么（只能用下文的词表）
 gate: required                 # required = 以 quantman gate check 收口；none = 没有回测与研报数字的任务
 writes: workspace              # read-only / workspace（只写研究工作区）/ finhack-project（还会往自建 finhack 项目写策略）
 ---
@@ -262,6 +282,12 @@ writes: workspace              # read-only / workspace（只写研究工作区�
 
 任务书里**写清楚**四件事，agent 才做得好：研究问题（可证伪）、方法约束（口径、区间、样本内外）、
 产物（放哪、叫什么）、完成判据（门禁 / 哪些话必须说）。不确定的事要求它标「待确认」而不是猜。
+
+`needs` 是给人和界面看的提示，也决定任务进哪个清单：`market`（日线就能满足的行情）、`analysis-python`（分析解释器）、
+`panel`、`options-data`、`unitrader`、`finhack`，以及要数据中枢独有数据的 `delisted`（含退市股的行情）、`hub-tables`（基础表）、
+`global-market`（外汇 / 加密 / 可转债）。只写了前两项的任务才算「只要有开源行情就能跑」（`quantman task list --data open`）。
+词表只有这几项：写了词表外的值（多半是 `analysis-python` 这类笔误）任务书被点名、拒绝加载（与 `gate` / `writes` 写错同一口径），
+不会悄悄掉出清单。
 
 不给任务书也可以直接下发一句话：`quantman research "你的研究问题" --yolo`。
 
@@ -282,7 +308,9 @@ writes: workspace              # read-only / workspace（只写研究工作区�
 budget: {max_turns: 60, max_backtests: 6, max_tokens: 3000000, max_resumes: 2, task_timeout_s: 3600}
 ```
 
-- `max_turns` / `max_backtests`：下发时的缺省上限（原有）。
+- `max_turns`：下发给引擎的轮次上限，命令行 `--max-turns` 给了以命令行为准；`max_backtests`：**给研究员与界面看的提示值**——全仓没有
+  任何执行点按它拦回测，回测次数靠研报声明 `cumulative_backtests`、由门禁对照工作区已有的回测记录提醒。这一轮生效的 `max_turns` /
+  `max_backtests` 与 `task_timeout_s` 一起记在 `work/session.json`（两处都没给 `max_turns` 时记引擎的缺省值，引擎里查不到记 `null`）。
 - `max_tokens`：累计 token（含缓存读写）到了就**不再自动续跑**（退出码 5，`work/budget.json` 记下用量）；用到 80% 时下一轮
   的指令会写成「强制收尾」——只许核对产物、补齐声明、给出结论，不许再开新的分析。
 - `max_resumes`：自动续跑的次数上限（不给 `--attempts` 时替代缺省的 2 轮）。
@@ -290,7 +318,8 @@ budget: {max_turns: 60, max_backtests: 6, max_tokens: 3000000, max_resumes: 2, t
   成果不回传——写死的 300 秒曾把两个研究任务的独立复核连掐 6 次。取值由高到低：
   `quantman task run --task-timeout` > 任务书 `budget.task_timeout_s` > 数据根 `config.yaml` 的
   `engines.helmopc.task_timeout_s`（环境变量 `HELMOPC_TASK_TIMEOUT_S` 同义）> 引擎缺省 3600。
-  这一轮用了多少记在 `work/session.json` 的 `task_timeout_s`。研究员自己派单时还可以给 `Task` 写更小的 `timeout_s`。
+  最终生效的那个记在 `work/session.json` 的 `task_timeout_s`，`task_timeout_source` 写明来自哪一层（`flag` / `task` / `env` / `default`）；
+  环境变量写坏时引擎告警后回缺省，这里照实记缺省。研究员自己派单时还可以给 `Task` 写更小的 `timeout_s`。
   需要引擎认 `--task-timeout`（loadn 2026-12-15 起；HelmOPC 全系支持）：`quantman doctor` 的 `task_timeout` 一项会如实告警。
 
 **停下来问人**：无人值守的研究里，研究员遇到只有你能定的事（两张表口径二选一、范围取舍、要不要为补数据花钱）会写

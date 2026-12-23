@@ -2,7 +2,7 @@
 id: fund-style-analysis
 title: 三只主动基金的收益归因与风格复制
 domain: funds
-needs: [market, analysis-python]
+needs: [market, hub-tables, analysis-python]
 gate: required
 writes: workspace
 ---
@@ -13,6 +13,8 @@ writes: workspace
 风格资产用 `kline`（market=cn_fund 的 ETF 或 market=cn_index 的宽基与风格指数，如 000300.SH、000905.SH、000985.SH、
 399372.SZ 大盘成长、399371.SZ 大盘价值、511010.SH、518880.SH——先核对各自起止日期）。
 
+
+**开源数据做不了这项研究**：开源数据只有六个市场的日线，没有基金基础表与净值表——本任务需要数据中枢（`quantman task list --data open` 里没有它）。
 做法：
 
 1. 对每只基金：`QuantAssetPricing regress`——用风格资产日收益做多因子时序回归（风格资产 4–6 个，多了会共线），

@@ -91,3 +91,52 @@ def test_ctx_cli_prefix_match_and_json(tmp_path, capsys):
     assert main(["ctx", "20260101-000000-a-very-long", "--home", str(home)]) == 0
     assert "合计" in capsys.readouterr().out
     assert main(["ctx", "nope", "--home", str(home)]) == 2
+
+
+def _shown(s: str) -> int:
+    """终端显示宽度（汉字占两格）——与 cli._pad 同一个算法，这里独立再写一遍当对拍。"""
+    import unicodedata
+
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
+
+
+def test_model_endpoints_table_columns_line_up(tmp_path, capsys, monkeypatch):
+    """表头与每一行的「协议」「模型」列起点是同一个显示宽度。此前按字符数补空格：openai_compat 正好 13 个字符、
+    一个空格都不补，「协议」与「模型」两列粘在一起（2026-12-22 文档验证 D3-5）。"""
+    home = _home(tmp_path)
+    monkeypatch.setattr("sys.stdin", open("/dev/null"))
+    assert main(["model", "endpoint-add", "--home", str(home), "--name", "spare", "--preset", "deepseek",
+                 "--model", "deepseek-chat", "--priority", "20", "--api-key", "sk-main-1234567890"]) == 0  # gitleaks:allow 测试用假密钥
+    assert main(["model", "endpoint-add", "--home", str(home), "--name", "acme", "--provider", "anthropic",
+                 "--base-url", "https://a.example", "--model", "claude-x"]) == 0
+    capsys.readouterr()
+    assert main(["model", "endpoints", "--home", str(home)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    head = next(ln for ln in lines if ln.startswith("端点"))
+    col = {name: _shown(head[:head.index(name)]) for name in ("端点", "来源", "优先级", "状态", "协议", "模型")}
+    rows = [ln for ln in lines if ln[:2] in ("▶ ", "  ") and ("可用" in ln or "冷却" in ln)]
+    assert len(rows) == 2, lines
+    for ln in rows:
+        model = ln.split()[-1]
+        proto = next(p for p in ("openai_compat", "anthropic") if p in ln[col["状态"]:])
+        assert _shown(ln[:ln.index(proto, col["状态"])]) == col["协议"], ln
+        assert _shown(ln[:ln.index(model)]) == col["模型"], ln
+    assert "openai_compatdeepseek-chat" not in "\n".join(lines)
+
+
+def test_endpoint_add_keeps_the_priority_when_it_is_not_given(tmp_path, capsys, monkeypatch):
+    """更新已有端点没给 --priority：保留原优先级（与密钥同口径）；新增的才是 100。此前一律写回 100——
+    只想改个模型，--priority 5 设好的顺序被打回（2026-12-22 文档验证 D6-06）。"""
+    from quantman import pool as pool_mod
+
+    home = _home(tmp_path)
+    monkeypatch.setattr("sys.stdin", open("/dev/null"))
+    add = ["model", "endpoint-add", "--home", str(home), "--name", "s", "--preset", "zhipu", "--api-key", "x"]
+    assert main([*add, "--priority", "5"]) == 0
+    assert main([*add, "--model", "glm-4.6-flash"]) == 0
+    assert "已更新端点 s（优先级 5，没给 --priority：保留原值）" in capsys.readouterr().out
+    assert [(e.name, e.priority, e.model) for e in pool_mod.endpoints(home)] == [("s", 5, "glm-4.6-flash")]
+    assert main(["model", "endpoint-add", "--home", str(home), "--name", "t", "--preset", "zhipu", "--api-key", "x"]) == 0
+    assert [e.priority for e in pool_mod.endpoints(home) if e.name == "t"] == [100]
+    assert main([*add, "--priority", "7"]) == 0                # 显式给了才改
+    assert [e.priority for e in pool_mod.endpoints(home) if e.name == "s"] == [7]

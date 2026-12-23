@@ -21,6 +21,16 @@
 |---|---|
 | ![按问题](docs/assets/screenshots/topics.jpg) | ![基准](docs/assets/screenshots/bench.jpg) |
 
+录屏（v0.1.4 的真实界面，每段一分钟左右、原速；点封面看视频，网页版 <https://quantman.cn> 里内嵌播放）：
+
+| [![从安装到打开面板](docs/assets/recordings/install-and-first-look.jpg)](docs/assets/recordings/install-and-first-look.mp4) | [![第一次研究](docs/assets/recordings/first-research.jpg)](docs/assets/recordings/first-research.mp4) |
+|---|---|
+| **从安装到打开面板**：pip 安装 → init → 示例数据 → 配端点 → doctor → serve（终端那一段是真实命令与输出的回放） | **第一次研究**：新建对话 → 发一句话 → 实时流里的工具调用 → 侧栏产物 → 研究详情（结果 / 过程 / 证据） |
+
+[数据与文件](docs/assets/recordings/data-and-files.mp4)（总目录 → 查看 → 体检 → 下载任务；上传 → 检索 → 回收站 → 恢复） ·
+[任务库与对比](docs/assets/recordings/tasks-and-compare.mp4)（按领域分组 → 读任务书 → 从页面下发 → 并排对比）。
+录屏里的对话由演示用的假模型驱动（`HELMOPC_PROVIDER=fake`），数据是示例行情（合成数据），不含任何密钥与真实研究内容。
+
 更多：[任务库](docs/assets/screenshots/tasks.jpg) · [案例](docs/assets/screenshots/cases.jpg) · [一个问题的全部尝试](docs/assets/screenshots/topic-detail.jpg) · [它能做什么](docs/assets/screenshots/capabilities.jpg) ·
 [上下文构成](docs/assets/screenshots/run-context.jpg) · [教训](docs/assets/screenshots/lessons.jpg) · [设置（含端点池）](docs/assets/screenshots/settings.jpg)。
 截图来自 `quantman demo seed` 生成的示例数据根（合成数据，不含任何真实研究内容）。
@@ -71,7 +81,7 @@ sha256sum -c SHA256SUMS --ignore-missing            # 核对下载的文件没�
 
 # 4) 体检并启动
 .venv/bin/quantman doctor                               # 必需项：模型端点 / HelmOPC 引擎 / 白标缝 / finhack（pip 安装没带 finhack 时这一项是 ✗，不影响起服务）
-.venv/bin/quantman serve                                # http://127.0.0.1:8793（设置页也能改模型端点）；启动时会打印自动生成的访问令牌（数据根 var/server_token）
+.venv/bin/quantman serve                                # http://127.0.0.1:8793（设置页也能改模型端点）；启动时打印自动生成的访问令牌文件的位置（数据根 var/server_token；令牌本身不打印，看它：cat ~/.quantman/var/server_token）
 ```
 
 没配密钥也能先看个大概：`quantman demo seed` 之后打开 dashboard 就是带示例数据的样子；`quantman research "你的问题" --provider fake` 是零 token 冒烟
@@ -79,7 +89,7 @@ sha256sum -c SHA256SUMS --ignore-missing            # 核对下载的文件没�
 `quantman task list` 看内置的量化投研任务。容器部署用环境变量配端点：
 `HELMOPC_PROVIDER / HELMOPC_BASE_URL / HELMOPC_API_KEY / HELMOPC_MODEL`（见 `.env.example`）。
 
-`pip install quantman`（Python 3.11+）。也可以从[发布页](https://github.com/woldy/quantman/releases/latest)下载 wheel 与源码包。
+`pip install "quantman[lab,lab-quantlib,open-data]"`（Python 3.11+；只装核心就去掉方括号——能对话与研究，但没有数值栈、拉不了开源行情）。也可以从[发布页](https://github.com/woldy/quantman/releases/latest)下载 wheel 与源码包。
 
 ### 从源码安装（开发者）
 
@@ -114,7 +124,7 @@ cd web && npm ci && npm run lint && npm run build && cd ..          # dashboard 
 - **开源数据缺省可用**：QuantMan 是开源项目，不假设你有私有数据——`quantman data fetch-open`（akshare：新浪优先、东方财富备用）
   把 A 股 / 指数 / ETF / 期货主力 / 港美股日线拉到 QuantMan 自己的数据根，与数据中枢同一种分片格式，同一套工具与任务书照常跑；
   本机有数据中枢时自动优先用它（只读挂接，界面标明是私有数据）。
-- **一眼能看懂的 dashboard**：侧栏只有十二个入口，按你关心的对象分组——研究（任务库 / 直接对话 / 研究记录 / 教训）、
+- **一眼能看懂的 dashboard**：侧栏只有十二个入口——概览，加上按你关心的对象分组的四组：研究（任务库 / 直接对话 / 研究记录 / 教训）、
   数据与文件（数据 / 文件）、能力（它能做什么 / 基准）、系统（定时任务 / 成本 / 设置）。「研究记录」是同一批研究的三种看法：全部记录、案例（把每份研报的
   结论先行直接摆在卡片上）、按问题（同一问题的多次尝试）；研究 / 对话 / 问题 / 对比共用同一种详情页——返回、类型、标题、
   元信息总在同一个位置。一次研究的详情是 结果（研报全文）/ 过程（每一次工具调用的时间线）/ 证据（五道门的逐关结果、
@@ -165,7 +175,7 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 |---|---|
 | 命令行 24 个子命令（逐条见[命令行参考](docs/cli.md)）：环境 `doctor` / `init` / `serve`（`web` 为别名）/ `status`；模型 `model`（含端点池）；研究 `research` / `task` / `gate`（check / verify / seal）/ `sessions` / `cost` / `ctx` / `archive` / `lesson` / `bench`；数据与扩展 `data` / `files` / `lab` / `tools` / `mcp` / `demo` / `finhack --` / `helmopc --`（别名 `loadn --`） | 已实现 |
 | `lab`（定价 / 资产定价 / 组合 / 波动率 / 期权 / 多资产数据）与 `data`（期权行情采集 / 导入 / 现状）：数值栈各配方两套引擎互验（纯 Python 对 QuantLib 到 1e-9） | 已实现，合成数据与真实数据两套用例 |
-| dashboard：十二个入口（研究：任务库 / 直接对话 / 研究记录 / 教训；数据与文件：数据 / 文件；能力：它能做什么 / 基准；系统：定时任务 / 成本 / 设置）；研究记录三种看法（全部记录 / 案例 / 按问题）；研究、对话、问题、对比共用一种详情页（结果 / 过程 / 证据 / 文件 / 上下文）；直接对话（新建 + 实时流 + 发消息 + **历史回看** + 任务清单 + **计划卡** + **审批卡** + 产物预览 + 文件上传）；会话改名 / 删除；定时任务；成本面板；设置页（含端点池）；内置引擎的原始记录（折叠在「它能做什么」页尾）；明暗主题 | 已实现 |
+| dashboard：十二个入口（概览；研究：任务库 / 直接对话 / 研究记录 / 教训；数据与文件：数据 / 文件；能力：它能做什么 / 基准；系统：定时任务 / 成本 / 设置）；研究记录三种看法（全部记录 / 案例 / 按问题）；研究、对话、问题、对比共用一种详情页（结果 / 过程 / 证据 / 文件 / 上下文）；直接对话（新建 + 实时流 + 发消息 + **历史回看** + 任务清单 + **计划卡** + **审批卡** + 产物预览 + 文件上传）；会话改名 / 删除；定时任务；成本面板；设置页（含端点池）；内置引擎的原始记录（折叠在「它能做什么」页尾）；明暗主题 | 已实现 |
 | 内置任务用真实模型实跑：股票研究 13 个 + 多品种 11 个，全部过门禁（期权隐含波动率曲面、备兑与领口、期货 CTA、期货期限结构、协整配对、三因子、风险平价、基金风格、GARCH 目标波动、可转债双低、跨资产、收益率曲线） | 已实跑，见 [给它任务](docs/tasks.md#实跑记录2026-12-12) |
 | **镜像自带 finhack**（缺省镜像，不需要宿主上的 finhack 环境）：首次启动自动建自建项目、数据体检、真实回测（命令行透传与研究工具两条路径）、finhack 服务与 dashboard 取数、compose 一条命令 | 已实测，一条命令 `deploy/finhack-image-smoke.sh`；另有可单独构建的 finhack 镜像（`docker build --target finhack`） |
 | 研究基准：七个合成用例（参考算法独立算出的真值；参考答卷全过、判分器的反向用例全拦）；真实模型首轮得分见 [基准](docs/bench.md) | 已实现；合成数据零 token 用例 + 真实模型实跑 |

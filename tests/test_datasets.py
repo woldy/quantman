@@ -488,3 +488,68 @@ def test_remove_goes_through_the_trash_and_refuses_a_dataset_a_job_is_writing(tm
     (home / "data" / "sub" / "my.csv").write_text("新的", encoding="utf-8")
     with pytest.raises(DS.DatasetError, match="已经有东西"):
         DS.restore(home, DS.trash_items(home)[0]["id"])
+
+
+def test_head_samples_show_dates_for_daily_bars_and_full_time_for_intraday(tmp_path, monkeypatch, capsys):
+    """前几行：日线的时间戳都是零点，只留日期——2026-12-22 净室实测 ``2015-01-05 00:00:00`` 被命令行的列宽截成
+    ``2015-01-05 00:00:0``，像是数据有问题；带时分秒的（分钟线）原样显示，不少一位。列的类型照旧给全。"""
+    home = _home(tmp_path, monkeypatch)
+    _data(home)
+    (home / "data" / "sub" / "minutes.csv").write_text(
+        "time,code,close\n2024-01-02 09:31:00,A,1\n2024-01-02 09:32:00,A,1.5\n", encoding="utf-8")
+    rec = DS.detail(home, "open:cn_index")
+    assert [r["time"] for r in rec["head"][:2]] == ["2024-01-22", "2024-01-23"] and "datetime64" in rec["types"]["time"]
+    from quantman import cli
+
+    assert cli.main(["data", "inspect", "open:cn_index", "--home", str(home)]) == 0
+    out = capsys.readouterr().out
+    assert "  2024-01-22 | 000300.SH | 1.0 | 1.0 | 1.0 | 1.0 | 1 | 1.0" in out and "00:00:0" not in out
+    assert cli.main(["data", "inspect", "file:sub/minutes.csv", "--home", str(home)]) == 0
+    out = capsys.readouterr().out
+    assert "2024-01-02 09:31:00 | A | 1" in out, out
+
+
+def test_cli_audit_of_a_missing_dataset_is_a_sentence_with_exit_2(tmp_path, monkeypatch, capsys):
+    """空库上 ``data audit --dataset``：与 inspect 同一个口径——一句人话 + 退出码 2，不甩一段 {"error": …, "type": "LabError"}。"""
+    home = _home(tmp_path, monkeypatch)
+    _data(home)
+    from quantman import cli
+
+    assert cli.main(["data", "audit", "--dataset", "open:nope", "--home", str(home)]) == 2
+    err = capsys.readouterr().err
+    assert "quantman data：没有数据集 open:nope" in err and "quantman data catalog" in err and "LabError" not in err
+    # 真能体检的照旧出 JSON
+    assert cli.main(["data", "audit", "--dataset", "open:cn_index", "--home", str(home)]) == 0
+    assert '"dataset": "open:cn_index"' in capsys.readouterr().out
+
+
+def test_hub_market_dir_without_the_hub_layout_is_no_data_not_an_error(tmp_path, monkeypatch):
+    """init --finhack-market 指了一个普通目录（finhack 没装、挂接点没建）：总目录把「没有 kline/codebased」当成没有数据，
+    不再多一行内部路径的 FileNotFoundError；权限不够这类真读不了的照旧点名。"""
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    monkeypatch.setenv("QUANTMAN_MARKET_READONLY", str(plain))
+    errors: list = []
+    assert LD._hub_entries(errors) == [] and errors == []
+    locked = tmp_path / "locked" / "kline" / "codebased"
+    locked.mkdir(parents=True)
+    monkeypatch.setenv("QUANTMAN_MARKET_READONLY", str(locked.parent.parent))
+    locked.chmod(0o000)
+    try:
+        errors = []
+        LD._hub_entries(errors)
+        if os.geteuid() != 0:               # root 不受权限位约束
+            assert errors and "PermissionError" in errors[0]["error"], errors
+    finally:
+        locked.chmod(0o755)
+
+
+def test_inspect_of_a_header_only_csv_has_no_null_ratio(tmp_path, monkeypatch):
+    """2026-12-22 净室实测（D1-10）：只有表头的 CSV，inspect 此前显示「空值比例：time nan%、code nan%、close nan%」
+    ——0 行时 isna().mean() 给的是 nan，不是 0。"""
+    home = _home(tmp_path, monkeypatch)
+    (home / "data").mkdir(parents=True)
+    (home / "data" / "only_header.csv").write_text("time,code,close\n", encoding="utf-8")
+    rec = LD.detail({"id": "file:only_header.csv"}, tmp_path)
+    assert rec["rows"] == 0 and rec["nulls"] == {} and "0 行" in rec["note"]
+    assert rec["head"] == []

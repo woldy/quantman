@@ -26,7 +26,7 @@ features:
     details: A deterministic gate — not the model's own judgement — decides whether a study passes — required attestations, versioned backtest rules, delisted stocks in the universe, no look-ahead, and every decimal in the report traceable to a result file or a registered piece of evidence.
   - icon: 📚
     title: 33 built-in research tasks
-    details: Options, futures, factors, portfolios, volatility, convertible bonds and funds, macro, cross-asset. Every task states what data it needs, where it writes and how it is accepted. 24 of them run on open market data alone.
+    details: Options, futures, factors, portfolios, volatility, convertible bonds and funds, macro, cross-asset. Every task states what data it needs, where it writes and how it is accepted. 13 of them run on open market data alone.
   - icon: 🔬
     title: Independent review, not self-assessment
     details: Two reviewer agents — an auditor and a risk officer — check each study — is the conclusion supported, does the method hold up, are costs and sensitivities handled. Their timeouts, turn limits and budgets are configurable.
@@ -137,10 +137,10 @@ python3.12 -m venv .venv
 .venv/bin/quantman demo seed                 # optional: sample data to see what it looks like
 .venv/bin/quantman model set --preset deepseek --api-key-stdin   # waits for you to paste the key, then Enter (no echo)
 .venv/bin/quantman doctor                    # a pip install without finhack: this probe is ✗ by design; without a key llm is ✗ too
-.venv/bin/quantman serve                     # http://127.0.0.1:8793; startup prints the auto-generated access token (var/server_token under the data root)
+.venv/bin/quantman serve                     # http://127.0.0.1:8793; startup prints where the auto-generated access-token file is (var/server_token under the data root; the token itself is not printed — to see it: cat ~/.quantman/var/server_token)
 ```
 
-`pip install quantman` (Python 3.11+) is all it takes. To change the code or what is inside the image, see the two
+`pip install "quantman[lab,lab-quantlib,open-data]"` (Python 3.11+; the brackets add the numerical stack and the open-data interfaces) is all it takes. To change the code or what is inside the image, see the two
 source routes in the install guide; every one of the 24 commands is described in the [CLI reference](/docs/cli) (Chinese).
 Full steps, troubleshooting and upgrades: [Install and troubleshoot](/en/install). Deployment docs are currently in Chinese: [部署](/docs/deploy).
 

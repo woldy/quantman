@@ -15,8 +15,8 @@ QuantMan 是开源项目，别人拿到手的第一件事是「填上我的模�
    （只报告、不合并——那不是 QuantMan 的配置）。
 2. **写入**（:func:`set_config`）：定点改写 ``config.yaml`` 的 ``engines.helmopc`` 段（旧配置里的
    ``engines.loadn`` 在这一步搬成新名），**保留文件里其余内容与注释**，写完 ``chmod 600``。
-3. **验证**（:func:`test_endpoint`）：真打一次端点——先 ``GET /models``（零 token），再发一条
-   ``max_tokens=4`` 的对话；把 401 / 404 / 连接拒绝 / 超时翻译成人话。
+3. **验证**（:func:`test_endpoint`）：真打一次端点——先 ``GET /models``（零 token），再发一条输出上限很小
+   （:data:`PROBE_MAX_TOKENS`）的对话；把 401 / 404 / 连接拒绝 / 超时 / 域名解析不到翻译成人话。
 
 预设（:data:`PRESETS`）覆盖国内常用的几家兼容网关与本地推理（Ollama / vLLM），
 ``quantman model set --preset deepseek --api-key …`` 一条命令搞定。
@@ -31,6 +31,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
 
 from .bootstrap import CONFIG_NAME, _write_atomic, config_lock, read_config
@@ -48,6 +49,9 @@ PROVIDER_ALIASES = {
     "claude": ANTHROPIC,
 }
 PROVIDERS = (OPENAI_COMPAT, ANTHROPIC)
+# 引擎的零 token 冒烟 provider（``quantman research --provider fake``；测试套件全程强制它）：不是模型端点的形态，但引擎认得，
+# 校验 provider 取值时放行
+SMOKE_PROVIDER = "fake"
 # 端点四个字段对应的环境变量名后缀；前缀随装的是哪一代引擎（HELMOPC_ / LOADN_），解析见 quantman/engine.py
 ENV_SUFFIX = {"provider": "PROVIDER", "base_url": "BASE_URL", "api_key": "API_KEY", "model": "MODEL"}
 # 引擎 provider_config 还认这三个环境变量（与 claude CLI 共用）；QuantMan 只在「显式配置」之外
@@ -96,6 +100,10 @@ PRESETS: dict[str, Preset] = {p.name: p for p in [
 ]}
 
 DEFAULT_PRESET = "zhipu"
+# 「极短对话」的输出上限。此前是 4：思考型模型先把思考写出来，4 个 token 全被思考吃掉、正文恒为空——``model test`` 每次都
+# 「回复 ''」，靶面上靠一句括号解释（2026-12-22 文档验证 D3-9：方舟 deepseek-v4-1-flash）。给到几十个正文才轮得到；
+# 仍是很小的量，成本可以忽略。
+PROBE_MAX_TOKENS = 64
 
 
 # ---------------------------------------------------------------- 解析
@@ -120,6 +128,15 @@ class LLMConfig:
         """能真打出去的最低条件：地址 + 密钥 + 模型（本地推理也建议填 key，哪怕占位）。"""
         return bool(self.base_url and self.model)
 
+    @property
+    def key_is_placeholder(self) -> bool:
+        """填的「密钥」是模板里的占位值（``REPLACE_ME`` 一类）：不算配了密钥。
+
+        2026-12-22 净室实测：照安装页 ``cp .env.example .env`` 没改密钥，``doctor`` 的 llm 一项照样打 ✓——九个 ✓ 让人以为全配好了，
+        第一条研究任务才 401。
+        """
+        return is_placeholder_key(self.api_key)
+
     def masked_key(self) -> str:
         return mask_key(self.api_key)
 
@@ -139,6 +156,46 @@ def api_model_name(model: str) -> str:
     """
     n = (model or "").split("[", 1)[0].strip()
     return n or model
+
+
+# 模板里的占位值：填了它不等于配了密钥（.env.example 用 REPLACE_ME；别人的模板里常见的写法一并认）
+PLACEHOLDER_KEYS = frozenset({"replace_me", "replace-me", "your_api_key", "your-api-key", "your_key", "your-key", "yourkey",
+                              "changeme", "change_me", "change-me", "xxx", "xxxx", "sk-xxx", "sk-your-key", "sk-xxxx",
+                              "填你的密钥", "在这里填密钥", "your token"})
+
+
+# 尖括号包住、里面是「你的 / 密钥 / key / token」一类说明字样的：文档示例与各家模板的占位符都这么写（``<你的密钥>``、``<API_KEY>``）
+_PLACEHOLDER_WORDS = ("你的", "密钥", "key", "token")
+
+
+def is_placeholder_key(key: str) -> bool:
+    raw = (key or "").strip().strip("\"'")
+    # 2026-12-22 文档验证 D8-07：配置示例里的 ``<你的密钥>`` 此前不算占位值——照抄示例的人 doctor 照样 ✓，
+    # ``--online`` / ``model test`` 才报 latin-1 编码错。裸的 key / token 字样（monkey…、token-v1-…）是真密钥里常见的片段，不认；
+    # 中文只会出现在说明文字里，真密钥是 ASCII
+    if raw.startswith("<") and raw.endswith(">") and any(w in raw[1:-1].lower() for w in _PLACEHOLDER_WORDS):
+        return True
+    if "你的" in raw or "密钥" in raw:
+        return True
+    k = raw.strip("<>").strip().strip("\"'").lower().replace(" ", "_")
+    if k in PLACEHOLDER_KEYS:
+        return True
+    # sk-xxx / sk-xxxx 一类（至少三个占位字符）；sk-x 这种测试里随手写的短密钥不算
+    return len(k) >= 6 and k.startswith("sk-") and set(k[3:]) <= {"x", ".", "…"}
+
+
+def is_private_endpoint(base_url: str) -> bool:
+    """本机或内网的推理服务（Ollama / vLLM …）：没有密钥、密钥是占位值都正常。"""
+    from urllib.parse import urlsplit
+
+    host = (urlsplit((base_url or "").strip()).hostname or "").lower()
+    if host in {"127.0.0.1", "localhost", "::1", "0.0.0.0", "host.docker.internal"} or host.endswith(".local"):
+        return True
+    parts = host.split(".")
+    if len(parts) == 4 and all(x.isdigit() for x in parts):
+        a, b = int(parts[0]), int(parts[1])
+        return a == 10 or (a == 172 and 16 <= b <= 31) or (a == 192 and b == 168)
+    return False
 
 
 def mask_key(key: str) -> str:
@@ -182,6 +239,18 @@ def _norm_provider(p: str | None) -> str:
     return PROVIDER_ALIASES.get(s, s)
 
 
+def provider_problem(p: str) -> str:
+    """provider 取值不合法时的一句人话；合法（两个正式值、别名、冒烟用的 ``fake``）或为空返回空串。
+
+    表外取值此前原样写进配置、原样显示，``doctor`` 照样 ✓——失败推迟到起研究的那一刻（引擎不认这个 provider；
+    2026-12-22 文档验证 D8-08）。``model set``（退出码 2）、设置接口（400）与 ``doctor`` 共用这一处判断。
+    """
+    if not p or p == SMOKE_PROVIDER or _norm_provider(p) in PROVIDERS:
+        return ""
+    return (f"provider {p.strip()!r} 不认识——只认 openai_compat（多数网关：GLM / DeepSeek / Qwen / OpenAI / Ollama / vLLM）"
+            "与 anthropic（Anthropic 形态）；别名 openai / openai-compatible / claude 也认")
+
+
 def _claude_layer() -> dict[str, str]:
     """~/.claude/settings.json 的 env 段——只用于如实报告「引擎会回落到哪」，不参与合并。"""
     try:
@@ -220,6 +289,12 @@ def resolve(root: Path | None = None, environ: dict[str, str] | None = None) -> 
         setattr(out, key, val)
         out.sources[key] = src
     out.provider = _norm_provider(out.provider)
+    if not out.sources["provider"] and any(v.startswith("ANTHROPIC_") for v in out.sources.values()):
+        # 只给了 claude CLI 的 ANTHROPIC_*、哪儿都没写 provider：这几个变量本身就是 Anthropic 形态的约定，按 anthropic 协议解析
+        # ——与下面 ~/.claude/settings.json 回落那条路同一个判断。此前 provider 留空，探活按 openai_compat 打 {base_url}/models
+        # 带 Bearer，真打 Anthropic 端点必 401（2026-12-22 文档验证 D3-4）。环境变量或配置里写了 provider 的不推断：那是明确设置。
+        out.provider = ANTHROPIC
+        out.sources["provider"] = "由 " + "、".join(sorted({v for v in out.sources.values() if v.startswith("ANTHROPIC_")})) + " 推断"
     out.explicit = any(out.sources.values())
     if out.explicit:
         return out
@@ -457,9 +532,47 @@ def set_config(root: Path | None = None, *, provider: str | None = None, base_ur
                   "api_key": pick(api_key, "api_key"),
                   "model": pick(model, "model")}
         text = upsert_engine_section(text0, **merged)
+        bad = provider_problem(merged["provider"])
+        if bad:
+            # 表外取值不写：写了也只是把失败推迟到起研究的那一刻，doctor 此前还照样打 ✓（2026-12-22 文档验证 D8-08）。
+            # 命令行与设置接口都从这里拦（退出码 2 / HTTP 400），原文件一个字节不动。放在结构改写之后：
+            # 缩进那类形态问题的报错更具体，先说它（两样都不落盘）。
+            raise ValueError(f"{bad}——配置没有改动")
         _write_atomic(cfg_path, text)
         os.chmod(cfg_path, stat.S_IRUSR | stat.S_IWUSR)      # 0600：里面有密钥
     return resolve(root, environ={})
+
+
+_SET_FIELDS = ("provider", "base_url", "model")
+
+
+def plan_set(cur: LLMConfig, *, preset: Preset | None, provider: str | None = None, base_url: str | None = None,
+             model: str | None = None) -> tuple[dict[str, str], list[str]]:
+    """``model set`` 的 provider / base_url / model 三项各取什么（密钥不在此列，另走 ``--api-key*``）。
+
+    一项的取值顺序：命令行显式给了的 > ``--preset`` 的 > 配置里现有的 > 缺省预设。最后一档**只在配置里一项端点都没有时**
+    才轮到（全新数据根上 ``model set --api-key-stdin`` 照旧一条命令配好）。配置里已经有端点时，没给的就是「保留」：
+    此前不带 ``--preset`` 一律拿缺省预设 zhipu 把没给的三项填满——DeepSeek 的密钥配着智谱的地址，下一次研究必 401
+    （2026-12-22 文档验证 D3-1 / D8-09）。带了 ``--preset`` 是明确要换网关：没给的三项取预设的值。
+
+    ``cur`` 是只看配置文件解析出来的（环境变量里的值不是「配置里现有的」，不参与；回落到 ~/.claude/settings.json 的同理）。
+    返回 (三项的值, 按缺省预设补上的字段名——没补是空列表，命令行据此在输出里说明)。
+    """
+    vals = {k: (given or "").strip() for k, given in (("provider", provider), ("base_url", base_url), ("model", model))}
+    own = {k: ("" if cur.fallback else str(getattr(cur, k))) for k in _SET_FIELDS}
+    has_endpoint = any(own.values())
+    filled: list[str] = []
+    for k in _SET_FIELDS:
+        if vals[k]:
+            continue
+        if preset is not None:
+            vals[k] = getattr(preset, k)
+        elif own[k]:
+            vals[k] = own[k]
+        elif not has_endpoint:
+            vals[k] = getattr(PRESETS[DEFAULT_PRESET], k)
+            filled.append(k)
+    return vals, filled
 
 
 # ---------------------------------------------------------------- 验证
@@ -514,9 +627,13 @@ _HINT_5XX = "网关侧错误（5xx）：稍后重试，或换一个模型"
 _HINT_REFUSED = "连接被拒绝：服务没启动，或地址/端口写错（本地 Ollama 默认 11434、vLLM 默认 8000）"
 _HINT_TIMEOUT = "连接超时：网络不通、需要代理，或端点地址写错"
 _HINT_SSL = "TLS 失败：检查证书/代理（公司网关常需要 HTTPS_PROXY）"
+_HINT_DNS = "域名解析不到：核对 base_url 里的域名拼写；容器 / 内网里确认这台机器的 DNS 能解析它，要走代理的设 HTTPS_PROXY"
 _HINT_UNREACHABLE = "服务没启动、地址或端口写错，或需要代理"
 _CONNECT_WORDS = ("connection", "connecterror", "connect error", "timed out", "timeout", "getaddrinfo",
                   "name or service", "refused", "unreachable", "远程主机")
+# 域名解析失败的几种原文（glibc / macOS / 各家代理的写法）。要先于「无法连接」那句通用提示判——它说的是下一步该怎么办，
+# 此前这一类只回显 ``<urlopen error [Errno -2] Name or service not known>``，提示还是同一句原文（2026-12-22 文档验证 D3-7）。
+_DNS_WORDS = ("name or service not known", "getaddrinfo", "nodename nor servname", "name resolution")
 
 
 def hint_for_status(code: int) -> str:
@@ -534,15 +651,23 @@ def hint_for_status(code: int) -> str:
     return f"HTTP {code}"
 
 
+def _is_dns_failure(reason: str) -> bool:
+    low = (reason or "").lower()
+    return any(w in low for w in _DNS_WORDS)
+
+
 def _connect_hint(reason: str) -> str:
     low = reason.lower()
+    if _is_dns_failure(reason):
+        return _HINT_DNS
     if "refused" in low:
         return _HINT_REFUSED
     if "timed out" in low:
         return _HINT_TIMEOUT
     if "ssl" in low:
         return _HINT_SSL
-    return f"无法连接：{reason}"
+    # 认不出的理由：原文已经写在「连接失败：…」那一行，这里只给下一步，不再把原文重复一遍
+    return _HINT_UNREACHABLE
 
 
 # 状态码只在明确的上下文里认：「HTTP 401」「Error code: 404」「status code: 503」「429 Too Many Requests」、行首的裸状态码。
@@ -567,6 +692,8 @@ def hint_for_text(text: str) -> str:
     code = (m.group("code") or m.group("phrase") or m.group("bare")) if m else None
     if code:
         return hint_for_status(int(code))
+    if _is_dns_failure(text or ""):
+        return _HINT_DNS
     if any(k in (text or "").lower() for k in _CONNECT_WORDS):
         return _HINT_UNREACHABLE
     return ""
@@ -582,9 +709,31 @@ def _hint_for(err: Exception) -> str:
     return ""
 
 
+def _reason_text(err: Exception) -> str:
+    """连接异常的理由。``URLError`` 的 ``str`` 是 ``<urlopen error [Errno -2] Name or service not known>``——
+    去掉 ``<urlopen error …>`` 这层包装，只留理由。"""
+    reason = str(getattr(err, "reason", "") or err)
+    m = re.fullmatch(r"<urlopen error (.*)>", reason, re.S)
+    return m.group(1) if m else reason
+
+
+def _host_of(base_url: str) -> str:
+    """``model test`` 说明文字里的主机名（解析不了地址本身时原样给）。"""
+    u = (base_url or "").strip()
+    try:
+        return urlsplit(u).hostname or u
+    except ValueError:                                                      # noqa: BLE001 — 说明文字不该把探活带崩
+        return u
+
+
 def test_endpoint(cfg: LLMConfig | None = None, *, timeout: float = TEST_TIMEOUT_S,
                   chat: bool = True) -> TestResult:
-    """真打一次端点。先 ``GET /models``（零 token，能列出模型），再发一条极短对话确认可推理。"""
+    """真打一次端点。先 ``GET /models``（零 token，能列出模型），再发一条极短对话确认可推理。
+
+    成功时 ``detail`` 里不写耗时，耗时只在 ``latency_ms`` 里给一处（带对话 = 对话那一步的毫秒数，不带 = 列模型那一步的），
+    调用方拼成 ``detail（N ms）``——带对话与不带对话是同一个格式。此前带对话时 ``detail`` 里已经有一处「对话 672 ms」，
+    命令行与设置页再拼一处，同一行打两遍（2026-12-22 文档验证 D3-6）。
+    """
     cfg = cfg or resolve()
     if not (cfg.base_url or cfg.model or cfg.provider or cfg.api_key):
         return TestResult(False, "fail", "没有配置模型端点",
@@ -593,6 +742,12 @@ def test_endpoint(cfg: LLMConfig | None = None, *, timeout: float = TEST_TIMEOUT
         return TestResult(False, "fail", "base_url 为空", hint="quantman model set --base-url https://…/v1")
     if not cfg.model:
         return TestResult(False, "fail", "model 为空", hint="quantman model set --model <模型名>")
+    if cfg.api_key and not cfg.api_key.isascii():
+        # 请求头只能放 latin-1：此前回的是「连接失败：'latin-1' codec can't encode … ordinal not in range(256)」——
+        # 像网络问题，其实是密钥粘错了 / 占位符没换（2026-12-22 文档验证 D8-07）。不发请求，直接说清
+        return TestResult(False, "fail", "密钥里有非 ASCII 字符：多半是粘错了",
+                          hint="api_key 只能是网关给的那一串（字母、数字、- 与 _）；示例里的 <你的密钥> 是占位符，"
+                               "换成自己的密钥（quantman model set --api-key-stdin）")
     provider = cfg.provider or (ANTHROPIC if "anthropic" in cfg.base_url else OPENAI_COMPAT)
     headers = {"Content-Type": "application/json", "User-Agent": "quantman-model-test"}
     if provider == ANTHROPIC:
@@ -628,10 +783,14 @@ def test_endpoint(cfg: LLMConfig | None = None, *, timeout: float = TEST_TIMEOUT
         else:
             return TestResult(False, "fail", f"HTTP {e.code}（GET /models）", hint=_hint_for(e))
     except Exception as e:                                                  # noqa: BLE001 — 探活要把一切异常翻译成人话
-        return TestResult(False, "fail", f"连接失败：{e}", hint=_hint_for(e))
+        reason = _reason_text(e)
+        if _is_dns_failure(reason):
+            reason = f"域名解析不到 {_host_of(cfg.base_url)}（{reason}）"
+        return TestResult(False, "fail", f"连接失败：{reason}", hint=_hint_for(e))
     if not chat:
-        return TestResult(True, "ok", detail, int((time.monotonic() - t0) * 1000), models)
-    body: dict = {"max_tokens": 4}
+        # 不到 1 毫秒也记 1：成功行的「（N ms）」总要有一处，0 会被调用方当成「没有耗时」省掉
+        return TestResult(True, "ok", detail, max(1, int((time.monotonic() - t0) * 1000)), models)
+    body: dict = {"max_tokens": PROBE_MAX_TOKENS}
     body.update({"model": api_model_name(cfg.model), "messages": [{"role": "user", "content": "ping"}]})
     t1 = time.monotonic()
     try:
@@ -640,9 +799,9 @@ def test_endpoint(cfg: LLMConfig | None = None, *, timeout: float = TEST_TIMEOUT
         with opener.open(req, timeout=timeout) as resp:                     # noqa: S310
             payload = json.loads(resp.read().decode("utf-8", "replace") or "{}")
         got = _reply_text(payload)
-        ms = int((time.monotonic() - t1) * 1000)
+        ms = max(1, int((time.monotonic() - t1) * 1000))
         note = _empty_reply_note(payload) if not got else ""
-        return TestResult(True, "ok", f"{detail}；对话 {ms} ms，回复 {got!r}{note}", ms, models)
+        return TestResult(True, "ok", f"{detail}；对话回复 {got!r}{note}", ms, models)
     except HTTPError as e:
         return TestResult(False, "fail", f"HTTP {e.code}（POST 对话）", 0, models,
                           _chat_hint(e, cfg, models))
@@ -665,7 +824,7 @@ def _reply_text(payload: dict) -> str:
 
 
 def _empty_reply_note(payload: dict) -> str:
-    """回复为空时说清原因：推理模型先输出思考，探测用的 4 个 token 没轮到正文——不是端点故障。"""
+    """回复为空时说清原因：推理模型先输出思考，探测给的 token 没轮到正文——不是端点故障。"""
     try:
         blocks = payload.get("content") or []
         thinking = any(isinstance(b, dict) and b.get("type") == "thinking" for b in blocks)
@@ -678,7 +837,7 @@ def _empty_reply_note(payload: dict) -> str:
     except (AttributeError, TypeError):                                 # noqa: BLE001 — 说明文字不该把探活带崩
         return "（回复为空）"
     if thinking or cut:
-        return "（回复为空：模型先输出思考，探测用的 4 个 token 没轮到正文——不是端点故障）"
+        return f"（回复为空：模型先输出思考，探测只给 {PROBE_MAX_TOKENS} 个 token 没轮到正文——不是端点故障）"
     return "（回复为空）"
 
 

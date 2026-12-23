@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from quantman import archive as arch
@@ -109,3 +110,47 @@ def test_export_then_purge_only_deletes_what_matches_an_export(tmp_path, capsys)
     assert rc == 0 and "必须与 --yes" in capsys.readouterr().err
     rc = main(["archive", "export", "--home", str(tmp_path), "--out", str(out)])
     assert rc == 0 and "共 2 个" in capsys.readouterr().out
+
+
+def _members(tgz: Path) -> list[str]:
+    import tarfile
+
+    with tarfile.open(tgz) as tf:
+        return [m.name for m in tf.getmembers() if m.isfile() or m.issym()]
+
+
+def test_export_leaves_out_secrets_yaml_at_every_depth(tmp_path, capsys):
+    """导出包缺省不带密钥文件——按文件名在整个工作区里认（此前只剔除顶层那一份，`work/secrets.yaml` 照常进包）。
+    清单 ``excluded`` 记相对路径；释放前的核对同样跳过它们；``--include-secrets`` 才带。"""
+    from quantman import archive as arch
+    from quantman.cli import main
+
+    research = tmp_path / "research"
+    a = _archived_ws(research, "20260101-000000-a", {
+        "artifacts/report.md": "# A\n", "secrets.yaml": "top: 1\n", "work/secrets.yaml": "nested: 1\n",
+        "work/deep/x/secrets.yaml": "deeper: 1\n", "work/notes.md": "留下\n", "work/keep/secrets.yaml.bak": "名字相近，不是密钥文件\n"})
+    (a / "work" / "link").mkdir()
+    try:
+        os.symlink("/etc/passwd", a / "work" / "link" / "secrets.yaml")
+    except (OSError, NotImplementedError):      # 建不了符号链接的平台：这一项不测
+        pass
+    excluded = [str(Path(x)) for x in ("secrets.yaml", "work/deep/x/secrets.yaml", "work/secrets.yaml")]
+    if (a / "work" / "link" / "secrets.yaml").is_symlink():
+        excluded.append(str(Path("work/link/secrets.yaml")))
+    out = tmp_path / "cold"
+    (res,) = arch.export_all(research, out)
+    names = _members(Path(res["archive"]))
+    leaked = [n for n in names if n.rpartition("/")[2] == "secrets.yaml"]
+    assert leaked == [], f"密钥文件不进包（任意层级、符号链接也一样）：{leaked}"
+    kept = {str(Path(x)) for x in ("artifacts/report.md", "work/notes.md", "work/keep/secrets.yaml.bak")}
+    assert {str(Path(n).relative_to(a.name)) for n in names} == kept, "别的文件照常带，名字相近的 secrets.yaml.bak 也带"
+    assert res["excluded"] == sorted(excluded) and res["files"] == len(kept), "清单点名没带的每一个（相对路径），文件数只算带走的"
+    manifest = json.loads(Path(res["manifest"]).read_text(encoding="utf-8"))
+    assert manifest["excluded"] == sorted(excluded) and set(manifest["files"]) == kept
+    assert arch.purge_plan(research, out)[0]["ok"], "核对时同样跳过它们：导出之后没改过就核对得上"
+    capsys.readouterr()
+    assert main(["archive", "export", "--home", str(tmp_path), "--out", str(out)]) == 0
+    assert "没打包各工作区的 secrets.yaml" in capsys.readouterr().out
+    with_secrets = arch.export(a, out, when="20990101-000000", include_secrets=True)
+    names = _members(Path(with_secrets["archive"]))
+    assert with_secrets["excluded"] == [] and len([n for n in names if n.endswith("secrets.yaml")]) == len(excluded), "要带才带"

@@ -24,6 +24,17 @@ def _read(root: Path, rel: str) -> str:
     return (root / rel).read_text(encoding="utf-8")
 
 
+def _finhack_runner(cmd, timeout=None, cwd=None):
+    """像 finhack 的可执行文件：``--version`` 回版本号，``project create -p <目录>`` 真建出 ``.proj``
+    （init 先核对前者——与 doctor 同一口径——才写配置、建项目）。"""
+    if cmd[1:] == ["--version"]:
+        return 0, "finhack 0.0.3.dev2"
+    proj = Path(cmd[4])
+    (proj / "data").mkdir(parents=True, exist_ok=True)
+    (proj / ".proj").write_text("", encoding="utf-8")
+    return 0, "ok"
+
+
 def test_init_writes_isolated_config_and_is_idempotent(tmp_path, monkeypatch):
     monkeypatch.setattr(bootstrap, "web_dist", lambda: None)   # 强制走占位页，落点可预期
     root = tmp_path / "home"
@@ -290,6 +301,8 @@ def test_init_calls_finhack_project_create_only_when_missing(tmp_path):
     calls: list[list[str]] = []
 
     def fake_runner(cmd, timeout=None, cwd=None):
+        if cmd[1:] == ["--version"]:
+            return 0, "finhack 0.0.3.dev2"      # init 先核对它是不是 finhack，这一条不算建项目
         calls.append(list(cmd))
         assert cmd[1:4] == ["project", "create", "-p"]
         proj = Path(cmd[4])
@@ -472,7 +485,7 @@ def test_recursive_scans_over_private_dirs_are_denied(tmp_path, monkeypatch):
     assert eng.check("Bash", {"command": f"find {base} -maxdepth 2 -name x | head"}).allowed
 
 
-def test_init_leaves_no_foreign_market_path_when_source_is_missing(tmp_path):
+def test_init_leaves_no_foreign_market_path_when_source_is_missing(tmp_path, monkeypatch):
     """新部署：缺省的行情源在这台机器上不存在——配置里不留一个别人机器上的路径（留空）。"""
     root = tmp_path / "home"
     rep = init(root, skip_finhack=True, market_src=str(tmp_path / "nowhere" / "market"))
@@ -480,11 +493,13 @@ def test_init_leaves_no_foreign_market_path_when_source_is_missing(tmp_path):
     assert 'finhack_market_readonly: ""' in text, text[-700:]
     assert "nowhere" not in text
     assert rep.finhack_project.startswith("skipped")
-    # 行情源真的存在：照旧写进去（本机有数据中枢的人不受影响）
+    # 行情源真的存在、也找得到 finhack（哪怕 --skip-finhack 不建项目）：照旧写进去（本机有数据中枢的人不受影响）。
+    # 没装 finhack 时不写——见 test_init_without_finhack_does_not_write_the_market_dir_into_config
     src = tmp_path / "market_src"
     src.mkdir()
+    monkeypatch.setattr(bootstrap, "resolve_finhack_bin", lambda explicit=None: "/fake/finhack")
     root2 = tmp_path / "home2"
-    init(root2, skip_finhack=True, market_src=src)
+    init(root2, skip_finhack=True, market_src=src, runner=_finhack_runner)
     assert str(src) in (root2 / CONFIG_NAME).read_text(encoding="utf-8")
 
 
@@ -515,3 +530,313 @@ def test_market_source_is_mounted_only_when_given(tmp_path):
     note, warn = bootstrap.mount_market(root / "finhack_project", None)
     assert not warn and "未指定行情源" in note
     assert not (root / "finhack_project" / "data" / "market").exists()
+
+
+# 照 docs/configuration.md 示例手写的最小配置（去掉了密钥占位）
+DOC_EXAMPLE = """\
+server:
+  host: 127.0.0.1
+  port: 8793
+engines:
+  default: helmopc
+  helmopc:
+    provider: openai_compat
+    base_url: https://api.deepseek.com/v1
+    api_key: "sk-keep-me"
+    model: deepseek-chat
+quantman:
+  finhack_server: http://127.0.0.1:6001
+"""
+
+
+def test_parse_config_points_at_the_broken_line(tmp_path):
+    from quantman.bootstrap import ConfigError, parse_config
+
+    text = "server:\n  host: 127.0.0.1\n  port: 8793\n  host: 127.0.0.1: extra\n"
+    with pytest.raises(ConfigError) as e:
+        parse_config(text, tmp_path / "config.yaml")
+    msg = str(e.value)
+    assert "第 4 行" in msg and "config.yaml" in msg and "上游缺省" in msg, msg
+    assert parse_config("", tmp_path / "config.yaml") == {}
+    with pytest.raises(ConfigError, match="顶层"):
+        parse_config("- a\n- b\n", tmp_path / "config.yaml")
+
+
+def test_init_fills_the_keys_a_hand_written_config_lacks(tmp_path, monkeypatch):
+    """照文档手写的最小配置没有 server.frontend_dist（此前起服是上游界面）、这例里连 port 也删了：
+    init 按当前安装形态补上并说明改了什么，端口用 QuantMan 的 8793；模型端点等别的键一个字不动。"""
+    from quantman.paths import DEFAULT_PORT
+
+    monkeypatch.setattr(bootstrap, "web_dist", lambda: None)
+    root = tmp_path / "home"
+    root.mkdir()
+    (root / CONFIG_NAME).write_text(DOC_EXAMPLE.replace("  port: 8793\n", ""), encoding="utf-8")
+    rep = init(root, skip_finhack=True)
+    assert rep.config_written is True and not rep.config_broken
+    assert "server.frontend_dist" in rep.config_note and "server.port" in rep.config_note, rep.config_note
+    cfg = bootstrap.load_config_strict(root)
+    assert cfg["server"]["port"] == DEFAULT_PORT == 8793, "缺的端口补的是 QuantMan 的 8793，不是上游的 8792"
+    assert (Path(cfg["server"]["frontend_dist"]) / "index.html").is_file(), "补上的目录里真有界面"
+    assert cfg["engines"]["helmopc"]["api_key"] == "sk-keep-me" and cfg["quantman"]["finhack_server"].endswith("6001")
+    assert bootstrap.ensure_required_keys(root) == [], "第二次没有东西可补"
+    assert init(root, skip_finhack=True).config_note == "", "幂等：补过一次就不再动"
+
+
+def test_init_writes_explicit_flags_into_an_existing_config(tmp_path, monkeypatch):
+    """先 init、补装 finhack 后再 `init --finhack-bin …`：此前报「已存在，未改动」、doctor 照旧找不到 finhack。
+    现在显式给了的参数写进已有配置并说明改了什么；没给的键（模型端点、private_dirs）不动。"""
+    monkeypatch.setattr(bootstrap, "web_dist", lambda: None)
+    root = tmp_path / "home"
+    root.mkdir()
+    (root / CONFIG_NAME).write_text(DOC_EXAMPLE + "  finhack_bin: \"\"\n  panel: \"\"\n  private_dirs: ['/keep']\n", encoding="utf-8")
+    fake = tmp_path / "finhack"
+    fake.write_text("#!/bin/sh\necho 'finhack 9.9.9'\n", encoding="utf-8")
+    fake.chmod(0o755)
+    market = tmp_path / "market"
+    market.mkdir()
+    panel = tmp_path / "panel.parquet"
+    panel.write_bytes(b"PAR1")
+    rep = init(root, finhack_bin=str(fake), finhack_server="http://127.0.0.1:5555", market_src=market, panel=panel,
+               skip_finhack=True)
+    assert rep.config_written is True and "quantman.finhack_bin" in rep.config_note, rep.config_note
+    qm = bootstrap.load_config_strict(root)["quantman"]
+    assert qm["finhack_bin"] == str(fake) and qm["finhack_server"] == "http://127.0.0.1:5555"
+    assert qm["finhack_market_readonly"] == str(market)
+    assert Path(qm["panel"]).is_file(), "面板写的是数据根里的挂接点"
+    assert qm["private_dirs"] == ["/keep"], "没给的键不动"
+    assert bootstrap.load_config_strict(root)["engines"]["helmopc"]["api_key"] == "sk-keep-me"
+    assert resolve_finhack_bin(root=root) == str(fake), "之后不带参数也认得"
+    # 再跑一次、什么都不给：不改动
+    assert init(root, skip_finhack=True).config_written is False
+
+
+def test_init_leaves_a_broken_config_alone_and_says_which_line(tmp_path, monkeypatch):
+    monkeypatch.setattr(bootstrap, "web_dist", lambda: None)
+    root = tmp_path / "home"
+    root.mkdir()
+    text = DOC_EXAMPLE + "  endpoints:\n    - {name: x}\n    task_timeout_s: 123\n"
+    (root / CONFIG_NAME).write_text(text, encoding="utf-8")
+    rep = init(root, skip_finhack=True)
+    assert rep.config_broken is True and rep.config_written is False
+    assert any("第 " in w and " 行" in w for w in rep.warnings), rep.warnings
+    assert (root / CONFIG_NAME).read_text(encoding="utf-8") == text, "坏文件原样留着，不往上叠"
+
+
+def test_init_writes_the_detected_finhack_path_not_an_empty_string(tmp_path, monkeypatch):
+    """文档说 finhack_bin「init 时探测」：此前写进文件的是空串。探测到（环境变量 / 候选 / PATH）就写路径；没有才留空。"""
+    from quantman import doctor
+
+    monkeypatch.setattr(bootstrap, "web_dist", lambda: None)
+    monkeypatch.delenv(doctor.FINHACK_BIN_ENV, raising=False)
+    monkeypatch.setattr(doctor, "FINHACK_BIN_CANDIDATES", ())
+    monkeypatch.setattr(doctor.shutil, "which", lambda name: None)
+    root = tmp_path / "home"
+    init(root, skip_finhack=True)
+    assert bootstrap.load_config_strict(root)["quantman"]["finhack_bin"] == "", "探测不到：留空 = 用时再探测"
+    fake = tmp_path / "finhack"
+    fake.write_text("#!/bin/sh\necho 'finhack 9.9.9'\n", encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv(doctor.FINHACK_BIN_ENV, str(fake))
+    root2 = tmp_path / "home2"
+    init(root2, skip_finhack=True)
+    assert bootstrap.load_config_strict(root2)["quantman"]["finhack_bin"] == str(fake)
+
+
+# ---------------------------------------------------------------- 2026-12-22 文档逐项验证（D13 组）：init / serve 的三处残留
+# （serve 的 401 用例写在本文件：派单只开放了这几个用例文件的改动；逻辑在 quantman/server.py）
+
+def test_generated_config_header_says_which_keys_need_a_restart(tmp_path, monkeypatch):
+    """init 写出的 config.yaml 第 1 行不再笼统写「编辑后重启生效」：模型端点与端点池手改立即生效，其余键改后重启
+    （与 docs/configuration.md「配置从哪儿来」同一口径；2026-12-22 文档验证 D13-N2）。"""
+    for key in ("QUANTMAN_MARKET", "QUANTMAN_PANEL", "QUANTMAN_HOME"):
+        monkeypatch.delenv(key, raising=False)
+    root = tmp_path / "home"
+    init(root, skip_finhack=True)
+    first = (root / CONFIG_NAME).read_text(encoding="utf-8").splitlines()[0]
+    assert "编辑后重启生效" not in first, first
+    for needle in ("engines.helmopc", "engines.endpoints", "立即生效", "重启"):
+        assert needle in first, (needle, first)
+
+
+def test_init_does_not_report_a_project_the_binary_never_created(tmp_path):
+    """``--finhack-bin`` 指向不是 finhack 的可执行文件：它的 ``--version`` 像版本号、对 ``project create`` 也回退出码 0，
+    但没建出 .proj——init 此前照样回「finhack 项目 created」并把这个路径写进配置，随后透传却报「不是 finhack 项目：先执行
+    quantman init」（2026-12-22 文档验证 D13-N5）。现在：如实报 failed、路径不落进配置、退出码 1。"""
+    root = tmp_path / "home"
+
+    def echo_bin(cmd, timeout=None, cwd=None):
+        return 0, "finhack 0.0.3.dev2"
+
+    rep = init(root, finhack_bin="/tmp/fake-finhack", runner=echo_bin)
+    assert rep.finhack_project.startswith("failed") and ".proj" in rep.finhack_project, rep.finhack_project
+    assert "不是 finhack" in rep.finhack_project and "docs/finhack-environment.md" in rep.finhack_project
+    assert "没写进配置" in rep.finhack_project
+    assert "created" not in rep.finhack_project
+    assert any(w.startswith("failed") for w in rep.warnings), rep.warnings
+    assert rep.finhack_refused is True, "init 以退出码 1 说明（见 test_init_exits_non_zero_when_the_finhack_bin_is_refused）"
+    assert bootstrap.load_config_strict(root)["quantman"]["finhack_bin"] == "", "建不出项目的路径不写进配置"
+    assert not (root / "finhack_project").exists(), "没有建出项目就别留下半成品目录"
+
+
+def _true_like(tmp_path: Path) -> Path:
+    """`/bin/true` 一类的可执行文件：退出码 0，打印的不是 finhack 的版本号。"""
+    fake = tmp_path / "true-like"
+    fake.write_text("#!/bin/sh\necho 'true (GNU coreutils) 9.7'\n", encoding="utf-8")
+    fake.chmod(0o755)
+    return fake
+
+
+def test_init_refuses_a_finhack_bin_that_is_not_finhack(tmp_path, monkeypatch):
+    """``--finhack-bin`` / 环境变量指向的不是 finhack：与 doctor 同一口径点明「--version 的输出不像 finhack 的版本号」，
+    路径不写进配置、不建项目；配置里留着同一条路径（修之前写进去的）不替用户删、但说清楚；这时给的行情目录也不写
+    （挂不进任何项目，2026-12-22 文档验证 D13-N5、D1-8 残留）。"""
+    from quantman import doctor
+
+    fake = _true_like(tmp_path)
+    seen: list[list[str]] = []
+
+    def runner(cmd, timeout=None, cwd=None):
+        seen.append(list(cmd))
+        return 0, "true (GNU coreutils) 9.7"
+
+    monkeypatch.setattr(bootstrap, "resolve_finhack_bin", lambda explicit=None: None)
+    root = tmp_path / "home"
+    init(root, skip_finhack=True)           # 先有一份配置（finhack_bin 留空）：显式参数对「已有的配置」走的是定点改写那一条路
+    assert bootstrap.load_config_strict(root)["quantman"]["finhack_bin"] == ""
+    rep = init(root, finhack_bin=str(fake), runner=runner)
+    assert rep.finhack_refused and rep.finhack_project.startswith("failed"), rep.finhack_project
+    assert f"{fake} --version 的输出不像 finhack 的版本号：true (GNU coreutils) 9.7" in rep.finhack_project
+    assert "docs/finhack-environment.md" in rep.finhack_project and "created" not in rep.finhack_project
+    assert bootstrap.load_config_strict(root)["quantman"]["finhack_bin"] == "", "被拒的显式参数不写进已有的配置"
+    assert seen == [[str(fake), "--version"]], "没有拿它去建项目"
+    assert not (root / "finhack_project").exists()
+    # 配置里已留着同一条路径：不替用户删，原样留着并在说明里点出来
+    cfg_file = root / CONFIG_NAME
+    cfg_file.write_text(cfg_file.read_text(encoding="utf-8").replace('finhack_bin: ""', f'finhack_bin: "{fake}"'),
+                        encoding="utf-8")
+    rep2 = init(root, finhack_bin=str(fake), runner=runner)
+    assert rep2.finhack_refused and "没替你删" in rep2.finhack_project, rep2.finhack_project
+    assert bootstrap.load_config_strict(root)["quantman"]["finhack_bin"] == str(fake)
+    # 环境变量指向它（没有显式参数）、同时给了行情目录：行情目录同样不写进配置
+    for key in ("QUANTMAN_MARKET", "QUANTMAN_PANEL", "QUANTMAN_HOME"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv(doctor.FINHACK_BIN_ENV, str(fake))
+    monkeypatch.setattr(bootstrap, "resolve_finhack_bin", doctor.resolve_finhack_bin)   # 真解析：环境变量最先被读到
+    src = tmp_path / "market_src"
+    (src / "cn_index" / "1d").mkdir(parents=True)
+    root2 = tmp_path / "home2"
+    rep3 = init(root2, market_src=src, runner=runner)
+    qm = bootstrap.load_config_strict(root2)["quantman"]
+    assert rep3.finhack_refused and qm["finhack_bin"] == "" and qm["finhack_market_readonly"] == "", qm
+    assert any("指向的不是 finhack" in w and "finhack_market_readonly" in w for w in rep3.warnings), rep3.warnings
+
+
+def test_init_exits_non_zero_when_the_finhack_bin_is_refused(tmp_path, capsys):
+    """命令行：被拒绝的 ``--finhack-bin`` 让 init 以退出码 1 结束（doctor 对同一情形判 ✗、退出码也是 1），
+    不再 rc=0 像没事一样；指向真 finhack 的照旧 rc=0、路径写进配置。"""
+    from quantman import cli
+
+    fake = _true_like(tmp_path)
+    home = tmp_path / "home"
+    assert cli.main(["init", "--home", str(home), "--finhack-bin", str(fake)]) == 1
+    out = capsys.readouterr().out
+    assert "不是可用的 finhack" in out and "--version 的输出不像 finhack 的版本号" in out, out
+    good = tmp_path / "finhack"
+    good.write_text('#!/bin/sh\ncase "$1" in --version) echo \'finhack 9.9.9\';; *) mkdir -p "$4"; touch "$4/.proj";; esac\n',
+                    encoding="utf-8")
+    good.chmod(0o755)
+    assert cli.main(["init", "--home", str(home), "--finhack-bin", str(good)]) == 0, capsys.readouterr().out
+    assert bootstrap.load_config_strict(home)["quantman"]["finhack_bin"] == str(good)
+    assert (home / "finhack_project" / ".proj").is_file()
+
+
+def test_init_without_finhack_does_not_write_the_market_dir_into_config(tmp_path, monkeypatch):
+    """没装 finhack：行情目录挂不进任何项目，配置里也不写 finhack_market_readonly，并说明原因——此前照样写进去、
+    同时说「finhack 项目 skipped」（2026-12-22 文档验证 D1-8 残留）。装好 finhack 后同一条命令照旧写。"""
+    for key in ("QUANTMAN_MARKET", "QUANTMAN_PANEL", "QUANTMAN_HOME"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(bootstrap, "resolve_finhack_bin", lambda explicit=None: None)
+    src = tmp_path / "market_src"
+    (src / "cn_index" / "1d").mkdir(parents=True)
+    root = tmp_path / "home"
+    rep = init(root, market_src=src)
+    text = (root / CONFIG_NAME).read_text(encoding="utf-8")
+    assert 'finhack_market_readonly: ""' in text and str(src) not in text, text[-600:]
+    assert rep.finhack_project.startswith("skipped")
+    assert any("finhack_market_readonly" in w and str(src) in w and "quantman init --finhack-market" in w
+               for w in rep.warnings), rep.warnings
+    assert not (root / "finhack_project").exists()
+    # 找得到 finhack（哪怕 --skip-finhack 不建项目）：照旧写进配置（--version 过得了关才会写——见 _finhack_runner）
+    root2 = tmp_path / "home2"
+    monkeypatch.setattr(bootstrap, "resolve_finhack_bin", lambda explicit=None: "/fake/finhack")
+    init(root2, skip_finhack=True, market_src=src, runner=_finhack_runner)
+    assert str(src) in (root2 / CONFIG_NAME).read_text(encoding="utf-8")
+    # 已 init 过的数据根、配置里留着上次的行情目录：这次没装 finhack，只说明没写，不替用户删已有的值
+    monkeypatch.setattr(bootstrap, "resolve_finhack_bin", lambda explicit=None: None)
+    rep2 = init(root2, market_src=src)
+    assert str(src) in (root2 / CONFIG_NAME).read_text(encoding="utf-8")
+    assert any("finhack_market_readonly" in w for w in rep2.warnings), rep2.warnings
+
+
+def _http_scope(path="/api/qm/health", ip="10.0.0.8"):
+    return {"type": "http", "path": path, "headers": [], "client": (ip, 40000), "query_string": b"", "method": "GET"}
+
+
+class _FakeAuth:
+    def __init__(self, grace, authed=False):
+        self.grace, self.authed = grace, authed
+
+    def grace_active(self):
+        return self.grace
+
+    def authenticated(self, scope):
+        return self.authed
+
+
+async def _noop_receive():
+    return {"type": "http.request", "body": b"", "more_body": False}
+
+
+def _call(wrapper, scope):
+    import asyncio
+    import json as _json
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(wrapper(scope, _noop_receive, send))
+    status = next((m["status"] for m in sent if m["type"] == "http.response.start"), 0)
+    body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    return status, (_json.loads(body) if body else {})
+
+
+def test_own_server_token_gives_a_hint_on_remote_401_even_without_grace():
+    """config.yaml 里自己配了 server.token：上游没有宽限期、对谁都要令牌，它的 401 正文只有 {"error": "unauthorized"}——
+    文档却说 401 提示写明用的是这一枚（2026-12-22 文档验证 D13-N3）。serve 给外层的策略：自己配了令牌时，非回环来源的
+    匿名请求由 QuantMan 这层直接回 401 并带提示（状态码不变，只多一句下一步）。"""
+    from quantman import server as srv
+
+    hint, enforce = srv.remote_token_policy({"server": {"token": "my-own-token"}}, Path("/nope/var/server_token"))
+    assert enforce and "server.token" in hint and "/nope" not in hint, hint
+    hint2, enforce2 = srv.remote_token_policy({"server": {}}, Path("/data/root/var/server_token"))
+    assert not enforce2 and "/data/root/var/server_token" in hint2 and "server.token" not in hint2, hint2
+    inner_calls = []
+
+    class _Inner:
+        async def __call__(self, scope, receive, send):
+            inner_calls.append(scope["path"])
+
+    wrapper = srv.TokenForRemote(_Inner(), _FakeAuth(grace=False), hint=hint, enforce=enforce)
+    status, body = _call(wrapper, _http_scope())
+    assert status == 401 and body.get("error") == "unauthorized" and "server.token" in body.get("hint", ""), body
+    assert inner_calls == []
+    # 回环来源、带了有效令牌：不归这层管，照旧交给上游
+    assert _call(wrapper, _http_scope(ip="127.0.0.1"))[0] == 0
+    authed = srv.TokenForRemote(_Inner(), _FakeAuth(grace=False, authed=True), hint=hint, enforce=True)
+    assert _call(authed, _http_scope())[0] == 0
+    assert inner_calls == ["/api/qm/health", "/api/qm/health"]
+    # 没配 server.token、宽限也结束了：保持原样（上游自己要令牌），不因为新参数多拦
+    assert _call(srv.TokenForRemote(_Inner(), _FakeAuth(grace=False)), _http_scope())[0] == 0
+    assert len(inner_calls) == 3

@@ -83,7 +83,10 @@ def metrics(rets, periods_per_year: int | None = None, rf: float = 0.0) -> dict:
     downside = r[ex < 0]
     sd_down = _sd(downside)
     sortino = float(ex.mean() * ppy / (sd_down * math.sqrt(ppy))) if sd_down > 0 else None
-    dd = nav / nav.cummax() - 1.0
+    # 回撤的历史峰值含起点净值 1.0（empyrical / quantstats 同口径）：cummax 不含起点时，序列开头的亏损不算回撤——
+    # 样本外首期 −30% 的回测此前报 −1%（2026-12-22 净室复查 D12-01；performance stats 先修了，这里下沉到 metrics，
+    # backtest / nested_cv / optimize 的 in_sample 与卡玛一起跟着对）
+    dd = nav / nav.cummax().clip(lower=1.0) - 1.0
     mdd = float(dd.min())
     var95 = float(-np.percentile(r, 5))
     # CVaR：95% 分位以外的平均损失。全为正收益时 5% 分位是正的、VaR 为负（= 该置信度下没有损失），
@@ -190,8 +193,26 @@ def optimize(cov: np.ndarray, mu: np.ndarray | None, method: str, *, lb: float =
         return w, "最大夏普" if method == "max_sharpe" else "最大分散化"
     if method == "black_litterman":
         if not bl:
-            raise LabError("black_litterman 需要 bl: {P, Q, tau, omega, w_mkt, delta}")
+            raise LabError(
+                "black_litterman 只给 method 不够：还要另给观点 bl: {P, Q}——P 是观点矩阵（k 行 n 列，每行一个观点对各资产的暴露；"
+                "只有一个观点时可以直接写成 n 个数的一维），"
+                "Q 是每个观点的预期收益（k 个数，逐期小数；按年化给就加 \"q_annual\": true）。tau / omega / w_mkt / delta 可省"
+                "（缺省 0.05 / diag(P·τΣ·Pᵀ) / 等权 / 2.5）。"
+                "例：\"bl\": {\"P\": [[1, -1]], \"Q\": [0.002], \"q_annual\": true}")
         bl = dict(bl)
+        gone = [k for k in ("P", "Q") if bl.get(k) is None]
+        if gone:
+            raise LabError(f"black_litterman 的观点缺 {gone}：P 是 k×{n} 的观点矩阵（{n} 只资产），Q 是 k 个观点的预期收益")
+        P_ = np.asarray(bl["P"], dtype=float)
+        Q_ = np.asarray(bl["Q"], dtype=float).ravel()
+        if P_.ndim == 1 and len(P_) == n and len(Q_) == 1:
+            # 只有一个观点时 P 写成一维（n 个数）是顺手的写法：当成 1×n。长度不对或 Q 不止一个数仍按形状不对报错
+            P_ = P_[None, :]
+            bl["P"] = P_.tolist()
+        if P_.ndim != 2 or P_.shape[1] != n or len(Q_) != P_.shape[0]:
+            hint = "；P 写成一维时只当一个观点用（n 个数、Q 一个数）" if np.ndim(bl["P"]) == 1 else ""
+            raise LabError(f"black_litterman 的观点形状不对：P 须是 k×{n}（k 个观点、{n} 只资产），Q 须是 k 个数；"
+                           f"现有 P {list(P_.shape)}、Q {list(np.shape(bl['Q']))}{hint}")
         if bl.pop("q_annual", False):  # 观点按年化小数给：换成逐期
             bl["Q"] = (np.asarray(bl["Q"], dtype=float) / periods_per_year).tolist()
         mu_post = black_litterman(cov, periods_per_year, **bl)
@@ -249,10 +270,8 @@ def hrp_weights(corr: np.ndarray, vol: np.ndarray) -> np.ndarray:
 def black_litterman(cov: np.ndarray, periods_per_year: int, *, P: list, Q: list, tau: float = 0.05,
                     omega: list | None = None, w_mkt: list | None = None, delta: float = 2.5) -> np.ndarray:
     """BL 后验期望收益（逐期）。先验：δΣw_mkt；观点：P μ = Q + ε，Ω 缺省取 diag(P τΣ P')。"""
-    P_, Q_ = np.asarray(P, dtype=float), np.asarray(Q, dtype=float)
-    if Q_.ndim == 1:
-        Q_ = Q_[:, None]
-    Q_ = Q_[:, 0]
+    # Q 写成一个数、一行或一列都拉平成 k 个数（此前标量 Q 在这里 IndexError：`Q_[:, 0]` 对 0 维数组取不了）
+    P_, Q_ = np.asarray(P, dtype=float), np.asarray(Q, dtype=float).ravel()
     if w_mkt is None:
         w_mkt = np.full(len(cov), 1.0 / len(cov))
     w_ = np.asarray(w_mkt, dtype=float)
@@ -332,8 +351,9 @@ def _cdar_of(R: np.ndarray, w: np.ndarray, beta: float) -> float:
 
 
 def _max_drawdown_of(R: np.ndarray, w: np.ndarray) -> float:
+    """复利净值的最大回撤，历史峰值含起点净值 1.0（与 ``metrics`` 同口径）。"""
     nav = np.cumprod(1.0 + R @ w)
-    return float((nav / np.maximum.accumulate(nav) - 1.0).min())
+    return float((nav / np.maximum.accumulate(np.maximum(nav, 1.0)) - 1.0).min())
 
 
 def cvar_weights(R: np.ndarray, lb: float = 0.0, ub: float = 1.0, beta: float = 0.95) -> tuple[np.ndarray, str]:
@@ -684,6 +704,23 @@ def _returns_matrix(params: dict, cwd: Path) -> tuple[pd.DataFrame, int, float]:
     return w, ppy, rf
 
 
+def _stats_of_weights(wts: np.ndarray, cov: np.ndarray, mu: np.ndarray | None, names: list[str], ppy: int, rf: float) -> dict:
+    """按**给定的一组权重**算期望收益 / 夏普 / 波动 / 风险贡献 / 分散比。
+
+    为什么单独拆出来：`optimize` 带 `max_assets` 时权重会在选完子集后重解，这组数必须跟着最终权重走——
+    2026-12-22 按文档逐项验证时查出这里写的是无约束解的数（单资产组合的风险贡献却是两只资产分摊、分散比 1.27）。
+    """
+    var = wts @ cov @ wts
+    out = {"port_vol_annual": float(math.sqrt(max(var, 0.0) * ppy)),
+           "risk_contributions": {n: round(float(x), 4) for n, x in
+                                  zip(names, wts * (cov @ wts) / max(var, 1e-18), strict=True)},
+           "diversification_ratio": float(np.sqrt(np.diag(cov)) @ wts / math.sqrt(max(var, 1e-18)))}
+    if mu is not None:
+        out["expected_return_annual"] = float(mu @ wts * ppy)
+        out["expected_sharpe"] = float((mu @ wts - rf / ppy) / math.sqrt(max(var, 1e-18)) * math.sqrt(ppy))
+    return out
+
+
 def optimize_action(params: dict, cwd: Path) -> dict:
     method = str(params.get("method") or "equal")
     if params.get("cov") is not None:  # 直接给协方差与均值（不读文件）
@@ -707,25 +744,19 @@ def optimize_action(params: dict, cwd: Path) -> dict:
                              lb=float(params.get("lb") or 0.0), ub=float(params.get("ub") or 1.0), rf=rf, ppy=ppy,
                              risk_aversion=float(params.get("risk_aversion") or 5.0), bl=params.get("bl"),
                              beta=float(params.get("beta") or 0.95), kappa=float(params.get("kappa") or 1.0))
-    out = {"method": method, "solver": note, "weights": {n: round(float(x), 6) for n, x in zip(names, wts, strict=True)},
-           "sum": float(wts.sum()), "constraints": {"lb": params.get("lb") or 0.0, "ub": params.get("ub") or 1.0},
-           "port_vol_annual": float(math.sqrt(max(wts @ cov @ wts, 0.0) * ppy)),
-           "risk_contributions": {n: round(float(x), 4) for n, x in
-                                  zip(names, wts * (cov @ wts) / max(wts @ cov @ wts, 1e-18), strict=True)},
-           "diversification_ratio": float(np.sqrt(np.diag(cov)) @ wts / math.sqrt(max(wts @ cov @ wts, 1e-18)))}
-    if mu is not None:
-        out["expected_return_annual"] = float(mu @ wts * ppy)
-        out["expected_sharpe"] = float((mu @ wts - rf / ppy) / math.sqrt(max(wts @ cov @ wts, 1e-18)) * math.sqrt(ppy))
-    out.update(info)
-    if params.get("max_assets"):
+    if params.get("max_assets"):  # 先定最终权重，再按它算指标：两组数必须是同一个组合
         wts, card = cardinality_weights(int(params["max_assets"]), method, cov=cov, mu=mu,
                                         R=hist.to_numpy(dtype=float) if hist is not None else None, rf=rf, ppy=ppy,
                                         risk_aversion=float(params.get("risk_aversion") or 5.0),
                                         beta=float(params.get("beta") or 0.95),
                                         lb=float(params.get("lb") or 0.0), ub=float(params.get("ub") or 1.0))
-        out["weights"] = {n: round(float(x), 6) for n, x in zip(names, wts, strict=True)}
-        out["solver"] += f"；持仓只数约束：{card['selection']}"
-        out["cardinality"] = card
+        note += f"；持仓只数约束：{card['selection']}"
+        info = {**info, "cardinality": {**card, "metrics_basis": "expected_* / port_vol_annual / risk_contributions / "
+                                                                 "diversification_ratio 按约束后的最终权重计算"}}
+    out = {"method": method, "solver": note, "weights": {n: round(float(x), 6) for n, x in zip(names, wts, strict=True)},
+           "sum": float(wts.sum()), "constraints": {"lb": params.get("lb") or 0.0, "ub": params.get("ub") or 1.0},
+           **_stats_of_weights(wts, cov, mu, names, ppy, rf)}
+    out.update(info)
     if hist is not None:
         R = hist.to_numpy(dtype=float)
         beta = float(params.get("beta") or 0.95)

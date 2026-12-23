@@ -128,7 +128,10 @@ def data_jobs_list() -> dict[str, Any]:
 
 @router.post("/data-jobs")
 def data_jobs_add(body: JobBody) -> dict[str, Any]:
-    """新建下载任务。字段白名单；令牌不进任务文件（tushare 的令牌放数据根 config.yaml 或环境变量）。"""
+    """新建下载任务：`id` 必填（小写字母、数字、连字符），缺了 400；PATCH 里带了 `id` 也忽略（id 不动）。
+    最小可用示例 `{"id":"idx","source":"open","market":"cn_index","codes":["000300.SH"],"start":"2024-01-01","cadence":"daily","at":"18:30"}`
+    （开源日线要给 `market` 与 `start`；`cadence` 不是 manual 时要给 `at`）。字段白名单；令牌不进任务文件
+    （tushare 的令牌放数据根 config.yaml 或环境变量）。"""
     from . import datajobs
 
     if not body.id:
@@ -190,9 +193,12 @@ def data_jobs_run(job_id: str, body: JobRunBody) -> dict[str, Any]:
 
 @router.get("/data-jobs/{job_id}/history")
 def data_jobs_history(job_id: str, limit: int = 30) -> dict[str, Any]:
-    """一个下载任务最近的运行记录（新的在前）：结论、行数、逐代码的错误、触发方式。"""
+    """一个下载任务最近的运行记录（新的在前）：结论、行数、逐代码的错误、触发方式。没有这个下载任务回 404——
+    与「有这个任务、还没跑过」的 200 + 空列表分开（此前两者都是 200 + 空列表，客户端分不出任务在不在，2026-12-22 文档验证 D14-06）。"""
     from . import datajobs
 
+    if not datajobs._job_path(None, job_id).is_file():      # 只看任务文件在不在：文件写坏了照旧给它的运行记录
+        raise HTTPException(status_code=404, detail=f"没有这个下载任务：{job_id}")
     return {"history": datajobs.history(None, job_id, limit=max(1, min(limit, 200)))}
 
 
@@ -230,7 +236,7 @@ def files_trash() -> dict[str, Any]:
 @router.get("/file")
 def file_get(area: str, path: str, download: int = 0) -> Any:
     """下载（或内联打开）白名单里的一个文件：`area` 取 research / sessions / data / tasks，`path` 取自 files。
-    `download=1` 强制按附件下载。配置与密钥、隐藏文件、符号链接、系统目录一律 404。"""
+    `download=1` 强制按附件下载。配置与密钥、隐藏文件、符号链接、系统目录一律 404；超过 512 KB 的文件 413（请用命令行取）。"""
     from . import fileindex
     from .research_files import content_type
 
@@ -239,7 +245,7 @@ def file_get(area: str, path: str, download: int = 0) -> Any:
     except fileindex.FileError as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
     if target.stat().st_size > MAX_BODY_BYTES:
-        raise HTTPException(status_code=413, detail=f"文件太大（超过 {MAX_BODY_BYTES // 1024 // 1024} MB）：请用命令行取")
+        raise HTTPException(status_code=413, detail=f"文件太大（超过 {MAX_BODY_BYTES // 1024} KB）：请用命令行取")   # 512 KB；此前整除成「0 MB」
     quoted = target.name.replace('"', "")
     headers = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox"}
     if download:

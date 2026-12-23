@@ -296,7 +296,8 @@ def test_ewma_recursion_and_evaluation(garch_csv):
     perfect = pd.DataFrame({"realized": np.linspace(1e-5, 4e-5, 300), "forecast": np.linspace(1e-5, 4e-5, 300) * 1.0})
     perfect.to_csv(garch_csv.parent / "ev.csv", index=False)
     ev = V.run({"action": "evaluate", "file": "ev.csv", "realized": "realized", "forecasts": ["forecast"]}, garch_csv.parent)
-    assert ev["by_forecast"]["forecast"]["mz_slope"] == pytest.approx(1.0, abs=1e-6) and ev["by_forecast"]["forecast"]["qlike"] < 0
+    assert ev["by_forecast"]["forecast"]["mz_slope"] == pytest.approx(1.0, abs=1e-6)
+    assert ev["by_forecast"]["forecast"]["qlike"] == pytest.approx(0.0, abs=1e-12), "完美预测的 QLIKE 取到最小值 0"
 
 
 def test_har_and_garch_estimate_persistence(garch_csv):
@@ -322,3 +323,107 @@ def test_volatility_targeting_cuts_realized_vol(garch_csv):
         V.run({"action": "target_vol", "file": str(garch_csv), "target": 11}, cwd)
     with pytest.raises(LabError, match="收益序列太短"):
         P.metrics([0.01], 252)
+
+
+# ------------------------------------------------------------------ 2026-12-22 净室复查：区间估计、收益列、QLIKE
+def _range_vol_reference(o, h, lo, c, w):
+    """独立实现：按文献原式逐日算、再用显式循环滚动（不经过 quantman.lab.volatility）——Parkinson (1980)、
+    Garman–Klass (1980)、Rogers–Satchell (1991)、Yang–Zhang (2000)；返回逐日方差（年化前）。"""
+    n = len(c)
+    k = 0.34 / (1.34 + (w + 1) / (w - 1))
+    on, oc = np.r_[np.nan, np.log(o[1:] / c[:-1])], np.log(c / o)
+    day = {"rv_parkinson": np.log(h / lo) ** 2 / (4 * math.log(2)),
+           "rv_gk": 0.5 * np.log(h / lo) ** 2 - (2 * math.log(2) - 1) * oc ** 2,
+           "rv_rs": np.log(h / o) * np.log(h / c) + np.log(lo / o) * np.log(lo / c)}
+    out = {name: np.full(n, np.nan) for name in ("rv_cc", *day, "rv_yz")}
+    for t in range(n):
+        if t >= w:
+            out["rv_cc"][t] = np.var(np.diff(np.log(c[t - w:t + 1])), ddof=1)
+            out["rv_yz"][t] = (np.var(on[t - w + 1:t + 1], ddof=1) + k * np.var(oc[t - w + 1:t + 1], ddof=1)
+                               + (1 - k) * np.mean(day["rv_rs"][t - w + 1:t + 1]))
+        if t >= w - 1:
+            for name in day:
+                out[name][t] = np.mean(day[name][t - w + 1:t + 1])
+    return out
+
+
+def test_realized_range_estimators_match_the_papers_row_by_row(tmp_path, monkeypatch):
+    """RS / GK / YZ 此前不是文献公式（RS 写成「开收盘 × 隔夜」：过半窗口 NaN、只有 Parkinson 的 1/4）。"""
+    monkeypatch.chdir(tmp_path)
+    rng = np.random.default_rng(5)
+    n, w, steps = 400, 21, 24
+    # 合成日线：日内是 24 步的几何布朗运动（每步 1% / √24），从开盘价走出当天的开高低收；隔夜跳空 0.4%
+    path = np.exp(np.cumsum(rng.normal(0.0, 0.01 / math.sqrt(steps), (n, steps)), axis=1))  # 当日路径 / 开盘价
+    gap = rng.normal(0, 0.004, n)
+    o = np.empty(n)
+    o[0] = 100.0
+    for t in range(1, n):
+        o[t] = o[t - 1] * path[t - 1, -1] * math.exp(gap[t])
+    c = o * path[:, -1]
+    h = o * np.maximum(1.0, path.max(axis=1))   # 最高价不低于开盘价
+    lo = o * np.minimum(1.0, path.min(axis=1))  # 最低价不高于开盘价
+    pd.DataFrame({"date": pd.bdate_range("2020-01-01", periods=n), "open": o, "high": h, "low": lo, "close": c}
+                 ).to_csv("ohlc.csv", index=False)
+    rec = V.run({"action": "realized", "file": "ohlc.csv", "window": w, "out": "rv.csv"}, tmp_path)
+    ref = _range_vol_reference(o, h, lo, c, w)
+    got = pd.read_csv("rv.csv")
+    for name, series in ref.items():
+        expect = np.sqrt(series) * math.sqrt(252)
+        ok = ~np.isnan(expect)
+        assert ok.sum() >= n - w, name
+        # 同一个公式的两份实现：只差浮点舍入（1e-9 相对）；独立实现逐日非负，所以工具的输出也不该有 NaN 窗口
+        assert np.allclose(got[name].to_numpy()[ok], expect[ok], rtol=1e-9, atol=0), name
+        assert np.isnan(got[name].to_numpy()[~ok]).all(), name
+    assert "negative_rows" not in rec and rec["rows"] == n - w + 1
+    assert "ln(H/O)·ln(H/C) + ln(L/O)·ln(L/C)" in rec["estimators"]["rv_rs"], "公式写回输出"
+    # 量级：高低价三种估计只看日内路径（真值 1% → 年化 15.9%），收盘对收盘与 Yang–Zhang 含隔夜跳空（17.1%）。
+    # 400 天的抽样误差约一成，取 ±25%——旧实现的 RS 均值只有 Parkinson 的 1/4，差一个量级
+    for name, s in rec["summary"].items():
+        true = math.sqrt(0.004 ** 2 + 0.01 ** 2) if name in ("rv_cc", "rv_yz") else 0.01
+        assert 0.75 * true * math.sqrt(252) < s["mean"] < 1.25 * true * math.sqrt(252), (name, s["mean"])
+
+
+def test_har_only_reads_the_ret_column_and_says_which_one(garch_csv):
+    """HAR 此前把第一个非日期数值列当收益：喂价格列输出「年化波动率 24065」也不报错。"""
+    cwd = garch_csv.parent
+    px = pd.read_csv(garch_csv).sort_values("date")
+    px["open"], px["high"], px["low"], px["volume"] = px["close"] * 0.99, px["close"] * 1.01, px["close"] * 0.98, 1000
+    px[["date", "open", "high", "low", "close", "volume", "ret"]].to_csv(cwd / "ohlc.csv", index=False)  # ret 在最后
+    h = V.run({"action": "har", "file": "ohlc.csv"}, cwd)
+    assert h["returns_column"] == "ret" and 0.15 < h["next_period_vol_annual"] < 0.45
+    px[["date", "open", "high", "low", "close", "volume"]].to_csv(cwd / "prices.csv", index=False)
+    for action in ("har", "ewma", "garch", "target_vol"):
+        with pytest.raises(LabError, match="缺少 ret 列"):
+            V.run({"action": action, "file": "prices.csv", "target": 0.1}, cwd)
+    px[["date", "close", "ret"]].rename(columns={"ret": "r1"}).to_csv(cwd / "renamed.csv", index=False)
+    with pytest.raises(LabError, match="缺少 ret 列"):
+        V.run({"action": "har", "file": "renamed.csv"}, cwd)
+    h2 = V.run({"action": "har", "file": "renamed.csv", "column": "r1"}, cwd)
+    assert h2["returns_column"] == "r1" and h2["next_period_vol_annual"] == pytest.approx(h["next_period_vol_annual"])
+    with pytest.raises(LabError, match="没有列 'nope'"):
+        V.run({"action": "har", "file": "renamed.csv", "column": "nope"}, cwd)
+
+
+def test_qlike_is_the_standard_definition(garch_csv):
+    """QLIKE = 均值(r²/f − ln(r²/f) − 1)；此前少了 −ln(r²) − 1，报出来的水平不是 QLIKE。"""
+    cwd = garch_csv.parent
+    rng = np.random.default_rng(3)
+    r2 = np.sqrt(rng.chisquare(1, 600)) * 0.01 ** 2
+    f = np.r_[r2[0], 0.94 * r2[:-1] + 0.06 * r2[1:]]   # 两个预测：一个贴近实现值、一个只有它的一半
+    pd.DataFrame({"r2": r2, "f": f, "f_half": f / 2}).to_csv(cwd / "ev2.csv", index=False)
+    ev = V.run({"action": "evaluate", "file": "ev2.csv", "realized": "r2", "forecasts": ["f", "f_half"]}, cwd)
+    q_f = np.mean(r2 / f - np.log(r2 / f) - 1.0)
+    q_h = np.mean(r2 / (f / 2) - np.log(r2 / (f / 2)) - 1.0)
+    got = ev["by_forecast"]
+    assert got["f"]["qlike"] == pytest.approx(q_f, rel=1e-12) and got["f_half"]["qlike"] == pytest.approx(q_h, rel=1e-12)
+    assert q_f < q_h and "r²/f − ln(r²/f) − 1" in got["f"]["qlike_formula"] and "r²/f − ln(r²/f) − 1" in ev["qlike_formula"]
+    # 两两 DM 用的是损失差：两边共有的 −ln(r²) − 1 抵消，数值与改动前相同
+    dm = ev["dm_pairs"]["f - f_half"]
+    d_ref = np.mean((np.log(f) + r2 / f) - (np.log(f / 2) + r2 / (f / 2)))
+    assert dm["mean_loss_diff"] == pytest.approx(d_ref, rel=1e-12) and dm["t"] < 0
+    # 已实现方差为 0 的观测上 QLIKE 是 +∞：不给数、写明原因；MSE 不受影响
+    r0 = r2.copy()
+    r0[7] = 0.0
+    pd.DataFrame({"r2": r0, "f": f}).to_csv(cwd / "ev0.csv", index=False)
+    z = V.run({"action": "evaluate", "file": "ev0.csv", "realized": "r2", "forecasts": ["f"]}, cwd)["by_forecast"]["f"]
+    assert z["qlike"] is None and "为 0" in z["qlike_note"] and z["mse"] == pytest.approx(np.mean((f - r0) ** 2), rel=1e-12)

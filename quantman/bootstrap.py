@@ -27,7 +27,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .doctor import DEFAULT_FINHACK_SERVER, _run, resolve_finhack_bin
+from .doctor import DEFAULT_FINHACK_SERVER, _run, finhack_version_problem, resolve_finhack_bin
 from .engine import ENGINE
 from .paths import (
     DEFAULT_PORT,
@@ -39,6 +39,8 @@ from .paths import (
 CONFIG_NAME = "config.yaml"
 MANIFEST_NAME = "packs.manifest.json"
 FINHACK_CREATE_TIMEOUT_S = 240.0
+# ensure_finhack_project 的状态前缀：这个可执行文件不是可用的 finhack——init 据此不把路径写进配置、行情也不挂
+NOT_FINHACK = "failed：不是可用的 finhack（装 finhack 见 docs/finhack-environment.md）："
 # 引擎守则：装进引擎数据根的 $HELMOPC_HOME/AGENT.md——引擎把它当「用户级宪法」置顶，任何角色都生效
 # （否则引擎会回落到 ~/.claude/CLAUDE.md，那是别的工具的用户宪法，与 QuantMan 无关）
 ENGINE_AGENT_SRC = Path("engine") / "AGENT.md"
@@ -70,7 +72,7 @@ PACK_SUBDIRS = {
 SKILLS_ENGINE_DIR = "engine_home/skills"
 
 CONFIG_TEMPLATE = """\
-# QuantMan 配置（`quantman init` 生成）——由 HelmOPC 控制面读取；编辑后重启生效
+# QuantMan 配置（`quantman init` 生成）——由 HelmOPC 控制面读取；手改后：模型端点 engines.helmopc.* 与端点池 engines.endpoints 立即生效（每次用的时候重读），server.* / security.* / quantman.finhack_server 要重启 quantman serve 才对服务生效（quantman 节其余键命令行与新起的研究每次都读）
 # 通用键说明见 HelmOPC 文档 docs/CONFIG.md；`quantman:` 节是 QuantMan 自己的，控制面会忽略
 server:
   host: 127.0.0.1          # 远程访问改 0.0.0.0：非回环地址强制要求 token，并把访问域名加入 extra_hosts
@@ -135,6 +137,8 @@ class InitReport:
     finhack_project: str = ""
     market_mount: str = ""
     panel_mount: str = ""
+    config_broken: bool = False      # 已有的 config.yaml 解析不了：没补没改、文件原样留着（init 以退出码 1 说明）
+    finhack_refused: bool = False    # --finhack-bin / 探测到的不是可用的 finhack：没写进配置、没建项目（init 以退出码 1 说明）
     warnings: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
@@ -246,6 +250,117 @@ def read_config(root: Path, *, whole: bool = False) -> dict:
         return data if isinstance(data, dict) else {}
     section = data.get("quantman") if isinstance(data, dict) else None
     return section if isinstance(section, dict) else {}
+
+
+class ConfigError(ValueError):
+    """config.yaml 读不了（语法坏了 / 顶层不是映射 / 缺的键补不上）。信息里带文件名、行列号与怎么办。"""
+
+
+def parse_config(text: str, path: Path) -> dict:
+    """严格解析 config.yaml 文本：语法坏了抛 :class:`ConfigError`（带行列号），顶层不是映射同样抛。
+
+    :func:`read_config` 给「配置只是锦上添花」的调用方用（坏了当没配）；**按这份配置启动服务**的地方必须走这里——
+    上游控制面自己解析失败时静默按它的缺省起（127.0.0.1:8792、上游界面），QuantMan 不能跟着它一声不吭。
+    """
+    import yaml
+
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        where = f"第 {mark.line + 1} 行第 {mark.column + 1} 列" if mark is not None else "位置不明"
+        problem = str(getattr(e, "problem", None) or e).splitlines()[0]
+        raise ConfigError(
+            f"{path} 不是合法的 YAML（{where}）：{problem}——QuantMan 不会带着读不了的配置去用上游缺省启动；"
+            "多半是手改时缩进错位，对照 `quantman init` 生成的文件修好再重试") from None
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path} 的顶层应该是「键: 值」的映射，解析出来是 {type(data).__name__}——"
+                          "按 `quantman init` 生成的格式改写")
+    return data
+
+
+def load_config_strict(root: Path) -> dict:
+    """整份读 config.yaml（严格）：读不了、语法坏了都抛 :class:`ConfigError`。"""
+    path = Path(root) / CONFIG_NAME
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as e:
+        raise ConfigError(f"{path} 读不了：{e}") from None
+    return parse_config(text, path)
+
+
+# QuantMan 必须在 config.yaml 里的键：缺了上游就按它自己的缺省走——没有 server.frontend_dist 端出上游产品的界面，
+# 没有 server.port 起在 8792（不是 QuantMan 的 8793）。init / serve 发现缺就按当前安装形态补上（2026-12-22 照文档
+# 手写最小配置起服，首页是上游 HelmOPC 界面）。
+MISSING = "缺"
+
+
+def missing_required_keys(data: dict, root: Path | None = None) -> list[tuple[str, str, str]]:
+    """QuantMan 必需而配置里没有的键 → ``[(节, 键, 为什么)]``。
+
+    ``server.port`` 缺 / 空；``server.frontend_dist`` 缺 / 空，或（``root`` 给了时）指着一个没有 ``index.html`` 的目录——
+    那和没配一样，上游会端出它自己的 api-only 界面。
+    """
+    raw = data.get("server")
+    srv = raw if isinstance(raw, dict) else {}
+    out: list[tuple[str, str, str]] = []
+    port = srv.get("port")
+    if port is None or (isinstance(port, str) and not port.strip()):
+        out.append(("server", "port", MISSING))
+    fe = str(srv.get("frontend_dist") or "").strip()
+    if not fe:
+        out.append(("server", "frontend_dist", MISSING))
+    elif root is not None and not (Path(fe).expanduser() / "index.html").is_file():
+        out.append(("server", "frontend_dist", f"指向的目录里没有界面文件（index.html）：{fe}"))
+    return out
+
+
+def _append_section(text: str, section: str, key: str, value: str, *, quote: bool) -> str:
+    """顶层 ``section:`` 节整个没有：在文件末尾补一节（只含这一个键）。"""
+    head = text if (not text or text.endswith("\n")) else text + "\n"
+    line = f'  {key}: "{value}"' if quote else f"  {key}: {value}"
+    return f"{head}{section}:\n{line}\n"
+
+
+def _apply_edits(cfg: Path, text: str, edits: dict[tuple[str, str], tuple[str, bool, str]]) -> str:
+    """把定点改动落到文本上（别的字不动），并确认写出去的还是合法 YAML、该在的键真的在。"""
+    for (sec, key), (val, quote, _note) in edits.items():
+        text, ok = set_config_key(text, sec, key, val, quote=quote)
+        if ok:
+            continue
+        flow = re.compile(r"^" + re.escape(sec) + r"\s*:\s*[\{\[]", re.MULTILINE)
+        if flow.search(text):
+            raise ConfigError(f"{cfg} 的 {sec}: 节写成了流式写法（{sec}: {{…}}），自动补不了键："
+                              f"请改成块格式（{sec}: 换行后缩进写键）再重试")
+        text = _append_section(text, sec, key, val, quote=quote)
+    still = {(s, k) for s, k, _ in missing_required_keys(parse_config(text, cfg)) if (s, k) in edits}
+    if still:
+        raise ConfigError(f"{cfg} 自动补不上 {', '.join(f'{s}.{k}' for s, k in sorted(still))}："
+                          "请手动把 server.port 与 server.frontend_dist 写成 `键: 值` 两行")
+    return text
+
+
+def ensure_required_keys(root: Path, *, port: int = DEFAULT_PORT) -> list[tuple[str, str, str]]:
+    """把 QuantMan 必需而缺着的键补进**已有**的 config.yaml，别的一个字不动。返回补了哪些 ``[(节, 键, 值)]``。
+
+    界面按当前安装形态取（:func:`resolve_frontend_dist`：有构建产物用产物，否则落占位页），端口用 QuantMan 的
+    :data:`~quantman.paths.DEFAULT_PORT`。配置语法坏了抛 :class:`ConfigError`——补不了就不补，不往坏文件上叠。
+    """
+    root = Path(root)
+    cfg = root / CONFIG_NAME
+    if not missing_required_keys(parse_config(cfg.read_text(encoding="utf-8"), cfg), root):
+        return []
+    dist = str(resolve_frontend_dist(root))
+    with config_lock(root):
+        text = cfg.read_text(encoding="utf-8")
+        missing = missing_required_keys(parse_config(text, cfg), root)      # 锁里再看一眼：别的进程可能刚补过
+        if not missing:
+            return []
+        edits = {(sec, key): (str(port) if key == "port" else dist, key != "port", "") for sec, key, _ in missing}
+        _write_atomic(cfg, _apply_edits(cfg, text, edits))
+        return [(sec, key, val) for (sec, key), (val, _quote, _note) in edits.items()]
 
 
 def private_dirs_of(root: Path) -> list[str]:
@@ -594,38 +709,67 @@ def _lock_busy_message(wait: float, where: str) -> str:
             "——文件没有改动，稍后再试")
 
 
+@dataclass
+class InitFlags:
+    """init 命令行上显式给了的参数（None = 没给）：已有的 config.yaml 也按它们定点改，没给的键一律不动。"""
+    finhack_bin: str | None = None
+    finhack_server: str | None = None
+    market_readonly: str | None = None
+    panel: str | None = None
+
+
 def ensure_config(root: Path, *, port: int = DEFAULT_PORT, finhack_bin: str | None = None,
-                  finhack_server: str = DEFAULT_FINHACK_SERVER,
+                  finhack_server: str | None = None,
                   market_readonly: str = "", panel: str = "",
                   private_dirs: list[str] | None = None,
-                  force: bool = False) -> tuple[bool, str]:
-    """写 config.yaml。首次（或 ``--force``）整份生成；已存在的配置**不整份重写**，只按需定点改两项：
+                  force: bool = False, explicit: InitFlags | None = None,
+                  notes: list[str] | None = None) -> tuple[bool, str]:
+    """写 config.yaml。首次（或 ``--force``）整份生成；已存在的配置**不整份重写**，只按需定点改：
 
     - ``server.frontend_dist``：上次落的是占位页、这次有真实构建产物 → 切过去。净室实测卡在这里：
       按 README「构建前端后重跑 init」做完了，配置仍指着占位页，而 init 还打印着新目录——打开还是占位页；
+    - 缺 QuantMan 必需的键（``server.port`` / ``server.frontend_dist``，或前端目录指着不在的目录）→ 按当前安装形态
+      补 / 换（照文档手写最小配置的人，此前起服看到的是上游界面）；
+    - ``explicit`` 里给了的参数（``--finhack-bin`` / ``--finhack-server`` / ``--finhack-market`` / ``--panel``）→ 写进去：
+      先 init、补装 finhack 后再 ``init --finhack-bin`` 是最常见的顺序，此前报「已存在，未改动」等于没写；
     - ``quantman.private_dirs``：这次显式给了且与现有不同 → 只换清单（模型端点等别的键原样保留）。
 
-    返回 (是否写入, 本次解析出的前端目录)。读—改—写整段在 :func:`config_lock` 里（界面可能正在改端点池）。
+    返回 (是否写入, 本次解析出的前端目录)；改了什么逐条追加进 ``notes``（``说明 → 值``）。
+    读—改—写整段在 :func:`config_lock` 里（界面可能正在改端点池）。
     """
     cfg = root / CONFIG_NAME
     real = web_dist()
     dist = str(resolve_frontend_dist(root))
+    exp = explicit or InitFlags()
+    out = notes if notes is not None else []
     with config_lock(root):
         if cfg.exists() and not force:
-            edits: list[tuple[str, str, str, bool]] = []
-            cur_fe = str((((read_config(root, whole=True).get("server") or {}).get("frontend_dist"))) or "")
+            data = parse_config(cfg.read_text(encoding="utf-8"), cfg)      # 坏了就抛：不往坏文件上叠
+            edits: dict[tuple[str, str], tuple[str, bool, str]] = {}
+            raw = data.get("server")
+            srv = raw if isinstance(raw, dict) else {}
+            cur_fe = str(srv.get("frontend_dist") or "")
             if real is not None and Path(cur_fe).name == "web_placeholder":
-                edits.append(("server", "frontend_dist", dist, True))
+                edits[("server", "frontend_dist")] = (dist, True, f"前端目录：{Path(cur_fe).name} → {Path(dist).name}")
+            # 只补「缺 / 空」的键；前端目录指着一个不在的目录（构建产物被删了）不替用户改，init 如实告警，serve 才回退
+            for sec, key, why in missing_required_keys(data):
+                edits.setdefault((sec, key), (str(port) if key == "port" else dist, key != "port",
+                                              f"补上缺的 {sec}.{key}" + (f"（{why}）" if why != MISSING else "")))
+            raw = data.get("quantman")
+            qm = raw if isinstance(raw, dict) else {}
+            for key, val in (("finhack_bin", exp.finhack_bin), ("finhack_server", exp.finhack_server),
+                             ("finhack_market_readonly", exp.market_readonly), ("panel", exp.panel)):
+                if val is not None and str(qm.get(key) or "") != val:
+                    edits[("quantman", key)] = (val, True, f"写进 quantman.{key}")
             if private_dirs is not None and [str(d) for d in private_dirs] != private_dirs_of(root):
-                edits.append(("quantman", "private_dirs", repr([str(d) for d in private_dirs]), False))
+                edits[("quantman", "private_dirs")] = (repr([str(d) for d in private_dirs]), False, "只改了 private_dirs")
             if not edits:
                 return False, dist
-            text = cfg.read_text(encoding="utf-8")
-            for sec, key, val, quote in edits:
-                text, _ = set_config_key(text, sec, key, val, quote=quote)
+            text = _apply_edits(cfg, cfg.read_text(encoding="utf-8"), edits)
             _write_atomic(cfg, text)
+            out.extend(f"{note} → {val}" for val, _quote, note in edits.values())
             return True, dist
-        text = _render_config(root, port=port, finhack_bin=finhack_bin, finhack_server=finhack_server,
+        text = _render_config(root, port=port, finhack_bin=finhack_bin, finhack_server=finhack_server or DEFAULT_FINHACK_SERVER,
                               market_readonly=market_readonly, panel=panel,
                               private_dirs=private_dirs or private_dirs_of(root))
         _write_atomic(cfg, text)
@@ -684,8 +828,18 @@ def ensure_finhack_project(root: Path, finhack_bin: str | None, market_src: str 
                            *, skip: bool = False,
                            runner: Callable[..., tuple[int, str]] = _run
                            ) -> tuple[str, str, bool]:
-    """自建 finhack 项目（不碰 demo_project）。返回 (项目状态, 行情挂接说明, 是否告警)。"""
+    """自建 finhack 项目（不碰 demo_project）。返回 (项目状态, 行情挂接说明, 是否告警)。
+
+    状态以 :data:`NOT_FINHACK` 开头 = 这个可执行文件不是可用的 finhack（``--version`` 不像，或建不出项目）：``init`` 据此
+    不把它写进配置、行情也不挂。``skip`` 只跳过建项目，``--version`` 这一关照过——要写进配置的路径必须先是 finhack。
+    """
     proj = root / "finhack_project"
+    if finhack_bin:
+        # 与 doctor 同一口径（2026-12-22 文档验证 D13-N5：此前 init 照写进配置并回「finhack 项目 created」，
+        # 随后透传却报「不是 finhack 项目：先执行 quantman init」，照提示重跑也没用）
+        problem, _ = finhack_version_problem(finhack_bin, run=runner)
+        if problem:
+            return NOT_FINHACK + problem, "", True
     if skip:
         return "skipped：--skip-finhack", "", False
     if not finhack_bin:
@@ -699,19 +853,25 @@ def ensure_finhack_project(root: Path, finhack_bin: str | None, market_src: str 
                         timeout=FINHACK_CREATE_TIMEOUT_S, cwd=str(root))
         if rc != 0:
             return f"failed：退出码 {rc}：{out}", "", True
+        if not (proj / ".proj").exists():
+            # 退出码 0 不等于建出了项目：只会回显版本号的脚本对 project create 也回 0，却没建出 .proj
+            return (NOT_FINHACK + f"{finhack_bin} 对 project create 回退出码 0，但没建出 finhack 项目（{proj / '.proj'} 不存在）"
+                    "——它不是 finhack 的可执行文件"), "", True
         state = "created"
     note, warn = mount_market(proj, market_src)
     return state, note, warn
 
 
 def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str | None = None,
-         finhack_server: str = DEFAULT_FINHACK_SERVER, market_src: str | Path | None = None,
+         finhack_server: str | None = None, market_src: str | Path | None = None,
          force: bool = False, skip_finhack: bool = False, panel: str | Path | None = None,
          private_dirs: list[str] | None = None,
          runner: Callable[..., tuple[int, str]] = _run) -> InitReport:
     """建数据根、写配置、装 packs、建 finhack 项目、挂接面板。幂等；问题进 warnings，不静默。
 
     ``market_src`` / ``panel`` 不传就不挂——不从任何一台机器上的示例路径猜；``private_dirs`` 给了才改配置里的清单。
+    已有 config.yaml 时：显式给了的 ``--finhack-bin`` / ``--finhack-server`` / ``--finhack-market`` / ``--panel`` 写进去、
+    缺的必需键补上，别的不动（改了什么进 ``config_note``）；配置解析不了 → ``config_broken``，文件原样留着。
     """
     root = Path(root) if root is not None else data_root()
     rep = InitReport(root=root)
@@ -719,6 +879,8 @@ def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str
         (root / sub).mkdir(parents=True, exist_ok=True)
     panel_src = Path(panel) if panel else None
     panel_cfg = str(panel_src) if (panel_src is not None and panel_src.is_file()) else ""
+    if panel_src is not None and not panel_src.is_file():
+        rep.warnings.append(f"面板源不存在：{panel_src}——未挂接，配置里也不写")
     if panel_src is not None and panel_src.is_file():
         mounted = mount_panel(root, panel_src)
         if mounted:
@@ -728,24 +890,48 @@ def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str
                    else "无法创建符号链接（Windows 需开发者模式或管理员权限）")
             rep.warnings.append(f"面板未挂接（{why}）：配置里仍写源路径 {panel_src}，"
                                 "agent 可用 --panel 指定的绝对路径")
+    elif not panel_cfg and (root / PANEL_LINK).exists():
+        panel_cfg = str(root / PANEL_LINK)      # 挂接点在（上次挂的）：文件里写挂接点，不留空串
     def _fe() -> str:
         return str((((read_config(root, whole=True).get("server") or {}).get("frontend_dist"))) or "")
 
-    fe_before = _fe()
     # 行情源在这台机器上不存在（新部署就没有数据中枢）：配置里不留一个别人机器上的路径，留空。
     # 面板同理（见上：存在才挂）。行情改用 quantman data fetch-open 拉开源数据。
     market_cfg = str(market_src) if market_src and Path(market_src).is_dir() else ""
+    # finhack 路径：显式给了用显式的；没给先按常规解析（环境变量 > 配置 > 候选 > PATH），探测到了就写进文件——
+    # 文档说的是「init 时探测」，此前写进文件的是空串，探测其实发生在用的时候
+    found = resolve_finhack_bin()
+    detected = finhack_bin or found or str(read_config(root).get("finhack_bin") or "").strip() or None
+    # finhack 这一关先过、配置后写：指向的不是可用的 finhack（--version 不像，或建不出项目）的路径不写进配置。
+    # 没装 finhack 时行情目录也挂不进任何项目，配置里同样不写 finhack_market_readonly（此前照样写进去、同时说「finhack 项目
+    # skipped」——2026-12-22 文档验证 D1-8）。装好后重跑同一条命令再写；已有配置里的值不替用户删，只在告警里说明这次没写
+    state, note, warn = ensure_finhack_project(
+        root, detected, market_src, skip=skip_finhack, runner=runner)
+    refused = state.startswith(NOT_FINHACK)
+    if refused:
+        state += "——没写进配置、也没建 finhack 项目"
+        if detected and str(read_config(root).get("finhack_bin") or "").strip() == detected:
+            state += "；config.yaml 里原有的 quantman.finhack_bin 就是它，没替你删：换成真 finhack 的路径，或清空"
+    market_dropped = bool(market_cfg) and (refused or not detected)
+    if market_dropped:
+        market_cfg = ""
+    notes: list[str] = []
     try:
         rep.config_written, rep.frontend_dist = ensure_config(
-            root, port=port, finhack_bin=finhack_bin, finhack_server=finhack_server,
-            market_readonly=market_cfg, panel=panel_cfg, private_dirs=private_dirs, force=force)
+            root, port=port, finhack_bin=None if refused else detected, finhack_server=finhack_server,
+            market_readonly=market_cfg, panel=panel_cfg, private_dirs=private_dirs, force=force,
+            explicit=InitFlags(finhack_bin=None if refused else finhack_bin, finhack_server=finhack_server,
+                               market_readonly=market_cfg if (market_src is not None and market_cfg) else None,
+                               panel=panel_cfg if (panel is not None and panel_cfg) else None),
+            notes=notes)
+    except ConfigError as e:
+        rep.config_broken = True
+        rep.warnings.append(str(e))
     except OSError as e:
         rep.warnings.append(f"config.yaml 写入失败：{e!r}")
+    if notes:
+        rep.config_note = "已更新（" + "；".join(notes) + "）"
     fe_after = _fe()
-    if fe_before and fe_after != fe_before:
-        rep.config_note = f"已更新（前端目录：{Path(fe_before).name} → {Path(fe_after).name}）"
-    elif fe_before and fe_after == fe_before and rep.config_written:
-        rep.config_note = "已更新（只改了 private_dirs）"
     # 配置指着一个已经不在的前端目录（换过目录 / 删了构建产物）：如实告警，不替用户改
     if fe_after and not Path(fe_after).is_dir():
         rep.warnings.append(f"配置里的前端目录不存在：{fe_after}——重新构建前端（cd web && npm ci && npm run build）"
@@ -768,11 +954,12 @@ def init(root: Path | None = None, *, port: int = DEFAULT_PORT, finhack_bin: str
         write_manifest(root)
     except OSError as e:
         rep.warnings.append(f"{MANIFEST_NAME} 写入失败：{e!r}")
-    # 没显式给 finhack：先按常规解析；再退到这个数据根配置里上次写的路径（幂等重跑不必每次带 --finhack-bin）
-    resolved = finhack_bin or resolve_finhack_bin() or str(read_config(root).get("finhack_bin") or "").strip() or None
-    state, note, warn = ensure_finhack_project(
-        root, resolved, market_src, skip=skip_finhack, runner=runner)
     rep.finhack_project, rep.market_mount = state, note
+    rep.finhack_refused = refused
     if warn:
         rep.warnings.append(state if not note else f"{state}；{note}")
+    if market_dropped:
+        rep.warnings.append(f"{'指向的不是 finhack' if refused else '没找到 finhack'}：行情目录 {market_src} 没挂接，"
+                            "配置里也没写 finhack_market_readonly——装好 finhack（见 docs/finhack-environment.md）后重跑 "
+                            f"quantman init --finhack-market {market_src}")
     return rep

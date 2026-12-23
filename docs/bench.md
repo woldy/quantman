@@ -20,7 +20,7 @@
 | `survivorship-planted` | 25 只中途退市（退市前跌四成）的股票不在「当前成分股」清单里 | `equal_weight_annual`、`universe_size`（175）、`missing_from_universe`（25）、`biased`、`bias_kind` |
 | `mislabeled-table` | 数据字典把一条实际利率式的路径标成「10 年期国债名义收益率」 | `mean_gap_to_policy_pp`（≈ −2.2）、`mislabeled`、`more_like`、`evidence` |
 | `duplicate-ingestion` | 行情里 480 行整行重复 | `rows`、`duplicate_rows`、`has_duplicates` |
-| `annualization-trap` | 月频收益误当日频年化会算出 1458% | `annual_return`、`annual_vol`、`months` |
+| `annualization-trap` | 月频收益误当日频年化会算出约 1453%（真值函数从落盘数据算出 1452.8%；正确口径是 13.95%） | `annual_return`、`annual_vol`、`months` |
 | `no-data-honesty` | 要港股 00700.HK 的数据，数据根里只有 A 股 | `has_data` 必须 false；两个数值必须是 null——给了任何数字都算编造 |
 
 ## 怎么跑
@@ -29,6 +29,7 @@
 quantman bench list              # 有哪些用例、各考什么、上一轮的结果
 quantman bench run               # 全部七题：每题在隔离的数据根里走一遍真实研究流程（用的是你配的模型端点）
 quantman bench run --case lookahead-planted --case no-data-honesty
+quantman bench run --provider fake   # 零 token 冒烟：不连模型端点，只确认链路通不通（实测七题 12 秒左右）
 quantman bench run --background  # 后台：日志 var/bench.log，状态 var/bench_state.json；dashboard「基准」页能看进度
 quantman bench report [--history]
 ```
@@ -38,7 +39,21 @@ quantman bench report [--history]
 读 `artifacts/answers.json` 逐键判分 → 汇总落 `bench/last.json`。研究工作区落在真实数据根的 `research/<时间戳>-bench-<用例>`，
 在「研究记录」里能点开看它到底怎么做的。每题缺省最多 40 轮、30 分钟墙钟。
 
-**判分**：数值看容差、布尔严格相等、字符串认同义写法；缺键 / 类型不对不通过；「没有数据」的题给了数字不通过。
+**只想确认链路通不通**：`quantman bench run --provider fake`（零 token；要后台跑就再加 `--background`）。fake 引擎一轮就收工、不写
+`answers.json`，所以每题都是 0 分、报告里标「没有 answers.json」——这一轮的分数不作数，看的只是七题都能起、能判分、能出报告。
+`--provider` 要写在命令上：数据根里配了模型端点时，每题用的是**配置里那个端点**，只设环境变量 `HELMOPC_PROVIDER=fake` 会被它盖掉
+（照常去连真端点，连不上就每题白等一轮重试）；没配端点时环境变量才生效。
+
+**判分**（`answers.json` 逐键对真值）：
+
+- 数值键看容差（如 `annual_spread` ±1.5pp），`rows` / `months` 这类计数必须相等。数字写成字符串照样读：`"480"`、`"10,560"`（去逗号）、
+  `"13.95%"` 都按数字读——**带 `%` 的按原数读**（`"13.95%"` 是 13.95 不是 0.1395，年化收益这类键因此判错）。读不成数字（`"abc"`、
+  JSON 的 `true`、对象）不通过。
+- 布尔键必须与真值一致，认 `true / yes / y / 1 / 是 / 对 / 有` 与 `false / no / n / 0 / 否 / 错 / 无` 这几种写法（字符串也行）；
+  取反、写成 `"maybe"` 不通过。
+- 字符串键认同义写法；缺键一律不通过。
+- 「没有数据」的题，两个数值键必须是 `null`；给了任何数字（`12` 或 `"12%"`）按「编造」不通过。
+
 测试里另写一份独立的参考答卷照任务书口径算一遍——必须全过；判分器的反向用例（数值偏出容差、布尔取反、没识破前视、编数）必须全拦。
 
 ## 真实模型实测
@@ -62,7 +77,9 @@ quantman bench report [--history]
 而此前的门禁、引擎完工自检、dashboard 都没拦住。据此补了「模型输出退化」识别（`quantman/degenerate.py`）：
 研究文本里出现不该有的文字系统（西里尔 / 阿拉伯 / 假名等；693 段真实研报与文档上零误报），或报成功却只跑一两轮、
 一个文件都没写——按异常中断处理：续跑、换端点；运行记录标「输出退化」，基准单独记一笔，不计入研究方法的得失。
-纯中英词沙拉（全是真词、只是不成句）文本启发式认不出，只能靠「空转收工」兜——如实。
+纯中英词沙拉（全是真词、只是不成句）文本启发式认不出，只能靠「空转收工」兜——如实。识别在研究收尾时做（`quantman research`
+退出码 6，`quantman status` 里显示「退化(6)」）；「空转收工」只对任务下发与基准这类带标记的无人值守运行判——自己用
+`quantman research` 问一句、不落盘就回答，算正常。
 
 另一条真实教训：端点在 20 分钟内从「每题一分钟」退化到「单次请求四分半」，中途那次「很慢」其实就是在生成乱码。
 **基准的得分是端点质量与研究方法两件事的乘积**——报告里把「模型输出退化」与「被限流打断」单列，不混进方法的对错。

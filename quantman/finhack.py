@@ -67,6 +67,13 @@ def project_path(root: Path | None = None) -> Path:
 def ensure_project(root: Path | None = None) -> Path:
     proj = project_path(root)
     if not (proj / ".proj").exists():
+        try:
+            finhack_bin(None, root)
+        except FinhackError as e:
+            # init 找不到 finhack 时只是 skip（退出码 0）：照旧提示「先执行 init」会让人原地打转（文档逐项验证 D6-08）。
+            # 真实原因与做法在这里说清；finhack 找得到而项目没建，才让人去 init
+            raise FinhackError(f"{e}——所以 `quantman init` 没有建 finhack 项目（{proj}）。装好 finhack 后执行 "
+                               f"`quantman init --finhack-bin <可执行文件路径>`") from e
         raise FinhackError(f"{proj} 不是 finhack 项目：先执行 `quantman init`")
     return proj
 
@@ -236,17 +243,26 @@ API_READ_PREFIXES = ("/api/markets", "/api/factors", "/api/factor_data", "/api/f
                      "/api/data_detail", "/api/check_report", "/api/vendors", "/api/task/")
 
 
-def api_get(path: str, *, base_url: str = "http://127.0.0.1:5000", timeout: float = HTTP_TIMEOUT_S) -> dict:
-    """调 finhack 自带 HTTP 接口的只读端点。只放行 GET 且只读前缀；写接口一律拒绝。"""
+def check_read_path(path: str) -> str:
+    """只读通道的路径规矩（只放行 GET 且只读前缀；写接口一律拒绝）：通过就回补了前导斜杠的路径。
+
+    反代接口在「这台机器配没配引擎」之前先查它——没配引擎时非只读路径仍应被拒，而不是被当成「不可用」放过去。
+    """
     if not path.startswith("/"):
         path = "/" + path
-    base = base_url.rstrip("/")
     if not path.startswith(API_READ_PREFIXES):
         raise FinhackError(f"只放行只读端点（{'、'.join(API_READ_PREFIXES[:4])} …），拒绝：{path}")
     # 纵深防御：白名单之外再拦一道触发/删除类路径（run/*、*delete*）
     bare = path.split("?", 1)[0].lower()
     if "/run/" in bare or "delete" in bare:
         raise FinhackError(f"只读通道不接受触发或删除类端点：{path}")
+    return path
+
+
+def api_get(path: str, *, base_url: str = "http://127.0.0.1:5000", timeout: float = HTTP_TIMEOUT_S) -> dict:
+    """调 finhack 自带 HTTP 接口的只读端点（路径规矩见 :func:`check_read_path`）。"""
+    path = check_read_path(path)
+    base = base_url.rstrip("/")
     try:
         # 本机服务不走系统代理
         with build_opener(ProxyHandler({})).open(base + path, timeout=timeout) as resp:

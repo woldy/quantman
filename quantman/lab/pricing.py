@@ -11,9 +11,13 @@
 约定：``T`` 是年化期限；给日期对（``valuation`` / ``expiry``）时按 ACT/365 折算。``r`` 无风险利率、``q``
 分红率、``sigma`` 波动率都用小数（0.05 = 5%）。输出的希腊字母同时给原始导数与常用口径
 （theta 按日、vega / rho 按 1%）。
+
+参数名按 ``KNOWN_PARAMS`` 逐个 action 核对（数值栈入口统一执行）：不认识的参数名直接报错，不静默忽略——
+拼错的参数此前会被当成没给，按缺省值算出一个「看着像样」的结果。
 """
 from __future__ import annotations
 
+import calendar
 import datetime as dt
 import math
 from pathlib import Path
@@ -157,6 +161,38 @@ def binomial_crr(S, K, T, r, q, sigma, kind: str, style: str = "european", steps
     return float(opt[0])
 
 
+def binomial_greeks(price: float, S, K, T, r, q, sigma, kind: str, style: str, steps: int) -> dict:
+    """CRR 二项树价格的希腊字母（python 引擎）。
+
+    - 欧式：希腊字母取 Black-Scholes 闭式解。树只是同一个价格的数值解（O(1/步数) 收敛），希腊字母没必要跟着树
+      带离散误差。
+    - 美式：没有闭式解，只能差分。delta / vega / theta / rho 是一阶差分；vega 与 rho 用中心差分——价格对 sigma、r
+      是光滑的，此前的前向差分带着 O(h) 的偏差（rho 恒偏 +0.66、约 1.2%，且不随步数收敛）。
+    - gamma 不提供（``None``）：CRR 的价格对 S 是**分段线性**的——到期节点 S·u^j·d^(n−j) 越过行权价的地方是折点，
+      二阶导数在折点之间恒为 0、在折点上是奇点。对它做二阶差分，得到的是「窗口里落了几个折点」的截断噪声：
+      2026-12-22 实测 S=K=100、T=1、σ=20% 的平值 call，真值 0.0188，差分给 1.7～7.5，且不随步数收敛。
+      要美式期权的 gamma：``engine=quantlib``（CRR 引擎自带），或换别的数值方法。
+    """
+    if style == "european":
+        g = bs_greeks(S, K, T, r, q, sigma, kind)
+        g["note"] = ("欧式期权：价格是二项树的数值解，希腊字母直接取 Black-Scholes 闭式解"
+                     "（树价格对 S 分段线性，二阶差分算不出 gamma）")
+        return g
+
+    def tree(S_: float = S, T_: float = T, r_: float = r, s_: float = sigma) -> float:
+        return binomial_crr(S_, K, T_, r_, q, s_, kind, style, steps)
+
+    h = max(S * 1e-4, 1e-8)
+    ds = min(1e-4, sigma / 2.0)
+    return {"delta": (tree(S + h) - tree(S - h)) / (2 * h),
+            "gamma": None,
+            "vega": (tree(s_=sigma + ds) - tree(s_=sigma - ds)) / (2 * ds) if ds > 0 else 0.0,
+            "theta": (tree(T_=max(T - 1 / 365, 1e-9)) - price) * 365.0,
+            "rho": (tree(r_=r + 1e-4) - tree(r_=r - 1e-4)) / 2e-4,
+            "note": "美式期权：一阶差分（S 步长 0.01%、sigma / r 中心差分 1e-4、T 一天）；gamma 为 null——"
+                    "二项树价格对 S 分段线性，二阶差分算不出 gamma（要它用 engine=quantlib）"}
+
+
 def mc_gbm(S, K, T, r, q, sigma, kind: str, paths: int = 200_000, steps: int = 100, seed: int = 42) -> dict:
     """几何布朗运动蒙特卡洛（欧式，对偶变量）：给价格与标准误。"""
     paths, steps = int(paths), int(steps)
@@ -193,9 +229,12 @@ def implied_vol(price, S, K, T, r, q, kind: str, *, lo: float = 1e-6, hi: float 
         return float("nan"), f"价格 {price} 高于无套利上界 {upper:.6g}（检查标的价格、合约单位与分红假设）"
     f = lambda s: bs_price(S, K, T, r, q, s, kind) - price  # noqa: E731
     if price <= lower + tol_p or price >= upper - tol_p:
-        # 贴边的价格：只在端点有解，按数值稳定性给出区间端点并说明
-        return (lo, "价格贴近无套利边界，隐含波动率取数值下限") if price <= lower + tol_p else (
-            hi, "价格贴近无套利上界，隐含波动率取数值上限")
+        # 贴边的价格：只在端点有解，按数值稳定性给出区间端点并说明。容差写回输出——判「贴」的尺度是数值容差 1e-8×max(S,K)
+        # （S=K=100 时时间价值 ≤ 1e-6），不是报价的最小价位（那是 surface / chain 的 iv_vector 的口径）
+        return ((lo, f"价格贴近无套利边界：离下界 {price - lower:.3g}，不超过容差 {tol_p:.3g}（1e-8×max(S,K)），"
+                     f"隐含波动率取数值下限 {lo:g}") if price <= lower + tol_p else
+                (hi, f"价格贴近无套利上界：离上界 {upper - price:.3g}，不超过容差 {tol_p:.3g}（1e-8×max(S,K)），"
+                     f"隐含波动率取数值上限 {hi:g}"))
     a, b = lo, hi
     if f(a) > 0 or f(b) < 0:
         return float("nan"), f"波动率区间 [{lo}, {hi}] 内无解"
@@ -294,13 +333,20 @@ def sabr_iv(F, K, T, alpha, beta, rho, nu) -> float:
     return first * second
 
 
-def sabr_fit(F, K, T, iv, beta: float | None, fix_beta: bool) -> dict:
-    """标定 SABR：最小二乘（纯 Nelder-Mead，不依赖 scipy）。``fix_beta=true`` 时 beta 固定不参与优化。"""
+def sabr_fit(F, K, T, iv, beta: float | None, fix_beta: bool, beta_given: bool | None = None) -> dict:
+    """标定 SABR：最小二乘（纯 Nelder-Mead，不依赖 scipy）。``fix_beta=true`` 时 beta 固定不参与优化。
+
+    ``beta`` 不给时固定在 1（对数正态）：单一期限的微笑对 beta 几乎没有识别力（Hagan 公式里 α 与 F^(1−β)、ν 与 α 近似
+    成对出现——实测 β=0.5 生成的微笑，固定 β=0 与 β=1 的 RMSE 几乎一样（3.202e-5 对 3.220e-5），自由标定从 0.5 起步也
+    走到 0.9），所以缺省不让它参与；输出里 ``beta_given`` / ``fixed_beta`` 写明是没给、按缺省固定的，要它参与就给
+    ``fix_beta=false``。
+    """
     K, iv = (np.asarray(x, dtype=float) for x in (K, iv))
     T = np.full(len(K), float(T)) if np.ndim(T) == 0 else np.asarray(T, dtype=float)
     if len(K) != len(iv) or len(K) != len(T):
         raise LabError("SABR 标定的 K、T、iv 长度不一致")
     m = np.isfinite(iv) & (iv > 0)
+    dropped = int((~m).sum())
     if m.sum() < (3 if fix_beta else 4):
         raise LabError(f"有效的隐含波动率点太少（{int(m.sum())} 个）：SABR 至少需要 3–4 个")
     K, iv, T = K[m], iv[m], T[m]
@@ -321,9 +367,20 @@ def sabr_fit(F, K, T, iv, beta: float | None, fix_beta: bool) -> dict:
     p = best[0]
     b = beta0 if fix_beta else float(min(max(p[3], 0.0), 1.0))
     fit = np.array([sabr_iv(F, k, t, p[0], b, p[1], p[2]) for k, t in zip(K, T, strict=True)])
-    return {"alpha": float(p[0]), "beta": b, "rho": float(p[1]), "nu": float(p[2]), "rmse": float(np.sqrt(best[1])),
-            "points": int(len(K)), "fixed_beta": bool(fix_beta), "model": "Hagan2002",
-            "market_iv": iv.round(6).tolist()[:60], "fit_iv": fit.round(6).tolist()[:60]}
+    beta_given = beta is not None if beta_given is None else bool(beta_given)
+    out = {"alpha": float(p[0]), "beta": b, "rho": float(p[1]), "nu": float(p[2]), "rmse": float(np.sqrt(best[1])),
+           "points": int(len(K)), "dropped_points": dropped, "fixed_beta": bool(fix_beta), "beta_given": beta_given,
+           "model": "Hagan2002", "market_iv": iv.round(6).tolist()[:60], "fit_iv": fit.round(6).tolist()[:60]}
+    if dropped:  # NaN / 非正的 iv 此前被静默丢掉：points 从 5 变 4，没有提示
+        out["dropped_note"] = f"iv 里有 {dropped} 个点不是有限正数（NaN / ≤0），没有参与标定：points 只数用上的"
+    if fix_beta and not beta_given:
+        out["note"] = ("没给 beta：按固定 β=1（对数正态）标定——单一期限的微笑对 beta 几乎没有识别力，自由标定多半落到边界；"
+                       "要让 beta 参与标定就给 fix_beta=false（多期限的微笑一起标更稳）")
+    elif not fix_beta:
+        out["beta_note"] = ("beta 参与标定：单一期限的微笑对 beta 识别力很弱（Hagan 公式里 α 与 F^(1−β)、ν 与 α 近似成对出现），"
+                            "结果对起点敏感" + (f"；这次落到了边界 β={b:.3f}（0 是正态、1 是对数正态）——这组数据分不清 beta，"
+                                               "换一组行权价 / 期限，或先把 beta 定住" if b <= 1e-6 or b >= 1.0 - 1e-6 else ""))
+    return out
 
 
 def _nelder_mead(f, x0, iters: int = 4000) -> tuple[np.ndarray, float]:
@@ -375,15 +432,19 @@ def bond_python(params: dict) -> dict:
         raise LabError("frequency 须是 1 / 2 / 4 / 12")
     if maturity <= settle:
         raise LabError("maturity 必须晚于 settlement")
-    # 从到期日倒推付息日
-    dates = []
-    d = maturity
+    # 付息日从到期日逐个倒推（第 k 个 = 到期日 − k 个付息周期）：每个都直接从到期日算，不在上一个付息日上继续减——
+    # 月末到期的债（3 月 31 日半年付）逐月递推会漂成 30 日、28 日，应计息与贴现天数跟着错
     step = {1: 12, 2: 6, 4: 3, 12: 1}[freq]
-    while d > settle:
+    dates = []
+    k = 0
+    while True:
+        d = _add_months(maturity, -k * step)
+        if d <= settle:
+            break
         dates.append(d)
-        d = _add_months(d, -step)
-    dates = sorted(dates)
-    prev = _add_months(dates[0], -step)
+        k += 1
+    dates.sort()  # 升序：最后一期（到期日）连本金一起付
+    prev = d  # 结算日所在计息期的起点（结算日是付息日时 prev == settle，应计息为 0）
     accrued = face * coupon / freq * max((settle - prev).days, 0) / max((dates[0] - prev).days, 1)
     pay = [face * coupon / freq] * len(dates)
     pay[-1] += face
@@ -416,14 +477,19 @@ def bond_python(params: dict) -> dict:
     return {"dirty_price": d_dirty, "clean_price": d_dirty - accrued, "accrued": accrued, "ytm": y,
             "compounding": f"{freq} 次/年", "day_count": "ACT/365", "macaulay_duration": dmac,
             "modified_duration": d_mod, "convexity": conv,
-            "note": "修正久期与凸性对「到期收益率」求数值导数；麦考利久期 = 修正久期 × (1 + y/每年付息次数)", "coupon": coupon, "frequency": freq, "face": face,
+            "note": "修正久期与凸性对「到期收益率」求数值导数；麦考利久期 = 修正久期 × (1 + y/每年付息次数)；"
+                    "每期付固定票息（面值 × 票息 / 每年次数），应计息按计息期内经过天数比例折算；付息日是不做日历调整的自然日",
+            "coupon": coupon, "frequency": freq, "face": face,
             "settlement": str(settle), "maturity": str(maturity), "cashflows": len(dates),
+            "coupon_dates": [str(d) for d in dates],  # 结算日之后还要付的息（到期日那期连本金）
+            "accrual_start": str(prev),               # 结算日所在计息期的起点：应计息从这里起算（付息日结算时 == settlement）
             "engine": "python"}
 
 
 def _add_months(d: dt.date, months: int) -> dt.date:
+    """加 / 减若干个月：落在目标月以内（3 月 31 日 − 6 个月 = 9 月 30 日，2 月 29 日 − 12 个月 = 2 月 28 日）。"""
     y, m = d.year + (d.month - 1 + months) // 12, (d.month - 1 + months) % 12 + 1
-    return dt.date(y, m, min(d.day, 28))
+    return dt.date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
 
 
 def curve_fit(points: list, model: str, tenors: list[float], compounding: str) -> dict:
@@ -486,7 +552,7 @@ def curve_fit(points: list, model: str, tenors: list[float], compounding: str) -
         best = _nelder_mead(loss, np.array(x0))
         zero_fn = lambda t: f(best[0], t)  # noqa: E731
         info = {"model": model, "params": [float(x) for x in best[0]],
-                "param_names": ["level", "slope", "curvature"] if model == "nelson_siegel"
+                "param_names": ["level", "slope", "curvature", "decay"] if model == "nelson_siegel"
                 else ["level", "slope", "hump1", "hump2", "decay"],
                 "rmse": float(math.sqrt(best[1]))}
     rows = []
@@ -540,6 +606,8 @@ def ql_price(params: dict, kind: str, style: str, S, K, T, r, q, sigma) -> dict:
         # HestonProcess 的参数序：v0, kappa, theta, 波动率的波动率 nu, rho（rho 在最后）
         proc = ql.HestonProcess(rate_ts, div_ts, spot, v0, kappa, theta, nuv, rho)
         engine = ql.AnalyticHestonEngine(ql.HestonModel(proc))
+        heston_used = {"v0": v0, "kappa": kappa, "theta": theta, "nu": nuv, "rho": rho,
+                       "defaults": [k for k in ("v0", "kappa", "theta", "rho", "nu") if params.get(k) is None]}
     elif model in ("bs", "binomial"):
         proc = ql.BlackScholesMertonProcess(spot, div_ts, rate_ts,
                                             ql.BlackVolTermStructureHandle(
@@ -570,6 +638,10 @@ def ql_price(params: dict, kind: str, style: str, S, K, T, r, q, sigma) -> dict:
             greeks.setdefault("note", f"引擎未提供的希腊字母记为 null：{e}")
     out = {"price": option.NPV(), "engine": "quantlib", "model": used, "greeks": greeks, "T_used": t_used,
            "valuation_date": str(today.ISO())}
+    if model == "heston":
+        # 回显实际用到的 Heston 参数（inputs.sigma 对 Heston 没用——只拿它当 v0 / theta 的缺省来源）
+        out["heston"] = {**heston_used, "note": "Heston 参数名：v0（方差起点）、kappa、theta（长期方差）、nu（波动率的波动率）、rho；"
+                                                 "defaults 列出的是没给、按缺省取的"}
     return out
 
 
@@ -577,10 +649,22 @@ def ql_bond(params: dict, coupon: float, freq: int, face: float) -> dict:
     ql = _ql()
     settle = ql.DateParser.parseISO(str(params["settlement"]))
     maturity = ql.DateParser.parseISO(str(params["maturity"]))
+    if maturity <= settle:
+        raise LabError("maturity 必须晚于 settlement")
     ql.Settings.instance().evaluationDate = settle
     cal, dc = ql.China(ql.China.IB), ql.Actual365Fixed()
-    sch = ql.Schedule(settle, maturity, ql.Period(12 // freq, ql.Months), cal, ql.Following, ql.Following,
-                      ql.DateGeneration.Backward, False)  # freq=2 是半年付息（6 个月），不是「2 年」
+    months = 12 // freq  # freq=2 是半年付息（6 个月），不是「2 年」
+    period = ql.Period(months, ql.Months)
+    # 结算日之前最近的一个付息日：与 Schedule 的 Backward 生成同一个规则（到期日 − k 个付息周期，遇休市顺延）。
+    # 此前日程从结算日起算——结算日落在付息期中间时首个计息期被截成「从结算日起」，应计息恒为 0、全价 = 净价
+    # （2026-12-22 净室复查：python 引擎 accrued 1.92，这里 0.00）。
+    k = 1
+    while True:
+        prev = cal.advance(maturity, ql.Period(-k * months, ql.Months), ql.Following)
+        if prev <= settle:
+            break
+        k += 1
+    sch = ql.Schedule(prev, maturity, period, cal, ql.Following, ql.Following, ql.DateGeneration.Backward, False)
     bond = ql.FixedRateBond(0, face, sch, [coupon], dc)
     comp, freq_q = ql.Compounded, {1: ql.Annual, 2: ql.Semiannual, 4: ql.Quarterly, 12: ql.Monthly}[freq]
     ytm_in, price_in = params.get("ytm"), params.get("price")
@@ -602,7 +686,14 @@ def ql_bond(params: dict, coupon: float, freq: int, face: float) -> dict:
     return {"clean_price": bond.cleanPrice(y, dc, comp, freq_q, settle),
             "dirty_price": bond.dirtyPrice(y, dc, comp, freq_q, settle),
             "accrued": bond.accruedAmount(settle), "ytm": y,
-            "compounding": f"{freq} 次/年", "day_count": "ACT/365（QuantLib 日程，中国日历，首个计息期从结算日起）",
+            "compounding": f"{freq} 次/年",
+            "day_count": "ACT/365（QuantLib 日程：付息日从到期日倒推、中国银行间日历遇休市顺延到下一交易日；"
+                         "结算日在付息期中间时按日程计应计息，全价 = 净价 + 应计息）",
+            "note": "与 python 引擎的差别只在付息日的日历与天数口径：那边付息日是不做日历调整的自然日、每期付固定票息；"
+                    "这里付息日遇休市顺延 1–3 天，ACT/365 按每个计息期的实际天数计息——应计息 / 全价因此差到几分钱，"
+                    "收益率与久期只差日历层面的零头",
+            "coupon_dates": [d.ISO() for d in sch if d > settle],  # 与 python 引擎同一个意思：结算日之后还要付的息
+            "accrual_start": prev.ISO(),  # 结算日所在计息期的起点（遇休市顺延过）：应计息 = 面值 × 票息 × 距它天数 / 365
             "macaulay_duration": f.duration(bond, ql.InterestRate(y, dc, comp, freq_q), ql.Duration.Macaulay, settle),
             "modified_duration": f.duration(bond, ql.InterestRate(y, dc, comp, freq_q), ql.Duration.Modified, settle),
             "convexity": f.convexity(bond, ql.InterestRate(y, dc, comp, freq_q), settle), "coupon": coupon,
@@ -664,23 +755,16 @@ def price(params: dict, _: Path) -> dict:
         raise LabError("Heston 需要 QuantLib（engine=quantlib）——python 引擎不实现它，不做近似顶替")
     if model == "bs" and style == "american":
         raise LabError("美式期权没有 BS 闭式解：用 model=binomial（python）或 engine=quantlib（Barone-Adesi-Whaley）")
+    steps = int(params.get("steps") or 500)
     if model == "binomial":
-        p = binomial_crr(S, K, T, r, q, sigma, kind, style, int(params.get("steps") or 500))
+        p = binomial_crr(S, K, T, r, q, sigma, kind, style, steps)
         used = "binomial_crr"
     else:
         p = bs_price(S, K, T, r, q, sigma, kind)
         used = "black_scholes_merton"
     g = bs_greeks(S, K, T, r, q, sigma, kind)
-    if used == "binomial_crr":  # 二项树的希腊字母用重算差分
-        h = max(S * 1e-4, 1e-8)
-        up = binomial_crr(S + h, K, T, r, q, sigma, kind, style, int(params.get("steps") or 500))
-        dn = binomial_crr(S - h, K, T, r, q, sigma, kind, style, int(params.get("steps") or 500))
-        g = {"delta": (up - dn) / (2 * h), "gamma": (up - 2 * p + dn) / (h * h),
-             "vega": (binomial_crr(S, K, T, r, q, sigma + 0.01, kind, style, int(params.get("steps") or 500)) - p) / 0.01,
-             "theta": (binomial_crr(S, K, max(T - 1 / 365, 1e-9), r, q, sigma, kind, style,
-                                    int(params.get("steps") or 500)) - p) * 365.0,
-             "rho": (binomial_crr(S, K, T, r + 0.01, q, sigma, kind, style, int(params.get("steps") or 500)) - p) / 0.01,
-             "note": "二项树差分（步长：S 的 0.01%、sigma/r 0.01、T 一天）"}
+    if used == "binomial_crr":  # 欧式取闭式解；美式一阶差分、gamma 不提供（见 binomial_greeks）
+        g = binomial_greeks(p, S, K, T, r, q, sigma, kind, style, steps)
     return {**base, "price": p, "model": used, "engine": "python",
             "greeks": {**g, "theta_per_day": g["theta"] / 365.0, "vega_per_1pct": g["vega"] / 100.0,
                        "rho_per_1pct": g["rho"] / 100.0}}
@@ -695,16 +779,24 @@ def iv(params: dict, _: Path) -> dict:
         raise LabError("缺少 price（期权市场价）")
     v, note = implied_vol(float(p), S, K, T, r, q, kind, lo=float(params.get("min_vol") or 1e-6),
                           hi=float(params.get("max_vol") or 5.0))
-    return {"implied_vol": v, "note": note, "inputs": {"kind": kind, "S": S, "K": K, "T": T, "r": r, "q": q, "price": float(p)}}
+    # solved 给脚本用：implied_vol 算不出时是 NaN（JSON 出口写成 null），光看退出码分不出「无解」与「算出来了」
+    return {"implied_vol": v, "solved": bool(v == v), "note": note,
+            "inputs": {"kind": kind, "S": S, "K": K, "T": T, "r": r, "q": q, "price": float(p)}}
 
 
 def surface(params: dict, cwd: Path) -> dict:
-    path = read_input(str(params.get("file") or ""), cwd)
+    # 先校验再取值：不给 file 时 read_input 会去检查工作目录本身（报「输入文件不存在：<工作目录>」），
+    # 不给 r 时 float(None) 直接一段 traceback（2026-12-22 净室复查）
+    if not params.get("file"):
+        raise LabError("surface 需要 file（期权链行情 CSV / parquet）")
+    if params.get("r") is None:
+        raise LabError("surface 需要 r（无风险利率，小数，如 0.02）；q 是分红率，不给按 0")
+    path = read_input(str(params["file"]), cwd)
     df = pd.read_parquet(path) if str(path).endswith(".parquet") else pd.read_csv(path)
     cp_col = str(params.get("cp_col") or "cp")
     k_col, p_col = str(params.get("strike_col") or "strike"), str(params.get("price_col") or "close")
     d_col, e_col = str(params.get("date_col") or "date"), str(params.get("expiry_col") or "expiry")
-    r, q = float(params.get("r")), float(params.get("q") or 0.0)
+    r, q = float(params["r"]), float(params.get("q") or 0.0)
     S = params.get("S")
     for c in (cp_col, k_col, p_col, d_col, e_col):
         if c not in df.columns:
@@ -816,7 +908,7 @@ def run(params: dict, cwd: Path) -> dict:
         Ts = T if isinstance(T, list) else [T] * len(K)
         beta = params.get("beta")
         return sabr_fit(float(params["F"]), K, Ts, ivs, None if beta is None else float(beta),
-                        bool(params.get("fix_beta", True)))
+                        bool(params.get("fix_beta", True)), beta_given=beta is not None)
     if action == "bond":
         missing = [k for k in ("settlement", "maturity", "coupon") if params.get(k) is None]
         if missing:
@@ -837,3 +929,19 @@ def run(params: dict, cwd: Path) -> dict:
     if action == "payoff":
         return payoff(params, cwd)
     raise LabError("action 须是 price / implied_vol / surface / sabr / bond / curve / payoff")
+
+
+# 每个 action 认的参数名（数值栈入口 ``python -m quantman.lab`` 统一核对：给了不认识的键就报错）。
+# 新增参数时同步这里——漏登的后果是「合法参数被拒」，比「拼错的参数被静默忽略」好排查。
+KNOWN_PARAMS: dict[str, tuple[str, ...]] = {
+    "price": ("kind", "cp", "style", "S", "K", "T", "valuation", "expiry", "r", "q", "sigma", "model", "engine",
+              "steps", "paths", "seed", "v0", "kappa", "theta", "rho", "nu"),
+    "implied_vol": ("kind", "cp", "style", "S", "K", "T", "valuation", "expiry", "r", "q", "sigma", "price",
+                    "min_vol", "max_vol"),
+    "surface": ("file", "cp_col", "strike_col", "price_col", "date_col", "expiry_col", "underlying_col", "r", "q", "S",
+                "min_vol", "max_vol", "clamp", "preview", "out"),
+    "sabr": ("F", "K", "T", "iv", "beta", "fix_beta"),
+    "bond": ("settlement", "maturity", "coupon", "frequency", "face", "engine", "ytm", "price"),
+    "curve": ("points", "model", "tenors", "compounding"),
+    "payoff": ("legs", "spot_min", "spot_max", "points"),
+}

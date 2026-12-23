@@ -37,6 +37,8 @@ services:
       QUANTMAN_FINHACK_MARKET: ${QUANTMAN_FINHACK_MARKET:-/mnt/market}
       # 自己指定首次启动的初始化参数时用它（例如接入宿主 finhack 环境：见下方 volumes 的注释与 docs/deploy.md）
       QUANTMAN_INIT_FLAGS: ${QUANTMAN_INIT_FLAGS:-}
+      # 数据根里有自建 finhack 项目时，入口脚本顺带在后台起它的只读 HTTP 服务；不要就在 .env 里写 QUANTMAN_FINHACK_AUTOSTART=0
+      QUANTMAN_FINHACK_AUTOSTART: ${QUANTMAN_FINHACK_AUTOSTART:-1}
     volumes:
       - quantman-data:/data
       # 行情目录只读挂载（按需取消注释；容器内的路径缺省 /mnt/market）
@@ -47,7 +49,7 @@ services:
       # - /path/to/finhack-dev:/path/to/finhack-dev:ro
       # - /path/to/finhack-dev/demo_project/data/market:/mnt/market:ro
       # 并在 .env 里写：QUANTMAN_INIT_FLAGS=--finhack-bin /path/to/conda/envs/finhack-dev/bin/finhack --finhack-market /mnt/market
-      # 已有数据根（config.yaml 已存在）时 INIT_FLAGS 不再生效：用 docker compose run --rm quantman quantman init --finhack-bin … 补建
+      # 已有数据根（config.yaml 已存在）时 INIT_FLAGS 不再生效：用 docker compose run --rm quantman init --finhack-bin … 补建
 
 volumes:
   quantman-data:

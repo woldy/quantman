@@ -113,7 +113,8 @@ def test_job_lifecycle_over_http(client, monkeypatch):
     assert client.post("/api/qm/data-jobs", json={**JOB, "cadence": "daily"}).status_code == 400, "缺 at"
     assert client.post("/api/qm/data-jobs", json={"source": "open"}).status_code == 400, "缺 id"
     listed = client.get("/api/qm/data-jobs").json()["jobs"]
-    assert listed[0]["id"] == "idx" and listed[0]["due"] is True and listed[0]["last"] is None
+    # 新建的定时任务到它的第一个应跑时刻才算到期（创建之前的那个应跑时刻不算它欠的）：due 为 False，也还没跑过
+    assert listed[0]["id"] == "idx" and listed[0]["due"] is False and listed[0]["last"] is None
     r = client.patch("/api/qm/data-jobs/idx", json={"codes": ["000300.SH", "000905.SH"], "title": "指数"})
     assert r.status_code == 200 and r.json()["job"]["codes"] == ["000300.SH", "000905.SH"]
     assert client.patch("/api/qm/data-jobs/idx", json={"id": "other", "title": "x"}).json()["job"]["id"] == "idx", "id 不动"
@@ -170,3 +171,32 @@ def test_files_over_http(client):
     assert r.status_code == 400 and "不覆盖" in r.json()["detail"]
     r = client.post("/api/qm/files/upload", files={"file": ("x.exe", b"MZ", "application/octet-stream")})
     assert r.status_code == 400 and "只收这些格式" in r.json()["detail"]
+
+
+def test_file_over_half_a_megabyte_says_512_kb_not_0_mb(client):
+    (Path(os.environ["QUANTMAN_HOME"]) / "data" / "uploads" / "big.csv").write_bytes(b"a,b\n" * 140_000)   # 560 KB
+    r = client.get("/api/qm/file", params={"area": "data", "path": "uploads/big.csv"})
+    assert r.status_code == 413 and "512 KB" in r.json()["detail"] and "0 MB" not in r.json()["detail"]
+
+
+def test_job_body_is_required_and_id_is_mandatory(client):
+    """写接口的请求体必带（可以是 {}）：不带就 422，连处理函数都进不去；POST /data-jobs 的 id 在处理函数里必填。"""
+    r = client.post("/api/qm/data-jobs")
+    assert r.status_code == 422 and r.json()["detail"][0]["loc"] == ["body"], "不带请求体：框架层 422，detail 是对象数组"
+    assert client.post("/api/qm/tasks/no-such-task/run").status_code == 422
+    r = client.post("/api/qm/data-jobs", json={"source": "open", "market": "cn_index", "codes": ["000688.SH"]})
+    assert r.status_code == 400 and "id 必填" in r.json()["detail"]
+    r = client.post("/api/qm/data-jobs", json={**JOB, "id": "min"})
+    assert r.status_code == 200, "文档里给的最小可用示例要真能用（start 与 at 都是必给的）"
+
+
+def test_history_of_an_unknown_data_job_is_404_not_an_empty_list(client):
+    """没有这个下载任务 → 404；有这个任务但没跑过 → 200 + 空列表。此前两者都是 200 + 空列表，客户端分不出任务在不在
+    （2026-12-22 文档验证 D14-06）。"""
+    assert client.post("/api/qm/data-jobs", json=JOB).status_code == 200
+    assert client.get("/api/qm/data-jobs/idx/history").json() == {"history": []}, "有这个任务、没跑过：空列表"
+    r = client.get("/api/qm/data-jobs/no-such-job/history")
+    assert r.status_code == 404 and "没有" in r.json()["detail"], r.text
+    # 任务文件在、但写坏了：运行记录照给（这个任务还能不能跑是另一回事）——404 只说「没有这个任务」
+    (Path(os.environ["QUANTMAN_HOME"]) / "data" / "jobs" / "idx.yaml").write_text("{not yaml", encoding="utf-8")
+    assert client.get("/api/qm/data-jobs/idx/history").json() == {"history": []}

@@ -6,8 +6,11 @@
 """
 from __future__ import annotations
 
+import http.server
 import importlib.util
 import re
+import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -383,3 +386,209 @@ def test_mypy_baseline_has_no_line_numbers_and_is_sorted():
     assert lines == sorted(lines)
     assert not any(re.match(r"^[^:]+:\d+: ", ln) for ln in lines), "基线带行号：代码挪位置就会被当成新增错误"
     assert all(ln.endswith("]") for ln in lines), "基线条目要带错误码"
+
+
+def _compose_environment(name: str) -> dict:
+    """quantman 服务的 environment：仓库的 compose.yaml，或 install.sh 写进 ~/quantman 的那份（heredoc 原文）。"""
+    if name == "install.sh":
+        text = (REPO / "install.sh").read_text(encoding="utf-8")
+        m = re.search(r"<<'YAML'\n(.*?)\nYAML\n", text, re.S)
+        assert m, "install.sh 里找不到写 compose.yaml 的 heredoc"
+        data = yaml.safe_load(m.group(1).replace("__IMAGE__", "img:tag"))
+    else:
+        data = _yaml(REPO / name)
+    return data["services"]["quantman"]["environment"]
+
+
+def test_both_compose_files_pass_the_entrypoint_every_variable_it_reads():
+    """入口脚本（deploy/entrypoint.sh）读的每个变量，仓库的 compose.yaml 与 install.sh 生成的那份都得传进容器，取值来自 .env。
+
+    QUANTMAN_FINHACK_AUTOSTART=0 在 Compose 部署下设了没用（2026-12-22 文档验证 D16-4）：入口脚本读它，两份 compose 的
+    environment 里都没有——.env 里写了也到不了容器，finhack 服务照样在后台起。这里守住整类问题，不只这一个变量。"""
+    entry = (REPO / "deploy" / "entrypoint.sh").read_text(encoding="utf-8")
+    reads = set(re.findall(r"\$\{(QUANTMAN_[A-Z_]+)", entry)) - {"QUANTMAN_IMAGE_FINHACK"}     # 后者是镜像内部用的开关
+    assert "QUANTMAN_FINHACK_AUTOSTART" in reads, reads
+    for name in ("compose.yaml", "install.sh"):
+        env = _compose_environment(name)
+        missing = sorted(reads - set(env))
+        assert not missing, f"{name} 的 environment 没有传入口脚本读的变量：{missing}"
+        for key in sorted(reads):
+            assert str(env[key]).startswith("${" + key + ":-") and str(env[key]).endswith("}"), \
+                f"{name}: {key} 应写成 ${{{key}:-<缺省值}}（取值来自 .env），现在是 {env[key]}"
+
+
+FAKE_DOCKER = """#!/bin/sh
+# install.sh 用例的假 docker：只记下每一条调用，全部回 0
+echo "$*" >> "$FAKE_DOCKER_LOG"
+case "$1" in
+  info | pull) exit 0 ;;
+  compose)
+    case "$2" in version | up | exec) exit 0 ;; esac
+    ;;
+esac
+echo "意料之外的 docker 调用：$*" >&2
+exit 1
+"""
+
+
+def _run_install(tmp_path: Path, tty_answers: list[str] | None) -> tuple[int, str, Path]:
+    """在隔离环境里跑一遍 install.sh（假 docker；HOME 与安装目录都在临时目录），返回 (退出码, 输出, 安装目录)。
+
+    tty_answers 是 None：没有控制终端、stdin 不是终端（定时任务 / 容器里跑的形态）。
+    给了答案：子进程有一个伪终端当控制终端，stdin 却接一根已经读完的管道——照文档 `curl … | sh` 跑就是这个形态；
+    看到一条提示才敲一行答案。"""
+    import os
+    import pty
+    import select
+    import signal
+    import subprocess
+    import time
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    (bin_dir / "docker").write_text(FAKE_DOCKER, encoding="utf-8")
+    (bin_dir / "docker").chmod(0o755)
+    target = tmp_path / "home" / "q"
+    env = {"HOME": str(tmp_path / "home"), "PATH": f"{bin_dir}:/usr/bin:/bin", "LANG": "C.UTF-8",
+           "FAKE_DOCKER_LOG": str(tmp_path / "docker.log")}
+    cmd = [str(REPO / "install.sh"), "--dir", str(target), "--image", "img:tag"]
+    if tty_answers is None:
+        r = subprocess.run(["sh", *cmd], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env,
+                           start_new_session=True, timeout=60)
+        return r.returncode, r.stdout + r.stderr, target
+    try:
+        pid, master = pty.fork()
+    except OSError as exc:
+        import pytest
+
+        pytest.skip(f"这台机器开不了伪终端：{exc}")
+    if pid == 0:                                        # 子进程：伪终端是控制终端；stdin 换成一根写完了的管道
+        read_end, write_end = os.pipe()
+        os.dup2(read_end, 0)
+        os.close(read_end)
+        os.close(write_end)
+        os.execve("/bin/sh", ["sh", *cmd], env)
+    prompts = ["OpenAI 兼容地址", "模型名", "密钥"]
+    out = b""
+    fed = 0
+    deadline = time.monotonic() + 90
+    while True:
+        left = deadline - time.monotonic()
+        assert left > 0, "install.sh 90 秒内没有退出"
+        ready, __, _ = select.select([master], [], [], min(left, 1.0))
+        if not ready:
+            continue
+        try:
+            chunk = os.read(master, 4096)
+        except OSError:                                 # 另一头关了（子进程已退出）
+            break
+        if not chunk:
+            break
+        out += chunk
+        while fed < len(prompts) and fed < len(tty_answers) and prompts[fed].encode() in out:
+            time.sleep(0.3)                             # 等脚本把这条提示之后的准备做完（密钥那条要先关回显再读）
+            os.write(master, tty_answers[fed].encode() + b"\n")
+            fed += 1
+    _, status = os.waitpid(pid, 0)
+    os.close(master)
+    if not os.WIFEXITED(status):
+        os.kill(pid, signal.SIGKILL)
+        raise AssertionError(f"install.sh 没有正常退出：{status}")
+    text = out.decode("utf-8", "replace").replace("\r", "")
+    return os.waitstatus_to_exitcode(status), text + f"\n（敲进去 {fed} 条答案）", target
+
+
+def test_install_script_asks_for_the_endpoint_whenever_there_is_a_terminal_even_if_stdin_is_a_pipe(tmp_path):
+    """文档给的一键安装是 `curl … | sh -s -- --with-demo`：stdin 是脚本本身，不是终端。install.sh 此前只在 stdin 是终端时才问
+    模型端点——照文档跑，三个提示一个都不出，密钥留空就起服务，第一条研究任务 401（2026-12-22 文档验证 D15-03 / D16-10）。
+    现在：有控制终端就从 /dev/tty 读；实在没有终端才跳过，并在结尾说清去哪补。"""
+    rc, out, target = _run_install(tmp_path / "pipe", ["https://example.test/v1", "mymodel", "sk-test"])
+    env = (target / ".env").read_text(encoding="utf-8")
+    assert rc == 0, out
+    assert "HELMOPC_BASE_URL=https://example.test/v1\n" in env and "HELMOPC_MODEL=mymodel\n" in env
+    assert "HELMOPC_API_KEY=sk-test\n" in env, "密钥写进了 .env（不回显：输出里不能有它）"
+    assert "sk-test" not in out and "模型端点没填" not in out, out
+    assert oct((target / ".env").stat().st_mode & 0o777) == "0o600"
+    assert "compose up -d" in (tmp_path / "pipe" / "docker.log").read_text(encoding="utf-8")
+
+    rc, out, target = _run_install(tmp_path / "notty", None)
+    assert rc == 0, out
+    assert "填模型端点" not in out, "没有终端就别干等"
+    assert "模型端点没填：编辑 " + str(target / ".env") in out, out
+    assert "HELMOPC_API_KEY=\n" in (target / ".env").read_text(encoding="utf-8")
+
+    (target / ".env").write_text("HELMOPC_API_KEY=sk-already\n", encoding="utf-8")      # 上一步那个目录：已填过（或 --no-start 之后手填）
+    rc, out, _target = _run_install(tmp_path / "notty", [])
+    assert rc == 0 and "填模型端点" not in out, out
+    assert "HELMOPC_API_KEY=sk-already\n" in (target / ".env").read_text(encoding="utf-8"), "已有的 .env 不覆盖"
+
+
+def test_dockerfile_declares_every_build_arg_the_docs_tell_you_to_pass():
+    """文档里让人 `--build-arg 名字=值` 的每个名字，Dockerfile 都得声明 ARG：没声明的构建参数被构建器直接忽略——命令不报错，
+    也不生效。安装页给构建换 PyPI 镜像的 `--build-arg PIP_INDEX_URL=…` 就是这样不生效的（2026-12-22 文档验证 D15-05）。
+    跑 pip 的每个阶段还得把它交给 pip（ENV），否则声明了也只是个摆设。"""
+    dockerfile = (REPO / "Dockerfile").read_text(encoding="utf-8")
+    declared = set(re.findall(r"^ARG\s+([A-Z_][A-Z0-9_]*)", dockerfile, re.M))
+    used: set[str] = set()
+    for doc in ("docs/install.md", "docs/en/install.md", "docs/deploy.md", "docs/maintainers.md"):
+        used |= set(re.findall(r"--build-arg\s+([A-Z_][A-Z0-9_]*)=", (REPO / doc).read_text(encoding="utf-8")))
+    assert "PIP_INDEX_URL" in used, f"文档里的 --build-arg 写法变了，跟着改这里：{sorted(used)}"
+    assert used <= declared, f"文档让人传、Dockerfile 却没声明的构建参数：{sorted(used - declared)}"
+    stages = re.split(r"^FROM .+ AS (\S+)[ \t]*$", dockerfile, flags=re.M)
+    bodies = dict(zip(stages[1::2], stages[2::2], strict=True))
+    assert len(bodies) == dockerfile.count(" AS ") + 0, "每个阶段都认出来了"
+    for name in ("finhack", "app-slim"):
+        assert re.search(r'^ARG PIP_INDEX_URL=""$', bodies[name], re.M), f"{name} 阶段没有声明 ARG PIP_INDEX_URL"
+        assert re.search(r"^ENV PIP_INDEX_URL=\$\{PIP_INDEX_URL\}$", bodies[name], re.M), f"{name} 阶段没有把它交给 pip"
+
+
+class _TokenGate(http.server.BaseHTTPRequestHandler):
+    """控制面的令牌门（只留这个用例要的部分）：界面外壳不要令牌；接口要 `Authorization: Bearer <令牌>`，否则 401。"""
+
+    def do_GET(self) -> None:
+        if self.path != "/" and self.headers.get("Authorization") != "Bearer t0ken":
+            self.send_response(401)
+            self.end_headers()
+            return
+        body = b'{"ok": true}' * 40
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args: object) -> None:
+        pass
+
+
+def _run_probe(source: str, port: int, args: list[str], token: str) -> str:
+    """把一段探针原文交给解释器跑（stdin 就是脚本，和 heredoc 一样），令牌只经环境变量 TOKEN 给。"""
+    env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", **({"TOKEN": token} if token else {})}
+    r = subprocess.run([sys.executable, "-", str(port), *args], input=source, capture_output=True, text=True, env=env, timeout=60)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def test_image_smoke_probes_send_the_token_and_expect_401_without_it():
+    """`deploy/finhack-image-smoke.sh` 的 C 段从宿主经发布端口探服务：请求经 Docker 网桥进来，是「非回环来源」，控制面要访问令牌。
+    此前三段探针都不带令牌等 200，现版本必红（2026-12-22 文档验证 D16-5）。整段要行情目录、会重建镜像，这里不跑整段——
+    把 C 段三段探针的原文放到一个「接口要令牌」的假服务上跑：带令牌 200、不带 401。"""
+    import threading
+
+    text = (REPO / "deploy" / "finhack-image-smoke.sh").read_text(encoding="utf-8")
+    probes = re.findall(r"python3 - \"\$PORT\"[^\n]*<<'PY'\n(.*?)\nPY\n", text, re.S)
+    assert len(probes) == 3, f"C 段的探针数变了（等就绪 / 三条接口 / 宿主核令牌门），跟着改这里：{len(probes)}"
+    assert "cat /data/var/server_token" in text, "令牌从容器里读（/data/var/server_token），不写死、不打日志"
+    wait, paths, host = probes
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _TokenGate)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = int(srv.server_address[1])
+        assert _run_probe(wait, port, [], "") == "401", "等就绪那段：不带令牌拿到的是 401"
+        assert _run_probe(wait, port, [], "t0ken") == "200", "等就绪那段：带上令牌才 200"
+        assert _run_probe(paths, port, ["/api/qm/health"], "").startswith("401"), "三条接口那段：不带令牌是 401"
+        assert _run_probe(paths, port, ["/api/qm/health"], "t0ken").startswith("200"), "三条接口那段：带上令牌 200"
+        assert _run_probe(host, port, [], "t0ken") == "200 401", "宿主核令牌门那段：界面 200、接口不带令牌 401"
+    finally:
+        srv.shutdown()
+        srv.server_close()

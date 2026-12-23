@@ -1,13 +1,18 @@
 """因子诊断：手算真值当裁判（不让「跑通」代替「算对」），外加一条「前视因子在 lag=0 下 IC 虚高」的反向用例。
 
 alphalens-reloaded 的对拍用例只在设了 ALPHALENS_PYTHON（指向装了 alphalens-reloaded 的解释器）时跑——
-产品工具是 QuantMan 自己的实现，alphalens 只当独立裁判（docs/libraries.md）。
+产品工具是 QuantMan 自己的实现，alphalens 只当独立裁判（docs/libraries.md）。对拍脚本随包分发，
+另有一条「安装形态（包目录外没有 tests/）下 cross_check 可用」的冒烟用例。
 """
 from __future__ import annotations
 
+import ast
+import importlib.util
 import json
 import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -17,10 +22,12 @@ import pytest
 pytest.importorskip("scipy")
 pytest.importorskip("pyarrow")
 
+import quantman  # noqa: E402
+from quantman.adapters import alphalens as ADAPTER  # noqa: E402
 from quantman.lab import LabError  # noqa: E402
 from quantman.lab import factor as FCT  # noqa: E402
 
-XCHECK = Path(__file__).parent / "xcheck_alphalens_factor.py"
+XCHECK = ADAPTER.SCRIPT  # 对拍脚本在包内（quantman/adapters/xcheck/），不在这份源码树的 tests/ 里
 
 
 def _long(df: pd.DataFrame, name: str) -> pd.DataFrame:
@@ -272,3 +279,54 @@ def test_cross_check_with_alphalens(tmp_path, lag):
     assert max(v["max_abs_diff"] for v in cc["ic_daily_max_abs_diff"].values()) < 1e-10
     assert ours_t["top_quantile_turnover"]["mean"] == pytest.approx(ref["turnover_top_mean"], abs=1e-10)
     assert ours_t["bottom_quantile_turnover"]["mean"] == pytest.approx(ref["turnover_bottom_mean"], abs=1e-10)
+
+
+def test_cross_check_script_ships_inside_the_package():
+    """对拍脚本随包分发：pip / wheel 安装形态没有源码树的 tests/，脚本必须在 quantman/ 里。
+
+    修前固定去找 <包>/../../tests/xcheck_alphalens_factor.py——装出来的包里永远是「对拍脚本不在源码树里」。
+    """
+    pkg = Path(quantman.__file__).resolve().parent
+    assert ADAPTER.SCRIPT == pkg / "adapters" / "xcheck" / "xcheck_alphalens_factor.py" and ADAPTER.SCRIPT.is_file()
+    # 脚本按路径在别的解释器里执行：不带 -P 时 sys.path[0] 是它所在的目录，同目录若有 alphalens.py（QuantMan 的适配器）
+    # 会抢在真正的 alphalens 包前面——所以它单独占一个目录
+    assert sorted(p.name for p in ADAPTER.SCRIPT.parent.iterdir() if p.suffix == ".py") == [
+        "__init__.py", "xcheck_alphalens_factor.py"]
+    tree = ast.parse(ADAPTER.SCRIPT.read_text(encoding="utf-8"))
+    mods = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    mods |= {str(n.module).split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert "quantman" not in mods, "跑它的解释器里不一定装了 QuantMan：脚本只能依赖 alphalens / numpy / pandas"
+
+
+@pytest.mark.skipif(importlib.util.find_spec("alphalens") is None, reason="当前解释器装了 alphalens-reloaded 才做安装形态的对拍")
+def test_cross_check_works_from_an_installed_package_that_has_no_tests_dir(tmp_path):
+    """安装形态的冒烟：只把 quantman/ 这个包目录拷到一个「site-packages」里（没有 tests/、没有源码树），
+    从别的工作目录起子进程做 cross_check——必须出结果，而不是「对拍脚本不在源码树里」。"""
+    site = tmp_path / "site-packages"
+    shutil.copytree(Path(quantman.__file__).resolve().parent, site / "quantman",
+                    ignore=shutil.ignore_patterns("__pycache__", "static"))
+    assert not (site / "tests").exists() and not (site / "quantman" / "tests").exists()
+    P, factor = _predictive_panel(n_dates=40, n_codes=20, seed=5, extra=6)
+    P.index.name = "date"
+    px, fl = _wide_csv(tmp_path, P, "prices"), tmp_path / "factor.csv"
+    _long(factor, "factor").to_csv(fl, index=False)
+    code = """
+import json, sys, quantman
+from quantman.adapters import alphalens
+from quantman.lab import factor
+out = factor.run({"action": "cross_check", "prices": sys.argv[1], "factor": sys.argv[2], "lag": 1,
+                  "periods": [1, 5], "quantiles": 5}, sys.argv[3])
+print(json.dumps({"pkg": quantman.__file__, "status": out["status"], "diff": out["max_abs_diff"],
+                  "script": str(alphalens.SCRIPT)}))
+"""
+    work = tmp_path / "work"
+    work.mkdir()
+    env = {**os.environ, "PYTHONPATH": str(site), "ALPHALENS_PYTHON": sys.executable, "MPLBACKEND": "Agg",
+           "QUANTMAN_HOME": str(tmp_path / "root"), "HELMOPC_WEBUI_HOME": str(tmp_path / "webui")}
+    proc = subprocess.run([sys.executable, "-P", "-c", code, str(px), str(fl), str(work)], capture_output=True, text=True,
+                          timeout=300, check=False, env=env, cwd=work)
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    got = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert got["pkg"].startswith(str(site)), "被测的必须是拷出去的那一份包，不是工作树里的"
+    assert Path(got["script"]).is_relative_to(site) and got["status"] == "match", got
+    assert got["diff"]["ic"] < 1e-10 and got["diff"]["quantile_mean"] < 1e-12, got

@@ -2,7 +2,7 @@
 id: futures-term-structure
 title: 商品期货的期限结构与展期收益（carry）能不能预测收益
 domain: futures
-needs: [market, analysis-python]
+needs: [market, hub-tables, analysis-python]
 gate: required
 writes: workspace
 ---
@@ -12,6 +12,8 @@ writes: workspace
 数据：`QuantMarketData` 的 `kline`（market=cn_future，逐合约）与 `table`（`futures_basic`：交割月与乘数；`futures_daily`：结算价、持仓量）。
 品种池与 `futures-trend-following` 相同。
 
+
+**开源数据做不了这项研究**：开源数据只有期货主力连续的日线，没有逐合约的结算价 / 持仓量与品种基础表——本任务需要数据中枢（`quantman task list --data open` 里没有它）。
 做法：
 
 1. 每个交易日、每个品种：取当日有成交、距交割最近的合约为近月（距交割 ≥ 15 天），再取其后第二个合约为远月；

@@ -70,10 +70,25 @@ with TestClient(app, base_url="http://127.0.0.1:8793") as c:
     out["config"] = [r.status_code, r.json().get("trading")]
     r = c.get("/api/qm/finhack/run/backtest")
     out["proxy_write"] = r.status_code
-    r = c.get("/api/qm/finhack/vendors")
-    out["proxy_down"] = [r.status_code, "finhack server run" in r.text]
     r = c.get("/api/qm/finhack/backtest_pkl")
     out["proxy_delete"] = r.status_code
+    # 反代的三种状态（按「这台机器配没配引擎」分开，不靠跑测试的机器上有没有 finhack）：
+    #   没配 → 200 + unavailable: true（不是 503：pip 安装不带引擎是常态，页面不该每次展开都出一条报错）；非只读路径照样 400
+    #   配了、服务没起 → 503 并带修复提示
+    from unittest.mock import patch as _patch
+
+    from quantman import doctor
+
+    with _patch.object(doctor, "resolve_finhack_bin", lambda *a, **k: None):
+        r = c.get("/api/qm/finhack/vendors")
+        out["proxy_unconfigured"] = [r.status_code, r.json()]
+        r = c.get("/api/qm/finhack/data_coverage")
+        out["proxy_unconfigured2"] = r.status_code
+        r = c.get("/api/qm/finhack/run/backtest")
+        out["proxy_write_unconfigured"] = r.status_code
+    with _patch.object(doctor, "resolve_finhack_bin", lambda *a, **k: "/opt/fh/bin/finhack"):
+        r = c.get("/api/qm/finhack/vendors")
+        out["proxy_down"] = [r.status_code, "finhack server run" in r.text]
     # 建会话会渲染工作区宪法模板并解析角色档案：数据根必须自带这些行为类资产
     # （pip 安装的引擎不随包带 prompts/ 与 profiles/，缺了在这一步 500）
     r = c.post("/api/sessions", json={"title": "wiring probe", "first_message": "probe",
@@ -253,7 +268,9 @@ def test_qm_health_is_mounted_ahead_of_spa_fallback(wired):
     assert wired["twice"] == 200
     assert wired["tasks"][0] == 200 and wired["tasks"][1] >= 5
     assert {"id", "title", "gate", "writes", "running"} <= set(wired["tasks"][2])
-    assert wired["tasks_unknown"] == [409, True], "只能下发任务库里的任务"
+    # 任务库里没有的任务回 404（此前是 409 还把整个任务库列进 detail；同一任务已有一份在跑才是 409）——与 quantman/api.py 的下发路由、
+    # tests/test_api_control.py 同一口径
+    assert wired["tasks_unknown"] == [404, True], "只能下发任务库里的任务"
     assert wired["run"][0] == 202 and wired["run"][1] == "independent-review"
     assert wired["run"][2] == ["--max-turns", "2", "--timeout", "14400.0"], "网页下发缺省带 4 小时墙钟上限"
     assert wired["task_runs"][0] == 200 and wired["task_runs"][1] >= 1 and wired["task_runs"][2] in (True, False)
@@ -292,6 +309,13 @@ def test_finhack_proxy_is_read_only_and_gives_fix_hint(wired):
     assert wired["proxy_write"] == 400
     assert wired["proxy_delete"] == 400
     assert wired["proxy_down"] == [503, True]
+
+
+def test_finhack_proxy_says_not_configured_instead_of_503(wired):
+    """没配内置回测引擎（pip 安装的常态）：回 200 与一句说明，不去打必然失败的服务请求；非只读路径仍被拒。"""
+    status, body = wired["proxy_unconfigured"]
+    assert status == 200 and body.get("unavailable") is True and "没找到 finhack" in body["reason"] and "hint" in body
+    assert wired["proxy_unconfigured2"] == 200 and wired["proxy_write_unconfigured"] == 400
 
 
 def test_index_and_deeplink_serve_quantman_placeholder_never_upstream(wired):
@@ -351,3 +375,133 @@ def test_session_creation_works_with_data_root_behavior_assets(wired):
     assert status == 200 and sid, wired["create_session"]
     assert profile == "chat", "显式指定的角色档案须生效"
     assert wired["sessions"] == [200, 1]
+
+
+# ───────── serve 的配置预检（D8-02 / D8-03 / D8-11 / D8-14）─────────
+DOC_MINIMAL = """\
+server:
+  host: 127.0.0.1
+engines:
+  default: helmopc
+  helmopc:
+    provider: openai_compat
+    base_url: https://api.deepseek.com/v1
+    api_key: "sk-keep-me"
+    model: deepseek-chat
+quantman:
+  finhack_server: http://127.0.0.1:6001
+"""
+BROKEN = "server:\n  host: 127.0.0.1\n  port: 8793\n  host: 127.0.0.1: extra\n"
+
+
+def _serve_fake(monkeypatch, home: Path, config_text: str, *, bundled: Path | None = None) -> tuple[int, dict, object]:
+    """在本进程里跑一遍 serve（控制面用假模块顶替、uvicorn.run 不真跑）：看它对配置做了什么、交出去的是什么。"""
+    import types
+
+    import quantman.datajobs as J
+    import quantman.engine as engine
+
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "config.yaml").write_text(config_text, encoding="utf-8")
+    app = types.SimpleNamespace(title="loadn webui")
+    cfg = types.ModuleType("qm_fake_ui.config")
+    cfg.CONFIG = types.SimpleNamespace(server=types.SimpleNamespace(host="127.0.0.1", port=8793))
+    cfg.ensure_dirs = lambda: None
+    app_mod = types.ModuleType("qm_fake_ui.api.app")
+    app_mod.app = app
+    ui, api = types.ModuleType("qm_fake_ui"), types.ModuleType("qm_fake_ui.api")
+    for name, mod in (("qm_fake_ui", ui), ("qm_fake_ui.api", api), ("qm_fake_ui.api.app", app_mod), ("qm_fake_ui.config", cfg)):
+        monkeypatch.setitem(sys.modules, name, mod)
+    seen: dict = {}
+    monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=lambda a, **k: seen.update(app=a, **k)))
+    monkeypatch.setattr(engine, "webui", lambda: types.SimpleNamespace(__name__="qm_fake_ui"))
+    monkeypatch.setattr(J, "start_scheduler", lambda root: None)
+    monkeypatch.setattr(server, "apply_serve_env", lambda root: None)
+    monkeypatch.setenv(server.OPC_SYNC_DISABLE_ENV, "1")
+    dist = (lambda: None) if bundled is None else (lambda: bundled)
+    monkeypatch.setattr(server, "web_dist", dist)
+    monkeypatch.setattr(bootstrap, "web_dist", dist)
+    return server.serve(home, host="0.0.0.0"), seen, app
+
+
+def test_serve_refuses_a_broken_config_instead_of_silently_using_upstream_defaults(tmp_path, capsys):
+    """语法坏了的 config.yaml：此前 serve 一声不吭按上游缺省起在 127.0.0.1:8792、端出上游界面。现在说清哪一行、退出码 2。"""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "config.yaml").write_text(BROKEN, encoding="utf-8")
+    assert server.serve(home) == 2
+    err = capsys.readouterr().err
+    assert "第 4 行" in err and "config.yaml" in err and "上游缺省" in err, err
+
+
+def test_serve_fills_the_keys_a_hand_written_config_lacks_before_importing_the_control_plane(tmp_path, monkeypatch, capsys):
+    rc, seen, app = _serve_fake(monkeypatch, tmp_path / "home", DOC_MINIMAL)
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "[QuantMan] config.yaml 缺 QuantMan 必需的键" in out and "server.frontend_dist" in out and "server.port = 8793" in out, out
+    cfg = bootstrap.load_config_strict(tmp_path / "home")
+    assert cfg["server"]["port"] == 8793 and (Path(cfg["server"]["frontend_dist"]) / "index.html").is_file()
+    assert cfg["engines"]["helmopc"]["api_key"] == "sk-keep-me", "别的键不动"
+    assert app.title == "QuantMan", "/docs 与 openapi 的标题不再带上游产品名"
+    assert seen["port"] == 8793 and seen["app"].hint == f"远程访问要带访问令牌：在跑着 QuantMan 的那台机器上执行 cat {tmp_path / 'home' / 'var' / 'server_token'}"
+
+
+def test_serve_falls_back_to_the_bundled_ui_when_the_configured_dir_is_gone(tmp_path, monkeypatch, capsys):
+    built = tmp_path / "static"
+    built.mkdir()
+    (built / "index.html").write_text("<title>QuantMan</title>", encoding="utf-8")
+    rc, _seen, _app = _serve_fake(monkeypatch, tmp_path / "home", 'server:\n  port: 8793\n  frontend_dist: "/nope/gone"\n', bundled=built)
+    assert rc == 0
+    assert bootstrap.load_config_strict(tmp_path / "home")["server"]["frontend_dist"] == str(built), "回退到包内自带的界面"
+    assert f"server.frontend_dist = {built}" in capsys.readouterr().out
+
+
+def test_serve_refuses_to_start_when_the_ui_is_gone_and_nothing_to_fall_back_to(tmp_path, capsys):
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "config.yaml").write_text('server:\n  port: 8793\n  frontend_dist: "/nope/gone"\n', encoding="utf-8")
+    with patch.object(server, "web_dist", lambda: None), patch.object(bootstrap, "web_dist", lambda: None):
+        assert server.serve(home) == 2
+    err = capsys.readouterr().err
+    assert "拒绝启动" in err and "上游" in err and "/nope/gone" in err, err
+
+
+def test_remote_token_hint_and_banner_do_not_point_at_a_token_file_that_will_not_exist(tmp_path, monkeypatch, capsys):
+    """自己配了 server.token：启动行不指向不会生成的 var/server_token，401 提示也不再是字面 <数据根>。"""
+    own = DOC_MINIMAL.replace("  host: 127.0.0.1\n", '  host: 127.0.0.1\n  token: " configured-secret "\n')
+    rc, seen, _app = _serve_fake(monkeypatch, tmp_path / "own", own)
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "用的是 config.yaml 里 server.token 配的那一枚" in out and "server_token" not in out, out
+    assert seen["app"].hint == "远程访问要带访问令牌：就是 config.yaml 里 server.token 配的那一枚"
+    assert not (tmp_path / "own" / "var" / "server_token").exists(), "配了令牌就不该再机生一枚"
+
+
+def test_serve_refuses_to_be_the_second_instance_without_printing_an_address(tmp_path, monkeypatch, capsys):
+    """已有一个 serve 在跑时再起一个：此前先打印「QuantMan → http://…」、再一行 WARNING「serve.lock 已被持有」、退出码 0——
+    脚本和人看到 0 与那行地址，以为服务起来了（2026-12-22 文档验证 D15-11）。上游拿不到锁时 os._exit(0)，这道闸得抢在它前面。"""
+    import fcntl
+
+    home = tmp_path / "home"
+    lock = home / "var" / "run" / "serve.lock"
+    lock.parent.mkdir(parents=True)
+    with open(lock, "w") as held:                       # 另一个实例正持有上游那把锁
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        rc, seen, _app = _serve_fake(monkeypatch, home, DOC_MINIMAL)
+    assert rc == 6 and seen == {}, "退出码非 0，且没有走到 uvicorn.run（没起第二个服务）"
+    out, err = capsys.readouterr()
+    assert "QuantMan → http://" not in out and "访问令牌已生成" not in out, out
+    assert "已有 quantman serve 在跑" in err and str(lock) in err, err
+    assert not (home / "var" / "server_token").exists(), "没启动就不该顺手生成令牌文件"
+    rc, seen, _app = _serve_fake(monkeypatch, tmp_path / "free", DOC_MINIMAL)
+    assert rc == 0 and seen, "锁空着时照常启动"
+
+
+def test_serve_lock_is_the_control_plane_run_dir(tmp_path):
+    import types
+
+    elsewhere = tmp_path / "elsewhere"
+    assert server.serve_lock_path(tmp_path, types.SimpleNamespace(PATHS={"run": elsewhere})) == elsewhere / "serve.lock"
+    assert server.serve_lock_path(tmp_path, types.ModuleType("cfg")) == tmp_path / "var" / "run" / "serve.lock"
+    assert server.serve_lock_held(tmp_path / "nope" / "serve.lock") is False, "探完就放手：不留一把自己持着的锁"
+    assert server.serve_lock_held(tmp_path / "run" / ".." / "x" / "serve.lock") is False

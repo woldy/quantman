@@ -14,6 +14,13 @@ docker compose logs -f quantman
 ```
 
 - 数据落在命名卷 `quantman-data`（容器内 `/data`）：`config.yaml`、会话库、引擎数据根、自建 finhack 项目。
+- **在本机打开 `http://127.0.0.1:8793` 也要先填访问令牌**：请求经 Docker 网桥进来，来源不算回环，控制面对它一律要令牌
+  （不带令牌的接口请求回 401，界面提示「需要访问令牌」）。界面里提示的 `cat ~/.quantman/var/server_token` 在 Docker 部署下用不上——
+  数据根在命名卷里，宿主上没有这个文件。取令牌填进左侧栏：
+
+  ```bash
+  docker compose exec quantman cat /data/var/server_token
+  ```
 - 首次启动时入口脚本初始化数据根（已有 `config.yaml` 则跳过），之后交还给 `quantman serve`。
 - 端口默认只绑本机（`127.0.0.1:8793`，宿主端口被占就在 `.env` 里改 `QUANTMAN_PORT`）。对外服务请自行加反向代理与 HTTPS。
 - **构建机需要能访问 GitHub 与 PyPI**（HelmOPC 从 PyPI 装、finhack 从上游取源码包）；到不了 GitHub 时两者都有本地源码包这条路
@@ -30,7 +37,8 @@ docker compose logs -f quantman
 3. 精简镜像（没有 finhack）：`quantman init --skip-finhack`。
 
 数据根里有自建 finhack 项目时，入口脚本顺带在后台起它的 HTTP 服务（端口 5000，只在容器网络内），
-dashboard 的回测 / 因子 / 数据源页面靠它取数；不要这个行为就设 `QUANTMAN_FINHACK_AUTOSTART=0`。
+dashboard 的回测 / 因子 / 数据源页面靠它取数；不要这个行为就在 `.env` 里设 `QUANTMAN_FINHACK_AUTOSTART=0`
+（仓库的 `compose.yaml` 与 `install.sh` 生成的 compose 都会把它传进容器）。
 
 ### 带上你的行情数据
 
@@ -45,7 +53,7 @@ volumes:
 数据根已经初始化过、之后才挂行情的，补一条（幂等；项目已存在时只补挂接，不动已有配置）：
 
 ```bash
-docker compose run --rm quantman quantman init --finhack-market /mnt/market
+docker compose run --rm quantman init --finhack-market /mnt/market    # run 后面不再写 quantman：镜像入口自己会接上（exec 形态照旧：docker compose exec quantman quantman …）
 ```
 
 挂接点是符号链接，挂载是只读的：QuantMan 一律拒绝会往共享行情目录写的命令（`collector`、`kline cache`）。
@@ -54,11 +62,14 @@ docker compose run --rm quantman quantman init --finhack-market /mnt/market
 
 ## 三个构建目标
 
-| 目标 | 内容 | 实测大小 | 给谁 |
+| 目标 | 内容 | 实测大小（2026-12-23） | 给谁 |
 |---|---|---|---|
-| `app`（缺省，compose 用的就是它） | QuantMan + finhack（独立环境 `/opt/fh`） | 2.12 GB | 想 `docker compose up` 一次把 33 个任务都跑起来的人 |
-| `app-slim` | 只有 QuantMan | 1.15 GB | 不需要 finhack 回测（30/33 个任务照常），或磁盘 / 拉取速度敏感 |
-| `finhack` | 独立的 finhack 镜像（finhack 0.0.3.dev2 + Python 3.12） | 1.11 GB | 只想单独跑 finhack（命令行 + 自带 HTTP 接口与 `/dashboard`） |
+| `app`（缺省，compose 用的就是它） | QuantMan + finhack（独立环境 `/opt/fh`） | 2.60 GB | 想 `docker compose up` 一次把 33 个任务都跑起来的人 |
+| `app-slim` | 只有 QuantMan | 1.63 GB | 不需要 finhack 回测（30/33 个任务照常），或磁盘 / 拉取速度敏感 |
+| `finhack` | 独立的 finhack 镜像（finhack 0.0.3.dev2 + Python 3.12） | 1.12 GB | 只想单独跑 finhack（命令行 + 自带 HTTP 接口与 `/dashboard`） |
+
+大小是 2026-12-23 在分支提交 `c905ade` 上按下面三条命令构建后 `docker image inspect` 量的（十进制 GB，2,604,346,415 / 1,631,123,377 /
+1,120,051,378 字节）；随缺省上游提交（`FINHACK_REF`）与依赖版本变，以本机 `docker images` 为准。
 
 ```bash
 docker build -t quantman:local .                                  # 缺省目标 app
@@ -102,7 +113,7 @@ docker compose -f deploy/finhack/compose.yaml exec finhack finhack check --targe
 
 | 上游 | 缺省 | 本地源码包 |
 |---|---|---|
-| HelmOPC（曾用名 loadn；Apache-2.0） | PyPI `helmopc[webui]>=0.9.4,<0.10`（含白标缝、完工自检两类误判修复与可配的 Task 子代理超时；到不了 PyPI 时用源码包，见 install.md 排错） | `deploy/make-helmopc-tarball.sh <commit>` → `.env` 里 `HELMOPC_SPEC=helmopc[webui] @ file:///tmp/helmopc-src/helmopc-<commit>.tar.gz` |
+| HelmOPC（曾用名 loadn；Apache-2.0） | PyPI `helmopc[webui]>=0.9.4,<0.10`（含白标缝、完工自检两类误判修复与可配的 Task 子代理超时；到不了 PyPI 时用源码包，见 install.md 排错） | `deploy/make-helmopc-tarball.sh [commit] <HelmOPC 仓库路径>`（仓库路径必给）→ `.env` 里 `HELMOPC_SPEC=helmopc[webui] @ file:///tmp/helmopc-src/helmopc-<commit>.tar.gz` |
 | finhack（GPL-3.0 / 商业双授权） | GitHub 上游 `new` 分支的公开提交 `71e16e1`（Dockerfile 的 `FINHACK_REF`；可用 `.env` 改） | `deploy/make-finhack-tarball.sh <commit> <仓库路径>` → 生成 `deploy/finhack/finhack-src.tar.gz`，构建自动优先用它 |
 
 finhack 的 PyPI 版本是 2024 年的旧包，只能从源码装；镜像里是 **finhack 0.0.3.dev2、Python 3.12.16、非 editable 安装**，
@@ -156,6 +167,7 @@ environment:
 
 ```bash
 deploy/finhack-image-smoke.sh          # 缺省测 quantman:local 与 quantman-finhack:local；前两个参数换镜像标签，第三个参数是行情目录（必给）
+                                       # 副作用：C 段按 compose.yaml 重新构建并覆盖 quantman:local 标签（要几分钟），建删临时卷与临时项目
 ```
 
 零 token（模型用 fake provider），三段：
@@ -165,8 +177,9 @@ deploy/finhack-image-smoke.sh          # 缺省测 quantman:local 与 quantman-f
   结果 pkl 经 finhack 自己的解释器读出指标 → finhack 服务 + QuantMan 只读反代 → 没挂行情时只告警。
   反向检查：`PATH` 上没有裸 `finhack`、`collector` 被拒、`/opt/fh` 对运行用户只读。
 - **B 独立 finhack 镜像**：首次启动自动建项目到卷 → `/api/vendors` 200 → `finhack --version` → 只读挂行情后数据体检。
-- **C compose 一条命令路径**：临时项目名 + 临时卷 + 临时端口 → `docker compose up -d --build` → 入口脚本自动用镜像里的
-  finhack 初始化 → `/api/qm/health` 与 `/api/qm/finhack/vendors` 200 → `down -v`。
+- **C compose 一条命令路径**：临时项目名 + 临时卷 + 临时端口 → `docker compose up -d --build`（会重建并覆盖 `quantman:local` 标签）→
+  入口脚本自动用镜像里的 finhack 初始化 → 带上访问令牌（从容器里读 `/data/var/server_token`）经发布端口请求 `/api/qm/health`、
+  `/api/qm/finhack/vendors`、`/api/qm/finhack/backtests`，三条 200；界面 200、不带令牌的接口 401（非回环来源要令牌，见「远程访问」）→ `down -v`。
 
 实测环境：Ubuntu 22.04 宿主，Docker 29.1.3 / Compose v2.27.1，32 核；构建网络直连 PyPI 约 13–37 MB/s。
 
@@ -181,14 +194,23 @@ deploy/finhack-image-smoke.sh          # 缺省测 quantman:local 与 quantman-f
 
 ## 远程访问
 
-容器内服务监听 `0.0.0.0`，控制面对非回环地址强制要求访问令牌：
+容器内服务监听 `0.0.0.0`，控制面对**非回环来源**强制要求访问令牌——从别的机器访问算，在宿主机上经发布端口打开也算
+（请求经 Docker 网桥进来，不算回环）。取令牌：
 
 ```bash
 docker compose exec quantman cat /data/var/server_token
 ```
 
-浏览器首次打开时在左侧栏填入令牌（只存浏览器本地）。用域名或 IP 访问还要把它加进
-`/data/config.yaml` 的 `server.extra_hosts`（防 DNS 重绑定），改完重启容器。
+浏览器首次打开时在左侧栏填入令牌（只存浏览器本地）。用域名或 IP 访问还要把它加进 `/data/config.yaml` 的
+`server.extra_hosts`（防 DNS 重绑定；没列进去的 Host 头回 403）。它是一个字符串列表，`init` 生成的 `server` 节里没有这个键，照这个样子加：
+
+```yaml
+server:
+  extra_hosts: [qm.example.com, 10.0.0.8]
+```
+
+改数据卷里的 `config.yaml`：`docker compose cp quantman:/data/config.yaml .`，改完
+`docker compose cp config.yaml quantman:/data/config.yaml && docker compose restart quantman`。其余键见[配置参考](configuration.md)。
 
 ## 研究子进程能拿到哪些环境变量
 
@@ -218,7 +240,9 @@ engines:
 
 ## 备份与升级
 
-- 数据都在命名卷里：`docker run --rm -v quantman_quantman-data:/data -v "$PWD":/backup alpine tar czf /backup/quantman-data.tgz -C /data .`
+- 数据都在命名卷里。卷名是 `<Compose 项目名>_quantman-data`，项目名缺省取 `compose.yaml` 所在目录的名字（`install.sh` 装在 `~/quantman`，
+  所以是 `quantman_quantman-data`；源码检出在别的目录下就不叫这个）。先查实际卷名：`docker volume ls --filter name=quantman-data`，再备份：
+  `docker run --rm -v <卷名>:/data -v "$PWD":/backup alpine tar czf /backup/quantman-data.tgz -C /data .`
 - 升级（源码构建）：`git pull && docker compose up -d --build`。
 - 升级（预构建镜像，含 `install.sh` 装的）：把 `compose.yaml` 里 `image:` 的标签改成新版本号，`docker compose pull && docker compose up -d`；
   回滚：把标签改回旧版本号再 `up -d`（只认带版本号的标签——`latest` 会变）。
@@ -235,7 +259,8 @@ engines:
 curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo
 ```
 
-`install.sh` 只写 `~/quantman` 一个目录（`compose.yaml` + `.env`，密钥 0600），问一次模型端点，起服务，跑一次 `doctor`。
+`install.sh` 只写 `~/quantman` 一个目录（`compose.yaml` + `.env`，密钥 0600），问一次模型端点（有终端就问——照上面这条
+`curl … | sh` 管道执行也会问；没有终端就跳过，并在结尾提醒去哪填），起服务，跑一次 `doctor`。
 v0.1.0 起有预构建镜像：`ghcr.io/woldy/quantman:0.1.4`（版本标签，稳定版）、`:latest` 与 `:slim`、`:slim-0.1.4`，
 以及 `ghcr.io/woldy/quantman-finhack:latest`。**`latest` 不是「最新正式版本」**：每次往主分支推代码它都会被重写，指向当时的
 开发版；要稳定版就用带版本号的标签（`install.sh --image ghcr.io/woldy/quantman:0.1.4`）。想用源码的最新提交、或要改镜像里的东西，

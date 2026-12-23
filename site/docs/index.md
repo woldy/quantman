@@ -26,7 +26,7 @@ features:
     details: 研究跑完由确定性门禁裁决，不听模型自评：声明齐全、回测走版本化规则、股票池含退市股、没有前视写法，研报里每个带小数或百分号的数字都能回溯到结果文件或登记的证据。
   - icon: 📚
     title: 33 个内置任务书
-    details: 期权、期货、因子、组合、波动率、可转债与基金、宏观、跨资产——每份任务书写明需要什么数据、写入哪里、怎么验收。其中 24 个只要有开源行情就能跑。
+    details: 期权、期货、因子、组合、波动率、可转债与基金、宏观、跨资产——每份任务书写明需要什么数据、写入哪里、怎么验收。其中 13 个只要有开源行情就能跑。
   - icon: 🔬
     title: 独立复核，不是自说自话
     details: 审稿人与风控官两个数字员工各自复核一遍：结论是否有证据支持、方法是否成立、费用与敏感性够不够。子代理的超时、轮数与预算都可配。
@@ -137,10 +137,10 @@ python3.12 -m venv .venv
 .venv/bin/quantman demo seed                 # 可选：示例数据，先看看产品长什么样
 .venv/bin/quantman model set --preset deepseek --api-key-stdin   # 等你粘贴密钥后回车（不回显）
 .venv/bin/quantman doctor                    # pip 安装没带 finhack：这一项 ✗ 属预期；上一步没配上密钥时 llm 也是 ✗
-.venv/bin/quantman serve                     # http://127.0.0.1:8793；启动时会打印自动生成的访问令牌（数据根 var/server_token）
+.venv/bin/quantman serve                     # http://127.0.0.1:8793；启动时打印自动生成的访问令牌文件的位置（数据根 var/server_token；令牌本身不打印，看它：cat ~/.quantman/var/server_token）
 ```
 
-`pip install quantman`（Python 3.11+）就能装。要改代码、要改镜像里的东西，见[安装](/docs/install)里的源码两条路；
+`pip install "quantman[lab,lab-quantlib,open-data]"`（Python 3.11+；方括号里是数值栈与开源行情接口）就能装。要改代码、要改镜像里的东西，见[安装](/docs/install)里的源码两条路；
 24 个命令的逐条说明见[命令行参考](/docs/cli)。完整步骤、排错、升级与云主机部署见 [安装](/docs/install) 与 [部署](/docs/deploy)。
 
 ## 三层结构

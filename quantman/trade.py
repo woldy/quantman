@@ -99,9 +99,15 @@ def guard_mcp_config(config: dict) -> list[str]:
     """检查一份 .mcp.json（或 mcp.servers 配置）：返回违规说明列表，空列表 = 合规。
 
     违规：任一 server 的 env 开启了交易开关；或配置里出现交易工具名被显式放行/引用。
+    ``config`` 须是解析后的对象（dict）：没有配置就别调这道守卫（或传 ``{}``）。不是 dict 的一律抛 ``TypeError``，
+    不静默放行——``None`` 此前返回空列表（等于判合规，2026-12-22 文档验证 D13-N6）；JSON 字符串（忘了 ``json.loads``、
+    带着交易开关进来）同理。
     """
+    if not isinstance(config, dict):
+        raise TypeError(f"MCP 配置须是 dict（.mcp.json 解析后的对象），收到 {type(config).__name__}"
+                        "——JSON 字符串先 json.loads 再传；没有配置就别调这道守卫")
     problems: list[str] = []
-    servers = (config.get("mcpServers") or config.get("servers") or {}) if isinstance(config, dict) else {}
+    servers = config.get("mcpServers") or config.get("servers") or {}
     for name, spec in servers.items():
         if not isinstance(spec, dict):
             continue

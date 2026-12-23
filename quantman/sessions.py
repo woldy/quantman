@@ -175,6 +175,11 @@ def recorded_verdict(ws: Path) -> tuple[str, str]:
     return "不通过" + (f"（{failing}）" if failing else ""), str(rec.get("at") or "")
 
 
+def has_attestations(ws: Path) -> bool:
+    """工作区有没有研究声明（attestations.json 或 notes/attestations.json）：sessions 与 status 写「未声明」用同一判据。"""
+    return (ws / "attestations.json").is_file() or (ws / "notes" / "attestations.json").is_file()
+
+
 def load_runs(root: Path | None = None, *, limit: int | None = None) -> list[RunInfo]:
     """读出研究运行（按开始时间倒序）。有会话元数据的都列；没有 result 的（进行中、或审计流被早期版本截掉）结果栏为空。"""
     base = Path(root) if root is not None else data_root()

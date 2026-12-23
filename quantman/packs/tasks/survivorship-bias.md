@@ -2,7 +2,7 @@
 id: survivorship-bias
 title: 幸存者偏差有多大：只看现在还在的股票，收益会被高估多少
 domain: equity-factor
-needs: [market, analysis-python]
+needs: [market, delisted, analysis-python]
 gate: required
 writes: workspace
 ---
@@ -16,6 +16,7 @@ writes: workspace
      （`time` 是 09:30 时间戳；**2026-10-28 整天重复入库，必须按 (time, code) 去重**）；
    - 复权因子：同目录 `reference/cn_stock/cn_stock_adj.csv`；收益用后复权收盘价；
    - 上市与退市日期：`reference/cn_stock/cn_stock_list.csv`（`list_date`、`delist_date`）。
+   - **开源数据做不了这项研究**：开源日线只有拉取时还在上市的股票，没有退市股与上市 / 退市日期表——本任务需要数据中枢（`quantman task list --data open` 里没有它）。
 2. **股票池**：起点为 2010 年首个交易日前已上市的股票。
    - 全样本：全部；
    - 仅幸存者：截至数据最后一天仍未退市的（`delist_date` 为空）。

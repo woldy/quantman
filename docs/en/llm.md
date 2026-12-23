@@ -11,6 +11,9 @@ endpoint after you changed the config.
 
 ## One command
 
+Prerequisite: the data root already exists — run `quantman init` first (see [Install and troubleshoot](install.md)).
+`model set` only edits the `config.yaml` inside an existing data root; on a fresh data root it exits with code 2 and tells you to run `init`.
+
 ```bash
 quantman model presets                      # list the built-in presets
 quantman model set --preset deepseek --api-key-stdin
@@ -27,6 +30,16 @@ Three ways to pass the key, safest first:
 | `--api-key sk-…` | passed directly. Stays in the shell history; use only in a throwaway container. A blank value is an error (exit code 2) and never silently clears the existing key |
 
 When no `--api-key*` flag is given the existing key is kept (that is how you change only the model); if the terminal is interactive it asks once (no echo; an empty answer skips).
+
+**Pass only what you want to change; everything else keeps the value already in the config** (`provider / base_url / model` follow the same rule as the key):
+
+```bash
+quantman model set --model deepseek-reasoner            # switch the model only: address, protocol and key stay as they were
+quantman model set --preset zhipu --api-key-stdin       # --preset is how you switch gateway: fields you leave out take the preset's values
+```
+
+Without `--preset` nothing is filled in from the default preset. Only when the config holds no endpoint at all (a fresh data root) is the
+default preset `zhipu` used, and the output then says which fields it filled.
 
 ## Presets
 
@@ -61,6 +74,10 @@ quantman model set --provider openai_compat --base-url https://my-gw.internal/v1
 
 `base_url` works with or without `/v1`: `openai_compat` adds it when missing, `anthropic` removes it when present.
 
+`provider` accepts only these two values (the aliases `openai` / `openai-compatible` / `claude` work too): `model set --provider` with anything
+else exits with code 2 and leaves the config untouched; a value written by hand into `config.yaml` makes `doctor` fail the required item —
+the engine does not know it, so the research would only fail later.
+
 ## Resolution order
 
 1. Environment variables `HELMOPC_PROVIDER / HELMOPC_BASE_URL / HELMOPC_API_KEY / HELMOPC_MODEL` (containers and CI use this);
@@ -70,7 +87,11 @@ quantman model set --provider openai_compat --base-url https://my-gw.internal/v1
    user. An open-source deployment should not depend on it.
 
 The engine also honours `ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN / ANTHROPIC_MODEL` (shared with the claude CLI);
-QuantMan treats them as part of the environment layer, so the CLI and the dashboard behave the same.
+QuantMan treats them as part of the environment layer, so the CLI and the dashboard behave the same. **When only these variables are set and
+`provider` appears neither in the environment nor in `config.yaml`, they are resolved with the `anthropic` protocol** (`{base_url}/v1/messages`
+with `x-api-key` — the same call the `~/.claude/settings.json` fallback makes); `model show` marks the provider line as inferred from
+`ANTHROPIC_…`. If the address is really an OpenAI-compatible gateway, set `HELMOPC_PROVIDER=openai_compat` as well — an explicitly given
+provider is never inferred.
 
 ## In the dashboard
 
@@ -78,7 +99,9 @@ Sidebar "Settings → model endpoint": picking a preset fills in the three field
 key", and after saving every newly started run uses it at once (a session that is already running keeps the old value).
 "Test connection" on the page sends the same request as `quantman model test`.
 
-The key is **write-only**: the API only ever returns a fingerprint (`sk-a…mnop`), the file has mode 0600.
+The key is **write-only**: the API only ever returns a fingerprint (`sk-a…mnop`: first and last 4 characters, shorter keys shown as
+`********`; the endpoint pool's CLI and API return the same fingerprint), the file has mode 0600. When calling the API directly, omitting
+`api_key` keeps the current key; a blank value gets `400` and changes nothing (the page never sends the field while the box is empty).
 
 ## Common errors
 
@@ -88,6 +111,7 @@ The key is **write-only**: the API only ever returns a fingerprint (`sk-a…mnop
 | `HTTP 404` | wrong address | the OpenAI-compatible shape usually ends in `/v1`; the Anthropic shape must **not** carry `/v1` |
 | `connection refused` | service not running / wrong port | local Ollama defaults to 11434, vLLM to 8000; inside a container use the host address, not 127.0.0.1 |
 | `connection timed out` | network unreachable / proxy needed | set `HTTPS_PROXY`; reaching OpenAI or Anthropic from mainland China needs an egress proxy |
+| `connection failed: cannot resolve <host>` | the domain in `base_url` is misspelt, or DNS on this machine / in the container cannot resolve it (common on intranets) | check the spelling; in a container check DNS and networking; set `HTTPS_PROXY` if a proxy is required |
 | `HTTP 429` | rate limit or out of credit | check the account quota and rate limits; keep long-running jobs at a concurrency of 2 or fewer |
 | `TLS failed` | certificate / corporate gateway | set `SSL_CERT_FILE` or `HTTPS_PROXY` |
 
@@ -123,7 +147,9 @@ quantman model endpoint-remove --name spare
   exit code 4).
 - Cooldowns are recorded in `var/endpoint_cooldown.json`, each one appends a line to `var/endpoint_events.jsonl`;
   dashboard "Settings → endpoint pool" shows the same information and lets you add, remove and test.
-- Keys of pooled endpoints are write-only: both the API and the CLI only return a fingerprint.
+- Keys of pooled endpoints are write-only: both the API and the CLI only return a fingerprint (the same one as `model show`: first and last 4 characters).
+- When `endpoint-add` updates an existing endpoint, omitting `--priority` keeps its priority (same rule as the key); only a new endpoint gets 100.
+  The API `POST /api/qm/llm/endpoints` behaves the same when `priority` is omitted.
 
 There is deliberately no "rotation" (spreading different tasks over different vendors): QuantMan's bottleneck is quota and
 rate limits, not parallelism.

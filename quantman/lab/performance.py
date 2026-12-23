@@ -24,6 +24,18 @@ from .paths import in_cwd, read_input
 from .portfolio import infer_periods_per_year, metrics
 
 
+def _parse_dates(idx: pd.Index) -> pd.DatetimeIndex:
+    """日期列按 ISO 8601 解析（``2019-01-31``、带时分秒或时区都认）；解析不了就报错让用户改写法。
+
+    不用 pandas 的「逐个猜格式」回退：同一个文件里两种写法会被猜成两个口径，而且 pandas 3 起每次都告警
+    （2026-12-22 全量测试里每次读净值文件都出一条 UserWarning）。
+    """
+    try:
+        return pd.to_datetime(idx, format="ISO8601")
+    except (ValueError, TypeError) as e:
+        raise LabError(f"日期列不是 ISO 8601 写法（如 2019-01-31、2019-01-31 00:00:00）：先改成这种写法再算（{e}）") from e
+
+
 # ------------------------------------------------------------------ 数据装载
 def load_returns(params: dict, cwd: Path) -> tuple[pd.DataFrame, int, float, dict]:
     """每期简单收益（date 索引 × 策略列）。``nav: true`` 表示输入是净值 / 价格水平，由本配方取 pct_change。"""
@@ -39,10 +51,7 @@ def load_returns(params: dict, cwd: Path) -> tuple[pd.DataFrame, int, float, dic
     if has_dates:
         if date_col is not None and pd.api.types.is_integer_dtype(df.index):
             raise LabError("日期列是整数而不是日期（如 0 / 1 / 2）：写成 YYYY-MM-DD，或去掉这一列并给 periods_per_year")
-        try:
-            df.index = pd.to_datetime(df.index)
-        except (ValueError, TypeError) as e:
-            raise LabError(f"日期列解析失败：{e}") from e
+        df.index = _parse_dates(df.index)
         df = df.sort_index()
     elif not params.get("periods_per_year"):
         raise LabError("文件没有日期列：请给 periods_per_year（年化因子）——没有它年化口径无从推断")
@@ -89,6 +98,28 @@ def sortino_ddr(r: pd.Series, rf: float = 0.0, ppy: int = 252) -> float | None:
     return ann / dd if dd > 0 else None
 
 
+def drawdown(r: pd.Series) -> pd.Series:
+    """回撤序列：历史峰值含起点净值 1.0——开局亏损也是回撤（empyrical / quantstats 同口径）。
+
+    ``portfolio.metrics`` 算的是 nav / nav.cummax() − 1：cummax 不含起点，序列开头连跌时第一段亏损不算回撤
+    （收益 [−5%, +1%, −2%]：净值 0.95 → 0.9595 → 0.9403，它报 −2.0%，empyrical 报 −5.97%）。绩效配方与对拍
+    一律用这里的口径，卡玛与回撤最低点的日期跟着重算。
+    """
+    nav = (1 + r.astype(float)).cumprod()
+    return nav / nav.cummax().clip(lower=1.0) - 1.0
+
+
+def drawdown_metrics(m: dict, r: pd.Series) -> dict:
+    """把 ``portfolio.metrics`` 的结果换成含起点净值的回撤 / 卡玛（其余指标不动）。"""
+    dd = drawdown(r)
+    mdd = float(dd.min())
+    m["max_drawdown"] = mdd
+    m["calmar"] = float(m["annual_return"] / abs(mdd)) if mdd < 0 else None
+    trough = dd.idxmin()
+    m["max_dd_start"] = str(trough.date()) if hasattr(trough, "date") else None
+    return m
+
+
 # ------------------------------------------------------------------ 独立裁判：empyrical
 _EMPYRICAL = {"sharpe": "sharpe", "annual_volatility": "annual_volatility", "annual_return": "annual_return",
               "max_drawdown": "max_drawdown", "calmar": "calmar", "sortino_ddr": "sortino_ratio"}
@@ -102,45 +133,75 @@ def _empyrical_available() -> bool:
     return True
 
 
+def _non_finite(x) -> str | None:
+    """不是有限数的浮点叫什么（NaN / Infinity / -Infinity）；有限数、None、非数值返回 None。"""
+    if isinstance(x, (float, np.floating)) and not math.isfinite(float(x)):
+        return "NaN" if math.isnan(float(x)) else ("Infinity" if x > 0 else "-Infinity")
+    return None
+
+
 def cross_check(r: pd.Series, ours: dict, rf: float, ppy: int) -> dict:
-    """与 empyrical-reloaded 逐项比（口径先对齐：逐期无风险利率、年化因子、样本标准差）。"""
+    """与 empyrical-reloaded 逐项比（口径先对齐：逐期无风险利率、年化因子、样本标准差）。
+
+    任一侧的值不是有限数时这一项对不了拍，状态不会是 ``match``（``undefined``：只有这类对不了；
+    ``differences``：另有对不上的数）。"""
     if not _empyrical_available():
+        from ..extras import install_hint
+
         return {"status": "unavailable",
-                "note": "未装 empyrical-reloaded（可选依赖 lab-perf：源码检出在仓库目录 pip install -e \".[lab-perf]\"；"
-                        "发布页的 wheel 带上 [lab-perf] 重新安装）——没有独立裁判，只有自有口径"}
+                "note": f"未装 empyrical-reloaded（可选依赖 lab-perf：{install_hint('lab-perf')}）——没有独立裁判，只有自有口径"}
     import importlib.metadata as md
 
     import empyrical
 
     x = r.dropna()
     rf_pp = rf / ppy
-    theirs = {"sharpe": float(empyrical.sharpe_ratio(x, risk_free=rf_pp, annualization=ppy)),
-              "annual_volatility": float(empyrical.annual_volatility(x, annualization=ppy)),
-              "annual_return": float(empyrical.annual_return(x, annualization=ppy)),
-              "max_drawdown": float(empyrical.max_drawdown(x)),
-              "calmar": float(empyrical.calmar_ratio(x, annualization=ppy)),
-              "sortino_ddr": float(empyrical.sortino_ratio(x, required_return=rf_pp, annualization=ppy))}
+    raw = {"sharpe": float(empyrical.sharpe_ratio(x, risk_free=rf_pp, annualization=ppy)),
+           "annual_volatility": float(empyrical.annual_volatility(x, annualization=ppy)),
+           "annual_return": float(empyrical.annual_return(x, annualization=ppy)),
+           "max_drawdown": float(empyrical.max_drawdown(x)),
+           "calmar": float(empyrical.calmar_ratio(x, annualization=ppy)),
+           "sortino_ddr": float(empyrical.sortino_ratio(x, required_return=rf_pp, annualization=ppy))}
     diffs = []
-    for k, ev in theirs.items():
+    non_finite: dict[str, dict] = {}
+    for k, ev in raw.items():
         ov = ours.get(k)
-        defined = isinstance(ev, float) and math.isfinite(ev)
-        if ov is None and not defined:
+        e_tag, o_tag = _non_finite(ev), _non_finite(ov)
+        if e_tag or o_tag:
+            # 任一侧不是有限数：这项没有定义，对不了拍，也不能记成 match（常数序列：本方夏普 null、裁判给 Infinity；
+            # 全程上涨：裁判卡玛 NaN）。非有限数不进 JSON（RFC 8259 没有这两个字面量），记下它原来是什么。
+            non_finite[k] = {"ours": o_tag or ov, "empyrical": e_tag or ev}
+            diffs.append({"metric": k, "kind": "non_finite", "ours": None if o_tag else ov, "empyrical": None if e_tag else ev,
+                          "abs_diff": None,
+                          "why": f"这一项的值不是有限数（本方 {o_tag or '有限数'}，裁判 {e_tag or '有限数'}）："
+                                 f"多半是分母为 0，指标没有定义，对不了拍"})
+            continue
+        if ov is None and ev is None:
             continue  # 两边都没有定义（如全程上涨：最大回撤为 0，卡玛与索提诺无意义）
-        if ov is None or not defined:
-            diffs.append({"metric": k, "ours": ov, "empyrical": ev, "abs_diff": None,
+        if ov is None or ev is None:
+            diffs.append({"metric": k, "kind": "one_sided", "ours": ov, "empyrical": ev, "abs_diff": None,
                           "why": "只有一边有定义（如最大回撤为 0 时的卡玛、无下行波动时的索提诺）"})
             continue
         d = abs(float(ov) - ev)
         if not (d <= 1e-8 * max(1.0, abs(ev))):
-            diffs.append({"metric": k, "ours": float(ov), "empyrical": ev, "abs_diff": d, "why": "口径没对上，需要人工看"})
+            diffs.append({"metric": k, "kind": "mismatch", "ours": float(ov), "empyrical": ev, "abs_diff": d,
+                          "why": "口径没对上，需要人工看"})
+    theirs = {k: (None if _non_finite(v) else v) for k, v in raw.items()}
+    only_non_finite = bool(non_finite) and all(d["kind"] == "non_finite" for d in diffs)
+    status = "match" if not diffs else ("undefined" if only_non_finite else "differences")
     legacy = ours.get("sortino")
-    finite = {k: v for k, v in theirs.items() if ours.get(k) is not None and math.isfinite(v)}
-    return {"status": "match" if not diffs else "differences", "engine": "empyrical-reloaded",
-            "engine_version": md.version("empyrical-reloaded"), "empyrical": theirs, "differences": diffs,
-            "max_abs_diff": max((abs(float(ours[k]) - v) for k, v in finite.items()), default=None),
-            "sortino_legacy_vs_ddr": {"ours_legacy": legacy, "ours_ddr": ours.get("sortino_ddr"),
-                                      "note": "旧的 sortino 字段用的是负收益子集的样本标准差（非标准定义），"
-                                              "与 empyrical 的差是口径差，不算错——新研报用 sortino_ddr"}}
+    finite = {k: v for k, v in theirs.items()
+              if v is not None and isinstance(ours.get(k), (int, float)) and math.isfinite(ours[k])}
+    out = {"status": status, "engine": "empyrical-reloaded",
+           "engine_version": md.version("empyrical-reloaded"), "empyrical": theirs, "differences": diffs,
+           "max_abs_diff": max((abs(float(ours[k]) - v) for k, v in finite.items()), default=None),
+           "non_finite": non_finite,
+           **({"note": "有指标的值不是有限数（NaN / Infinity，JSON 里写成 null）：多半是分母为 0（常数序列的夏普、"
+                       "全程上涨的卡玛），这些指标没有定义、对不了拍——状态记 undefined，不算 match"} if non_finite else {}),
+           "sortino_legacy_vs_ddr": {"ours_legacy": legacy, "ours_ddr": ours.get("sortino_ddr"),
+                                     "note": "旧的 sortino 字段用的是负收益子集的样本标准差（非标准定义），"
+                                             "与 empyrical 的差是口径差，不算错——新研报用 sortino_ddr"}}
+    return out
 
 
 # ------------------------------------------------------------------ 配方
@@ -149,7 +210,7 @@ def stats(params: dict, cwd: Path) -> dict:
     out = {"alignment": meta, "strategies": {}, "cross_check": {}}
     for col in rets.columns:
         r = rets[col].dropna()
-        m = metrics(r, ppy, rf)
+        m = drawdown_metrics(metrics(r, ppy, rf), r)  # 回撤 / 卡玛含起点净值 1.0（与 empyrical 同口径）
         m["sortino_ddr"] = sortino_ddr(r, rf, ppy)
         m["downside_deviation_annual"] = downside_deviation(r, rf / ppy, ppy)
         m["sortino_definition"] = ("sortino = 年化超额 / 负收益子集样本标准差（旧口径，仅兼容历史研报）；"
@@ -165,7 +226,7 @@ def stats(params: dict, cwd: Path) -> dict:
             if col == b:
                 continue
             ex = (rets[col] - rets[b]).dropna()
-            out["strategies"][str(col)]["excess_vs_" + b] = metrics(ex, ppy, 0.0)
+            out["strategies"][str(col)]["excess_vs_" + b] = drawdown_metrics(metrics(ex, ppy, 0.0), ex)
     return out
 
 
@@ -278,10 +339,10 @@ def tearsheet(params: dict, cwd: Path) -> dict:
     dest = in_cwd(str(params["out"]), cwd)
     title = html.escape(str(params.get("title") or "QuantMan 绩效报告"))
     nav = (1 + rets.fillna(0.0)).cumprod()
-    dd = nav / nav.cummax() - 1.0
+    dd = pd.DataFrame({str(c): drawdown(rets[c].dropna()) for c in rets.columns})  # 峰值含起点净值：开局亏损也画进回撤
     strategies = {}
     for col in rets.columns:
-        m = metrics(rets[col].dropna(), ppy, rf)
+        m = drawdown_metrics(metrics(rets[col].dropna(), ppy, rf), rets[col].dropna())
         m["sortino_ddr"] = sortino_ddr(rets[col], rf, ppy)
         strategies[str(col)] = m
     keys = [("total_return", "累计收益", True), ("annual_return", "年化收益", True), ("annual_volatility", "年化波动", True),
@@ -300,7 +361,7 @@ def tearsheet(params: dict, cwd: Path) -> dict:
         "<p class='note'>收益是每期简单收益；年化 = 净值^(年化因子/期数) − 1；夏普与索提诺用年化因子开根号；"
         "索提诺的分母是标准下行偏差（分母为全部期数）。</p>",
         "<h2>净值（起点 = 1）</h2>", _chart([(str(c), nav[c]) for c in nav.columns]),
-        "<h2>回撤</h2>", _chart([(str(c), dd[c]) for c in dd.columns]),
+        "<h2>回撤（峰值含起点净值 1.0）</h2>", _chart([(c, dd[c]) for c in dd.columns]),
     ]
     for col in rets.columns:
         parts.append(f"<h2>月度收益：{html.escape(str(col))}</h2>")
@@ -351,3 +412,10 @@ def run(params: dict, cwd: Path) -> dict:
     if action == "tearsheet":
         return tearsheet(params, cwd)
     raise LabError("action 须是 stats / tearsheet")
+
+
+# 每个 action 认的参数名（数值栈入口统一核对，见 quantman.lab.__main__）；新增参数时同步这里
+KNOWN_PARAMS: dict[str, tuple[str, ...]] = {
+    "stats": ("file", "nav", "columns", "column", "periods_per_year", "rf", "cross_check", "benchmark"),
+    "tearsheet": ("file", "nav", "columns", "column", "periods_per_year", "rf", "engine", "out", "title"),
+}

@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import math
 import sys
 
 import numpy as np
@@ -142,6 +143,101 @@ def test_cardinality_exhausts_subsets_and_matches_hand_computation():
         P.cardinality_weights(5, "min_variance", cov=cov, mu=None)
     with pytest.raises(LabError, match="不支持"):
         P.cardinality_weights(2, "hrp", cov=cov, mu=None)
+
+
+def _numpy_portfolio_stats(R: np.ndarray, w: np.ndarray, ppy: int = 252, rf: float = 0.0) -> dict:
+    """独立实现（只用 numpy）：样本协方差（ddof=1）下，按给定权重 w 直接算组合的五个数。"""
+    cov = np.cov(R.T, ddof=1)
+    mu = R.mean(axis=0)
+    var = float(w @ cov @ w)
+    sd = math.sqrt(var)
+    return {"expected_return_annual": float(mu @ w) * ppy,
+            "expected_sharpe": float(mu @ w - rf / ppy) / sd * math.sqrt(ppy),
+            "port_vol_annual": sd * math.sqrt(ppy),
+            "risk_contributions": w * (cov @ w) / var,
+            "diversification_ratio": float(np.sqrt(np.diag(cov)) @ w) / sd}
+
+
+def _assert_stats_describe_the_weights(out: dict, R: np.ndarray, columns, has_mu: bool = True) -> None:
+    w = np.array([out["weights"][c] for c in columns])
+    ref = _numpy_portfolio_stats(R, w)
+    assert out["port_vol_annual"] == pytest.approx(ref["port_vol_annual"], rel=1e-4)
+    assert out["diversification_ratio"] == pytest.approx(ref["diversification_ratio"], rel=1e-4)
+    if has_mu:
+        assert out["expected_return_annual"] == pytest.approx(ref["expected_return_annual"], rel=1e-4)
+        assert out["expected_sharpe"] == pytest.approx(ref["expected_sharpe"], rel=1e-4)
+    for i, c in enumerate(columns):
+        assert out["risk_contributions"][c] == pytest.approx(ref["risk_contributions"][i], abs=1e-4), c
+    assert sum(out["risk_contributions"].values()) == pytest.approx(1.0, abs=1e-3), "风险贡献按定义求和为 1"
+
+
+@pytest.mark.parametrize("k", [1, 2, 3])
+def test_max_assets_stats_describe_the_constrained_portfolio(k, tmp_path):
+    """max_assets=k 时，波动 / 风险贡献 / 分散比必须与 weights 是同一个组合（修前是无约束解的数）。
+
+    真值由 numpy 按「样本协方差 + 最终权重」直接算，不借产品代码；k=1 另有解析真值——单资产组合的
+    风险贡献是 {该资产: 1.0}、分散比恰为 1、波动就是这只资产的波动。
+    """
+    df = _rand_returns(seed=7, n=5)
+    df.to_csv(tmp_path / "r.csv", index_label="date")
+    base = {"action": "optimize", "file": "r.csv", "method": "min_variance"}
+    full = P.run(base, tmp_path)
+    assert sum(v > 1e-6 for v in full["weights"].values()) > k, "前提：无约束解持有的只数多于 k，约束才真的改变了组合"
+    _assert_stats_describe_the_weights(full, df.to_numpy(), df.columns, has_mu=False)  # 不带约束时本来就一致
+    out = P.run({**base, "max_assets": k}, tmp_path)
+    _assert_stats_describe_the_weights(out, df.to_numpy(), df.columns, has_mu=False)
+    assert 1 <= sum(v > 1e-6 for v in out["weights"].values()) <= k and abs(out["sum"] - 1) < 1e-9  # 最多 k 只
+    if k == 1:
+        R = df.to_numpy()
+        picked = [c for c, v in out["weights"].items() if v > 0.5]
+        assert len(picked) == 1 and out["risk_contributions"] == {**{c: 0.0 for c in df.columns if c != picked[0]}, picked[0]: 1.0}
+        assert out["diversification_ratio"] == pytest.approx(1.0, abs=1e-9)
+        col = R[:, df.columns.get_loc(picked[0])]
+        assert out["port_vol_annual"] == pytest.approx(np.std(col, ddof=1) * math.sqrt(252), rel=1e-6)
+
+
+def test_max_assets_stats_follow_final_weights_for_mean_variance_and_given_cov(tmp_path):
+    df = _rand_returns(seed=13, n=4)
+    df.to_csv(tmp_path / "r.csv", index_label="date")
+    R = df.to_numpy()
+    full = P.run({"action": "optimize", "file": "r.csv", "method": "mean_variance"}, tmp_path)
+    assert sum(v > 1e-6 for v in full["weights"].values()) >= 2
+    one = P.run({"action": "optimize", "file": "r.csv", "method": "mean_variance", "max_assets": 1}, tmp_path)
+    _assert_stats_describe_the_weights(one, R, df.columns)
+    # 直接给协方差与均值（不读文件）走的是同一条路
+    given = P.run({"action": "optimize", "method": "mean_variance", "max_assets": 2, "names": list(df.columns),
+                   "cov": np.cov(R.T).tolist(), "mu": R.mean(axis=0).tolist()}, tmp_path)
+    _assert_stats_describe_the_weights(given, R, df.columns)
+    assert 1 <= sum(v > 1e-6 for v in given["weights"].values()) <= 2
+
+
+def test_black_litterman_view_validation_speaks_in_plain_words(tmp_path):
+    df = _rand_returns(seed=4, n=3)
+    df.to_csv(tmp_path / "r.csv", index_label="date")
+    base = {"action": "optimize", "file": "r.csv", "method": "black_litterman"}
+    with pytest.raises(LabError, match="还要另给观点 bl: \\{P, Q\\}") as e:
+        P.run(base, tmp_path)
+    assert "q_annual" in str(e.value) and "缺省 0.05" in str(e.value), "缺省值与年化写法一次说清"
+    with pytest.raises(LabError, match=r"观点缺 \['Q'\]"):
+        P.run({**base, "bl": {"P": [[1.0, -1.0, 0.0]]}}, tmp_path)
+    with pytest.raises(LabError, match=r"观点缺 \['P', 'Q'\]"):
+        P.run({**base, "bl": {"tau": 0.05}}, tmp_path)
+    with pytest.raises(LabError, match="观点形状不对"):
+        P.run({**base, "bl": {"P": [[1.0, -1.0]], "Q": [0.001]}}, tmp_path)  # 两列对不上三只资产
+    with pytest.raises(LabError, match="观点形状不对"):
+        P.run({**base, "bl": {"P": [[1.0, -1.0, 0.0]], "Q": [0.001, 0.002]}}, tmp_path)  # 一个观点配了两个数
+    ok = P.run({**base, "bl": {"P": [[1.0, -1.0, 0.0]], "Q": [0.1], "q_annual": True}}, tmp_path)
+    assert abs(ok["sum"] - 1) < 1e-6 and "Black-Litterman" in ok["solver"]
+    # 只有一个观点时 P 写成一维（n 个数）、Q 写成一个数：当成 1×n，与写成矩阵的结果逐位相同
+    flat = P.run({**base, "bl": {"P": [1.0, -1.0, 0.0], "Q": 0.001}}, tmp_path)
+    matrix = P.run({**base, "bl": {"P": [[1.0, -1.0, 0.0]], "Q": [0.001]}}, tmp_path)
+    assert flat["weights"] == matrix["weights"] and list(flat["weights"]) == list(matrix["weights"])
+    # 一维但长度对不上资产数 / Q 不止一个数：仍然报形状不对，并点明一维的用法
+    with pytest.raises(LabError, match="观点形状不对") as short:
+        P.run({**base, "bl": {"P": [1.0, -1.0], "Q": 0.001}}, tmp_path)
+    assert "一维时只当一个观点用" in str(short.value)
+    with pytest.raises(LabError, match="观点形状不对"):
+        P.run({**base, "bl": {"P": [1.0, -1.0, 0.0], "Q": [0.001, 0.002]}}, tmp_path)
 
 
 def test_optimize_action_routes_new_methods_and_reports_tail_risk(tmp_path):

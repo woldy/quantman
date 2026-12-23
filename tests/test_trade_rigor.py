@@ -137,7 +137,9 @@ def test_guard_mcp_config_missing_env_or_unrelated_servers_pass():
                                             "broken": "not-a-dict",
                                             "nul": None}}) == []
     assert tr.guard_mcp_config({}) == []
-    assert tr.guard_mcp_config(None) == []
+    # 没有配置就别调这道守卫：None 不是 dict，一律 TypeError（此前返回空列表 = 判合规）
+    with pytest.raises(TypeError, match="须是 dict"):
+        tr.guard_mcp_config(None)
 
 
 def test_guard_mcp_config_reports_server_name_and_tool():

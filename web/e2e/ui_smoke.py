@@ -1,12 +1,13 @@
 """QuantMan dashboard 真浏览器冒烟（playwright + chromium，零 token：控制面以 fake provider 起引擎）。
 
 流程：
-  概览（是什么、统计、怎么工作）→「它能做什么」（工作流、门禁、17 个工具）→ 研究记录（三种看法的切换条、侧栏没有
+  概览（是什么、统计、怎么工作）→「它能做什么」（工作流、门禁、17 个工具；数据地图 / 运行环境两块算不出来时写出原因，
+  只有加载中才说「稍等几秒」）→ 研究记录（三种看法的切换条、侧栏没有
   引擎原始数据的入口）→ 新建会话 → 发消息（fake 引擎先写产物、建清单，再回文本）→ 实时流里看到工具调用 → 侧栏出现
   任务清单与产物 → 产物预览 → 刷新后历史回看仍在 → 审批卡（拒绝）→ 另开一个「先出计划」的会话 → 计划卡（改选项、
   批准执行）→ 任务库：任务书按领域分组、可读、预置研究在运行记录里 → 研究详情（统一详情头；结果 / 过程 / 证据 / 文件，
   研报可预览）→ 从页面下发一个只读任务并看到它结束 → 按问题（问题详情是路由，刷新还在）→ 案例看法 →
-  旧的 #/backtests 落到「它能做什么」页尾的原始记录 → 数据（数据集总目录如实；下载任务：建、立即运行、看到失败的如实记录、
+  旧的 #/backtests 落到「它能做什么」页尾的原始记录（没配内置引擎时展开是一句说明、不是 503）→ 数据（数据集总目录如实；下载任务：建、立即运行、看到失败的如实记录、
   改、停 / 开定时、删）→ 文件（系统文件不出现；上传进数据区、检索、删除进回收站、恢复）。并检查各页可见文案不含上游品牌（只允许 powered by HelmOPC）。
 
 fake 引擎由控制文件驱动（HELMOPC_FAKE_DIR）：todos / tools / reply，脚本在流程中写入与删除。
@@ -107,6 +108,42 @@ with sync_playwright() as p:
     report["capabilities_tools"] = page.locator(".toolcard").count() == 17
     report["capabilities_flow"] = page.locator(".flow > div").count() == 4 and "五道门" in body and "数字可溯源" in body
     report["capabilities_brand_leak"] = leaks(body)
+
+    # ---- 它能做什么：数据地图 / 运行环境算不出来时（接口回 status: error 与原因），原因要写出来——
+    # 此前运行环境一块对任何非 ready 状态都说「稍等几秒」（2026-12-22 净室实测：没配引擎的机器上后台 60 秒没出结果，页面还让人等）。
+    # 真后端要 60 秒才回 error，冒烟等不起：拿真实应答把两块换成 error，用路由换进去（数据地图带 note，运行环境只带 reason——
+    # 两条读法都要通）；再换成 loading 看反向：只有 loading 才说「稍等几秒」。
+    why = "后台算了超过 60 秒还没出结果（冒烟用的应答）"
+    routed = False
+    try:
+        _st, caps = api("GET", "/api/qm/capabilities")
+        caps["data"] = {"status": "error", "reason": why, "note": why, "error": why}
+        caps["env"] = {"status": "error", "reason": why}
+        page.route("**/api/qm/capabilities",
+                   lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(caps, ensure_ascii=False)))
+        routed = True
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("text=环境体检没出结果", timeout=15000)
+        page.wait_for_selector("text=数据地图没算出来", timeout=15000)
+        page.wait_for_timeout(1500)
+        body = page.inner_text("body")
+        report["capabilities_error_reason_shown"] = (body.count(why) == 2 and "稍等几秒" not in body)
+        caps["data"] = {"status": "loading"}
+        caps["env"] = {"status": "loading"}
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("text=数据地图在后台统计", timeout=15000)
+        page.wait_for_selector("text=环境体检在后台跑", timeout=15000)
+        body = page.inner_text("body")
+        report["capabilities_loading_still_waits"] = (body.count("稍等几秒") == 2 and why not in body)
+    except Exception as e:  # noqa: BLE001
+        report["capabilities_error_reason_shown"] = False
+        report["capabilities_loading_still_waits"] = False
+        report["capabilities_block_state_error"] = str(e)[:300]
+    finally:
+        if routed:
+            page.unroute("**/api/qm/capabilities")
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector(".toolcard", timeout=15000)
 
     # ---- 研究记录：一个入口三种看法（全部记录 / 案例 / 按问题）；系统会话默认隐藏（本机 54 个「心跳巡检」曾把这一页变成噪声墙）
     page.click("nav a:has-text('研究记录')")
@@ -530,8 +567,25 @@ with sync_playwright() as p:
         page.wait_for_selector("details[data-raw=factors]:not([open])", timeout=10000)
         page.wait_for_selector("nav.nav a.active:has-text('它能做什么')", timeout=10000)
         report["legacy_raw_routes"] = "原始数据" not in page.inner_text("nav.nav")
+        # 没配内置引擎（源码检出 / pip 安装就是这样）：展开「数据覆盖」是一句说明，接口不回 5xx
+        # （2026-12-22 净室实测：每次展开控制台一条 503）。配了引擎的机器上是一张表——两种都不该有 4xx / 5xx。
+        bad: list = []
+        page.on("response", lambda r: bad.append((r.status, r.url)) if "/api/qm/finhack/" in r.url and r.status >= 400 else None)
+        page.click("details[data-raw=data] summary")
+        # 等它取完：一句说明、一张表、或一条错误提示，三者之一出现（骨架屏还在就不算）
+        page.wait_for_function(
+            "() => { const d = document.querySelector('details[data-raw=data]'); if (!d || !d.open) return false;"
+            " if (d.querySelector('.skel')) return false;"
+            " return d.innerText.includes('没有配置内置回测引擎') || !!d.querySelector('table') || !!d.querySelector('.error'); }",
+            timeout=10000)
+        raw_txt = page.inner_text("details[data-raw=data]")
+        report["raw_records_no_503"] = (not bad) and ("没有配置内置回测引擎" in raw_txt
+                                                       or page.locator("details[data-raw=data] table").count() == 1)
+        if bad:
+            report["raw_records_bad_responses"] = bad[:3]
     except Exception as e:  # noqa: BLE001
         report["legacy_raw_routes"] = False
+        report.setdefault("raw_records_no_503", False)
         report["legacy_raw_error"] = str(e)[:300]
 
     # ---- 数据：数据集总目录（有数据就列、没有数值栈就如实说）→ 下载任务：建 → 立即运行 → 失败如实入账 → 改 → 停 / 开定时 → 删
@@ -544,28 +598,59 @@ with sync_playwright() as p:
             "document.querySelector('[data-testid=data-dataset-row]') !== null"
             " || /还没有数据|看不了/.test(document.body.innerText)", timeout=30000)
         report["data_page_honest"] = True
+        # 直接点某一行的「体检」（没先点过「查看」）也要看得到结果：此前一换数据集就把刚拿到的体检结果清掉了
+        # （2026-12-22 净室实测：请求 200、结果永远不显示）
+        audit_btn = page.locator("[data-testid=data-dataset-audit]").last
+        report["data_audit_direct_click"] = True          # 这台机器看不了数据集（没有数值栈）时没有可体检的行：不适用
+        if audit_btn.count():
+            audit_btn.click()
+            page.wait_for_selector("[data-testid=data-audit-result]", timeout=60000)
+            report["data_audit_direct_click"] = "体检" in page.inner_text("[data-testid=data-audit-result]")
         page.click("[data-testid=data-tab-jobs]")
         page.wait_for_function(  # 有任务就有表，没任务就写「还没有下载任务」（两个引擎的选择器不能混在一个字符串里）
             "document.querySelector('[data-testid=data-jobs]') !== null"
             " || document.body.innerText.includes('还没有下载任务')", timeout=10000)
         page.click("[data-testid=data-job-new]")
         page.wait_for_selector("[data-testid=data-job-form]", timeout=10000)
+        # 任务名的校验要真的生效：浏览器把 pattern 按 v 标志编译，字符类里没转义的连字符是非法的——非法的正则整条被忽略、
+        # 控制台每次报一条 SyntaxError（2026-12-22 净室实测）。带下划线 / 大写的名字必须被判为不匹配。
+        page.fill("[data-testid=data-job-id]", "Bad_Id")
+        report["data_job_id_pattern"] = page.evaluate(
+            "document.querySelector('[data-testid=data-job-id]').validity.patternMismatch === true")
         page.fill("[data-testid=data-job-id]", "e2e-index")
         page.fill("[data-testid=data-job-codes]", "000300.SH")
         page.select_option("[data-testid=data-job-cadence]", "manual")
         page.click("[data-testid=data-job-submit]")
+        # 刚建好的任务先就地显示：总目录重取完之前，「已建任务」不能与「还没有下载任务」同屏（2026-12-23 录屏时看到）。
+        # 提示与就地显示的那一行是同时出现的——要在等列表重取之前判，等 data-job-row 出现再判就晚了
+        page.wait_for_selector("text=已建任务「e2e-index」", timeout=10000)
+        report["data_job_fresh_shown_at_once"] = page.locator("text=还没有下载任务").count() == 0
         page.wait_for_selector("[data-testid=data-job-row]", timeout=10000)
         report["data_job_created"] = "e2e-index" in page.inner_text("[data-testid=data-job-row]") and "还没跑过" in page.inner_text(
             "[data-testid=data-job-row]")
         page.click("[data-testid=data-job-run]")
         page.wait_for_selector("text=已让「e2e-index」在后台跑", timeout=10000)
-        # 这台机器没装数据源（akshare）：跑一次会很快失败，运行记录里是如实的原因，不是假成功
-        page.wait_for_selector("[data-testid=data-job-row] >> text=失败", timeout=90000)
+        # 跑一次要留下如实的运行记录，不是假成功。不假设这台机器连不连得上数据源（2026-12-23 实测：连得上开源日线时
+        # 22 秒跑完、是「成功」，只等「失败」会白等 90 秒）：连不上（净室、没装数据源）是「失败」+ 原因、新增 0 行；
+        # 连得上是「成功」+ 新增的行数。状态徽标、触发起因、行数三样都要对得上。
+        page.wait_for_selector("[data-testid=data-job-row] >> text=/成功|部分失败|没留下结果|失败/", timeout=90000)
+        status = page.locator("[data-testid=data-job-row] .badge").filter(
+            has_text=re.compile(r"^(成功|部分失败|没留下结果|失败)$")).first.inner_text().strip()
+        report["data_job_run_status"] = status
+        row = page.inner_text("[data-testid=data-job-row]")
         page.click("[data-testid=data-job-history]")
-        page.wait_for_selector("[data-testid=data-job-history-box] >> text=新增 0 行", timeout=10000)
-        report["data_job_run_recorded"] = (
-            "手动" in page.inner_text("[data-testid=data-job-history-box]")
-            and not page.locator("[data-testid=data-job-row] >> text=成功").count())
+        page.wait_for_selector("[data-testid=data-job-history-box]", timeout=10000)
+        page.wait_for_selector("[data-testid=data-job-history-box] .badge", timeout=10000)   # 记录是打开后才取的：等那一条出来再读
+        history = page.inner_text("[data-testid=data-job-history-box]")
+        if status == "成功":
+            report["data_job_run_recorded"] = (
+                "手动" in history and "还没跑过" not in row and "成功" in history
+                and bool(re.search(r"新增 [1-9]\d* 行", history) or "已是最新" in history))
+        else:
+            report["data_job_run_recorded"] = (
+                "手动" in history and status in history and "还没跑过" not in row
+                and ("新增 0 行" in history or page.locator("[data-testid=data-job-history-box] .clamp").count() > 0)
+                and not page.locator("[data-testid=data-job-row] >> text=成功").count())
         page.click("[data-testid=data-job-edit]")
         page.wait_for_selector("[data-testid=data-job-form]", timeout=10000)
         page.select_option("[data-testid=data-job-cadence]", "daily")
@@ -607,32 +692,35 @@ with sync_playwright() as p:
         page.click("[data-testid=files-trash-restore]")
         page.wait_for_selector("[data-testid=files-row]", timeout=10000)
         report["files_upload_delete_restore"] = page.locator("[data-testid=files-row]", has_text="e2e-upload.csv").count() == 1
+        # 恢复之后提示要跟着变：不能再写着「已移进回收站」（2026-12-23 录屏时看到）
+        page.wait_for_selector("text=已从回收站恢复", timeout=10000)
+        report["files_restore_notice"] = page.locator(".notice.ok", has_text="已移进回收站").count() == 0
         # 再删一次留着：下一轮冒烟不该因为上一轮的残留而判错（上传不覆盖同名文件）
         page.click("[data-testid=files-row-delete]")
         page.wait_for_selector("text=已移进回收站", timeout=10000)
     except Exception as e:  # noqa: BLE001
         report["files_page_error"] = str(e)[:300]
-        for key in ("files_page_hides_system_files", "files_upload_delete_restore"):
+        for key in ("files_page_hides_system_files", "files_upload_delete_restore", "files_restore_notice"):
             report.setdefault(key, False)
     browser.close()
 
 report["seconds"] = round(time.time() - t0, 1)
 checks = [
     "overview_has_engine_version", "overview_explains_product", "overview_stats",
-    "capabilities_tools", "capabilities_flow",
+    "capabilities_tools", "capabilities_flow", "capabilities_error_reason_shown", "capabilities_loading_still_waits",
     "tool_line_seen", "turn_finished_line", "reply_seen",
     "tool_line_kept_after_turn", "todos_seen", "artifact_preview_seen", "history_after_reload",
     "todos_after_reload", "artifacts_after_reload", "approval_card_seen", "approval_card_gone",
     "plan_card_seen", "plan_card_gone", "plan_exec_turn_done", "task_library_listed", "task_brief_readable", "task_brief_kind_badge",
     "tasks_page_has_no_runs_table", "tasks_open_data_badge",
     "studies_system_hidden", "studies_has_search", "studies_view_tabs", "nav_no_raw_engine_entries", "nav_single_studies_entry",
-    "session_detail_head", "run_detail_head", "topic_detail_route", "topic_detail_head", "cases_view_url", "legacy_raw_routes",
+    "session_detail_head", "run_detail_head", "topic_detail_route", "topic_detail_head", "cases_view_url", "legacy_raw_routes", "raw_records_no_503",
     "context_tab", "ask_banner", "endpoint_error_notice", "endpoint_error_badge", "lessons_page", "pool_section", "bench_page", "topics_page", "evidence_verify",
     "run_drawer_result", "run_drawer_steps", "run_drawer_evidence", "research_artifacts_seen",
     "launch_running_card", "launch_log_button", "launch_finished",
     "wide_detail_two_columns", "narrow_detail_single_column", "wide_task_grid_columns", "narrow_task_sections_single_column", "cases_page",
-    "data_page_honest", "data_job_created", "data_job_run_recorded", "data_job_edit_and_toggle", "data_job_removed",
-    "files_page_hides_system_files", "files_upload_delete_restore",
+    "data_page_honest", "data_audit_direct_click", "data_job_id_pattern", "data_job_created", "data_job_fresh_shown_at_once", "data_job_run_recorded", "data_job_edit_and_toggle", "data_job_removed",
+    "files_page_hides_system_files", "files_upload_delete_restore", "files_restore_notice",
 ]
 report["failed_checks"] = [c for c in checks if report.get(c) is not True]
 report["PASS"] = bool(

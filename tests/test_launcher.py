@@ -4,13 +4,16 @@ from __future__ import annotations
 import json
 import os
 import signal
+import subprocess
 import sys
+import time
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
 
 from quantman import launcher
-from quantman.launcher import LaunchError, cancel, launch, launches, tail
+from quantman.launcher import Launch, LaunchError, UnknownTask, cancel, launch, launches, tail
 
 
 class _P:
@@ -43,9 +46,11 @@ def test_launch_only_library_tasks_one_at_a_time(tmp_path, monkeypatch):
     rec = launch("a", yolo=True, root=tmp_path, allowed_ids=["a"], runner=_runner(calls),
                  max_turns=120, attempts=3)
     cmd, kw = calls[0]
-    # 命令行只带「--request」开关与数据根：用户给的参数都在请求文件里，它的路径经环境变量给
+    # 子进程外面套一层收尾包装；真正的命令行只带「--request」开关与数据根：用户给的参数都在请求文件里，它的路径经环境变量给
     # （命令行同机 ps 看得到，环境变量只有同一用户读得到）
-    assert cmd == [sys.executable, "-m", "quantman.cli", "task", "run", "--request", "--home", str(tmp_path)]
+    assert cmd == [sys.executable, "-m", "quantman.launcher", "--record",
+                   str(tmp_path / "var" / "task-runs" / f"{rec.token}.json"), "--",
+                   sys.executable, "-m", "quantman.cli", "task", "run", "--request", "--home", str(tmp_path)]
     assert kw["env"][launcher.LAUNCH_REQUEST_ENV] == rec.request
     assert all("--yolo" != a and not a.startswith("--note") for a in cmd), "用户给的开关与补充要求都不在命令行里"
     assert json.loads(Path(rec.request).read_text(encoding="utf-8")) == {"task_id": "a", "yolo": True, "max_turns": 120, "attempts": 3}
@@ -238,3 +243,90 @@ def test_task_run_parser_takes_the_equals_form_of_note_verbatim(tmp_path):
 
     args = build_parser().parse_args(["task", "run", "a", "--home", str(tmp_path), "--note=--yolo"])
     assert args.note == "--yolo" and args.yolo is False
+
+
+def test_unknown_task_is_its_own_error_and_names_only_the_closest_ones(tmp_path):
+    """库里没有这个任务不是「状态不允许」，是一类单独的错（接口按 404 回）；报错只点名最接近的两三个——
+    此前把整库三十多个 id 灌进一条报错里（2026-12-22 文档验证 D14-05）。"""
+    ids = ["momentum-reversal", "seasonality", "data-health", "index-comparison", "low-vol-factor"]
+    with pytest.raises(UnknownTask, match="任务库里没有 'nope'") as e:
+        launch("nope", yolo=True, root=tmp_path, allowed_ids=ids, runner=_runner([]))
+    assert issubclass(UnknownTask, LaunchError), "调用方原来接 LaunchError 的照旧接得住"
+    assert all(i not in str(e.value) for i in ids), "不相关的任务不列"
+    with pytest.raises(UnknownTask, match="任务库里没有 'momentum-reversa'（名字最接近：momentum-reversal）"):
+        launch("momentum-reversa", yolo=True, root=tmp_path, allowed_ids=ids, runner=_runner([]))
+    with pytest.raises(UnknownTask, match="任务库里没有 'Nope'"):      # id 本身不合规也是「没有这个对象」
+        launch("Nope", yolo=True, root=tmp_path, runner=_runner([]))
+
+
+def test_launch_tells_the_child_which_path_launched_it(tmp_path):
+    """下发器把来源经环境变量交给子进程——运行锁据此说「网页 / MCP 下发的一份」，不再一律写成命令行
+    （2026-12-22 文档验证 D10-09）。"""
+    calls: list = []
+    rec = launch("a", yolo=False, root=tmp_path, allowed_ids=["a"], runner=_runner(calls))
+    _cmd, kw = calls[0]
+    assert kw["env"][launcher.LAUNCH_SOURCE_ENV] == "web", "网页是缺省来源"
+    launch("b", yolo=False, root=tmp_path, allowed_ids=["a", "b"], runner=_runner(calls), source="mcp")
+    assert calls[1][1]["env"][launcher.LAUNCH_SOURCE_ENV] == "mcp"
+    with pytest.raises(LaunchError, match="source 只能是 web / mcp"):
+        launch("a", yolo=False, root=tmp_path, allowed_ids=["a"], runner=_runner(calls), source="web --yolo")
+    assert rec.args == []
+
+
+def test_child_writes_its_own_exit_code_and_finish_time_back(tmp_path):
+    """退出码与**真实的**结束时间由子进程自己在退出时写回下发记录——不等谁来收尸，也不被「下一次有人读」的时间冒充。
+    真进程：库里没有任务 a，子进程（经收尾包装）退出码 2。这里不调 launches()：没有任何读取来补
+    （2026-12-22 文档验证 D14-04）。"""
+    rec = launch("a", yolo=False, root=tmp_path, allowed_ids=["a"])          # 真 Popen
+    proc = launcher._procs.pop(rec.token)
+    try:
+        assert proc.wait(timeout=180) == 2
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    saved = json.loads((tmp_path / "var" / "task-runs" / f"{rec.token}.json").read_text(encoding="utf-8"))
+    assert saved["exit_code"] == 2, "退出码是子进程自己写回的"
+    assert rec.started_at <= saved["finished_at"] <= time.strftime("%Y-%m-%dT%H:%M:%S%z"), "结束时间是真实退出时刻"
+    assert launches(tmp_path)[0].exit_code == 2 and launches(tmp_path)[0].finished_at == saved["finished_at"], "读的一方不再改写它"
+
+
+def test_wrapper_passes_a_signal_death_through_and_still_records_it(tmp_path):
+    """子进程被信号终止：包装原样转达（下发器那边看到的仍是「死于 SIGTERM」），记录照样写回、别的字段不动。"""
+    d = tmp_path / "var" / "task-runs"
+    d.mkdir(parents=True)
+    record = d / "20260101-000000-a-abcdef.json"
+    record.write_text(json.dumps({"token": "20260101-000000-a-abcdef", "task_id": "a", "pid": 7,
+                                  "started_at": "2026-01-01T12:00:00+0800", "log": "x"}), encoding="utf-8")
+    r = subprocess.run([sys.executable, "-m", "quantman.launcher", "--record", str(record), "--", sys.executable, "-c",
+                        "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"], capture_output=True, text=True, timeout=180)
+    assert r.returncode == -signal.SIGTERM, r.stderr[-300:]
+    saved = json.loads(record.read_text(encoding="utf-8"))
+    assert saved["exit_code"] == -signal.SIGTERM and saved["finished_at"] and saved["pid"] == 7
+    # 用法不对：说明用法、退出码 2，不起任何东西
+    r = subprocess.run([sys.executable, "-m", "quantman.launcher"], capture_output=True, text=True, timeout=180)
+    assert r.returncode == 2 and "用法" in r.stderr
+
+
+def test_record_keeps_what_the_child_wrote_when_a_stale_copy_writes_back(tmp_path):
+    """几方先后写同一份记录：控制面手里的那份内存记录可能是旧的（结束时间还是空、或已被读时补成「现在」、退出码没有），
+    写回时不能把子进程刚写回的退出码与真实结束时间冲掉；盘上没有的照常写，别的字段照常写。"""
+    d = tmp_path / "var" / "task-runs"
+    d.mkdir(parents=True)
+    rec = Launch(token="t1", task_id="a", pid= 1, started_at="2026-01-01T12:00:00+0800", log="x")
+    launcher._record(rec, tmp_path)
+    assert json.loads((d / "t1.json").read_text(encoding="utf-8"))["exit_code"] is None, "还在跑：盘上没有就是没有"
+    (d / "t1.json").write_text(json.dumps({**asdict(rec), "exit_code": 0, "finished_at": "2026-01-01T12:00:07+0800"}), encoding="utf-8")
+    stale = Launch(**{**asdict(rec), "finished_at": "2026-01-01T12:09:00+0800", "cancel_requested": True})
+    launcher._record(stale, tmp_path)
+    saved = json.loads((d / "t1.json").read_text(encoding="utf-8"))
+    assert saved["exit_code"] == 0 and saved["finished_at"] == "2026-01-01T12:00:07+0800", "真实值不被冲掉"
+    assert saved["cancel_requested"] is True, "别的字段照常写回"
+    launcher.finalize(d / "t1.json", 3)
+    saved = json.loads((d / "t1.json").read_text(encoding="utf-8"))
+    assert saved["exit_code"] == 3, "子进程自己的收尾是第一手值：盘上先记的退出码（别的读取补的估计）以它为准"
+    assert "2026-01-01T12:00:07+0800" <= saved["finished_at"] <= time.strftime("%Y-%m-%dT%H:%M:%S%z"), "结束时间是它退出的时刻"
+    assert saved["cancel_requested"] is True, "别的字段是读盘时带过来的，不丢"
+    # 记录不在这三层的落点上 / 读不出：没有可写回的，如实放弃，不抛
+    launcher.finalize(tmp_path / "elsewhere" / "t.json", 0)
+    (d / "broken.json").write_text("{not json", encoding="utf-8")
+    launcher.finalize(d / "broken.json", 0)
