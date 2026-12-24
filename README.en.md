@@ -7,7 +7,7 @@
 > through a small set of governed paths. License: GPL-3.0-or-later.
 > **Pre-Alpha**: the command line, the research gates and the dashboard work; see the status table below.
 >
-> Latest release **v0.1.6** (2026-12-24): [release](https://github.com/woldy/quantman/releases/tag/v0.1.6) · [changelog](CHANGELOG.md) · [install](docs/en/install.md)
+> Latest release **v0.1.7** (2026-12-24): [release](https://github.com/woldy/quantman/releases/tag/v0.1.7) · [changelog](CHANGELOG.md) · [install](docs/en/install.md)
 >
 > This README is an abridged translation (节译) of the [Chinese README](README.md): commands and numbers are the same; the bullets,
 > sentences and documentation links not translated here are in the Chinese version, which is authoritative.
@@ -31,7 +31,7 @@ Screenshots come from a demo data root made by `quantman demo seed` (synthetic d
 Screencasts of the key flows (install → first look, first research, data & files, tasks & compare) are embedded in the Chinese docs —
 [安装](docs/install.md) · [给它任务](docs/tasks.md) · [数据与文件管理](docs/data.md) — with the files under `docs/assets/recordings/`.
 GitHub's Markdown does not embed video, so the pages carry 3 fps GIFs there; the website <https://quantman.cn> plays the full-quality video inline.
-The dashboard in them is the real v0.1.6 interface; conversations are driven by a fake demo provider and the data is synthetic.
+The dashboard in them is the real v0.1.7 interface; conversations are driven by a fake demo provider and the data is synthetic.
 
 ## How it is put together
 
@@ -52,7 +52,7 @@ Three ways to install; full steps, troubleshooting and upgrades are in [Install 
 
 - **With Docker** (easiest): `curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo`
   — the prebuilt image ships finhack; open http://127.0.0.1:8793 afterwards and set the model endpoint when asked.
-- **Into your own Python environment**: download the wheel from the [release page](https://github.com/woldy/quantman/releases/tag/v0.1.6) and follow the four steps below.
+- **Into your own Python environment**: download the wheel from the [release page](https://github.com/woldy/quantman/releases/tag/v0.1.7) and follow the four steps below.
 - **To change the code**: see [Install from source](#install-from-source-developers) below.
 
 ```bash
@@ -62,10 +62,10 @@ Three ways to install; full steps, troubleshooting and upgrades are in [Install 
 #    On Windows replace python3.12 below with `py -3.12` and .venv/bin/ with .venv\Scripts\
 # 1) install: from the release page, into a venv — the dashboard and tool packs are inside the wheel
 python3.12 -m venv .venv
-# download quantman-0.1.6-py3-none-any.whl and SHA256SUMS from https://github.com/woldy/quantman/releases/tag/v0.1.6 into this directory
+# download quantman-0.1.7-py3-none-any.whl and SHA256SUMS from https://github.com/woldy/quantman/releases/tag/v0.1.7 into this directory
 sha256sum -c SHA256SUMS --ignore-missing            # check the download is intact; verifying the signature: docs/deploy.md
-.venv/bin/pip install "./quantman-0.1.6-py3-none-any.whl[lab,lab-quantlib,open-data]"   # numerical stack / QuantLib / open data (akshare); HelmOPC (>=0.9.4) is pulled from PyPI as a dependency
-.venv/bin/quantman --version                        # quantman 0.1.6
+.venv/bin/pip install "./quantman-0.1.7-py3-none-any.whl[lab,lab-quantlib,open-data]"   # numerical stack / QuantLib / open data (akshare); HelmOPC (>=0.9.4) is pulled from PyPI as a dependency
+.venv/bin/quantman --version                        # quantman 0.1.7
 
 # 2) data root (~/.quantman): config, tool packs, own finhack project (idempotent)
 #    without finhack this step skips the project (one ⚠ line, exit code 0); add --skip-finhack to silence it

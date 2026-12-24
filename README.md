@@ -7,7 +7,7 @@
 > 开源量化研究智能体：以 **HelmOPC**（曾用名 loadn）为唯一底层 agent 框架，以 **finhack** 为底层量化投研框架，可插接 qlib 等开源量化工具。
 > 许可：GPL-3.0-or-later。**Pre-Alpha**：命令行、研究门禁与 dashboard 已可用，详见状态表。
 >
-> 最新版本 **v0.1.6**（2026-12-24）：[发布页](https://github.com/woldy/quantman/releases/tag/v0.1.6) · [变更记录](CHANGELOG.md) · [安装](docs/install.md)
+> 最新版本 **v0.1.7**（2026-12-24）：[发布页](https://github.com/woldy/quantman/releases/tag/v0.1.7) · [变更记录](CHANGELOG.md) · [安装](docs/install.md)
 
 ## 它长什么样
 
@@ -21,7 +21,7 @@
 |---|---|
 | ![按问题](docs/assets/screenshots/topics.jpg) | ![基准](docs/assets/screenshots/bench.jpg) |
 
-录屏（v0.1.6 的真实界面，每段不到一分钟、原速。GitHub 的 Markdown 不内嵌视频，下面是 3 帧 / 秒的 GIF 动图；
+录屏（v0.1.7 的真实界面，每段不到一分钟、原速。GitHub 的 Markdown 不内嵌视频，下面是 3 帧 / 秒的 GIF 动图；
 原画质视频在网页版 <https://quantman.cn> 里内嵌播放）：
 
 | ![从安装到打开面板（GIF，3 帧 / 秒）](docs/assets/recordings/install-and-first-look.gif) | ![第一次研究（GIF，3 帧 / 秒）](docs/assets/recordings/first-research.gif) |
@@ -54,7 +54,7 @@ QuantMan 不 import finhack：把它当独立程序调用（命令行 + HTTP）�
 
 - **有 Docker**（最省事）：`curl -fsSL https://raw.githubusercontent.com/woldy/quantman/main/install.sh | sh -s -- --with-demo`
   ——预构建镜像自带 finhack，装完打开 http://127.0.0.1:8793，按提示配模型端点。
-- **装进自己的 Python 环境**：从[发布页](https://github.com/woldy/quantman/releases/tag/v0.1.6)下载 wheel，按下面四步走。
+- **装进自己的 Python 环境**：从[发布页](https://github.com/woldy/quantman/releases/tag/v0.1.7)下载 wheel，按下面四步走。
 - **要改代码**：见下面[从源码安装](#从源码安装开发者)。
 
 ```bash
@@ -64,10 +64,10 @@ QuantMan 不 import finhack：把它当独立程序调用（命令行 + HTTP）�
 #    Windows 下把下面的 python3.12 换成 py -3.12，.venv/bin/ 换成 .venv\Scripts\
 python3.12 -m venv .venv
 
-# 1) 装：在发布页下载 quantman-0.1.6-py3-none-any.whl 与 SHA256SUMS，在下载目录里
+# 1) 装：在发布页下载 quantman-0.1.7-py3-none-any.whl 与 SHA256SUMS，在下载目录里
 sha256sum -c SHA256SUMS --ignore-missing            # 核对下载的文件没被动过；签名怎么核对见 docs/deploy.md
-.venv/bin/pip install "./quantman-0.1.6-py3-none-any.whl[lab,lab-quantlib,open-data]"   # 数值栈、QuantLib、开源数据接口（akshare）；界面与工具包都在 wheel 里
-.venv/bin/quantman --version                        # quantman 0.1.6
+.venv/bin/pip install "./quantman-0.1.7-py3-none-any.whl[lab,lab-quantlib,open-data]"   # 数值栈、QuantLib、开源数据接口（akshare）；界面与工具包都在 wheel 里
+.venv/bin/quantman --version                        # quantman 0.1.7
 
 # 2) 建数据根（~/.quantman）：配置、工具包、自建 finhack 项目（幂等）
 #    没装 finhack 时这一步会跳过建项目（⚠ 提示，退出码 0）；不想看到提示加 --skip-finhack

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quantman"
-version = "0.1.6"
+version = "0.1.7"
 description = "QuantMan: an open-source quantitative research agent — give it a research task and it returns a report whose every number can be traced to a result file (built on HelmOPC, formerly loadn; finhack / qlib as pluggable research backends)"
 readme = "README.md"
 # 许可（2026-12-12 所有权人选定）：GPL-3.0，与 finhack 同款。v0.1.0 起按 GPL-3.0-or-later 发布，LICENSE、NOTICE 与各文档同一口径。

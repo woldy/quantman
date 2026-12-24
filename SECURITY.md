@@ -2,11 +2,11 @@
 
 ## 支持的版本
 
-QuantMan 还在 Pre-Alpha。最新正式版本是 [v0.1.6](https://github.com/woldy/quantman/releases/tag/v0.1.6)（2026-12-24）。
+QuantMan 还在 Pre-Alpha。最新正式版本是 [v0.1.7](https://github.com/woldy/quantman/releases/tag/v0.1.7)（2026-12-24）。
 
 | 版本 | 接受安全修复 |
 |---|---|
-| 最新的正式版本（当前 `v0.1.6`）与 `main` | 是 |
+| 最新的正式版本（当前 `v0.1.7`）与 `main` | 是 |
 | 更早的正式版本 | 否——请升级。支持窗口见 [GOVERNANCE.md](GOVERNANCE.md)「版本与发版」 |
 
 ## 报告漏洞
