@@ -24,6 +24,7 @@ from quantman.lab import (  # noqa: E402
     assetpricing,
     options,
     portfolio,
+    pricing,
     signals,
 )
 from quantman.lab import __main__ as ENTRY  # noqa: E402
@@ -157,3 +158,30 @@ def test_options_greeks_and_strategy_say_what_file_they_need(tmp_path):
         assert str(e.value).startswith(f"{what} 需要 file"), str(e.value)
         rc, data = _run_entry("options", params, tmp_path)
         assert rc == 1 and "trace" not in data and data["error"].startswith(f"{what} 需要 file")
+
+
+def test_unknown_model_name_is_an_error_not_silently_black_scholes(tmp_path):
+    """python 引擎对不认识的 model 此前一路落到最后一个 else、按 bs 定价、退出码 0——拼错模型名会拿到「看着像样」的价格
+    （2026-12-24 终验复验 F1-N4）。"""
+    base = {"action": "price", "kind": "call", "S": 100, "K": 100, "T": 1, "r": 0.05, "q": 0, "sigma": 0.2}
+    with pytest.raises(LabError, match="不认识的 model 'bsm'"):
+        pricing.run({**base, "model": "bsm", "engine": "python"}, tmp_path)
+    assert pricing.run({**base, "model": "bs", "engine": "python"}, tmp_path)["model"] == "black_scholes_merton"
+
+
+def test_wrong_shape_parameters_are_blamed_by_name_without_a_traceback(tmp_path):
+    """`S` 给成列表、`K` 给成 'abc'：此前回的是 TypeError / ValueError 的英文原文加一段回溯，不点明是哪个参数
+    （2026-12-24 终验复验 G-142）。"""
+    for name, bad in (("S", [100, 101]), ("K", "abc")):
+        params = {"action": "price", "kind": "call", "S": bad if name == "S" else 100, "K": bad if name == "K" else 100,
+                  "T": 1, "r": 0.05, "q": 0, "sigma": 0.2}
+        pin, pout = tmp_path / f"{name}-in.json", tmp_path / f"{name}-out.json"
+        pin.write_text(json.dumps(params), encoding="utf-8")
+        rc = ENTRY.main(["pricing", "--params", str(pin), "--out", str(pout)])
+        data = json.loads(pout.read_text(encoding="utf-8"))
+        assert rc == 1 and data["type"] == "UsageError" and f"参数 ['{name}']" in data["error"] and "trace" not in data, data
+    # 找不到是哪个参数的内部错误：照原样报，回溯留着
+    pin, pout = tmp_path / "ok-in.json", tmp_path / "ok-out.json"
+    pin.write_text(json.dumps({"action": "price", "kind": "call", "S": 100, "K": 100, "T": 1, "r": 0.05, "q": 0, "sigma": 0.2}), encoding="utf-8")
+    assert ENTRY.main(["pricing", "--params", str(pin), "--out", str(pout)]) == 0
+

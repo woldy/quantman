@@ -95,6 +95,11 @@ def test_cli_data_import_options_roundtrip(tmp_path, lab_py, capsys):
     home = tmp_path / "home"
     assert cli.main(["data", "import-options", "--file", str(src), "--home", str(home)]) == 0
     assert json.loads(capsys.readouterr().out)["imported"] == 1
+    # 重复导入同一个文件：rows_total 是去重后的行数、rows_added 是真实新增（此前 rows_total 是去重前的行数，
+    # 脚本会把它当成库里真有那么多——2026-12-24 终验复验 F1-N2）
+    assert cli.main(["data", "import-options", "--file", str(src), "--home", str(home)]) == 0
+    again = json.loads(capsys.readouterr().out)
+    assert again["imported"] == 1 and again["rows_total"] == 1 and again["rows_added"] == 0, again
     rc = cli.main(["data", "options-status", "--home", str(home)])
     files = {f["file"]: f for f in json.loads(capsys.readouterr().out)["files"]}
     assert rc == 0 and files["opt_daily_SSE.parquet"]["rows"] == 1

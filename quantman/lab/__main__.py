@@ -22,6 +22,7 @@ import importlib
 import inspect
 import json
 import math
+import re
 import sys
 import textwrap
 import traceback
@@ -51,6 +52,32 @@ class UnknownParams(ValueError):
     def __init__(self, message: str, names: list[str]):
         super().__init__(message)
         self.names = names
+
+
+def _blame_params(params: dict, exc: BaseException) -> list[str]:
+    """TypeError / ValueError 的消息里带着出问题的那个值的类型名或字面量：在参数里找同样的值，点名是哪一个。
+
+    例：``S`` 给成列表 → ``float() argument must be … not 'list'`` → ``S``；``K`` 给成 'abc' →
+    ``could not convert string to float: 'abc'`` → ``K``。找不到（内部错误，或同样的值在好几处）回空表，照原样报。
+    """
+    msg = str(exc)
+    m_type = re.search(r"not '([A-Za-z_]+)'", msg)
+    m_lit = re.search(r": '(.*)'\s*$", msg)
+    hits: list[str] = []
+
+    def walk(x: object, path: str) -> None:
+        if path and ((m_type and type(x).__name__ == m_type.group(1))
+                     or (m_lit and isinstance(x, str) and x == m_lit.group(1))):
+            hits.append(path)
+        if isinstance(x, dict):
+            for k, v in x.items():
+                walk(v, f"{path}.{k}" if path else str(k))
+        elif isinstance(x, list):
+            for i, v in enumerate(x[:50]):
+                walk(v, f"{path}[{i}]")
+
+    walk(params, "")
+    return hits[:5]
 
 
 def unknown_params(mod, params: dict) -> list[str]:
@@ -406,7 +433,14 @@ def main(argv: list[str] | None = None) -> int:
         data = {"error": str(e) or type(e).__name__, "type": "UsageError" if isinstance(e, UnknownParams) else type(e).__name__}
         if isinstance(e, UnknownParams):
             data["unknown_params"] = e.names
-        if not isinstance(e, (LabError, ValueError, KeyError, FileNotFoundError)):
+        blame = _blame_params(params, e) if isinstance(e, (TypeError, ValueError, AttributeError)) \
+            and not isinstance(e, UnknownParams) else []
+        if blame:
+            # 参数的值或形态不对：点名是哪一个，按用法错误报、不带回溯——此前回的是英文原文加一段回溯
+            # （2026-12-24 终验复验 G-142）
+            data = {"error": f"{data['error']}——参数 {blame} 的值或形态不对（数给数；列表 / 字符串按文档的写法）",
+                    "type": "UsageError"}
+        if not blame and not isinstance(e, (LabError, ValueError, KeyError, FileNotFoundError)):
             data["trace"] = traceback.format_exc()[-2000:]
     out.write_text(_dump(data), encoding="utf-8")
     return 1 if "error" in data else 0

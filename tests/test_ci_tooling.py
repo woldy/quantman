@@ -592,3 +592,26 @@ def test_image_smoke_probes_send_the_token_and_expect_401_without_it():
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_install_script_prints_a_port_even_when_env_has_none(tmp_path):
+    """一键安装结尾的「打开 http://127.0.0.1:<端口>」：.env 里没写 QUANTMAN_PORT（缺省就是这样）时此前打印的是
+    「打开 http://127.0.0.1:」——命令替换成功但结果为空，`|| echo 8793` 不触发（2026-12-24 终验复验 F5-deploy-maint-N1）。
+    把那两行单独跑一遍。"""
+    import re
+    import subprocess
+
+    text = (REPO / "install.sh").read_text(encoding="utf-8")
+    m = re.search(r'^  port=\$\(grep -E [^\n]+\n  say "打开 http://127\.0\.0\.1:\$\{port:-8793\}"\n', text, re.M)
+    assert m, "install.sh 结尾要先把端口取出来、再用 ${port:-8793} 兜底"
+    lines = m.group(0).replace('  say "', '  printf \'%s\\n\' "')
+
+    def run(env_text: str) -> str:
+        (tmp_path / ".env").write_text(env_text, encoding="utf-8")
+        r = subprocess.run(["sh", "-c", 'DIR="$1"\n' + lines, "sh", str(tmp_path)], capture_output=True, text=True)
+        return r.stdout.strip()
+
+    assert run("HELMOPC_API_KEY=\n") == "打开 http://127.0.0.1:8793"
+    assert run("QUANTMAN_PORT=18793\n") == "打开 http://127.0.0.1:18793"
+    assert run("QUANTMAN_PORT=\n") == "打开 http://127.0.0.1:8793", "写了键但没给值也算缺省"
+

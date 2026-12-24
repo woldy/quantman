@@ -88,6 +88,11 @@ def metrics(rets, periods_per_year: int | None = None, rf: float = 0.0) -> dict:
     # backtest / nested_cv / optimize 的 in_sample 与卡玛一起跟着对）
     dd = nav / nav.cummax().clip(lower=1.0) - 1.0
     mdd = float(dd.min())
+    # 回撤的起点（谷底之前净值最高的那一天；一开始就没回到 1 的记第一天）与谷底——此前 max_dd_start 写的是谷底日期
+    trough = dd.idxmin()
+    before = nav.loc[:trough]
+    peak = before.idxmax() if float(before.max()) >= 1.0 else before.index[0]
+    _date = lambda x: str(x.date()) if hasattr(x, "date") else None  # noqa: E731
     var95 = float(-np.percentile(r, 5))
     # CVaR：95% 分位以外的平均损失。全为正收益时 5% 分位是正的、VaR 为负（= 该置信度下没有损失），
     # 此时不该再报一个负的 CVaR（那是「平均收益」的负数，读起来像亏损）——记 0 并注明。
@@ -98,7 +103,7 @@ def metrics(rets, periods_per_year: int | None = None, rf: float = 0.0) -> dict:
         cvar95 = float(-tail.mean()) if len(tail) else 0.0
     return {"total_return": total, "annual_return": ann, "annual_volatility": vol, "sharpe": sharpe, "sortino": sortino,
             "max_drawdown": mdd, "calmar": float(ann / abs(mdd)) if mdd < 0 else None,
-            "max_dd_start": str(dd.idxmin().date()) if hasattr(dd.idxmin(), "date") else None,
+            "max_dd_start": _date(peak), "max_dd_trough": _date(trough),
             "var_95_per_period": var95, "cvar_95_per_period": cvar95,
             "cvar_95_note": "全为正收益：该置信度下无损失" if var95 <= 0 else "",
             "skew": float(r.skew()), "kurtosis": float(r.kurt()), "best_period": float(r.max()),

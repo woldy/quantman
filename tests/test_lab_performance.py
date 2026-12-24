@@ -199,6 +199,9 @@ def test_quantstats_report_and_its_numbers(tmp_path, monkeypatch):
     assert res.metrics["cagr"] == pytest.approx(m["annual_return"], abs=1e-8), "quantstats 的 CAGR 也按期数折年"
     assert res.metrics["sortino"] == pytest.approx(P.sortino_ddr(r, 0.0, 252), abs=1e-8), \
         "quantstats 的索提诺用的是标准下行偏差（分母为全部期数），与旧口径的 sortino 不同"
+    vol = res.metrics["volatility_annual"]
+    assert isinstance(vol, float) and vol == pytest.approx(m["annual_volatility"], abs=1e-8), \
+        "年化波动此前给 quantstats 的 volatility() 传了它不认的 rf=，回的是错误串（2026-12-24 终验复验 F3-libs-N6）"
 
 
 def test_adapter_resolves_interpreter_in_order_and_fails_loudly(tmp_path, monkeypatch):
@@ -244,7 +247,9 @@ def test_max_drawdown_counts_the_starting_nav_as_a_peak(tmp_path):
     m = P.drawdown_metrics(metrics(r, 252, 0.0), r)
     assert m["max_drawdown"] == pytest.approx(float(dd_ref.min()), abs=1e-12)
     assert m["calmar"] == pytest.approx(m["annual_return"] / abs(float(dd_ref.min())), rel=1e-12)
-    assert str(r.index[dd_ref.argmin()].date()) == m["max_dd_start"]
+    # 回撤的起点是峰值日（开局就连亏：峰值是起点净值，记第一天），谷底另给 max_dd_trough——
+    # 此前 max_dd_start 写的是谷底日期（2026-12-24 终验复验 F3-libs-N1）
+    assert m["max_dd_start"] == "2024-01-02" and m["max_dd_trough"] == str(r.index[dd_ref.argmin()].date())
     pytest.importorskip("empyrical")
     import empyrical
 
@@ -260,7 +265,8 @@ def test_max_drawdown_counts_the_starting_nav_as_a_peak(tmp_path):
     assert cc["status"] == "match" and cc["differences"] == [], cc
     m = out["strategies"]["trend"]
     assert m["max_drawdown"] == pytest.approx(float(empyrical.max_drawdown(trend)), abs=1e-12)
-    assert m["max_drawdown"] == pytest.approx(-0.05969, abs=1e-6) and m["max_dd_start"] == "2024-01-04"
+    assert m["max_drawdown"] == pytest.approx(-0.05969, abs=1e-6), "开局这段亏损就是最大回撤"
+    assert m["max_dd_start"] == "2024-01-02" and m["max_dd_trough"] == "2024-01-04", "起点是峰值日（开局＝起点净值），谷底是第三期"
     assert metrics(trend, 252, 0.02)["max_drawdown"] == pytest.approx(-0.05969, abs=1e-6), \
         "portfolio.metrics 也含起点净值 1.0 了（D12-01 下沉）：旧口径报的是第三期那 −2%"
     html = P.run({"action": "tearsheet", "file": str(tmp_path / "trend.csv"), "out": "t.html"}, tmp_path)

@@ -239,3 +239,18 @@ def test_doctor_probe_survives_unrunnable_engine(monkeypatch):
     monkeypatch.setattr(doctor.subprocess, "run", _boom)
     p = probe_task_timeout()
     assert p.status == "warn" and "无法向引擎 --help 探测" in p.detail
+
+
+def test_env_layer_task_timeout_below_the_floor_falls_back_to_default(tmp_path, monkeypatch):
+    """30 秒的下限此前只在旗标与任务书两层把门，环境变量写 10 也照用（2026-12-24 终验复验 F6d-N2）。"""
+    from quantman import cli
+
+    monkeypatch.setenv("HELMOPC_TASK_TIMEOUT_S", "10")
+    assert cli._effective_task_timeout_s(tmp_path, None, None) == (3600.0, "default")
+    monkeypatch.setenv("HELMOPC_TASK_TIMEOUT_S", "45")
+    assert cli._effective_task_timeout_s(tmp_path, None, None) == (45.0, "env")
+
+
+def test_wall_clock_seconds_are_written_in_plain_words():
+    """`--timeout 0.2` 的超时提示此前写成「超过 0s」（2026-12-24 终验复验 F6d-N5）。"""
+    assert agent._fmt_secs(0.2) == "0.2s" and agent._fmt_secs(1.5) == "1.5s" and agent._fmt_secs(12.4) == "12s"

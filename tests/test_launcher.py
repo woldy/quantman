@@ -330,3 +330,21 @@ def test_record_keeps_what_the_child_wrote_when_a_stale_copy_writes_back(tmp_pat
     launcher.finalize(tmp_path / "elsewhere" / "t.json", 0)
     (d / "broken.json").write_text("{not json", encoding="utf-8")
     launcher.finalize(d / "broken.json", 0)
+
+
+def test_refusing_a_second_dispatch_names_who_holds_the_lock(tmp_path):
+    """文档说「拒绝文案点名占着锁的那一份是哪条路下发的」：此前下发器自己的记录检查先拦下，文案里只有 pid
+    （2026-12-24 终验复验 F6d-N3）。"""
+    from quantman import tasklock
+
+    calls: list = []
+    launch("a", yolo=True, root=tmp_path, allowed_ids=["a"], runner=_runner(calls))
+    for source, word in (("web", "网页下发的一份"), ("mcp", "MCP下发的一份"), (None, "pid ")):
+        if source:
+            with tasklock.hold(tmp_path, "a", source=source):
+                with pytest.raises(LaunchError, match=word) as e:
+                    launch("a", yolo=True, root=tmp_path, allowed_ids=["a"], runner=_runner(calls))
+        else:
+            with pytest.raises(LaunchError, match=word) as e:
+                launch("a", yolo=True, root=tmp_path, allowed_ids=["a"], runner=_runner(calls))
+        assert "已有一份下发在跑" in str(e.value), str(e.value)

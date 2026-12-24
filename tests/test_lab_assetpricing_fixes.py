@@ -161,3 +161,11 @@ def test_pairs_basket_drops_rows_per_pair_and_explains_exclusions(tmp_path):
     for pair in ("A/FLAT", "A/SHORT", "FLAT/SHORT"):
         assert pair in msg, "报错里逐对写出被排除的原因"
     assert "常数" in msg and "80 行" in msg
+
+
+def test_pairs_formation_too_short_for_the_test_says_so_instead_of_nulls(tmp_path):
+    """形成窗不足 60 期时协整检验做不出：此前 beta 是 nan、价差全是 nan，被当成「价差是常数」照样出一份各数 null、
+    rc=0 的结果（2026-12-24 终验复验 F1-N1）。现在与 basket 模式同一句：做不出检验就说清为什么。"""
+    _px({"X": _rw(900, 21), "Y": _rw(900, 22)}).to_csv(tmp_path / "short.csv")
+    with pytest.raises(LabError, match="做不出协整检验：共同样本只有 20 行"):
+        AP.run({"action": "pairs", "file": "short.csv", "y": "Y", "x": "X", "formation": 20}, tmp_path)

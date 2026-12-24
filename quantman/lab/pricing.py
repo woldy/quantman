@@ -726,6 +726,11 @@ def _option_inputs(params: dict) -> tuple[str, str, float, float, float, float, 
 def price(params: dict, _: Path) -> dict:
     kind, style, S, K, T, r, q, sigma = _option_inputs(params)
     model = str(params.get("model") or ("bs" if style == "european" else "binomial"))
+    if model not in ("bs", "binomial", "mc", "heston"):
+        # 此前不认识的 model 一路落到最后那个 else、按 bs 定价、退出码 0——拼错模型名会拿到「看着像样」的价格
+        # （2026-12-24 终验复验 F1-N4）
+        raise LabError(f"不认识的 model {model!r}：bs（Black-Scholes-Merton）/ binomial（CRR 二项树）/ mc（蒙特卡洛）/"
+                       f"heston（要 engine=quantlib）")
     if params.get("sigma") is None and model in ("bs", "binomial"):
         raise LabError("缺少 sigma（波动率，小数）——bs / binomial 模型必须给")
     engine = str(params.get("engine") or "auto")

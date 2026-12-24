@@ -50,7 +50,7 @@ volumes:
   - /path/to/finhack/demo_project/data/market:/mnt/market:ro
 ```
 
-数据根已经初始化过、之后才挂行情的，补一条（幂等；项目已存在时只补挂接，不动已有配置）：
+数据根已经初始化过、之后才挂行情的，补一条（幂等；项目已存在时只补挂接。**第一次跑会把给的行情路径写进 `config.yaml`**——打印「config.yaml 已更新」——之后再跑才不动配置）：
 
 ```bash
 docker compose run --rm quantman init --finhack-market /mnt/market    # run 后面不再写 quantman：镜像入口自己会接上（exec 形态照旧：docker compose exec quantman quantman …）
@@ -202,12 +202,17 @@ docker compose exec quantman cat /data/var/server_token
 ```
 
 浏览器首次打开时在左侧栏填入令牌（只存浏览器本地）。用域名或 IP 访问还要把它加进 `/data/config.yaml` 的
-`server.extra_hosts`（防 DNS 重绑定；没列进去的 Host 头回 403）。它是一个字符串列表，`init` 生成的 `server` 节里没有这个键，照这个样子加：
+`server.extra_hosts`（防 DNS 重绑定；没列进去的 Host 头回 403）。它是一个字符串列表，`init` 生成的 `server` 节里没有这个键：
+**加在原有的 `server` 节里面**，原有的键一个都别动——
 
 ```yaml
 server:
-  extra_hosts: [qm.example.com, 10.0.0.8]
+  host: 0.0.0.0                       # ← 原有的键照旧
+  extra_hosts: [qm.example.com, 10.0.0.8]   # ← 只加这一行
 ```
+
+不要照着另起一个顶格的 `server:` 追加到文件末尾：YAML 里两个同名节时后一个盖住前一个，`host` / `port` / `frontend_dist` 全没了，
+服务预检会报「自动补不上 server.frontend_dist, server.port」并拒绝启动（2026-12-24 终验复验 F5-deploy-maint-N3）。
 
 改数据卷里的 `config.yaml`：`docker compose cp quantman:/data/config.yaml .`，改完
 `docker compose cp config.yaml quantman:/data/config.yaml && docker compose restart quantman`。其余键见[配置参考](configuration.md)。
