@@ -38,7 +38,8 @@ python -m quantman.lab pricing --params params.json --out out.json     # 结果�
 ## 登记到注册表
 
 `quantman/packs/tools.yaml` 每条登记：名称、类型（`cli` / `http` / `file` / `mcp` / `adapter`）、探测方式、读写属性、
-是否必需，以及 QuantMan 的哪个工具在用它。`quantman tools doctor` 逐条只读探测：
+是否必需，以及 QuantMan 的哪个工具在用它。`quantman tools doctor` 逐条只读探测（`[✓]` 通过、`[!]` 可选项没就绪、`[✗]` 失败）。
+数值栈、裁判库与 finhack 都就绪的一台机器上（摘了几行；路径换成占位写法）：
 
 ```
 QuantMan 0.1.6 · 外部工具 13 项
@@ -47,30 +48,58 @@ QuantMan 0.1.6 · 外部工具 13 项
 [✓] quantlab        adapter rw 可选  适配器可用：quantman.adapters.quantlab → /path/to/venv/bin/python3
 [✓] quantlib        adapter r  可选  适配器可用：quantman.adapters.quantlib → /path/to/venv/bin/python3
 [!] tushare          adapter r  可选  适配器在，但本机未配置 / 未安装它对接的工具（tushare）——跳过并如实标注
+[✓] empyrical       adapter r  可选  适配器可用：quantman.adapters.empyrical → /path/to/venv/bin/python3 → empyrical-reloaded 0.7.3
+[✓] skfolio         adapter r  可选  适配器可用：quantman.adapters.skfolio → /path/to/venv/bin/python3 → skfolio 1.17.11
+[✓] ta-lib          adapter r  可选  适配器可用：quantman.adapters.talib → /path/to/venv/bin/python3 → TA-Lib 0.8.4
 ```
 
 （每条下面还有一行「↳ 供工具：…」，这里略。`finhack-server` 行末尾标地址来自哪一层——`tools doctor` 没有对应的命令行参数，
-只有环境变量 / `config.yaml` / 缺省三层；`quantman doctor --finhack-server` 多一层「命令行」（详情里写「地址 ← 命令行」）。
-两者同一口径；不通时写「不可达：…」并提示去项目目录起服务。）
+只有环境变量 / `config.yaml` / 缺省三层（数据根没有 `config.yaml` 时写「地址 ← 缺省」）；`quantman doctor --finhack-server`
+多一层「命令行」（详情里写「地址 ← 命令行」）。两者同一口径；不通时写「不可达：…」并提示去项目目录起服务。
+裁判库三行的「→ 解释器 → 发行包 版本」是**数值解释器自己**装的：探测子进程不带 `PYTHONPATH`，借不到 QuantMan 环境里的库，见下文。）
+
+`finhack` 这一行与 `quantman doctor` 同一个口径（共用 `doctor.finhack_version_problem`）：`--version` 退出码 0 还不够，打印的得像 finhack 的版本号。
+此前只看退出码——`QUANTMAN_FINHACK_BIN=/bin/true` 在这边 ✓、退出码 0，同一个输入 `quantman doctor` 判 ✗、退出码 1。
+现在指向的不是 finhack（环境变量或 `--finhack-bin`）时两个体检逐字同一句，必需项失败退出码都是 1，`--json` 里的
+`status` / `required` / `detail` 也对得上（coreutils 的版本号随机器）：
+
+```
+[✗] finhack         cli     rw 必需  /bin/true --version 的输出不像 finhack 的版本号：true (GNU coreutils) 8.32——指向的不是 finhack
+```
+
+只回显版本号的替身在两个体检里都是 ✓（像上面那行 `/path/to/venv-finhack/bin/finhack → finhack 0.0.3.dev2`）——
+`quantman init` 另有一关：建不出项目就拒，见下文。
 
 `quantlab` / `quantlib` / `tushare` 三项是数值栈的体检：`quantlab` 行只写数值解释器在哪（**不列库清单**），`quantlib` 行同样只写解释器
 （**不带 QuantLib 版本号**），`tushare` 只报令牌「配了 / 没配」（不显示令牌）。缺东西时整项标 `[!]`（对应的配方不可用，其余照常）：
 `quantlab` / `quantlib` / `qlib` 在数值解释器起得来、里面缺库时点名缺的是哪个库；解释器本身起不来（`QUANTMAN_LAB_PYTHON=/bin/false`）时
-说明起不来的原因：
+说明起不来的原因。要独立解释器的 `quantstats` / `alphalens` 报「没解析到数值解释器」；与数值栈同装的裁判库
+（`empyrical` / `skfolio` / `ta-lib`）报「未装或 import 失败」并点名缺的发行包与可选依赖（`解释器无输出`：`/bin/false` 什么都不打印）：
 
 ```
 [!] quantlab        adapter rw 可选  数值解释器 /bin/false 起不来（不存在、不可执行，或不是 Python），未安装 / 未配置它对接的工具（quantlab）——跳过并如实标注
 [!] quantstats      adapter rw 可选  没解析到数值解释器（QUANTMAN_LAB_PYTHON、finhack 的解释器、QuantMan 自己的都不行），未配置 / 未安装它对接的工具（quantstats）——跳过并如实标注
-[!] skfolio         adapter r  可选  未装或 import 失败（解释器无输出）——装上对应的可选依赖（…）
+[!] skfolio         adapter r  可选  未装或 import 失败（解释器无输出）——数值解释器 /bin/false 里缺 skfolio，装上对应的可选依赖 lab-portfolio（pip install -e ".[lab-portfolio]"）
 ```
 
 解释器在、里面缺库——比如 `QUANTMAN_LAB_PYTHON` 指向一个新建的空 venv（`python -m venv .venv-empty`；缺几个列几个）。
-裁判库 import 失败带原始报错：
+裁判库的体检**不借 QuantMan 环境里的库**：探测子进程不带 `PYTHONPATH`，只看数值解释器自己装了什么——与 `quantman lab` 同一口径
+（此前空 venv 也能借到 QuantMan 的 site-packages，三个裁判照样 ✓、还把借来的版本记在它名上，而同一屏 `quantlab` 写「未安装 numpy、pandas」）。
+所以空 venv 下裁判库三行都是 `[!]`，带 import 的原始报错，点名缺的发行包与对应的可选依赖
+（提示按安装形态选写法：源码检出是下面这样，pip 安装的是 `pip install "quantman[…]"`）：
 
 ```
 [!] quantlab        adapter rw 可选  数值解释器 /path/to/.venv-empty/bin/python 未安装 numpy、pandas
-[!] empyrical       adapter r  可选  未装或 import 失败（ModuleNotFoundError: No module named 'empyrical'）——装上对应的可选依赖（…）
-[!] qlib            adapter rw 可选  数值解释器 /path/to/venv/bin/python 里未安装它对接的库（qlib）
+[!] empyrical       adapter r  可选  未装或 import 失败（ModuleNotFoundError: No module named 'empyrical'）——数值解释器 /path/to/.venv-empty/bin/python 里缺 empyrical-reloaded，装上对应的可选依赖 lab-perf（pip install -e ".[lab-perf]"）
+[!] skfolio         adapter r  可选  未装或 import 失败（ModuleNotFoundError: No module named 'skfolio'）——数值解释器 /path/to/.venv-empty/bin/python 里缺 skfolio，装上对应的可选依赖 lab-portfolio（pip install -e ".[lab-portfolio]"）
+[!] ta-lib          adapter r  可选  未装或 import 失败（ModuleNotFoundError: No module named 'talib'）——数值解释器 /path/to/.venv-empty/bin/python 里缺 TA-Lib，装上对应的可选依赖 lab-talib（pip install -e ".[lab-talib]"）
+```
+
+`qlib` 行不跟 `QUANTMAN_LAB_PYTHON` 走：它用的是自己解析出的解释器（`QLIB_PYTHON` > PATH 上 `qrun` 同目录 > QuantMan 自己的），
+里面没装它对接的库时是：
+
+```
+[!] qlib            adapter rw 可选  数值解释器 /path/to/venv/bin/python3.12 里未安装它对接的库（qlib）
 ```
 
 想看数值解释器里到底装了哪些库、各是什么版本，用 `quantman lab` 跑一条配方或直接在该解释器里 `pip list`。
@@ -114,7 +143,8 @@ QuantMan 0.1.6 · 外部工具 13 项
 产品工具是 QuantMan 自己的配方，裁判只在测试与 `cross_check` 里出现——所以裁判缺席不影响任何产品能力。
 
 - **与数值栈同装**（empyrical / skfolio / TA-Lib / alphalens 0.5.1+）：`quantman/adapters/_lablib.py` 的 `probe_lab_lib(module, dist)`
-  在**数值解释器**里 import 一下（配方是在那里跑的，体检也得看同一个解释器）。每个库一个十来行的适配器模块
+  在**数值解释器**里 import 一下（配方是在那里跑的，体检也得看同一个解释器；探测子进程不带 `PYTHONPATH`——
+  靠别的环境的 site-packages 蒙混过关的不算装了，与 `quantman lab` 同一口径）。每个库一个十来行的适配器模块
   （`empyrical.py` / `skfolio.py` / `talib.py`），提供 `available()` / `resolved()` 给 `tools doctor`。
 - **要独立解释器**（quantstats；alphalens 也可以）：`quantman/adapters/quantstats.py` 的解析序是
   `QUANTSTATS_PYTHON` > 数值解释器（装了 quantstats 就用它）；报表由 quantstats 写在工作区里，指标以 JSON 回传。

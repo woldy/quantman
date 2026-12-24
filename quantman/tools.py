@@ -131,18 +131,30 @@ def probe(entry: dict[str, Any], *, finhack_bin: str | None = None) -> ToolStatu
     try:
         t = entry["type"]
         if t == "cli":
-            if entry.get("bin", "auto") == "auto":
-                binary = finhack_bin or resolve_finhack_bin()
-            else:
-                binary = str(entry["bin"])
+            # auto = quantman.doctor 的候选路径，再退 PATH：这一条就是 finhack，判定与 `quantman doctor` 同一口径
+            is_finhack = entry.get("bin", "auto") == "auto"
+            binary = (finhack_bin or resolve_finhack_bin()) if is_finhack else str(entry["bin"])
+            probe_cmd = entry.get("probe") or ["{bin}", "--version"]
             if not binary:
                 st.detail = "未找到可执行文件（见 docs/finhack-environment.md）"
             elif not Path(binary).exists():
                 st.detail = f"未找到可执行文件：{binary}"
             elif not os.access(binary, os.X_OK):
                 st.detail = f"无权执行：{binary}"
+            elif is_finhack and probe_cmd == ["{bin}", "--version"]:
+                # 与 `quantman doctor` / `quantman init` 共用同一口径（doctor.finhack_version_problem）：退出码 0 不够，
+                # 打印的还得像 finhack 的版本号。此前只看退出码——`QUANTMAN_FINHACK_BIN=/bin/true` 在这边 ✓、退出码 0，
+                # 在 `quantman doctor` 里 ✗、退出码 1（2026-12-24 终验复验 F7-N1）
+                from .doctor import finhack_version_problem
+
+                problem, out = finhack_version_problem(binary)
+                if problem:
+                    st.detail = problem
+                else:
+                    st.status = "ok"
+                    st.detail = f"{binary} → {out}"
             else:
-                cmd = [str(binary) if x == "{bin}" else x for x in entry.get("probe") or ["{bin}", "--version"]]
+                cmd = [str(binary) if x == "{bin}" else x for x in probe_cmd]
                 from .doctor import _run
 
                 rc, out = _run(cmd, timeout=30)

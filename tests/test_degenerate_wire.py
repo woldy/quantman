@@ -31,6 +31,51 @@ def test_detect_degenerate_garbled_and_empty_run(tmp_path):
     assert agent.detect_degenerate(ws2, {"subtype": "success", "num_turns": 1, "result": "好的。"})["empty_run"], "引擎自己的事件流不算研究员写的文件"
 
 
+RESULT_SHORT = ('{"type": "result", "subtype": "success", "result": "pong", "session_id": "fake", "total_cost_usd": 0.0, '
+                '"usage": {}, "modelUsage": {}, "num_turns": 2, "duration_ms": 5}')
+EMPTY_RUN_WHY_2 = "引擎报成功，但只跑了 2 轮、没写任何文件——像是没做研究就收工了"
+
+
+def test_empty_run_reason_is_not_masked_by_a_short_last_text(tmp_path):
+    """只命中「空转收工」、且末段文本不足 80 字：原因是空转的原因（2026-12-24 终验复验 F6a-N1）。
+    此前 detect_degenerate 取 `deg["why"] or empty["why"]`，而 score() 对短文本 flag=False 却带着 why=「太短，不判」——
+    说不判、却按退化处理，真实的空转原因看不到。没有命中（flag=False）的判定不贡献文案。"""
+    from quantman import degenerate as D
+
+    ws = tmp_path / "ws"
+    (ws / "work").mkdir(parents=True)
+    hit = agent.detect_degenerate(ws, {"subtype": "success", "num_turns": 2, "result": "好的。"})
+    assert hit and hit["empty_run"] is True and hit["garbled"] is False
+    assert hit["why"] == EMPTY_RUN_WHY_2 and "太短" not in hit["why"], hit
+    # 同样短的文本、但不是空转：行为不变——score() 照旧说「太短，不判」，不判退化
+    assert D.score("好的。") == {"flag": False, "rare": {}, "rare_share": 0.0, "why": "太短，不判", "chars": 3}
+    assert agent.detect_degenerate(ws, {"subtype": "success", "num_turns": 12, "result": "好的。"}) is None
+    # 边界（文档「不超过 3 轮」= EMPTY_RUN_TURNS）：恰好 3 轮、没写文件照判空转；多一轮就不判
+    assert D.EMPTY_RUN_TURNS == 3
+    edge = agent.detect_degenerate(ws, {"subtype": "success", "num_turns": D.EMPTY_RUN_TURNS, "result": "好的。"})
+    assert edge and edge["empty_run"] is True and f"只跑了 {D.EMPTY_RUN_TURNS} 轮" in edge["why"]
+    assert agent.detect_degenerate(ws, {"subtype": "success", "num_turns": D.EMPTY_RUN_TURNS + 1, "result": "好的。"}) is None
+    # 两个都命中：乱码的原因在前（与此前一致）
+    both = agent.detect_degenerate(ws, {"subtype": "success", "num_turns": 1, "result": MULTILINGUAL[0]})
+    assert both["garbled"] is True and both["empty_run"] is True and "退化" in both["why"]
+
+
+def test_unattended_run_with_a_short_last_text_exits_6_with_the_empty_run_reason(tmp_path, monkeypatch):
+    """端到端（假引擎脚本，零 token）：无人值守的运行（带 tag）只跑 2 轮、没写文件、末段只有一句短话——退出码 6，
+    终端与 session.json 的 degenerate.why 都是空转的原因，不是「太短，不判」。"""
+    from tests.test_research_honesty import _engine, _py
+
+    _engine(monkeypatch, tmp_path, f"print({_py(RESULT_SHORT)}, flush=True)\n")
+    lines: list[str] = []
+    rc, _ = agent.research("x", root=tmp_path, provider="openai_compat", tag="bench:unit", out=lines.append)
+    assert rc == 6, lines
+    assert any(f"[退化输出] {EMPTY_RUN_WHY_2}" in x for x in lines), lines
+    assert not any("太短，不判" in x for x in lines), lines
+    meta = json.loads(next((tmp_path / "research").glob("*/work/session.json")).read_text(encoding="utf-8"))
+    assert meta["exit_code"] == 6, meta
+    assert meta["degenerate"] == {"why": EMPTY_RUN_WHY_2, "garbled": False, "empty_run": True}, meta["degenerate"]
+
+
 def test_task_run_treats_degenerate_as_interrupt_and_switches_endpoint(tmp_path, capsys, monkeypatch):
     root = _root(tmp_path, endpoints=POOL)
 
