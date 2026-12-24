@@ -6,7 +6,7 @@
 这里用的是最硬、误报最少的那个信号：**研究文本里出现了不该出现的文字系统**——西里尔、阿拉伯、日文假名、泰文、
 天城文、希伯来、韩文等（希腊字母 α β σ 是量化文本的常用符号，不算）。在 693 段真实研报 / 文档上零误报，
 多语种乱码样本里两例命中。**抓不住纯中英词沙拉**（全是真词、只是不成句）——那一类靠另一个信号：
-`empty_run`（引擎报成功，却只跑了一两轮、一个文件都没写）。两个信号都按「异常中断」处理：续跑 / 换端点，
+`empty_run`（引擎报成功，却只跑了不超过 ``EMPTY_RUN_TURNS`` 轮（现为 3）、一个文件都没写）。两个信号都按「异常中断」处理：续跑 / 换端点，
 基准里单独记一笔——不把模型的抽风算成研究方法的错。
 """
 from __future__ import annotations
@@ -76,7 +76,7 @@ def looks_degenerate(text: str) -> bool:
 
 
 def empty_run(*, subtype: str | None, turns: int | None, wrote_files: int) -> dict[str, Any]:
-    """引擎说成功了，却只跑了一两轮、一个文件都没写：另一类退化（词沙拉式收尾）靠它兜。"""
+    """引擎说成功了，却只跑了不超过 ``EMPTY_RUN_TURNS`` 轮（现为 3）、一个文件都没写：另一类退化（词沙拉式收尾）靠它兜。"""
     t = int(turns or 0)
     flag = subtype == "success" and 0 < t <= EMPTY_RUN_TURNS and wrote_files == 0
     return {"flag": flag, "turns": t, "wrote_files": wrote_files,

@@ -193,7 +193,7 @@ quantman task run data-health --yolo   # run it; tasks that write files need --y
 | benchmark, steering, endpoint pool, evidence sealing, lessons, by-question view, context telemetry: CLI + API + dashboard | implemented, unit tests and real-browser smoke |
 | MCP stdio server (read-only + launch): real handshake with the official client SDK | implemented and verified |
 | declarative custom tools (command / script / http) | implemented, with a negative case for every guard (placeholder bypass, redirects and the read-only allowlist bypass were reproduced and closed) |
-| host finhack environment mounted read-only into the container: own project, data check, real backtest, built-in HTTP service, dashboard data | verified — `deploy/finhack-smoke.sh <finhack env dir>` |
+| host finhack environment mounted read-only into the container: own project, data check, real backtest, built-in HTTP service, dashboard data | verified — `deploy/finhack-smoke.sh <finhack env dir> <market data dir>` |
 | qlib (optional tool) end to end: finhack daily bars → small qlib dataset → `qrun` LightGBM workflow → predictions / IC / portfolio metrics | verified (pyqlib 0.9.7), sample under `examples/qlib/`; not verified inside a container |
 
 ## Documentation

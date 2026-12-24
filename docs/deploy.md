@@ -47,7 +47,7 @@ finhack 回测读的是 finhack 格式的行情目录（数据中枢）。只读
 ```yaml
 # compose.yaml 的 quantman 服务里取消注释或改成你的路径（容器内路径缺省 /mnt/market）：
 volumes:
-  - /path/to/finhack/demo_project/data/market:/mnt/market:ro
+  - /path/to/your/market/data:/mnt/market:ro
 ```
 
 数据根已经初始化过、之后才挂行情的，补一条（幂等；项目已存在时只补挂接。**第一次跑会把给的行情路径写进 `config.yaml`**——打印「config.yaml 已更新」——之后再跑才不动配置）：
@@ -153,7 +153,7 @@ finhack 的 PyPI 版本是 2024 年的旧包，只能从源码装；镜像里是
 volumes:
   - /opt/conda/envs/finhack-dev:/opt/conda/envs/finhack-dev:ro
   - /path/to/finhack-dev:/path/to/finhack-dev:ro
-  - /path/to/finhack-dev/demo_project/data/market:/mnt/market:ro
+  - /path/to/your/market/data:/mnt/market:ro
 environment:
   QUANTMAN_INIT_FLAGS: --finhack-bin /opt/conda/envs/finhack-dev/bin/finhack --finhack-market /mnt/market
 ```
@@ -161,7 +161,8 @@ environment:
 `QUANTMAN_INIT_FLAGS` 只在首次启动生效；之后所有子命令都从数据根的 `config.yaml` 读 finhack 路径（数据根配置优先于
 镜像自带的那份）。环境目录在 `/root` 下时容器要以 root 运行（`user: root`，或给那个目录遍历权限）。
 
-一条命令实测这条路：`deploy/finhack-smoke.sh <finhack 环境目录> [行情目录]`（环境目录必填——脚本不猜任何一台机器上的路径）。
+一条命令实测这条路：`deploy/finhack-smoke.sh <finhack 环境目录> <行情目录>`（两个参数都必填——脚本不猜任何一台机器上的路径，
+也不假定 finhack 源码树里有现成的行情目录）。
 
 ## 实测记录
 
