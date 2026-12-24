@@ -39,7 +39,9 @@
   `umask 077 && python3 -c "import secrets; print(secrets.token_urlsafe(32))" > <数据根>/var/server_token`
 - 自己配了 `server.token`：改 `config.yaml` 里那一枚再重启。这条路没有宽限期，本机也从第一天起就要令牌。
 - `helmopc-web token rotate` 换的是引擎控制面自己数据根（缺省 `~/.helmopc-data`）里的那一枚，**对 QuantMan 不起作用**；带上
-  `HELMOPC_WEBUI_HOME=<数据根>` 才换得到 QuantMan 的令牌文件，换完同样要重启。
+  `HELMOPC_WEBUI_HOME=<数据根>` 才换得到 QuantMan 的令牌文件，换完同样要重启。它结尾打印的「重启服务生效：sudo systemctl restart loadn」
+  是上游 HelmOPC 的旧文案（`loadn` 是它改名前的服务名）：pip 安装的 QuantMan 没有这个单元，照着跑会报 unit 不存在——不用管它，
+  重启你自己的 `quantman serve`（前台跑的就中断后重起；装成了系统服务的就重启那个单元，如 `quantman.service`）即可。
 - 怀疑令牌泄露、要立刻让旧令牌全部失效：在 `config.yaml` 里配一枚新的 `server.token` 并重启（不重开宽限期）。
 
 **Docker 相关命令报权限错误**
@@ -94,9 +96,9 @@ Python 要 3.11 起才装得上（包元数据只设了下界 `>=3.11`，3.10 �
 
 **研报说「完成」，内容却是空的或乱码**
 这类「报了完成、其实没做研究」的输出由研究收尾时的退化识别来判（`quantman/degenerate.py`，不是 `quantman gate check` 那几道门）：
-正文里出现研究文本不该有的文字系统（西里尔 / 阿拉伯 / 假名等乱码），或者只跑一两轮、一个文件都没写——都按异常中断处理，
+正文里出现研究文本不该有的文字系统（西里尔 / 阿拉伯 / 假名等乱码），或者报成功却只跑不超过 3 轮、一个文件都没写——都按异常中断处理，
 `quantman research` 退出码 6、不会算作通过，运行记录标「模型输出退化」（`session.json` 的 `degenerate`），`quantman status` 里显示「退化(6)」。
-「只跑一两轮、没写文件」只对任务下发（`task run`）和基准这类无人值守的运行判：自己用 `quantman research "…"` 问一句、它不落盘就回答，算正常。
+「只跑不超过 3 轮、没写文件」只对任务下发（`task run`）和基准这类无人值守的运行判：自己用 `quantman research "…"` 问一句、它不落盘就回答，算正常。
 纯中英词沙拉认不出（见[研究基准](bench.md)）。处理办法：看那次研究的 `work/stderr.log`，续跑（`--resume`）或换端点再跑。
 
 **`quantman archive export` 导出的包里为什么没有 `secrets.yaml`**

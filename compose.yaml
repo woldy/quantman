@@ -42,12 +42,12 @@ services:
     volumes:
       - quantman-data:/data
       # 行情目录只读挂载（按需取消注释；容器内的路径缺省 /mnt/market）
-      # - /path/to/finhack-dev/demo_project/data/market:/mnt/market:ro
+      # - /path/to/your/market/data:/mnt/market:ro
       # - /path/to/finhack-dev/paper_exp/data:/mnt/panel:ro
       # 接入宿主 finhack 环境（已实测，详见 docs/deploy.md）：三个挂载都必须是同路径；环境目录只有 root 可读时要加 user: root
       # - /path/to/conda/envs/finhack-dev:/path/to/conda/envs/finhack-dev:ro
       # - /path/to/finhack-dev:/path/to/finhack-dev:ro
-      # - /path/to/finhack-dev/demo_project/data/market:/mnt/market:ro
+      # - /path/to/your/market/data:/mnt/market:ro
       # 并在 .env 里写：QUANTMAN_INIT_FLAGS=--finhack-bin /path/to/conda/envs/finhack-dev/bin/finhack --finhack-market /mnt/market
       # 已有数据根（config.yaml 已存在）时 INIT_FLAGS 不再生效：用 docker compose run --rm quantman init --finhack-bin … 补建
 

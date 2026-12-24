@@ -304,7 +304,7 @@ def _install_cancel_handler(p: subprocess.Popen, grace_s: float = 2.0):
 
 
 def detect_degenerate(ws: Path, result: dict[str, Any], last_text: str = "") -> dict[str, Any] | None:
-    """引擎报了成功，这一轮到底做没做事：最后一段话是多语种乱码，或只跑了一两轮且一个文件都没写。
+    """引擎报了成功，这一轮到底做没做事：最后一段话是多语种乱码，或只跑了不超过 ``EMPTY_RUN_TURNS`` 轮（现为 3）且一个文件都没写。
     2026-12-14 基准实测七题里五题如此、result 仍是 success——门禁管不了「根本没有研究」。返回原因或 None。"""
     from . import degenerate as dg
 
@@ -313,13 +313,16 @@ def detect_degenerate(ws: Path, result: dict[str, Any], last_text: str = "") -> 
     deg = dg.score(last_text or str(result.get("result") or ""))
     empty = dg.empty_run(subtype=result.get("subtype"), turns=result.get("num_turns"), wrote_files=wrote)
     if deg["flag"] or empty["flag"]:
-        return {"why": deg["why"] or empty["why"], "garbled": deg["flag"], "empty_run": empty["flag"]}
+        # 只有命中的判定贡献原因：score() 对不足 80 字的文本 flag=False 却带着 why=「太短，不判」——此前取
+        # `deg["why"] or empty["why"]`，「空转收工 + 末段太短」的原因显示成「太短，不判」，说不判、却按退化处理
+        # （2026-12-24 终验复验 F6a-N1）
+        return {"why": deg["why"] if deg["flag"] else empty["why"], "garbled": deg["flag"], "empty_run": empty["flag"]}
     return None
 
 
 def empty_result(result: dict[str, Any]) -> bool:
     """引擎报了成功，却一轮都没跑、一句话都没有：没打到模型就收工（端点连不上时引擎重试后照样发 success——
-    2026-12-20 独立评审 D1）。``empty_run`` 抓不到它（那边只看「跑了一两轮却没写文件」）。
+    2026-12-20 独立评审 D1）。``empty_run`` 抓不到它（那边只看「跑了不超过 3 轮却没写文件」）。
     fake 引擎的冒烟是 1 轮、有一句话，不会落在这里。"""
     try:
         turns = int(result.get("num_turns") or 0)
@@ -519,7 +522,7 @@ def research(idea: str, *, root: Path | None = None, workspace: Path | None = No
     elif result and not empty_result(result):
         # 进程自己退出了、没被墙钟掐、也不是「0 轮 + 一句话都没有」：这才敢说「完成」（空结果在下面判「未完成」）
         out(result_summary(result))
-    # 模型输出退化：引擎报成功，但最后一段话是多语种乱码，或者只跑了一两轮、一个文件都没写——不当作做完
+    # 模型输出退化：引擎报成功，但最后一段话是多语种乱码，或者只跑了不超过 3 轮（EMPTY_RUN_TURNS）、一个文件都没写——不当作做完
     if result.get("subtype") == "success" and not timed_out_now:
         deg = detect_degenerate(ws, result, last_text)
         fake = str(provider or get_env("PROVIDER", env) or "").lower() == "fake"

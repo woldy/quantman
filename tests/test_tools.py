@@ -96,6 +96,69 @@ def test_cli_probe_missing_binary_and_failure(tmp_path):
     assert st.status == "fail" and "退出码 3" in st.detail and "boom" in st.detail
 
 
+def _standin(tmp_path: Path, name: str, body: str) -> Path:
+    """替身可执行文件：`#!/bin/sh` 加几行脚本。"""
+    p = tmp_path / name
+    p.write_text(f"#!/bin/sh\n{body}", encoding="utf-8")
+    p.chmod(0o755)
+    return p
+
+
+def test_tools_doctor_judges_finhack_by_the_same_rule_as_quantman_doctor(tmp_path, monkeypatch, capsys):
+    """finhack 这一行与 `quantman doctor` 同一口径（2026-12-24 终验复验 F7-N1）：此前只看退出码——
+    `QUANTMAN_FINHACK_BIN=/bin/true` 在这边 ✓、退出码 0，在 `quantman doctor` 里 ✗、退出码 1。"""
+    import shutil
+
+    from quantman import doctor
+    from quantman.cli import main
+
+    entry = next(e for e in t.load_registry() if e["name"] == "finhack")
+    assert entry["bin"] == "auto" and entry["required"] is True
+    monkeypatch.setattr(t, "load_registry", lambda path=None: [dict(entry)])
+    not_version = _standin(tmp_path, "not-version", "echo 'true (GNU coreutils) 9.7'\n")
+    failing = _standin(tmp_path, "failing", "echo boom >&2\nexit 3\n")
+    true = shutil.which("true")
+    cases = ([("/bin/true", true)] if true else []) + [
+        ("退出码 0、打印的不是版本号", str(not_version)), ("退出码非 0", str(failing))]
+    for label, path in cases:
+        monkeypatch.setenv("QUANTMAN_FINHACK_BIN", path)
+        d = doctor.probe_finhack()
+        st = t.probe(entry)
+        assert d.status == "fail" and st.status == "fail", f"{label}：tools doctor 判了 {st.status}——{st.detail}"
+        assert st.required is True and st.detail == d.detail, f"{label}：与 quantman doctor 逐字同一句"
+        assert main(["tools", "doctor"]) == 1 == doctor.exit_code([d]), f"{label}：必需项失败的退出码"
+        assert "[✗] finhack" in capsys.readouterr().out
+    # 命令行参数那条路、以及 --json：status / required / detail 都与 quantman doctor 对得上
+    monkeypatch.setenv("QUANTMAN_FINHACK_BIN", str(failing))
+    assert main(["tools", "doctor", "--finhack-bin", str(not_version)]) == 1
+    assert "[✗] finhack" in capsys.readouterr().out
+    assert main(["tools", "doctor", "--json", "--finhack-bin", str(not_version)]) == 1
+    row = json.loads(capsys.readouterr().out)[0]
+    d = doctor.probe_finhack(str(not_version))
+    assert (row["name"], row["status"], row["required"], row["detail"]) == ("finhack", d.status, d.required, d.detail)
+    # 版本号像 finhack 的替身：两个体检都 ✓（`quantman init` 另有一关——project create 建不出 .proj 就拒，见 test_bootstrap）
+    monkeypatch.delenv("QUANTMAN_FINHACK_BIN")
+    version_only = _standin(tmp_path, "version-only", "echo 'finhack 0.0.3.dev2'\n")
+    st = t.probe(entry, finhack_bin=str(version_only))
+    assert st.status == "ok" and st.detail == f"{version_only} → finhack 0.0.3.dev2"
+    assert doctor.probe_finhack(str(version_only)).status == "ok"
+
+
+def test_cli_entry_with_an_explicit_binary_is_still_judged_by_exit_code(tmp_path):
+    """「版本号得像 finhack」只管 `bin: auto` 那一条（它就是 finhack）。登记表里写死了 `bin` 的别的 cli 条目照旧只看退出码——
+    独立评审的变异 M2：把 `is_finhack and` 去掉后没有任何用例变红（2026-12-24，合并请求 #74）。"""
+    ok = _standin(tmp_path, "prints-anything", "echo 'hello 1.0'\n")
+    bad = _standin(tmp_path, "non-zero", "echo 'finhack 0.0.3.dev2'\nexit 3\n")
+    plain = {"name": "some-cli", "type": "cli", "bin": str(ok), "access": "r", "required": False}
+    st = t.probe(dict(plain))
+    assert st.status == "ok" and st.detail == f"{ok} → hello 1.0"
+    st = t.probe({**plain, "bin": str(bad)})
+    assert st.status == "fail" and st.detail.startswith("退出码 3："), st.detail
+    # 写死了 bin 的条目不受 QUANTMAN_FINHACK_BIN / --finhack-bin 影响
+    st = t.probe(dict(plain), finhack_bin=str(bad))
+    assert st.status == "ok"
+
+
 def test_mcp_probe_flags_trading_switch(tmp_path):
     script = tmp_path / "server.py"
     script.write_text("", encoding="utf-8")

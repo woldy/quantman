@@ -333,6 +333,57 @@ def test_no_doc_says_the_package_is_not_on_pypi():
                                "文档里提到 PyPI 的行太少，扫描集可能不对")
 
 
+# finhack 源码里没有叫 demo_project 的目录（QuantMan 建的是数据根的 finhack_project/）。此前两份提示词、bootstrap 的说明、
+# 部署文档与 compose 的挂载示例、实测脚本的缺省值还拿它当真（2026-12-24 终验复验 G-170 的连带）——扫描集是全部受跟踪文件，
+# 不只文档类：旧说法一半在 .py / 提示词 / 脚本里。豁免：路径 → 理由（条目里的文件必须仍然存在——用例末尾守）。
+_OLD_DIR_EXEMPT = {
+    "CHANGELOG.md": "当时的事实",
+    "tests/test_docs_consistency.py": "这条守卫自己写着要查的那个词",
+}
+_OLD_DIR = "demo_project"
+# 唯一按行豁免的写法：点名说它不存在的那一句（docs/finhack-environment.md）
+_OLD_DIR_NOT_THERE = re.compile(r"没有叫\s*`demo_project`\s*的目录")
+_NEW_DIR = "finhack_project"
+_BINARY_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".mp4", ".woff", ".woff2", ".ttf", ".otf", ".pdf", ".whl")
+
+
+def _old_dir_lines(text: str) -> list[int]:
+    """把旧目录名当真的行号（1 起）：出现它、又没说「没有叫这个的目录」的行。"""
+    return [i for i, ln in enumerate(text.splitlines(), 1) if _OLD_DIR in ln and not _OLD_DIR_NOT_THERE.search(ln)]
+
+
+def test_no_tracked_file_treats_the_old_finhack_project_dir_as_real():
+    """受跟踪的文件里不再出现 `demo_project`：改准了九处之后靠记忆必漏——提示词改一句、挂载示例抄回旧路径都不会有人发现。
+    扫全部受跟踪文件（含未提交的新文件），二进制文件跳过。"""
+    bad: list[str] = []
+    files_with_new_name = 0
+    kept_clarifications = 0
+    for rel in _checkout_files() or []:
+        if rel in _OLD_DIR_EXEMPT:
+            continue
+        p = REPO / rel
+        if p.is_symlink() or not p.is_file() or rel.lower().endswith(_BINARY_SUFFIXES):
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if "\x00" in text[:8192]:
+            continue
+        hits = set(_old_dir_lines(text))
+        bad += [f"{rel}:{i}: {ln.strip()[:110]}" for i, ln in enumerate(text.splitlines(), 1) if i in hits]
+        kept_clarifications += sum(1 for ln in text.splitlines() if _OLD_DIR_NOT_THERE.search(ln))
+        files_with_new_name += int(_NEW_DIR in text)
+    assert not bad, ("受跟踪的文件里还把 finhack 的 `demo_project` 当真（finhack 源码里没有这个目录，QuantMan 建的是 finhack_project/）：\n"
+                     + "\n".join(bad))
+    # 零命中不能白绿：扫描集要真读到内容（写对的名字在不少文件里），按行豁免的那一句要还在（不然豁免成了摆设）
+    assert files_with_new_name >= 5, f"只读到了 {files_with_new_name} 个文件写着 {_NEW_DIR}，扫描集可能不对"
+    assert kept_clarifications >= 1 and _OLD_DIR_NOT_THERE.search((REPO / "docs/finhack-environment.md").read_text(encoding="utf-8")), \
+        "docs/finhack-environment.md 里「finhack 源码里没有叫 `demo_project` 的目录」那一句没了：改回来了就把 _OLD_DIR_NOT_THERE 一并删掉"
+    for rel, why in _OLD_DIR_EXEMPT.items():
+        assert (REPO / rel).is_file(), f"豁免的 {rel} 不存在了：{why}——把这一条从 _OLD_DIR_EXEMPT 里删掉"
+
+
 _SUBCOMMAND_COUNT = (
     re.compile(r"(\d+)\s*个子命令"), re.compile(r"(\d+)\s*个命令(?!节点)"), re.compile(r"(\d+)\s*个一级命令"),
     re.compile(r"(\d+)\s*条命令"),

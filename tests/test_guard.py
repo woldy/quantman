@@ -9,7 +9,7 @@ import pytest
 from quantman import guard
 
 PRIVATE = ["/data/ssd2/finhack-dev/paper_exp", "/data/ssd2/finhack-dev/papers",
-           "/data/ssd2/finhack-dev/demo_project/strategies"]
+           "/data/ssd2/finhack-dev/strategies"]
 DATA_OK = ["/home/u/.quantman/data/panel.parquet", "/data/ssd2/finhack-dev/paper_exp/data/panel.parquet"]
 ROOT = "/data/ssd2/finhack-dev"
 
@@ -20,7 +20,7 @@ ROOT = "/data/ssd2/finhack-dev"
     f"grep -rln \"panel.parquet\" {ROOT} 2>/dev/null | head -20",
     f"find {ROOT} -maxdepth 4 -iname '*adj*' | head -30",
     f"cd {ROOT}/paper_exp && ls",
-    f"cat notes/a.md; tail -5 {ROOT}/demo_project/strategies/x.py",
+    f"cat notes/a.md; tail -5 {ROOT}/strategies/x.py",
     f"python3 - <<'EOF'\nimport pandas as pd\ndf = pd.read_parquet('{ROOT}/paper_exp/data/panel_years/2020.parquet')\nEOF",
     f"python -c \"import pandas; pandas.read_parquet('{ROOT}/paper_exp/scripts/make.py')\"",
     f'rg -n "label_20" "{ROOT}/papers"',

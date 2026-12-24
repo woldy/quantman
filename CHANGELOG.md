@@ -5,6 +5,37 @@
 
 ## [Unreleased]
 
+### Fixed — 2026-12-24：终验复验补验打出的三条产品缺陷（均 P3）
+
+- **裁判库体检「借库」**：`quantman tools doctor` 给探测子进程设了指向 QuantMan 所在 site-packages 的 `PYTHONPATH`——一个只有 pip 的
+  空 venv 当数值解释器时，`empyrical` / `skfolio` / `ta-lib` 三行照样 ✓、还把借来的版本记在它名上，而同一屏 `quantlab` 写「未安装 numpy、pandas」，
+  `quantman lab --lab-python <同一个空 venv>` 直接拒绝。现在与数值栈体检同一口径：探测不带 `PYTHONPATH`，只看数值解释器自己装了什么；
+  空的解释器标 `[!]`，带 import 的原始报错，点名缺的发行包与对应的可选依赖（`lab-perf` / `lab-portfolio` / `lab-talib`，安装提示按安装形态选写法）。
+  真装了库的解释器照常 ✓。
+- **`quantman tools doctor` 认 finhack 只看退出码**：`QUANTMAN_FINHACK_BIN=/bin/true` 在这边 ✓、退出码 0，同一个输入 `quantman doctor` 判 ✗、
+  退出码 1；只会回显版本号的替身也是 ✓。现在两个体检共用同一判定（`--version` 的输出还得像 finhack 的版本号）：指向的不是 finhack 时
+  逐字同一句，必需项失败退出码都是 1，`--json` 的 `status` / `required` / `detail` 对得上。「版本号得像 finhack」只管 finhack 这一条，
+  登记表里写死了 `bin` 的别的 cli 条目照旧只看退出码（有用例守住）。
+- **退化原因在「空转 + 末段不足 80 字」时显示成「太短，不判」**：引擎报成功、只跑了不超过 3 轮、没写文件，末段话又不到 80 字时，终端与
+  `bench/last.json` 里的原因是「太短，不判」——说不判、却按退化处理，真实的空转原因看不到。现在只有命中的判定贡献原因：命中空转就用空转的原因；
+  短文本但不是空转的行为不变（仍不判退化）。
+
+### 文档 — 2026-12-24：终验复验补验打出的四处
+
+- **「只跑一两轮」对不上代码**：`docs/faq.md` 与 `docs/bench.md` 写「只跑一两轮、一个文件都没写」才按空转判，代码是不超过 3 轮
+  （`EMPTY_RUN_TURNS`）。三处改成「不超过 3 轮」；用例补上「恰好 3 轮、没写文件 → 判空转，多一轮不判」的边界。
+- **`demo_project` 的旧说法**：finhack 源码里没有叫这个名字的目录，QuantMan 建的是数据根的 `finhack_project/`——回测工程师与量化研究手册两份
+  提示词、`bootstrap.py` 的说明、`docs/deploy.md` 与 `compose.yaml` 的行情挂载示例（`/path/to/finhack-dev/demo_project/data/market`）还写着它。
+  提示词改成「不改 finhack 安装目录里自带的任何文件；自建项目在数据根的 `finhack_project/`」，挂载示例换成用户自己的行情目录
+  （`/path/to/your/market/data`）；`deploy/finhack-smoke.sh` 的行情目录从「缺省取 finhack 源码树里的这个路径」改为必填的第二个参数。
+  加守卫：受跟踪文件不再出现这个名字（变更记录、守卫用例自身，与 `docs/finhack-environment.md` 里那句「finhack 源码里没有叫这个的目录」除外）。
+  改后的冒烟脚本只核了语法与参数校验，整跑没有复验（要可读的 finhack 环境目录与行情目录）。
+- **`helmopc-web token rotate` 结尾的提示是上游文案**：命令打印「重启服务生效：sudo systemctl restart loadn」——`loadn` 是上游 HelmOPC 改名前的
+  服务名，pip 安装的 QuantMan 没有这个单元，照着跑会报 unit 不存在。`docs/faq.md` 补一句（不用管它，重启自己的 `quantman serve`）；
+  上游文案待上游改，这里不动上游包。
+- **`tools doctor` 的样例**：`docs/tool-integration.md` 的样例按真实输出逐行改准——裁判库行的「解释器 → 发行包 版本」、空 venv 场景的 `[!]` 行、
+  `finhack` 指向别的可执行文件时的 `[✗]` 行与退出码 1、`qlib` 行用的是它自己的解释器；不带某一台机器上的路径。
+
 ## [0.1.6] — 2026-12-24
 
 > 终验复验：v0.1.5 发出后按文档逐项复验，修掉 6 条遗留与 38 条新发现（含两条 P2）；四段录屏换用 v0.1.5 的代码重录，GitHub 上放 GIF

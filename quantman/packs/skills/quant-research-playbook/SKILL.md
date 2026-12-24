@@ -57,7 +57,7 @@ description: 量化研究全流程手册（QuantMan）：想法→假设→数�
 
 ## 硬规则
 
-- finhack-dev 源码树与 `demo_project` 只读；策略与回测只写 QuantMan 自建项目（`finhack_project/`）。
+- finhack 源码树与安装目录只读（不改它自带的任何文件）；策略与回测只写 QuantMan 自建项目（数据根的 `finhack_project/`）。
 - 回测必须 `FINHACK_RULE_MODE=versioned`（QuantMan 的工具默认已设；手动执行时不要改）。
 - 交易一期只读：不下单、不撤单。
 - 每个数字可溯源；追不到来源的数字用反引号包住并写明「未能溯源」与原因（门禁不核对反引号里的数字），而不是删掉或改数。

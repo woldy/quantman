@@ -7,10 +7,10 @@
     <root>/profiles/            角色档案（数据根同名文件覆盖代码根默认值）
     <root>/skills/              平台侧技能库
     <root>/engine_home/         QuantMan 专用引擎数据根（HELMOPC_HOME）：AGENT.md · agents/ · extensions/ · skills/
-    <root>/finhack_project/     QuantMan 自建 finhack 项目（策略与回测写这里，不碰 demo_project）
+    <root>/finhack_project/     QuantMan 自建 finhack 项目（策略与回测写这里；不改 finhack 安装目录里自带的任何文件）
     <root>/research/<ts>/       每次 `quantman research` 的工作区（artifacts/ notes/ work/）
 
-硬规则：不向 finhack-dev 源码树与 demo_project 写任何文件——行情目录只以符号链接只读挂接。
+硬规则：不向 finhack 源码树 / 安装目录写任何文件（它自带的项目、策略、模板一概不改）——行情目录只以符号链接只读挂接。
 """
 from __future__ import annotations
 
@@ -828,7 +828,7 @@ def ensure_finhack_project(root: Path, finhack_bin: str | None, market_src: str 
                            *, skip: bool = False,
                            runner: Callable[..., tuple[int, str]] = _run
                            ) -> tuple[str, str, bool]:
-    """自建 finhack 项目（不碰 demo_project）。返回 (项目状态, 行情挂接说明, 是否告警)。
+    """自建 finhack 项目（不改 finhack 安装目录里自带的任何文件）。返回 (项目状态, 行情挂接说明, 是否告警)。
 
     状态以 :data:`NOT_FINHACK` 开头 = 这个可执行文件不是可用的 finhack（``--version`` 不像，或建不出项目）：``init`` 据此
     不把它写进配置、行情也不挂。``skip`` 只跳过建项目，``--version`` 这一关照过——要写进配置的路径必须先是 finhack。
