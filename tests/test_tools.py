@@ -144,6 +144,21 @@ def test_tools_doctor_judges_finhack_by_the_same_rule_as_quantman_doctor(tmp_pat
     assert doctor.probe_finhack(str(version_only)).status == "ok"
 
 
+def test_cli_entry_with_an_explicit_binary_is_still_judged_by_exit_code(tmp_path):
+    """「版本号得像 finhack」只管 `bin: auto` 那一条（它就是 finhack）。登记表里写死了 `bin` 的别的 cli 条目照旧只看退出码——
+    独立评审的变异 M2：把 `is_finhack and` 去掉后没有任何用例变红（2026-12-24，合并请求 #74）。"""
+    ok = _standin(tmp_path, "prints-anything", "echo 'hello 1.0'\n")
+    bad = _standin(tmp_path, "non-zero", "echo 'finhack 0.0.3.dev2'\nexit 3\n")
+    plain = {"name": "some-cli", "type": "cli", "bin": str(ok), "access": "r", "required": False}
+    st = t.probe(dict(plain))
+    assert st.status == "ok" and st.detail == f"{ok} → hello 1.0"
+    st = t.probe({**plain, "bin": str(bad)})
+    assert st.status == "fail" and st.detail.startswith("退出码 3："), st.detail
+    # 写死了 bin 的条目不受 QUANTMAN_FINHACK_BIN / --finhack-bin 影响
+    st = t.probe(dict(plain), finhack_bin=str(bad))
+    assert st.status == "ok"
+
+
 def test_mcp_probe_flags_trading_switch(tmp_path):
     script = tmp_path / "server.py"
     script.write_text("", encoding="utf-8")

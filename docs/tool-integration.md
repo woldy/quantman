@@ -47,7 +47,7 @@ QuantMan 0.1.6 · 外部工具 13 项
 [✓] finhack-server  http    r  可选  http://127.0.0.1:5000/api/vendors HTTP 200（地址 ← config.yaml 的 quantman.finhack_server）
 [✓] quantlab        adapter rw 可选  适配器可用：quantman.adapters.quantlab → /path/to/venv/bin/python3
 [✓] quantlib        adapter r  可选  适配器可用：quantman.adapters.quantlib → /path/to/venv/bin/python3
-[!] tushare          adapter r  可选  适配器在，但本机未配置 / 未安装它对接的工具（tushare）——跳过并如实标注
+[!] tushare         adapter r  可选  适配器在，但本机未配置 / 未安装它对接的工具（tushare）——跳过并如实标注
 [✓] empyrical       adapter r  可选  适配器可用：quantman.adapters.empyrical → /path/to/venv/bin/python3 → empyrical-reloaded 0.7.3
 [✓] skfolio         adapter r  可选  适配器可用：quantman.adapters.skfolio → /path/to/venv/bin/python3 → skfolio 1.17.11
 [✓] ta-lib          adapter r  可选  适配器可用：quantman.adapters.talib → /path/to/venv/bin/python3 → TA-Lib 0.8.4

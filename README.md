@@ -182,7 +182,7 @@ quantman task run data-health --yolo   # 下发；会写文件的任务要 --yol
 | 研究基准：七个合成用例（参考算法独立算出的真值；参考答卷全过、判分器的反向用例全拦）；真实模型首轮得分见 [基准](docs/bench.md) | 已实现；合成数据零 token 用例 + 真实模型实跑 |
 | MCP stdio 服务（只读 + 下发任务）：用官方客户端 SDK 真握手 | 已实现并实测 |
 | 声明式自定义工具（command / script / http） | 已实现，每条守卫都配了反向用例（占位符绕过、重定向、只读白名单旁路都实测过已关）；示例见 docs/custom-tools.md |
-| 宿主 finhack 环境只读挂进容器：建自建项目、数据体检、真实回测、自带 HTTP 服务与 dashboard 取数 | 已实测，一条命令 `deploy/finhack-smoke.sh <finhack 环境目录> <行情目录>` |
+| 宿主 finhack 环境只读挂进容器：建自建项目、数据体检、真实回测、自带 HTTP 服务与 dashboard 取数 | 已实测；复验这条路的命令是 `deploy/finhack-smoke.sh <finhack 环境目录> <行情目录>`（行情目录现在必填；这个写法只核了语法与参数校验，整跑待复验） |
 | qlib（可选工具）端到端：finhack 日线 → qlib 小样本 → `qrun` LightGBM 工作流 → 预测 / IC / 组合指标 | 已实测（pyqlib 0.9.7），样例在 `examples/qlib/`；容器内未验证 |
 
 ## 文档

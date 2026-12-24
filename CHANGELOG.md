@@ -14,7 +14,8 @@
   真装了库的解释器照常 ✓。
 - **`quantman tools doctor` 认 finhack 只看退出码**：`QUANTMAN_FINHACK_BIN=/bin/true` 在这边 ✓、退出码 0，同一个输入 `quantman doctor` 判 ✗、
   退出码 1；只会回显版本号的替身也是 ✓。现在两个体检共用同一判定（`--version` 的输出还得像 finhack 的版本号）：指向的不是 finhack 时
-  逐字同一句，必需项失败退出码都是 1，`--json` 的 `status` / `required` / `detail` 对得上。
+  逐字同一句，必需项失败退出码都是 1，`--json` 的 `status` / `required` / `detail` 对得上。「版本号得像 finhack」只管 finhack 这一条，
+  登记表里写死了 `bin` 的别的 cli 条目照旧只看退出码（有用例守住）。
 - **退化原因在「空转 + 末段不足 80 字」时显示成「太短，不判」**：引擎报成功、只跑了不超过 3 轮、没写文件，末段话又不到 80 字时，终端与
   `bench/last.json` 里的原因是「太短，不判」——说不判、却按退化处理，真实的空转原因看不到。现在只有命中的判定贡献原因：命中空转就用空转的原因；
   短文本但不是空转的行为不变（仍不判退化）。
@@ -27,7 +28,8 @@
   提示词、`bootstrap.py` 的说明、`docs/deploy.md` 与 `compose.yaml` 的行情挂载示例（`/path/to/finhack-dev/demo_project/data/market`）还写着它。
   提示词改成「不改 finhack 安装目录里自带的任何文件；自建项目在数据根的 `finhack_project/`」，挂载示例换成用户自己的行情目录
   （`/path/to/your/market/data`）；`deploy/finhack-smoke.sh` 的行情目录从「缺省取 finhack 源码树里的这个路径」改为必填的第二个参数。
-  加守卫：受跟踪文件不再出现这个名字（变更记录，与那句「finhack 源码里没有叫这个的目录」除外）。
+  加守卫：受跟踪文件不再出现这个名字（变更记录、守卫用例自身，与 `docs/finhack-environment.md` 里那句「finhack 源码里没有叫这个的目录」除外）。
+  改后的冒烟脚本只核了语法与参数校验，整跑没有复验（要可读的 finhack 环境目录与行情目录）。
 - **`helmopc-web token rotate` 结尾的提示是上游文案**：命令打印「重启服务生效：sudo systemctl restart loadn」——`loadn` 是上游 HelmOPC 改名前的
   服务名，pip 安装的 QuantMan 没有这个单元，照着跑会报 unit 不存在。`docs/faq.md` 补一句（不用管它，重启自己的 `quantman serve`）；
   上游文案待上游改，这里不动上游包。
