@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+## [0.1.7] — 2026-12-24
+
+> 终验复验补验的六条修复：裁判库体检不再借 QuantMan 环境里的库、tools doctor 认 finhack 与 doctor 同一口径、空转原因不再被「太短，不判」盖掉；三处文档说法改准
+> 这一版来自 v0.1.6 发出后两组补派的终验复验（四篇短文档 7 条、finhack 环境 / 工具接入 / 兼容性 13 条），打出 6 条 P3，全部修掉；合并请求过了独立评审（受限通过、无阻塞），评审留下的三条也已补上。
+> - 体检（不再错判）：`quantman tools doctor` 的裁判库体检（empyrical / skfolio / TA-Lib）此前给探测子进程带了 QuantMan 所在环境的 site-packages——只有 pip 的空 venv 当数值解释器时三行照样 ✓、还把借来的版本记在它名上，而同一屏 quantlab 写「未安装 numpy、pandas」。现在探测不带 `PYTHONPATH`，只看数值解释器自己装了什么：空的解释器标 `[!]`，带 import 的原始报错，点名缺的发行包与对应的可选依赖；真装了库的照常 ✓。
+> - `quantman tools doctor` 认 finhack 只看退出码：`QUANTMAN_FINHACK_BIN=/bin/true` 在这边 ✓、退出码 0，同一个输入 `quantman doctor` 判 ✗、退出码 1。现在两个体检共用同一判定（`--version` 的输出还得像 finhack 的版本号）：指向的不是 finhack 时逐字同一句、必需项失败退出码都是 1，`--json` 字段对得上；登记表里写死了 `bin` 的别的 cli 条目照旧只看退出码。
+> - 研究收尾的退化原因：引擎报成功、只跑了不超过 3 轮、没写文件，末段话又不到 80 字时，终端与 `bench/last.json` 里的原因是「太短，不判」——说不判、却按退化处理。现在只有命中的判定贡献原因：命中空转就用空转的原因；退出码 6 与判定不变。
+> - 文档：`docs/tool-integration.md` 的 `tools doctor` 样例按七个场景的真实输出逐行改准；「只跑一两轮」改成与代码一致的不超过 3 轮（`docs/faq.md`、`docs/bench.md`），并补「恰好 3 轮判、多一轮不判」的边界用例。
+> - `demo_project` 的旧说法改准：finhack 源码里没有叫这个名字的目录、QuantMan 建的是数据根的 `finhack_project/`——两份提示词、`docs/deploy.md` 与 `compose.yaml` 的行情挂载示例一起改，新增守卫（受跟踪文件不再出现这个名字）。连带 `deploy/finhack-smoke.sh` 的行情目录从「缺省取 finhack 源码树里的路径」改成必填的第二个参数（README 中英与部署文档同步）；改后的脚本只核了语法与参数校验，整跑待复验。
+> - `docs/faq.md` 补一句：`helmopc-web token rotate` 结尾提示的 `sudo systemctl restart loadn` 是上游旧服务名，不用管，重启自己的 `quantman serve` 即可。
+
 ### Fixed — 2026-12-24：终验复验补验打出的三条产品缺陷（均 P3）
 
 - **裁判库体检「借库」**：`quantman tools doctor` 给探测子进程设了指向 QuantMan 所在 site-packages 的 `PYTHONPATH`——一个只有 pip 的
