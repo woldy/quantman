@@ -124,6 +124,22 @@ versions for changes to configuration or data formats.
 
 Rollbacks only work with a version tag or a commit — `latest` and `main` both move.
 
+## Uninstall
+
+There are two layers: the program and the data root. Configuration, keys and research records live in the data root — once it is
+gone they are gone, so check first that there is no report or export package you still need.
+
+| Install | Uninstall |
+|---|---|
+| Route 1 (one-line script, prebuilt image) | in `~/quantman`, `docker compose down -v` (`-v` removes the data volume too), then delete
+the `~/quantman` directory; find the image with `docker image ls \| grep quantman` and `docker rmi` it |
+| Route 2 (PyPI / wheel) | `pip uninstall quantman`; the engine framework HelmOPC is a separate dependency — `pip uninstall helmopc`
+removes it too, but another project may still be using it |
+| Route 3 / Route 4 (source) | delete the checkout; Route 4 also needs `pip uninstall quantman` |
+| Data root (all routes) | delete `~/.quantman`, or the directory you pointed `QUANTMAN_HOME` at |
+
+A service started under systemd has to be stopped first: `systemctl disable --now <service name>`.
+
 ## Environment variables at a glance
 
 Almost everything lives in `config.yaml` (written by `quantman init`). These **environment variables** override it when set;
@@ -138,7 +154,7 @@ each row says what happens when the variable is unset. Container deployments put
 | `QUANTMAN_FINHACK_AUTOSTART` | whether the entrypoint also starts the finhack server (container) | yes | `0` turns it off |
 | `QUANTMAN_FINHACK_MARKET` | where the market data is mounted in the container | `/mnt/market` | only a warning when nothing is mounted |
 | `QUANTMAN_FINHACK_BIN` | finhack executable | auto-detected in common conda locations | set it with `quantman init --finhack-bin` / `doctor --finhack-bin` |
-| `QUANTMAN_FINHACK_SERVER` | base URL of finhack's built-in HTTP server | `http://127.0.0.1:5000` | same meaning as `finhack_server` under the `quantman:` section in the config; the variable wins |
+| `QUANTMAN_FINHACK_SERVER` | base URL of finhack's built-in HTTP server | `http://127.0.0.1:5000` | same meaning as `finhack_server` under the `quantman:` section in the config; the variable wins. `doctor` and `tools doctor` resolve it in the same order. A finhack installed from `main` has `server run` on port `5555` by default (the image pins `0.0.3.dev2`, which uses 5000); `quantman doctor` prints the port it actually probed |
 | `HELMOPC_PROVIDER` / `HELMOPC_BASE_URL` / `HELMOPC_API_KEY` / `HELMOPC_MODEL`, `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` (or `ANTHROPIC_API_KEY`) / `ANTHROPIC_MODEL` | model endpoint | the `engines.helmopc` section of `config.yaml` | for one field `HELMOPC_*` wins (the `LOADN_` prefix is the old name and still works); `ANTHROPIC_*` are the names shared with the claude CLI — the engine reads them too and they override the config. Containers: `.env`; source install: `quantman model set` |
 | `QUANTMAN_MARKET` | market data directory (read-only) | the mount point created by `quantman init` | a path that does not exist means "no data hub here" |
 | `QUANTMAN_DB` | the data hub's sqlite file (read-only) | `<data hub>/db/tushare.sqlite` | for pointing at a single database file |

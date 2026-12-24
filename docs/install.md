@@ -228,7 +228,7 @@ Ubuntu 22.04 自带的是 3.10，`python3.12` 找不到时先装：`sudo add-apt
 
 **`quantman init` 之后打开的还是「Dashboard 尚未构建」的占位页**
 源码检出要先构建前端（`cd web && npm ci && npm run build`），再跑一次 `quantman init`——它会把配置里的前端目录从占位页切到 `web/dist`
-（输出里写着「config.yaml 已更新（前端目录：web_placeholder → dist）」）。旧版本的重跑 init 只打印新目录、不改配置，需要升级到含修复的版本。
+（输出里写着「config.yaml   已更新（前端目录：web_placeholder → dist → <检出>/web/dist）」）。旧版本的重跑 init 只打印新目录、不改配置，需要升级到含修复的版本。
 
 **下发的任务一结束就停，详情页写着「模型端点拒绝了请求」**
 徽标会直接写原因：「密钥无效」（HTTP 401）/「无权限」/「欠费」/「地址不对」/「被限流」/「连不上端点」。按提示改——多数是到「设置」页核对密钥
