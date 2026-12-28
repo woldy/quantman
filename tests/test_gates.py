@@ -105,6 +105,25 @@ def test_negative_shift_in_feature_assignment_fails(tmp_path):
     assert not res["lookahead"].passed and "strategy.py" in res["lookahead"].detail
 
 
+def test_lookahead_scan_covers_scripts_under_work(tmp_path):
+    """issue #33：研究脚本按任务书落在 work/——扫描跳过它时，对这类研究「lookahead 通过」是空转。"""
+    d = _research(tmp_path)
+    (d / "work" / "factor.py").write_text("import pandas as pd\nfactor_rev = close.shift(-5) / close - 1\n",
+                                          encoding="utf-8")
+    res = _by(gates.check(d, RESULTS))
+    assert not res["lookahead"].passed, "work/ 下的脚本必须被扫"
+    assert "work/factor.py" in res["lookahead"].detail
+
+
+def test_lookahead_scan_still_skips_artifacts_and_notes(tmp_path):
+    """artifacts / notes 是产物与记录、不是研究代码：里面的 .py 不算扫描对象（只把 work/ 纳入）。"""
+    d = _research(tmp_path)
+    (d / "artifacts" / "snippet.py").write_text("factor = close.shift(-1)\n", encoding="utf-8")
+    (d / "notes" / "snippet.py").write_text("factor = close.shift(-1)\n", encoding="utf-8")
+    res = _by(gates.check(d, RESULTS))
+    assert res["lookahead"].passed, res["lookahead"].detail
+
+
 def test_negative_shift_only_in_labels_is_fine():
     code = "label_5 = close.shift(-5) / open.shift(-1) - 1\nsignal = close / close.shift(5) - 1\n"
     assert gates.scan_lookahead_code(code) == []

@@ -136,7 +136,10 @@ def gate_universe(att: dict | None) -> GateResult:
 
 
 def _py_files(research_dir: Path) -> list[Path]:
-    skip = {"work", "artifacts", "notes", ".git", "__pycache__"}
+    """研究工作区里的 Python 文件。``work/`` 下的脚本**要扫**——任务书把研究脚本与结果落在那里
+    （docs/tasks.md），跳过它对这类研究的前视扫描就是空转（issue #33）；artifacts / notes 是产物与记录、
+    ``.git`` / ``__pycache__`` 不是代码，跳过。"""
+    skip = {"artifacts", "notes", ".git", "__pycache__"}
     return [p for p in research_dir.rglob("*.py")
             if not (set(p.relative_to(research_dir).parts) & skip)]
 

@@ -92,6 +92,85 @@ def test_upsert_rejects_unexpected_indent_of_engine_key():
         upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="", api_key="", model="")
 
 
+# ---------------------------------------------------------------- 独立评审 B-02 / B-03 / B-04（issue #33）
+# 这些用例把 engine 钉成 helmopc：新旧键名是 loadn → helmopc，与跑测试的环境装了哪一代无关
+FLOW_ENGINES = "engines: {default: loadn, loadn: {provider: old, task_timeout_s: 2400}}\n"
+
+
+def test_upsert_rejects_flow_style_engines_and_keeps_file_untouched(tmp_path):
+    """B-02：流式 ``engines: {…}`` 此前退出码 0 并在文件尾追加第二个 engines 块——旧块成了读不到的死配置
+    （里面的 task_timeout_s / pass_env 就此失效）。现在拒写、一个字节不动。"""
+    for text in (FLOW_ENGINES, "engines: {\n  default: loadn,\n  loadn: {provider: old}\n}\n"):
+        with pytest.raises(ValueError, match="流式"):
+            upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="", api_key="", model="", engine="helmopc")
+    root = _init_home(tmp_path)
+    (root / "config.yaml").write_text(FLOW_ENGINES, encoding="utf-8")
+    with pytest.raises(ValueError, match="流式"):
+        set_config(root, model="m2")
+    assert (root / "config.yaml").read_text(encoding="utf-8") == FLOW_ENGINES, "拒写时文件一个字节不动"
+    assert not (root / "config.yaml.tmp").exists()
+
+
+def test_model_set_reports_flow_style_engines_as_a_usage_error(tmp_path, monkeypatch, capsys):
+    """B-02 的命令行面：退出码 2、stderr 点名流式写法并声明没有改动、文件一个字节不动（此前退出码 0 还报「已写入」）。"""
+    root = _init_home(tmp_path)
+    (root / "config.yaml").write_text(FLOW_ENGINES, encoding="utf-8")
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "")
+    assert main(["model", "set", "--home", str(root), "--model", "m2"]) == 2
+    err = capsys.readouterr().err
+    assert "流式" in err and "没有改动" in err
+    assert (root / "config.yaml").read_text(encoding="utf-8") == FLOW_ENGINES
+
+
+def test_rewrite_keeps_trailing_comments_on_endpoint_lines():
+    """B-03：端点四行上的行尾备注随值一起留着；引号里的 ``#`` 不是注释起点。"""
+    text = ("engines:\n"
+            "  default: helmopc\n"
+            "  helmopc:\n"
+            '    provider: "old"   # GLM 网关\n'
+            '    base_url: "https://old.example/v1"   #行尾备注\n'
+            '    api_key: "sk-old # 不是注释"   # 密钥备注\n'
+            '    model: "m1"\t# 模型备注\n'
+            "    task_timeout_s: 2400\n")
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="https://new.example/v1",
+                                api_key="sk-new-1234567890", model="m9", engine="helmopc")
+    lines = out.splitlines()
+    assert '    provider: "openai_compat"   # GLM 网关' in lines
+    assert '    base_url: "https://new.example/v1"   #行尾备注' in lines
+    assert '    api_key: "sk-new-1234567890"   # 密钥备注' in lines
+    assert '    model: "m9"\t# 模型备注' in lines
+    assert "    task_timeout_s: 2400" in lines, "段里别的键不动"
+
+
+def test_rename_default_keeps_alignment_and_leaves_user_notes_alone():
+    """B-03：``default:`` 行注释前的对齐空白原样保留；注释里的旧名只在「这句话是在说引擎身份」时跟着改——
+    用户自己写的「loadn 是旧名，v1.0 后删除」一个字不动。"""
+    assert llm._rename_default_line("  default: loadn        # loadn 是旧名，v1.0 后删除", "loadn", "helmopc") \
+        == "  default: helmopc        # loadn 是旧名，v1.0 后删除"
+    assert llm._rename_default_line("  default: loadn           # loadn 是唯一的 agent 引擎", "loadn", "helmopc") \
+        == "  default: helmopc           # helmopc 是唯一的 agent 引擎"
+
+
+@pytest.mark.parametrize("quoted", ['"loadn"', "'loadn'"])
+def test_migrating_legacy_config_renames_quoted_default(quoted):
+    """B-04：带引号的 ``default: "loadn"`` / ``'loadn'`` 也要改名——节搬成新名后 default 不能指向一个不存在的节。"""
+    text = ("engines:\n"
+            f"  default: {quoted}    # loadn 是唯一的 agent 引擎\n"
+            "  loadn:\n"
+            '    provider: "openai_compat"\n'
+            '    base_url: "https://old.example/v1"\n'
+            '    api_key: "sk-old-1234567890"\n'
+            '    model: "m1"\n')
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="https://new.example/v1",
+                                api_key="sk-new-1234567890", model="m9", engine="helmopc")
+    data = __import__("yaml").safe_load(out)
+    assert data["engines"]["default"] == "helmopc"
+    assert "loadn" not in data["engines"], "搬完文件里只留新名字"
+    assert f"  default: {quoted.replace('loadn', 'helmopc')}    # helmopc 是唯一的 agent 引擎" in out, "引号形态保留"
+    assert "default: " + quoted not in out
+
+
 # ---------------------------------------------------------------- 写入与解析
 def _init_home(tmp_path: Path) -> Path:
     (tmp_path / "config.yaml").write_text(BASE, encoding="utf-8")
