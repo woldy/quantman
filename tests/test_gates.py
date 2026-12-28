@@ -7,6 +7,8 @@ import os
 import time
 from pathlib import Path
 
+import pytest
+
 from quantman import cli, gates
 
 PKL = "/r/a.pkl"
@@ -122,6 +124,75 @@ def test_lookahead_scan_still_skips_artifacts_and_notes(tmp_path):
     (d / "notes" / "snippet.py").write_text("factor = close.shift(-1)\n", encoding="utf-8")
     res = _by(gates.check(d, RESULTS))
     assert res["lookahead"].passed, res["lookahead"].detail
+
+
+# 第三方代码目录：研究脚本在 work/ 下自建虚拟环境是常见动作，里面的 .py 不是研究代码
+# （独立评审 R6：此前 7724 个 .py 让 gate check 从 0.1 秒变 13 秒，lookahead 判不通过、90 条命中全来自 site-packages）
+THIRD_PARTY_CODE = ("import pandas as pd\n"
+                    "factor_rev = close.shift(-5) / close - 1\n"
+                    "df['roe_ttm'] = df['income'] / df['pb_']\n")   # 负向 shift + 财务字段词：两类命中都占
+THIRD_PARTY_DIRS = ["venv/lib/python3.12/site-packages", ".venv/lib/python3.12/site-packages",
+                    "env/lib/python3.12/dist-packages", "node_modules/pkg/lib", "pkg/__pypackages__/x86_64",
+                    ".tox/py312/lib/python3.12/site-packages", ".nox/lib/python3.12/site-packages"]
+
+
+@pytest.mark.parametrize("rel", THIRD_PARTY_DIRS)
+def test_lookahead_scan_skips_third_party_dirs_under_work(tmp_path, rel):
+    """R6：work/ 下 site-packages / venv / node_modules / __pypackages__ / .tox / .nox / dist-packages 里的 .py 不扫。"""
+    d = _research(tmp_path)
+    p = d / "work" / rel / "x.py"
+    p.parent.mkdir(parents=True)
+    p.write_text(THIRD_PARTY_CODE, encoding="utf-8")
+    assert p not in gates._py_files(d)
+    res = _by(gates.check(d, RESULTS))
+    assert res["lookahead"].passed, res["lookahead"].detail
+    # 同样的内容放在 work/ 下的研究脚本里仍被点名（既有正例不能坏）
+    (d / "work" / "factor.py").write_text(THIRD_PARTY_CODE, encoding="utf-8")
+    res = _by(gates.check(d, RESULTS))
+    assert not res["lookahead"].passed and "work/factor.py" in res["lookahead"].detail
+    assert "x.py" not in res["lookahead"].detail
+
+
+@pytest.mark.parametrize("rel", ["build", "env", "dist", "lib"])
+def test_lookahead_scan_does_not_skip_broadly_named_dirs(tmp_path, rel):
+    """跳过集合只收第三方的固定目录名：build / env / dist / lib 这类太泛的名字不跳——研究脚本常放在这些目录下。"""
+    d = _research(tmp_path)
+    p = d / "work" / rel / "x.py"
+    p.parent.mkdir(parents=True)
+    p.write_text("factor_rev = close.shift(-5) / close - 1\n", encoding="utf-8")
+    assert p in gates._py_files(d)
+    assert not _by(gates.check(d, RESULTS))["lookahead"].passed
+
+
+def test_pruned_dirs_are_never_entered(tmp_path, monkeypatch):
+    """剪枝是真的没下去：被跳过的目录里放一个不可读的子目录（chmod 000），遍历不报错；
+    同时盯住 os.scandir——跳过目录底下的任何路径都没被列过。"""
+    d = _research(tmp_path)
+    third = d / "work" / "venv" / "lib" / "python3.12" / "site-packages"
+    locked = third / "locked"
+    locked.mkdir(parents=True)
+    (third / "x.py").write_text(THIRD_PARTY_CODE, encoding="utf-8")
+    (locked / "y.py").write_text(THIRD_PARTY_CODE, encoding="utf-8")
+    locked.chmod(0o000)
+    listed: list[str] = []
+    real_scandir = os.scandir
+
+    def spy(path="."):
+        listed.append(os.path.abspath(os.fspath(path)))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", spy)
+    try:
+        assert gates._py_files(d) == []
+        assert not any(p.startswith(str(third) + os.sep) for p in listed), "跳过的目录不该被列目录"
+    finally:
+        locked.chmod(0o700)   # 让 tmp_path 的清理删得掉
+
+
+@pytest.mark.parametrize("field", ["n_income_attr_p", "roe_ttm"])
+def test_financial_fields_still_hit_by_prefix(field):
+    """跳过第三方代码靠剪枝，不靠给 FIN_FIELDS_RE 加词边界：真实字段靠前缀命中，加了词边界这两个就漏判。"""
+    assert any("ann_date" in p for p in gates.scan_lookahead_code(f"df['x'] = df['{field}'].rank()\n"))
 
 
 def test_negative_shift_only_in_labels_is_fine():

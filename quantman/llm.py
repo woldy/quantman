@@ -332,23 +332,33 @@ def _indent(line: str) -> int:
 
 
 def _split_comment(line: str) -> tuple[str, str, str]:
-    """把一行拆成（``#`` 之前 / ``#`` 或空串 / 注释正文）。引号里的 ``#`` 不算注释起点——JSON/YAML 字符串里可以有 ``#``。"""
-    quote = ""
-    i = 0
-    while i < len(line):
-        c = line[i]
-        if quote:
-            if c == "\\" and quote == '"' and i + 1 < len(line):
-                i += 2
-                continue
-            if c == quote:
-                quote = ""
-        elif c in "\"'":
-            quote = c
-        elif c == "#":
-            return line[:i], "#", line[i + 1:]
-        i += 1
-    return line, "", ""
+    """把一行拆成（``#`` 之前 / ``#`` 或空串 / 注释正文），注释起点按 YAML 的规则认：
+
+    - 引号外，``#`` 只在行首或空白（空格 / 制表符）之后才是注释起点；紧贴值的 ``#`` 是值的一部分
+      （``model: gpt#4   # 备注`` 的值是 ``gpt#4``——此前旧值的尾巴 ``#4`` 会漏进备注）；
+    - 引号里的 ``#`` 不算（JSON/YAML 字符串里可以有 ``#``）；引号开了到行尾都没闭合（``…/it's`` 的落单撇号）
+      就当作没有引号，按上一条重扫一遍——否则行尾备注会被静默丢掉。
+    """
+    def scan(track_quotes: bool) -> tuple[str, str, str, bool]:
+        quote = ""
+        i = 0
+        while i < len(line):
+            c = line[i]
+            if track_quotes and quote:
+                if c == "\\" and quote == '"' and i + 1 < len(line):
+                    i += 2
+                    continue
+                if c == quote:
+                    quote = ""
+            elif track_quotes and c in "\"'":
+                quote = c
+            elif c == "#" and (i == 0 or line[i - 1] in " \t"):
+                return line[:i], "#", line[i + 1:], False
+            i += 1
+        return line, "", "", bool(quote)
+
+    head, sep, comment, unclosed = scan(track_quotes=True)
+    return scan(track_quotes=False)[:3] if unclosed else (head, sep, comment)
 
 
 def _whole_word_outside_quotes(text: str, old: str, new: str) -> str:
@@ -471,6 +481,50 @@ def _rewrite_section(old: list[str], body: list[str]) -> list[str]:
     return out
 
 
+_ENGINES_BLOCK_RE = re.compile(r"^engines:\s*(#.*)?$")
+_ENGINES_KEY_RE = re.compile(r"""^(?P<q>["']?)engines(?P=q)\s*:(?P<rest>.*)$""")
+_REFUSE_TAIL = ("；为避免写出第二份读不到的 engines 块，这次没有改动。"
+                "请先把 engines 段整理回模板形态（端点四个字段可用 quantman model set 重写，别的键先抄下来）")
+
+
+def _reject_odd_engines_key(lines: list[str]) -> None:
+    """顶层写了 ``engines`` 键、却不是模板的块头（顶格的 ``engines:``，冒号后至多一句行尾注释）→ 拒写。
+
+    块写法的定点改写只认块头；别的写法此前被当成「没有 engines 段」，于是在文件尾再追加一份——YAML 读后一份，
+    旧块成了读不到的死配置（里面的 task_timeout_s / pass_env 就此失效），而用户以为写成功了（独立评审 B-02 / R1）。
+    按形态点名：冒号后带内容（流式等）、键带引号（不论后面是流式还是块）、其余（如冒号前有空格）。
+    """
+    for ln in lines:
+        if _ENGINES_BLOCK_RE.match(ln):
+            continue
+        m = _ENGINES_KEY_RE.match(ln)
+        if m is None:
+            continue
+        q = m.group("q")
+        if q:
+            raise ValueError(f"config.yaml 的 engines 键带引号（{q}engines{q}: …），不是 quantman init 的模板形态"
+                             "（键名不带引号）" + _REFUSE_TAIL)
+        if not m.group("rest").lstrip().startswith("#"):
+            raise ValueError("config.yaml 的 engines 是流式写法（engines: {…}），而 quantman init 的模板是块写法"
+                             "（顶格的 engines:，下一行两空格缩进）" + _REFUSE_TAIL)
+        raise ValueError("config.yaml 的 engines 键的写法不是 quantman init 的模板形态（应是顶格的 engines:，冒号紧贴键名）"
+                         + _REFUSE_TAIL)
+
+
+def _reject_next_line_flow(lines: list[str], idx: int, end: int) -> None:
+    """块头精确、但其后第一条非空非注释的行以 ``{`` / ``[`` 开头（``engines:`` 换行后的流式）→ 拒写并点名「流式」。
+
+    此前这里认不出流式，改写结果要靠外层的解析守卫兜住——文件是没坏，但报错说的是「不是两空格缩进形态」，
+    归因不准（独立评审 R2）。
+    """
+    nxt = next((lines[j].strip() for j in range(idx + 1, end)
+                if lines[j].strip() and not lines[j].lstrip().startswith("#")), "")
+    if nxt[:1] in ("{", "["):
+        raise ValueError("config.yaml 的 engines 是流式写法（engines: 换行后的流式 {…}），而 quantman init 的模板是块写法"
+                         "（engines: 下一行两空格缩进）；为避免写出解析不了的配置，这次没有改动。"
+                         "请先把 engines 段整理成块写法（端点四个字段可用 quantman model set 重写，别的键先抄下来）")
+
+
 def _parseable(text: str) -> bool:
     try:
         import yaml
@@ -493,21 +547,17 @@ def _upsert_raw(text: str, *, provider: str, base_url: str, api_key: str, model:
 
     旧配置（v0.1.0 写的是 ``engines.loadn``）：没有新节而有旧节时，这一步把旧节的键名换成新名（行尾注释留着）、
     ``default: loadn`` 同步改成新名——搬一次之后文件里就只有新名字；新旧两节都有时只动新节。
-    ``engines:`` 写成流式（``engines: {…}``）时报 ValueError、一个字节不改：块写法的定点改写对它无从下手，
-    硬写只会在文件尾多出第二份 ``engines``（独立评审 B-02）。
+    ``engines`` 键不是模板的块头时一律报 ValueError、一个字节不改——流式（``engines: {…}``）、``engines:`` 换行后的
+    流式、键带引号（``"engines":``）、冒号前有空格：块写法的定点改写对它们无从下手，硬写要么在文件尾多出第二份
+    ``engines``，要么写出解析不了的文件（独立评审 B-02 / R1 / R2）。
     """
     from .engine import config_key, legacy_config_key, prefix
 
     key, old_key, p = config_key(engine), legacy_config_key(engine), prefix(engine)
     lines = text.splitlines()
     body = _render_block(provider, base_url, api_key, model, p)
-    idx = next((i for i, ln in enumerate(lines) if re.match(r"^engines:\s*(#.*)?$", ln)), None)
-    if idx is None and any(re.match(r"^engines:\s*[^#\s]", ln) for ln in lines):
-        # 流式写法（engines: {…}）：块写法的检测认不出它，此前会在文件尾再追加一个 engines: 块——YAML 读后者，
-        # 旧块成了读不到的死配置（里面的 task_timeout_s / pass_env 就此失效），而用户以为写成功了（独立评审 B-02）。
-        raise ValueError("config.yaml 的 engines 是流式写法（engines: {…}）——quantman init 的模板是块写法"
-                         "（engines: 下一行两空格缩进）；为避免写出第二份读不到的 engines 块，这次没有改动。"
-                         "请先把 engines 段整理回模板形态（端点四个字段可用 quantman model set 重写，别的键先抄下来）")
+    _reject_odd_engines_key(lines)
+    idx = next((i for i, ln in enumerate(lines) if _ENGINES_BLOCK_RE.match(ln)), None)
     if idx is None:
         out = list(lines)
         if out and out[-1].strip():
@@ -519,6 +569,7 @@ def _upsert_raw(text: str, *, provider: str, base_url: str, api_key: str, model:
         if lines[j].strip() and _indent(lines[j]) == 0:
             end = j
             break
+    _reject_next_line_flow(lines, idx, end)
     sub = _engine_sub(lines, idx, end, key)
     legacy = None if old_key == key else _engine_sub(lines, idx, end, old_key)
     if sub is None and legacy is not None:
@@ -530,9 +581,10 @@ def _upsert_raw(text: str, *, provider: str, base_url: str, api_key: str, model:
     if old_key != key:
         # 引擎缺省那一行还写着旧名时同步改（两代引擎的配置键不同；控制面自己也认旧名，这里只是不让文件里留两套）。
         # 带引号的 ``default: "loadn"`` / ``'loadn'`` 也认：节搬成新名后 default 不能指向一个不存在的节（独立评审 B-04）。
+        # 值后紧贴 ``#`` 的 ``loadn#x`` 也认：按 YAML 规则 ``#x`` 是值的一部分，只把里面的旧名换掉（独立评审 R3）。
         for j in range(idx + 1, end):
             head, _, _ = _split_comment(lines[j])
-            if re.match(rf"^ {{2}}default:\s*([\"']?){re.escape(old_key)}\1\s*$", head):
+            if re.match(rf"^ {{2}}default:\s*([\"']?){re.escape(old_key)}\1(?:\s*|#.*)$", head):
                 lines[j] = _rename_default_line(lines[j], old_key, key)
                 break
     if sub is None:
@@ -553,7 +605,8 @@ def upsert_engine_section(text: str, *, provider: str, base_url: str, api_key: s
                           engine: str | None = None) -> str:
     """定点改写 YAML 里的引擎段（``engines.helmopc``），**保留其余内容与注释**；改写后必须还能解析。
 
-    ``engines:`` 段被手工改成非两空格缩进，或写成流式（``engines: {…}``）时，定点改写要么让整个文件无法解析、
+    ``engines:`` 段被手工改成非两空格缩进，或写成流式（``engines: {…}``，含 ``engines:`` 换行后的流式）、或键带引号（``"engines":``）时，
+    定点改写要么让整个文件无法解析、
     要么在文件尾多出第二份 ``engines``（旧块成了死配置）——这两种情况都报 ValueError、一个字都不改
     （命令行按用法错误退出 2）。``quantman init`` 生成的模板不会遇到；遇到了就把 ``engines`` 段整理回模板形态，
     或删掉该段让它重建（端点四个字段可用 ``quantman model set`` 重写，别的键先抄下来）。

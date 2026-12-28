@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import calendar
 import json
+import os
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -135,13 +136,28 @@ def gate_universe(att: dict | None) -> GateResult:
     return GateResult("universe", True, "股票池声明含退市股")
 
 
+# 第三方代码的目录名：研究脚本在 work/ 下自建虚拟环境是常见动作，这些目录里的 .py 是 pandas / numpy / scipy，
+# 不是研究代码。只收这些固定名字——build / dist / env 太泛，研究脚本常放在这类目录下，不能跳。
+THIRD_PARTY_DIRS = frozenset({"site-packages", "dist-packages", "node_modules", "__pypackages__", ".tox", ".nox", ".venv", "venv"})
+_SKIP_DIRS = frozenset({"artifacts", "notes", ".git", "__pycache__"}) | THIRD_PARTY_DIRS
+
+
 def _py_files(research_dir: Path) -> list[Path]:
     """研究工作区里的 Python 文件。``work/`` 下的脚本**要扫**——任务书把研究脚本与结果落在那里
     （docs/tasks.md），跳过它对这类研究的前视扫描就是空转（issue #33）；artifacts / notes 是产物与记录、
-    ``.git`` / ``__pycache__`` 不是代码，跳过。"""
-    skip = {"artifacts", "notes", ".git", "__pycache__"}
-    return [p for p in research_dir.rglob("*.py")
-            if not (set(p.relative_to(research_dir).parts) & skip)]
+    ``.git`` / ``__pycache__`` 不是代码，跳过。
+
+    第三方目录（:data:`THIRD_PARTY_DIRS`：``site-packages`` / ``venv`` / ``node_modules`` …）整棵不下去：``work/`` 纳入
+    扫描后，里面一有虚拟环境，几千个第三方 ``.py`` 就被当成研究代码——门禁被库里撞上普通词的财务字段名误判成前视，
+    一次 ``gate check`` 多跑十几秒（独立评审 R6）。判定正则不动：``n_income_attr_p`` / ``roe_ttm`` 这类真实字段靠前缀命中，
+    加词边界会漏判；正则的精度另开议题。
+
+    边走边剪枝（``os.walk``，不跟随符号链接）：目录名命中跳过集合就整棵不下去，不是先列完再过滤。"""
+    out: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(research_dir):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
+        out += [Path(dirpath) / n for n in sorted(filenames) if n.endswith(".py")]
+    return out
 
 
 def scan_lookahead_code(code: str) -> list[str]:
