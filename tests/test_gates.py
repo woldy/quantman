@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -187,6 +189,46 @@ def test_pruned_dirs_are_never_entered(tmp_path, monkeypatch):
         assert not any(p.startswith(str(third) + os.sep) for p in listed), "跳过的目录不该被列目录"
     finally:
         locked.chmod(0o700)   # 让 tmp_path 的清理删得掉
+
+
+# 名为 .py 的命名管道：研究工作区是 agent 可写的，读 FIFO 会一直阻塞（独立复核 L4：gate check 被外层 timeout 杀）
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="这个平台没有命名管道")
+def test_py_files_collects_regular_files_only(tmp_path):
+    """``_py_files`` 只收常规文件：FIFO / 套接字 / 设备文件不收（按目录项的类型在打开之前筛，不靠读的时候超时）；
+    指向常规文件的符号链接照旧收，普通研究脚本照旧收。"""
+    d = _research(tmp_path)
+    real = d / "work" / "factor.py"
+    real.write_text("factor_rev = close.shift(-5) / close - 1\n", encoding="utf-8")
+    fifo = d / "work" / "pipe.py"
+    os.mkfifo(fifo)
+    link = d / "work" / "link.py"
+    try:
+        link.symlink_to(real)
+    except (OSError, NotImplementedError):      # 平台不支持符号链接：只核常规文件与 FIFO
+        link = None
+    files = gates._py_files(d)
+    assert fifo not in files, "命名管道不是研究代码，读了会一直阻塞"
+    assert real in files
+    assert link is None or link in files, "指向常规文件的符号链接照旧收"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="这个平台没有命名管道")
+def test_gate_check_returns_promptly_when_a_fifo_is_named_py(tmp_path):
+    """同上的命令行面，套看门狗：子进程里跑 ``gate check``，超过 20 秒没结束就判卡住（旧代码读 FIFO 一直阻塞，
+    被外层 timeout 杀）。新代码不读它，正常给出门禁结论。"""
+    d = _research(tmp_path)
+    os.mkfifo(d / "work" / "pipe.py")
+    repo = Path(gates.__file__).resolve().parents[1]
+    code = ("import sys; from quantman import cli; "
+            "sys.exit(cli.main(['gate', 'check', sys.argv[1], '--no-numbers']))")
+    try:
+        r = subprocess.run([sys.executable, "-c", code, str(d)], cwd=repo,
+                           env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"), stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        pytest.fail("gate check 遇到名为 .py 的命名管道卡住（看门狗 20 秒）")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "门禁结论：通过" in r.stdout
 
 
 @pytest.mark.parametrize("field", ["n_income_attr_p", "roe_ttm"])

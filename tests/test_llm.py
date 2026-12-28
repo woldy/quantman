@@ -140,6 +140,9 @@ _ODD_ENGINES_FORMS = {
     "键带引号-两空格块": ('"engines":\n  default: loadn\n  loadn:\n    provider: old\n    task_timeout_s: 2400\n', "键带引号"),
     "换行后的流式": ("engines:\n  {loadn: {provider: old, task_timeout_s: 2400}}\nsecurity:\n  sandbox: off\n", "换行后的流式"),
     "块头带备注-换行后的流式": ("engines:   # 备注\n  {loadn: {provider: old, task_timeout_s: 2400}}\n", "换行后的流式"),
+    # 独立复核 L3：冒号前有空格的 engines : 后接两空格块——是块写法，此前拒写归到「流式写法」，归因不准
+    "冒号前有空格-两空格块": ("engines :\n  default: loadn\n  loadn:\n    provider: old\n    task_timeout_s: 2400\n", "冒号前多了空格"),
+    "冒号前有空格-带备注": ("engines :   # 备注\n  default: loadn\n  loadn:\n    provider: old\n    task_timeout_s: 2400\n", "冒号前多了空格"),
 }
 _ODD_FORM_IDS = list(_ODD_ENGINES_FORMS)
 
@@ -183,6 +186,96 @@ def test_model_set_reports_quoted_key_and_next_line_flow_engines_as_a_usage_erro
     assert after.count("engines") == text.count("engines"), "文件里没有第二份 engines"
     engines = yaml.safe_load(after)["engines"]
     assert engines["loadn"]["task_timeout_s"] == 2400 and "helmopc" not in engines
+
+
+@pytest.mark.parametrize("form", ["冒号前有空格-两空格块", "冒号前有空格-带备注"])
+def test_model_set_names_the_space_before_the_colon_instead_of_flow_style(tmp_path, monkeypatch, capsys, form):
+    """独立复核 L3：``engines :``（冒号前有空格）+ 两空格块是块写法——拒写照旧，但报错此前说成「流式写法（engines: {…}）」，
+    把人引向流式去找问题。现在点名「冒号前多了空格」，stderr 里不出现「流式」。"""
+    text, _ = _ODD_ENGINES_FORMS[form]
+    root = tmp_path
+    cfg = root / "config.yaml"
+    cfg.write_text(text, encoding="utf-8")
+    before = cfg.read_bytes()
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "")
+    assert main(["model", "set", "--home", str(root), "--model", "m2"]) == 2
+    err = capsys.readouterr().err
+    assert "冒号前多了空格" in err and "没有改动" in err, "归因要准：点名冒号前的空格，不往流式上引"
+    assert "流式" not in err
+    assert cfg.read_bytes() == before and not list(root.rglob("*.tmp"))
+
+
+# ------------------------------------------- 合并前补修（三）：独立复核 A 部分 L2——UTF-8 BOM 开头的 config.yaml
+# Windows 上的编辑器常把 UTF-8 存成带 BOM 的；PyYAML 读得出，但块头的正则认不出带 BOM 的第一行
+BOM = "\ufeff"
+_BOM_BLOCK = (f"engines:\n  default: {KEY}\n  {KEY}:\n    provider: {OPENAI_COMPAT}\n"
+              "    base_url: https://old.example/v1\n    api_key: sk-test-000000000000\n    model: m1\n"
+              "    task_timeout_s: 2400\n    pass_env: [A, B]\nsecurity:\n  sandbox: off\n")
+# 夹具里的 provider 换成合法值：旧代码在 BOM 后面认不出这些形态、照样改写并追加第二份——用例要让它一路写到磁盘、退出 0，
+# 而不是被后面「provider 不认识」那道守卫碰巧拦下（那样红只落在措辞上，证明不了「退出 0 + 第二份 engines」的害处）
+_BOM_REJECT_FORMS = {k: (text.replace("provider: old", f"provider: {OPENAI_COMPAT}"), named)
+                     for k, (text, named) in {"单行流式": (FLOW_ENGINES, "流式"), **_ODD_ENGINES_FORMS}.items()}
+
+
+def _block_heads(text: str) -> list[str]:
+    """顶层 ``engines:`` 块头的行（BOM 之后；逐行只认顶格、冒号紧贴键名的块头）。"""
+    return [ln for ln in text.removeprefix(BOM).splitlines() if ln.rstrip() == "engines:"]
+
+
+def test_upsert_rewrites_a_bom_prefixed_config_and_puts_the_bom_back():
+    """L2：文件以 UTF-8 BOM 开头时，块头的正则认不出第一行——改写被当成「没有 engines 段」，在文件尾追加第二份 engines，
+    旧块成了读不到的死配置（task_timeout_s / pass_env 就此失效）。现在匹配与改写在去掉 BOM 的文本上做、写回时 BOM 原样放回
+    （不替用户改编码标记）。"""
+    text = BOM + _BOM_BLOCK
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="https://new.example/v1",
+                                api_key="sk-test-000000000000", model="m9")
+    assert out.startswith(BOM) and out[len(BOM):].startswith("engines:\n"), "BOM 原样放回去，块头在第一行"
+    assert _block_heads(out) == ["engines:"], "顶层 engines 键只有一个"
+    data = _assert_parses_both(text, out)
+    assert data["engines"][KEY] == {"provider": OPENAI_COMPAT, "base_url": "https://new.example/v1",
+                                    "api_key": "sk-test-000000000000", "model": "m9",
+                                    "task_timeout_s": 2400, "pass_env": ["A", "B"]}
+    assert data["security"]["sandbox"] is False
+
+
+def test_model_set_rewrites_a_bom_prefixed_config_and_keeps_the_bom(tmp_path, monkeypatch, capsys):
+    """L2 的命令行面：``model set`` 退出码 0、文件里顶层 engines 键只有一个、``yaml.safe_load`` 读到新端点与原块里的其他键、
+    文件仍以 BOM 开头、没有残留 .tmp（此前退出码 0 却追加了第二份 engines，用户以为写成功了）。"""
+    root = tmp_path
+    cfg = root / "config.yaml"
+    cfg.write_bytes((BOM + _BOM_BLOCK).encode("utf-8"))
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "")
+    assert main(["model", "set", "--home", str(root), "--model", "m9"]) == 0
+    raw = cfg.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf"), "文件仍以 BOM 开头"
+    after = raw.decode("utf-8")
+    assert _block_heads(after) == ["engines:"], "文件里没有第二份 engines"
+    sec = yaml.safe_load(after)["engines"][KEY]
+    assert (sec["model"], sec["task_timeout_s"], sec["pass_env"]) == ("m9", 2400, ["A", "B"])
+    assert sec["api_key"] == "sk-test-000000000000"
+    assert stat.S_IMODE(cfg.stat().st_mode) == 0o600 and not list(root.rglob("*.tmp"))
+
+
+@pytest.mark.parametrize("form", list(_BOM_REJECT_FORMS))
+def test_model_set_still_rejects_odd_engines_forms_behind_a_bom(tmp_path, monkeypatch, capsys, form):
+    """带 BOM 的流式 / 键带引号配置照旧拒写：退出码 2、stderr 点名形态并声明没有改动、字节不变、没有残留 .tmp——
+    剥 BOM 只为认出块头，不放松别的守卫。此前 BOM 让这些守卫全都认不出第一行：夹具的 provider 是合法值，旧代码一路写盘、
+    退出 0 + 追加第二份 engines（夹具若用表外的 provider，会被后面那道守卫碰巧拦下，红就证明不了害处）。"""
+    text, named = _BOM_REJECT_FORMS[form]
+    assert yaml.safe_load(text)["engines"], "夹具本身是合法 YAML（BOM 是写入时才拼上的）"
+    root = tmp_path
+    cfg = root / "config.yaml"
+    cfg.write_bytes((BOM + text).encode("utf-8"))
+    before = cfg.read_bytes()
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "")
+    assert main(["model", "set", "--home", str(root), "--model", "m2"]) == 2
+    err = capsys.readouterr().err
+    assert named in err and "没有改动" in err and "已写入" not in err
+    assert cfg.read_bytes() == before, "拒写时文件一个字节不动"
+    assert not list(root.rglob("*.tmp"))
 
 
 def test_rewrite_keeps_trailing_comments_on_endpoint_lines():
@@ -320,6 +413,31 @@ def test_rewrite_keeps_the_comment_when_the_value_and_the_comment_each_have_an_a
     sec = _assert_parses_both(text, out)["engines"]["helmopc"]
     for k, v in want_data.items():
         assert sec[k] == v
+
+
+# ------------------------------------------- 合并前补修（三）：独立复核 B 部分——YAML 单引号里的 '' 是转义的撇号
+@pytest.mark.parametrize("line, want", [
+    ("    model: 'it''s # x'   # 备注", ("    model: 'it''s # x'   ", "#", " 备注")),
+    ("    model: 'it''s # x'", ("    model: 'it''s # x'", "", "")),
+    ("    model: 'a'' # b' # c", ("    model: 'a'' # b' ", "#", " c")),
+])
+def test_split_comment_treats_doubled_apostrophes_as_escaped_inside_single_quotes(line, want):
+    """``''`` 是 YAML 单引号里的撇号转义（``'it''s # x'`` 的值是 ``it's # x``）：引号不在 ``''`` 处闭合，里面的 ``#``
+    照旧不是注释起点，行尾备注从真正的 ``#`` 起切。G1 之后引号只在 token 起点才开，上一轮的 scan 把 ``''`` 当成了闭合，
+    切成 head ``'it''s `` / 备注 `` x'   # 备注``。"""
+    assert llm._split_comment(line) == want
+
+
+def test_rewrite_keeps_the_comment_after_a_single_quoted_value_with_an_escaped_apostrophe():
+    """同上的改写面：``model: 'it''s # x'   # 备注`` 改写后值是新值、备注逐字保留——上一轮补修改写成
+    ``model: "m9" # x'   # 备注``（值对、文件可解析，但备注被旧值的尾巴污染）。"""
+    line = "    model: 'it''s # x'   # 备注"
+    text = "engines:\n  default: helmopc\n  helmopc:\n" + line + "\n"
+    assert yaml.safe_load(text)["engines"]["helmopc"]["model"] == "it's # x", "夹具：PyYAML 把 '' 读成一个撇号"
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="", api_key="", model="m9", engine="helmopc")
+    assert '    model: "m9"   # 备注' in out.splitlines()
+    assert "# x'" not in out, "旧值的尾巴不漏进备注"
+    assert _assert_parses_both(text, out)["engines"]["helmopc"]["model"] == "m9"
 
 
 @pytest.mark.parametrize("old_line, want_line, want_value", [

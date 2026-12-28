@@ -152,11 +152,17 @@ def _py_files(research_dir: Path) -> list[Path]:
     一次 ``gate check`` 多跑十几秒（独立评审 R6）。判定正则不动：``n_income_attr_p`` / ``roe_ttm`` 这类真实字段靠前缀命中，
     加词边界会漏判；正则的精度另开议题。
 
-    边走边剪枝（``os.walk``，不跟随符号链接）：目录名命中跳过集合就整棵不下去，不是先列完再过滤。"""
+    边走边剪枝（``os.walk``，不跟随符号链接）：目录名命中跳过集合就整棵不下去，不是先列完再过滤。
+
+    只收常规文件（指向常规文件的符号链接照旧收）：研究工作区是 agent 可写的，名叫 ``.py`` 的命名管道 / 套接字 / 设备文件
+    读它会一直阻塞，一次 ``gate check`` 就此挂住——按目录项的类型在打开之前筛掉，不靠读的时候超时（独立评审 L4）。"""
     out: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(research_dir):
         dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
-        out += [Path(dirpath) / n for n in sorted(filenames) if n.endswith(".py")]
+        for n in sorted(filenames):
+            p = Path(dirpath) / n
+            if n.endswith(".py") and p.is_file():
+                out.append(p)
     return out
 
 

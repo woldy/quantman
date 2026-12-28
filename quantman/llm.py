@@ -340,6 +340,8 @@ def _split_comment(line: str) -> tuple[str, str, str]:
       空白 / ``[`` / ``{`` / ``,``；普通标量内部的撇号不是引号的起点（YAML 里 ``it's`` 是一个普通标量）。
       此前任意位置的引号字符都算开引号：``base_url: https://a/it's   # it's a note`` 被值里的撇号「开」、
       被备注里的撇号「合」，整行算引号内，行尾备注被丢；
+      单引号里的 ``''`` 是转义的撇号（``'it''s # x'`` 的值是 ``it's # x``），不当成闭合——否则引号提前合上，
+      里面的 ``#`` 暴露成注释起点，行尾备注被旧值的尾巴污染；
     - 引号开了到行尾都没闭合（``…/it's`` 的落单撇号、``"`` 写漏了一半）就当作没有引号，按第一条重扫一遍——
       否则行尾备注会被静默丢掉。
     """
@@ -353,6 +355,9 @@ def _split_comment(line: str) -> tuple[str, str, str]:
                     i += 2
                     continue
                 if c == quote:
+                    if quote == "'" and line[i + 1:i + 2] == "'":   # YAML 单引号里 '' 是转义的撇号，不是闭合
+                        i += 2
+                        continue
                     quote = ""
             elif track_quotes and c in "\"'" and (i == 0 or line[i - 1] in " \t[,{"):
                 quote = c
@@ -497,7 +502,8 @@ def _rewrite_section(old: list[str], body: list[str]) -> list[str]:
 
 
 _ENGINES_BLOCK_RE = re.compile(r"^engines:\s*(#.*)?$")
-_ENGINES_KEY_RE = re.compile(r"""^(?P<q>["']?)engines(?P=q)\s*:(?P<rest>.*)$""")
+_ENGINES_KEY_RE = re.compile(r"""^(?P<q>["']?)engines(?P=q)(?P<gap>\s*):(?P<rest>.*)$""")
+_BOM = "\ufeff"      # UTF-8 BOM：带它的文件 PyYAML 读得出，但上面两条正则认不出第一行——改写前剥掉、写回时放回（见 upsert_engine_section）
 _REFUSE_TAIL = ("；为避免写出第二份读不到的 engines 块，这次没有改动。"
                 "请先把 engines 段整理回模板形态（端点四个字段可用 quantman model set 重写，别的键先抄下来）")
 
@@ -507,7 +513,8 @@ def _reject_odd_engines_key(lines: list[str]) -> None:
 
     块写法的定点改写只认块头；别的写法此前被当成「没有 engines 段」，于是在文件尾再追加一份——YAML 读后一份，
     旧块成了读不到的死配置（里面的 task_timeout_s / pass_env 就此失效），而用户以为写成功了（独立评审 B-02 / R1）。
-    按形态点名：冒号后带内容（流式等）、键带引号（不论后面是流式还是块）、其余（如冒号前有空格）。
+    按形态点名：冒号后带内容（流式等）、键带引号（不论后面是流式还是块）、其余（冒号前有空格的 ``engines :`` 是块写法，
+    点名「冒号前多了空格」——此前冒号后为空就落到流式那一句，归因不准，独立评审 L3）。
     """
     for ln in lines:
         if _ENGINES_BLOCK_RE.match(ln):
@@ -519,11 +526,13 @@ def _reject_odd_engines_key(lines: list[str]) -> None:
         if q:
             raise ValueError(f"config.yaml 的 engines 键带引号（{q}engines{q}: …），不是 quantman init 的模板形态"
                              "（键名不带引号）" + _REFUSE_TAIL)
-        if not m.group("rest").lstrip().startswith("#"):
+        rest = m.group("rest").strip()
+        if rest and not rest.startswith("#"):
             raise ValueError("config.yaml 的 engines 是流式写法（engines: {…}），而 quantman init 的模板是块写法"
                              "（顶格的 engines:，下一行两空格缩进）" + _REFUSE_TAIL)
-        raise ValueError("config.yaml 的 engines 键的写法不是 quantman init 的模板形态（应是顶格的 engines:，冒号紧贴键名）"
-                         + _REFUSE_TAIL)
+        where = "冒号前多了空格；" if m.group("gap") else ""
+        raise ValueError(f"config.yaml 的 engines 键的写法不是 quantman init 的模板形态（{where}应是顶格的 engines:，"
+                         "冒号紧贴键名）" + _REFUSE_TAIL)
 
 
 def _reject_next_line_flow(lines: list[str], idx: int, end: int) -> None:
@@ -625,12 +634,18 @@ def upsert_engine_section(text: str, *, provider: str, base_url: str, api_key: s
     要么在文件尾多出第二份 ``engines``（旧块成了死配置）——这两种情况都报 ValueError、一个字都不改
     （命令行按用法错误退出 2）。``quantman init`` 生成的模板不会遇到；遇到了就把 ``engines`` 段整理回模板形态，
     或删掉该段让它重建（端点四个字段可用 ``quantman model set`` 重写，别的键先抄下来）。
+
+    文件以 UTF-8 BOM 开头时（Windows 上的编辑器常这么存）：匹配与改写都在去掉 BOM 的文本上做，写回时 BOM 原样放回去
+    （不替用户改编码标记）。此前块头的正则认不出带 BOM 的第一行，改写被当成「没有 engines 段」而在文件尾追加第二份，
+    旧块成了读不到的死配置（独立评审 L2）；带 BOM 的流式 / 键带引号照旧拒写。
     """
-    out = _upsert_raw(text, provider=provider, base_url=base_url, api_key=api_key, model=model, engine=engine)
-    if _parseable(text) and not _parseable(out):
+    bom = text.startswith(_BOM)
+    body = text[len(_BOM):] if bom else text
+    out = _upsert_raw(body, provider=provider, base_url=base_url, api_key=api_key, model=model, engine=engine)
+    if _parseable(body) and not _parseable(out):
         raise ValueError("config.yaml 的 engines 段不是 quantman init 的两空格缩进形态，改写后会无法解析——"
                          "为避免写坏配置，这次没有改动；请先把 engines 段整理回 init 模板的形态")
-    return out
+    return _BOM + out if bom else out
 
 
 upsert_engines_loadn = upsert_engine_section   # 旧名（v0.1.0 的调用方）
