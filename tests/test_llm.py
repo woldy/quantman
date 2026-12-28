@@ -250,10 +250,14 @@ def test_migrating_legacy_config_renames_quoted_default(quoted):
     ("\t# 制表符之后也是注释起点", ("\t", "#", " 制表符之后也是注释起点")),
     ('    api_key: "sk-old # 不是注释"   # 密钥备注', ('    api_key: "sk-old # 不是注释"   ', "#", " 密钥备注")),
     ("    base_url: https://old.example/it's   # 备注", ("    base_url: https://old.example/it's   ", "#", " 备注")),
+    # 引号只在 token 起点才算开引号（合并前补修 G1）：值与备注里各有一个撇号时，旧代码把两个撇号配成一对、重扫不触发
+    ("    base_url: https://a/it's   # it's a note", ("    base_url: https://a/it's   ", "#", " it's a note")),
+    ('    model: "a # b"   # 备注', ('    model: "a # b"   ', "#", " 备注")),
+    ("    x: [1,'a # b']   # 备注", ("    x: [1,'a # b']   ", "#", " 备注")),
 ])
 def test_split_comment_follows_yaml_rules(line, want):
-    """引号外，``#`` 只在行首或空白（空格 / 制表符）之后才是注释起点；引号里的 ``#`` 不算；
-    引号开了到行尾没闭合（落单撇号）当作没有引号重扫。"""
+    """引号外，``#`` 只在行首或空白（空格 / 制表符）之后才是注释起点；引号里的 ``#`` 不算；引号只在 token 起点
+    （行首，或前一个字符是空白 / ``[`` / ``{`` / ``,``）才算开引号；引号开了到行尾没闭合当作没有引号重扫。"""
     assert llm._split_comment(line) == want
 
 
@@ -295,6 +299,81 @@ def test_rewrite_keeps_the_trailing_comment_after_a_lone_apostrophe():
                                 api_key="", model="m9", engine="helmopc")
     assert '    base_url: "https://new.example/v1"   # 备注' in out.splitlines()
     assert _assert_parses_both(text, out)["engines"]["helmopc"]["base_url"] == "https://new.example/v1"
+
+
+# ------------------------------------------- 合并前补修（#80）：G1 / G2——引号的 token 起点、备注前的制表符
+@pytest.mark.parametrize("line, want_line, want_data", [
+    ("    base_url: https://a/it's   # it's a note",
+     '    base_url: "https://new.example/v1"   # it\'s a note', {"base_url": "https://new.example/v1"}),
+    ('    model: "a # b"   # 备注', '    model: "m9"   # 备注', {"model": "m9"}),
+    ("    x: [1,'a # b']   # 备注", "    x: [1,'a # b']   # 备注", {"x": [1, "a # b"]}),
+])
+def test_rewrite_keeps_the_comment_when_the_value_and_the_comment_each_have_an_apostrophe(line, want_line, want_data):
+    """G1：引号只在 token 起点才算开引号。``base_url: https://a/it's   # it's a note`` 此前被值里的撇号「开」、
+    被备注里的撇号「合」，重扫不触发，行尾备注被丢；引号包着的 ``#`` 与 ``[1,'a # b']``（``,`` 后的引号是 token 起点）
+    照旧不算注释起点（后两行是防回归）。每行同时断言改写后的文本与 ``yaml.safe_load`` 读出来的值。"""
+    text = "engines:\n  default: helmopc\n  helmopc:\n" + line + "\n"
+    assert isinstance(yaml.safe_load(text), dict), "原行本身是合法 YAML"
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="https://new.example/v1",
+                                api_key="", model="m9", engine="helmopc")
+    assert want_line in out.splitlines()
+    sec = _assert_parses_both(text, out)["engines"]["helmopc"]
+    for k, v in want_data.items():
+        assert sec[k] == v
+
+
+@pytest.mark.parametrize("old_line, want_line, want_value", [
+    ('    model: m1\t# 备注', '    model: "m9" # 备注', "m9"),
+    ('    api_key: "sk-test-000000000000"\t\t# 两格制表符', '    api_key: "sk-test-000000000000"  # 两格制表符',
+     "sk-test-000000000000"),
+    ('    base_url: https://x/v1 \t# 空格加制表符', '    base_url: "https://new.example/v1"  # 空格加制表符', "https://new.example/v1"),
+])
+def test_rewrite_turns_a_tab_before_the_comment_into_a_space(old_line, want_line, want_value):
+    """G2：值与 ``#`` 之间用制表符对齐的行，改写后值带上了引号、制表符原样留着——``yaml.safe_load``（纯 Python 的扫描器）
+    只跳过 ``#`` 前的空格、不跳制表符，改写后的文件读不了。现在这段空白里的制表符换成空格（一个换一个），其余空白原样：
+    改写后读得出、值是新值、备注在、值与 ``#`` 之间没有制表符。"""
+    key = old_line.split(":", 1)[0].strip()
+    text = "engines:\n  default: helmopc\n  helmopc:\n" + old_line + "\n"
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="https://new.example/v1",
+                                api_key="sk-test-000000000000", model="m9", engine="helmopc")
+    line = next(ln for ln in out.splitlines() if ln.split(":", 1)[0].strip() == key)
+    assert line == want_line
+    value, sep, comment = line.partition("#")
+    assert sep and comment, "备注还在"
+    assert "\t" not in value[len(value.rstrip()):], "值与 # 之间没有制表符"
+    assert yaml.safe_load(out)["engines"]["helmopc"][key] == want_value, "改写后 PyYAML 读得出、值是新值"
+
+
+def test_renaming_default_turns_a_tab_before_the_comment_into_a_space():
+    """G2 的 ``default:`` 行：``default: loadn<TAB># loadn 是唯一的 agent 引擎`` 搬节改名后读得出、句里的旧名跟着改、
+    值与 ``#`` 之间的制表符换成空格。"""
+    line = "  default: loadn\t# loadn 是唯一的 agent 引擎"
+    doc = "engines:\n{}\n"
+    got = llm._rename_default_line(line, "loadn", "helmopc")
+    assert got == "  default: helmopc # helmopc 是唯一的 agent 引擎"
+    assert yaml.safe_load(doc.format(got))["engines"]["default"] == "helmopc"
+    text = "engines:\n" + line + "\n  loadn:\n    provider: old\n    model: m1\n"
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="", api_key="", model="m", engine="helmopc")
+    assert "  default: helmopc # helmopc 是唯一的 agent 引擎" in out.splitlines()
+    engines = yaml.safe_load(out)["engines"]
+    assert engines["default"] == "helmopc" and "loadn" not in engines
+
+
+def test_model_set_refuses_a_tab_before_the_comment_before_touching_the_file(tmp_path, monkeypatch, capsys):
+    """G2 的命令行边界：``model: m1<TAB># 备注`` 这种原文件 ``yaml.safe_load`` 自己就读不了（纯 Python 的扫描器不跳 ``#`` 前的
+    制表符），``model set`` 在改写之前就被「不是合法 YAML」那道守卫拒了——退出码 2、文件一个字节不动、没有残留 ``.tmp``。
+    G2 的修法管的是改写产物（函数面，见上面两条）；这里钉住命令行到不了改写、也不会写坏文件。"""
+    text = "engines:\n  default: helmopc\n  helmopc:\n    model: m1\t# 备注\n"
+    root = tmp_path
+    cfg = root / "config.yaml"
+    cfg.write_text(text, encoding="utf-8")
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "")
+    assert main(["model", "set", "--home", str(root), "--model", "m9"]) == 2
+    err = capsys.readouterr().err
+    assert "不是合法 YAML" in err and "没有改动" in err
+    assert cfg.read_text(encoding="utf-8") == text
+    assert not list(root.rglob("*.tmp"))
 
 
 # ---------------------------------------------------------------- 写入与解析

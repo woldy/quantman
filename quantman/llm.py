@@ -336,8 +336,12 @@ def _split_comment(line: str) -> tuple[str, str, str]:
 
     - 引号外，``#`` 只在行首或空白（空格 / 制表符）之后才是注释起点；紧贴值的 ``#`` 是值的一部分
       （``model: gpt#4   # 备注`` 的值是 ``gpt#4``——此前旧值的尾巴 ``#4`` 会漏进备注）；
-    - 引号里的 ``#`` 不算（JSON/YAML 字符串里可以有 ``#``）；引号开了到行尾都没闭合（``…/it's`` 的落单撇号）
-      就当作没有引号，按上一条重扫一遍——否则行尾备注会被静默丢掉。
+    - 引号里的 ``#`` 不算（JSON/YAML 字符串里可以有 ``#``）。引号只在 token 起点才算开引号——行首，或前一个字符是
+      空白 / ``[`` / ``{`` / ``,``；普通标量内部的撇号不是引号的起点（YAML 里 ``it's`` 是一个普通标量）。
+      此前任意位置的引号字符都算开引号：``base_url: https://a/it's   # it's a note`` 被值里的撇号「开」、
+      被备注里的撇号「合」，整行算引号内，行尾备注被丢；
+    - 引号开了到行尾都没闭合（``…/it's`` 的落单撇号、``"`` 写漏了一半）就当作没有引号，按第一条重扫一遍——
+      否则行尾备注会被静默丢掉。
     """
     def scan(track_quotes: bool) -> tuple[str, str, str, bool]:
         quote = ""
@@ -350,7 +354,7 @@ def _split_comment(line: str) -> tuple[str, str, str]:
                     continue
                 if c == quote:
                     quote = ""
-            elif track_quotes and c in "\"'":
+            elif track_quotes and c in "\"'" and (i == 0 or line[i - 1] in " \t[,{"):
                 quote = c
             elif c == "#" and (i == 0 or line[i - 1] in " \t"):
                 return line[:i], "#", line[i + 1:], False
@@ -385,14 +389,25 @@ def _whole_word_outside_quotes(text: str, old: str, new: str) -> str:
     return text
 
 
+def _comment_gap(head: str) -> str:
+    """值与 ``#`` 之间的空白，制表符换成空格（一个换一个），空格原样。
+
+    ``model: m1<TAB># 备注``：YAML 1.2 允许用制表符分隔值与注释，libyaml 读得了；``yaml.safe_load``（纯 Python 的扫描器）只跳过
+    ``#`` 前的空格、不跳制表符，读不了。改写后值带上了引号、制表符原样留着，产物照样读不了——换成空格后对齐的意图还在、
+    文件读得出；纯空格的对齐（B-03）一个字节不动。
+    """
+    return head[len(head.rstrip()):].replace("\t", " ")
+
+
 def _rename_default_line(line: str, old_key: str, key: str) -> str:
     """``default: loadn   # …`` / ``default: "loadn"   # …`` → 换成新名；引号形态与注释对齐原样保留。
 
     注释里的旧名只在「这句话是在说引擎身份」时跟着改（init 模板写的是 ``loadn 是唯一的 agent 引擎``）：
     用户自己的备注——比如「loadn 是旧名，v1.0 后删除」——一个字不动；替换本身也只认整词、不在引号里的旧名。
+    值与 ``#`` 之间用制表符对齐的，接回去时换成空格（见 :func:`_comment_gap`）。
     """
     head, sep, comment = _split_comment(line)
-    gap = head[len(head.rstrip()):]
+    gap = _comment_gap(head)
     m = re.match(rf"^(\s*default:\s*)([\"']?){re.escape(old_key)}\2\s*$", head)
     if m:
         q = m.group(2)
@@ -463,7 +478,7 @@ def _rewrite_section(old: list[str], body: list[str]) -> list[str]:
         k = m.group(2) if m and _indent(ln) == 4 else None
         if k in rendered:
             old_head, sep, comment = _split_comment(ln)
-            gap = old_head[len(old_head.rstrip()):] or "   "
+            gap = _comment_gap(old_head) or "   "
             out.append(rendered[k] + (f"{gap}#{comment}" if sep else ""))   # 端点字段：在原来那一行换成新值，行尾备注留着
             seen.add(k)
             last_ep = len(out)
