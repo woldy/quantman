@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+import yaml
 
 from quantman import llm
 from quantman.cli import main
@@ -47,10 +48,18 @@ quantman:
 
 
 # ---------------------------------------------------------------- YAML 定点改写
+def _assert_parses_both(before: str, after: str) -> dict:
+    """改写用例的共同底线（独立评审 R5）：原文件能解析、改写后也能解析——夹具别只在字符串层成立。返回改写后的数据。"""
+    assert isinstance(yaml.safe_load(before), dict), "原文件本身要是合法 YAML"
+    data = yaml.safe_load(after)
+    assert isinstance(data, dict), "改写后还要能解析"
+    return data
+
+
 def test_upsert_appends_when_no_engines_block():
     out = upsert_engine_section("server:\n  port: 1\n", provider=OPENAI_COMPAT,
                                base_url="https://x/v1", api_key="k", model="m")
-    data = __import__("yaml").safe_load(out)
+    data = _assert_parses_both("server:\n  port: 1\n", out)
     assert data["engines"]["default"] == KEY
     assert data["engines"][KEY] == {"provider": OPENAI_COMPAT, "base_url": "https://x/v1",
                                    "api_key": "k", "model": "m"}
@@ -59,7 +68,7 @@ def test_upsert_appends_when_no_engines_block():
 
 def test_upsert_inserts_when_engines_has_no_loadn():
     out = upsert_engine_section(BASE, provider="", base_url="", api_key="", model="")
-    data = __import__("yaml").safe_load(out)
+    data = _assert_parses_both(BASE, out)
     assert data["engines"]["default"] == KEY
     assert data["engines"][KEY]["api_key"] == ""
     assert data["quantman"]["finhack_bin"] == "/x/finhack"
@@ -69,7 +78,7 @@ def test_upsert_inserts_when_engines_has_no_loadn():
 def test_upsert_replaces_existing_block_and_keeps_rest():
     text = BASE.replace(f"  default: {KEY}\n", f"  default: {KEY}\n  {KEY}:\n    provider: old\n")
     out = upsert_engine_section(text, provider=ANTHROPIC, base_url="https://a", api_key="sk-1", model="c")
-    data = __import__("yaml").safe_load(out)
+    data = _assert_parses_both(text, out)
     assert data["engines"][KEY] == {"provider": ANTHROPIC, "base_url": "https://a",
                                     "api_key": "sk-1", "model": "c"}
     # 其余段与注释原样保留
@@ -80,7 +89,7 @@ def test_upsert_replaces_existing_block_and_keeps_rest():
 def test_upsert_handles_special_characters_via_json_strings():
     out = upsert_engine_section(BASE, provider=OPENAI_COMPAT, base_url="https://x/v1#frag",
                                api_key="sk-abc:def # not a comment", model="m")
-    data = __import__("yaml").safe_load(out)
+    data = _assert_parses_both(BASE, out)
     assert data["engines"][KEY]["api_key"] == "sk-abc:def # not a comment"
 
 
@@ -90,6 +99,399 @@ def test_upsert_rejects_unexpected_indent_of_engine_key():
     text = BASE.replace(f"  default: {KEY}\n", f"  default: {KEY}\n    {KEY}:\n      provider: old\n")
     with pytest.raises(ValueError, match="两空格缩进"):
         upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="", api_key="", model="")
+
+
+# ---------------------------------------------------------------- 独立评审 B-02 / B-03 / B-04（issue #33）
+# 这些用例把 engine 钉成 helmopc：新旧键名是 loadn → helmopc，与跑测试的环境装了哪一代无关
+FLOW_ENGINES = "engines: {default: loadn, loadn: {provider: old, task_timeout_s: 2400}}\n"
+
+
+def test_upsert_rejects_flow_style_engines_and_keeps_file_untouched(tmp_path):
+    """B-02：流式 ``engines: {…}`` 此前退出码 0 并在文件尾追加第二个 engines 块——旧块成了读不到的死配置
+    （里面的 task_timeout_s / pass_env 就此失效）。现在拒写、一个字节不动。"""
+    for text in (FLOW_ENGINES, "engines: {\n  default: loadn,\n  loadn: {provider: old}\n}\n"):
+        with pytest.raises(ValueError, match="流式"):
+            upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="", api_key="", model="", engine="helmopc")
+    root = _init_home(tmp_path)
+    (root / "config.yaml").write_text(FLOW_ENGINES, encoding="utf-8")
+    with pytest.raises(ValueError, match="流式"):
+        set_config(root, model="m2")
+    assert (root / "config.yaml").read_text(encoding="utf-8") == FLOW_ENGINES, "拒写时文件一个字节不动"
+    assert not (root / "config.yaml.tmp").exists()
+
+
+def test_model_set_reports_flow_style_engines_as_a_usage_error(tmp_path, monkeypatch, capsys):
+    """B-02 的命令行面：退出码 2、stderr 点名流式写法并声明没有改动、文件一个字节不动（此前退出码 0 还报「已写入」）。"""
+    root = _init_home(tmp_path)
+    (root / "config.yaml").write_text(FLOW_ENGINES, encoding="utf-8")
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "")
+    assert main(["model", "set", "--home", str(root), "--model", "m2"]) == 2
+    err = capsys.readouterr().err
+    assert "流式" in err and "没有改动" in err
+    assert (root / "config.yaml").read_text(encoding="utf-8") == FLOW_ENGINES
+
+
+# ------------------------------------------- 合并前补修（#80）：独立评审 R1 / R2——engines 键的另外几种写法
+# 都是合法 YAML、都写着 engines；此前要么没拦（键带引号：退出码 0 + 文件尾多出第二份 engines），要么报错误导人（换行后的流式）
+_ODD_ENGINES_FORMS = {
+    "键带引号-双引号-流式": ('"engines": {default: loadn, loadn: {provider: old, task_timeout_s: 2400}}\n', "键带引号"),
+    "键带引号-单引号-流式": ("'engines': {default: loadn, loadn: {provider: old, task_timeout_s: 2400}}\n", "键带引号"),
+    "键带引号-两空格块": ('"engines":\n  default: loadn\n  loadn:\n    provider: old\n    task_timeout_s: 2400\n', "键带引号"),
+    "换行后的流式": ("engines:\n  {loadn: {provider: old, task_timeout_s: 2400}}\nsecurity:\n  sandbox: off\n", "换行后的流式"),
+    "块头带备注-换行后的流式": ("engines:   # 备注\n  {loadn: {provider: old, task_timeout_s: 2400}}\n", "换行后的流式"),
+    # 独立复核 L3：冒号前有空格的 engines : 后接两空格块——是块写法，此前拒写归到「流式写法」，归因不准
+    "冒号前有空格-两空格块": ("engines :\n  default: loadn\n  loadn:\n    provider: old\n    task_timeout_s: 2400\n", "冒号前多了空格"),
+    "冒号前有空格-带备注": ("engines :   # 备注\n  default: loadn\n  loadn:\n    provider: old\n    task_timeout_s: 2400\n", "冒号前多了空格"),
+}
+_ODD_FORM_IDS = list(_ODD_ENGINES_FORMS)
+
+
+@pytest.mark.parametrize("form", _ODD_FORM_IDS)
+def test_upsert_rejects_quoted_key_and_next_line_flow_engines(tmp_path, form):
+    """R1 / R2：键带引号、换行后的流式——函数面。拒写：ValueError 点名形态、文件一个字节不动、没有残留 .tmp。"""
+    text, named = _ODD_ENGINES_FORMS[form]
+    assert yaml.safe_load(text)["engines"]["loadn"]["task_timeout_s"] == 2400, "夹具本身是合法 YAML"
+    with pytest.raises(ValueError, match=named) as e:
+        upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="", api_key="", model="", engine="helmopc")
+    msg = str(e.value)
+    assert "没有改动" in msg, "报错要说明怎么整理回模板形态，并声明没有改动"
+    assert "不是两空格缩进的行" not in msg and "不是 quantman init 的两空格缩进形态" not in msg, "归因要准"
+    root = tmp_path
+    cfg = root / "config.yaml"
+    cfg.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=named):
+        set_config(root, model="m2")
+    assert cfg.read_text(encoding="utf-8") == text, "拒写时文件一个字节不动"
+    assert not list(root.rglob("*.tmp")), "没有残留 .tmp"
+
+
+@pytest.mark.parametrize("form", _ODD_FORM_IDS)
+def test_model_set_reports_quoted_key_and_next_line_flow_engines_as_a_usage_error(tmp_path, monkeypatch, capsys, form):
+    """R1 / R2 的命令行面：退出码 2、stderr 点名形态并声明没有改动（不是「已写入」）、文件字节不变、没有残留 .tmp；
+    ``yaml.safe_load`` 读出来还是原来那一份 engines——文件根本没被改。"""
+    text, named = _ODD_ENGINES_FORMS[form]
+    root = tmp_path
+    cfg = root / "config.yaml"
+    cfg.write_text(text, encoding="utf-8")
+    before = cfg.read_bytes()
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "")
+    assert main(["model", "set", "--home", str(root), "--model", "m2"]) == 2
+    err = capsys.readouterr().err
+    assert named in err and "没有改动" in err and "已写入" not in err
+    assert cfg.read_bytes() == before
+    assert not list(root.rglob("*.tmp"))
+    after = cfg.read_text(encoding="utf-8")
+    assert after.count("engines") == text.count("engines"), "文件里没有第二份 engines"
+    engines = yaml.safe_load(after)["engines"]
+    assert engines["loadn"]["task_timeout_s"] == 2400 and "helmopc" not in engines
+
+
+@pytest.mark.parametrize("form", ["冒号前有空格-两空格块", "冒号前有空格-带备注"])
+def test_model_set_names_the_space_before_the_colon_instead_of_flow_style(tmp_path, monkeypatch, capsys, form):
+    """独立复核 L3：``engines :``（冒号前有空格）+ 两空格块是块写法——拒写照旧，但报错此前说成「流式写法（engines: {…}）」，
+    把人引向流式去找问题。现在点名「冒号前多了空格」，stderr 里不出现「流式」。"""
+    text, _ = _ODD_ENGINES_FORMS[form]
+    root = tmp_path
+    cfg = root / "config.yaml"
+    cfg.write_text(text, encoding="utf-8")
+    before = cfg.read_bytes()
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "")
+    assert main(["model", "set", "--home", str(root), "--model", "m2"]) == 2
+    err = capsys.readouterr().err
+    assert "冒号前多了空格" in err and "没有改动" in err, "归因要准：点名冒号前的空格，不往流式上引"
+    assert "流式" not in err
+    assert cfg.read_bytes() == before and not list(root.rglob("*.tmp"))
+
+
+# ------------------------------------------- 合并前补修（三）：独立复核 A 部分 L2——UTF-8 BOM 开头的 config.yaml
+# Windows 上的编辑器常把 UTF-8 存成带 BOM 的；PyYAML 读得出，但块头的正则认不出带 BOM 的第一行
+BOM = "\ufeff"
+_BOM_BLOCK = (f"engines:\n  default: {KEY}\n  {KEY}:\n    provider: {OPENAI_COMPAT}\n"
+              "    base_url: https://old.example/v1\n    api_key: sk-test-000000000000\n    model: m1\n"
+              "    task_timeout_s: 2400\n    pass_env: [A, B]\nsecurity:\n  sandbox: off\n")
+# 夹具里的 provider 换成合法值：旧代码在 BOM 后面认不出这些形态、照样改写并追加第二份——用例要让它一路写到磁盘、退出 0，
+# 而不是被后面「provider 不认识」那道守卫碰巧拦下（那样红只落在措辞上，证明不了「退出 0 + 第二份 engines」的害处）
+_BOM_REJECT_FORMS = {k: (text.replace("provider: old", f"provider: {OPENAI_COMPAT}"), named)
+                     for k, (text, named) in {"单行流式": (FLOW_ENGINES, "流式"), **_ODD_ENGINES_FORMS}.items()}
+
+
+def _block_heads(text: str) -> list[str]:
+    """顶层 ``engines:`` 块头的行（BOM 之后；逐行只认顶格、冒号紧贴键名的块头）。"""
+    return [ln for ln in text.removeprefix(BOM).splitlines() if ln.rstrip() == "engines:"]
+
+
+def test_upsert_rewrites_a_bom_prefixed_config_and_puts_the_bom_back():
+    """L2：文件以 UTF-8 BOM 开头时，块头的正则认不出第一行——改写被当成「没有 engines 段」，在文件尾追加第二份 engines，
+    旧块成了读不到的死配置（task_timeout_s / pass_env 就此失效）。现在匹配与改写在去掉 BOM 的文本上做、写回时 BOM 原样放回
+    （不替用户改编码标记）。"""
+    text = BOM + _BOM_BLOCK
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="https://new.example/v1",
+                                api_key="sk-test-000000000000", model="m9")
+    assert out.startswith(BOM) and out[len(BOM):].startswith("engines:\n"), "BOM 原样放回去，块头在第一行"
+    assert _block_heads(out) == ["engines:"], "顶层 engines 键只有一个"
+    data = _assert_parses_both(text, out)
+    assert data["engines"][KEY] == {"provider": OPENAI_COMPAT, "base_url": "https://new.example/v1",
+                                    "api_key": "sk-test-000000000000", "model": "m9",
+                                    "task_timeout_s": 2400, "pass_env": ["A", "B"]}
+    assert data["security"]["sandbox"] is False
+
+
+def test_model_set_rewrites_a_bom_prefixed_config_and_keeps_the_bom(tmp_path, monkeypatch, capsys):
+    """L2 的命令行面：``model set`` 退出码 0、文件里顶层 engines 键只有一个、``yaml.safe_load`` 读到新端点与原块里的其他键、
+    文件仍以 BOM 开头、没有残留 .tmp（此前退出码 0 却追加了第二份 engines，用户以为写成功了）。"""
+    root = tmp_path
+    cfg = root / "config.yaml"
+    cfg.write_bytes((BOM + _BOM_BLOCK).encode("utf-8"))
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "")
+    assert main(["model", "set", "--home", str(root), "--model", "m9"]) == 0
+    raw = cfg.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf"), "文件仍以 BOM 开头"
+    after = raw.decode("utf-8")
+    assert _block_heads(after) == ["engines:"], "文件里没有第二份 engines"
+    sec = yaml.safe_load(after)["engines"][KEY]
+    assert (sec["model"], sec["task_timeout_s"], sec["pass_env"]) == ("m9", 2400, ["A", "B"])
+    assert sec["api_key"] == "sk-test-000000000000"
+    assert stat.S_IMODE(cfg.stat().st_mode) == 0o600 and not list(root.rglob("*.tmp"))
+
+
+@pytest.mark.parametrize("form", list(_BOM_REJECT_FORMS))
+def test_model_set_still_rejects_odd_engines_forms_behind_a_bom(tmp_path, monkeypatch, capsys, form):
+    """带 BOM 的流式 / 键带引号配置照旧拒写：退出码 2、stderr 点名形态并声明没有改动、字节不变、没有残留 .tmp——
+    剥 BOM 只为认出块头，不放松别的守卫。此前 BOM 让这些守卫全都认不出第一行：夹具的 provider 是合法值，旧代码一路写盘、
+    退出 0 + 追加第二份 engines（夹具若用表外的 provider，会被后面那道守卫碰巧拦下，红就证明不了害处）。"""
+    text, named = _BOM_REJECT_FORMS[form]
+    assert yaml.safe_load(text)["engines"], "夹具本身是合法 YAML（BOM 是写入时才拼上的）"
+    root = tmp_path
+    cfg = root / "config.yaml"
+    cfg.write_bytes((BOM + text).encode("utf-8"))
+    before = cfg.read_bytes()
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "")
+    assert main(["model", "set", "--home", str(root), "--model", "m2"]) == 2
+    err = capsys.readouterr().err
+    assert named in err and "没有改动" in err and "已写入" not in err
+    assert cfg.read_bytes() == before, "拒写时文件一个字节不动"
+    assert not list(root.rglob("*.tmp"))
+
+
+def test_rewrite_keeps_trailing_comments_on_endpoint_lines():
+    """B-03：端点四行上的行尾备注随值一起留着；引号里的 ``#`` 不是注释起点。
+    夹具只用 PyYAML 读得了的写法（独立评审 R5：制表符贴在值后面不是合法 YAML，旧夹具只在字符串层成立）——
+    对齐取三种：3 空格 / 1 空格 / 备注正文紧贴 ``#``。"""
+    text = ("engines:\n"
+            "  default: helmopc\n"
+            "  helmopc:\n"
+            '    provider: "old"   # GLM 网关\n'
+            '    base_url: "https://old.example/v1"   #行尾备注\n'
+            '    api_key: "sk-old # 不是注释"   # 密钥备注\n'
+            '    model: "m1" # 模型备注\n'
+            "    task_timeout_s: 2400\n")
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="https://new.example/v1",
+                                api_key="sk-new-1234567890", model="m9", engine="helmopc")
+    lines = out.splitlines()
+    assert '    provider: "openai_compat"   # GLM 网关' in lines
+    assert '    base_url: "https://new.example/v1"   #行尾备注' in lines
+    assert '    api_key: "sk-new-1234567890"   # 密钥备注' in lines
+    assert '    model: "m9" # 模型备注' in lines
+    assert "    task_timeout_s: 2400" in lines, "段里别的键不动"
+    data = _assert_parses_both(text, out)
+    assert data["engines"]["helmopc"] == {"provider": OPENAI_COMPAT, "base_url": "https://new.example/v1",
+                                          "api_key": "sk-new-1234567890", "model": "m9", "task_timeout_s": 2400}
+
+
+def test_rename_default_keeps_alignment_and_leaves_user_notes_alone():
+    """B-03：``default:`` 行注释前的对齐空白原样保留；注释里的旧名只在「这句话是在说引擎身份」时跟着改——
+    用户自己写的「loadn 是旧名，v1.0 后删除」一个字不动。改前改后都放进 YAML 文档核一遍能解析、值对。"""
+    doc = "engines:\n{}\n"
+    for line, want in (("  default: loadn        # loadn 是旧名，v1.0 后删除", "  default: helmopc        # loadn 是旧名，v1.0 后删除"),
+                       ("  default: loadn           # loadn 是唯一的 agent 引擎",
+                        "  default: helmopc           # helmopc 是唯一的 agent 引擎")):
+        assert yaml.safe_load(doc.format(line))["engines"]["default"] == "loadn"
+        assert llm._rename_default_line(line, "loadn", "helmopc") == want
+        assert yaml.safe_load(doc.format(want))["engines"]["default"] == "helmopc"
+
+
+@pytest.mark.parametrize("quoted", ['"loadn"', "'loadn'"])
+def test_migrating_legacy_config_renames_quoted_default(quoted):
+    """B-04：带引号的 ``default: "loadn"`` / ``'loadn'`` 也要改名——节搬成新名后 default 不能指向一个不存在的节。"""
+    text = ("engines:\n"
+            f"  default: {quoted}    # loadn 是唯一的 agent 引擎\n"
+            "  loadn:\n"
+            '    provider: "openai_compat"\n'
+            '    base_url: "https://old.example/v1"\n'
+            '    api_key: "sk-old-1234567890"\n'
+            '    model: "m1"\n')
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="https://new.example/v1",
+                                api_key="sk-new-1234567890", model="m9", engine="helmopc")
+    data = _assert_parses_both(text, out)
+    assert yaml.safe_load(text)["engines"]["default"] == "loadn", "夹具：改名前 default 指向旧节"
+    assert data["engines"]["default"] == "helmopc"
+    assert "loadn" not in data["engines"], "搬完文件里只留新名字"
+    assert f"  default: {quoted.replace('loadn', 'helmopc')}    # helmopc 是唯一的 agent 引擎" in out, "引号形态保留"
+    assert "default: " + quoted not in out
+
+
+# ------------------------------------------- 合并前补修（#80）：独立评审 R3 / R4——注释起点按 YAML 规则认
+@pytest.mark.parametrize("line, want", [
+    ("    model: gpt#4   # 备注", ("    model: gpt#4   ", "#", " 备注")),
+    ("    model: gpt#4", ("    model: gpt#4", "", "")),
+    ("# 顶格注释", ("", "#", " 顶格注释")),
+    ("\t# 制表符之后也是注释起点", ("\t", "#", " 制表符之后也是注释起点")),
+    ('    api_key: "sk-old # 不是注释"   # 密钥备注', ('    api_key: "sk-old # 不是注释"   ', "#", " 密钥备注")),
+    ("    base_url: https://old.example/it's   # 备注", ("    base_url: https://old.example/it's   ", "#", " 备注")),
+    # 引号只在 token 起点才算开引号（合并前补修 G1）：值与备注里各有一个撇号时，旧代码把两个撇号配成一对、重扫不触发
+    ("    base_url: https://a/it's   # it's a note", ("    base_url: https://a/it's   ", "#", " it's a note")),
+    ('    model: "a # b"   # 备注', ('    model: "a # b"   ', "#", " 备注")),
+    ("    x: [1,'a # b']   # 备注", ("    x: [1,'a # b']   ", "#", " 备注")),
+])
+def test_split_comment_follows_yaml_rules(line, want):
+    """引号外，``#`` 只在行首或空白（空格 / 制表符）之后才是注释起点；引号里的 ``#`` 不算；引号只在 token 起点
+    （行首，或前一个字符是空白 / ``[`` / ``{`` / ``,``）才算开引号；引号开了到行尾没闭合当作没有引号重扫。"""
+    assert llm._split_comment(line) == want
+
+
+def test_rewrite_treats_hash_glued_to_the_value_as_part_of_it():
+    """R3：紧贴值的 ``#`` 是值的一部分。此前 ``model: gpt#4   # 备注`` 改写成 ``model: "m2"   #4   # 备注``
+    （旧值尾巴漏进备注），没有备注的 ``model: gpt#4`` 改完凭空多出 ``#4``。"""
+    for old_line, want in (("    model: gpt#4   # 备注", '    model: "m2"   # 备注'),
+                           ("    model: gpt#4", '    model: "m2"')):
+        text = "engines:\n  default: helmopc\n  helmopc:\n" + old_line + "\n"
+        assert yaml.safe_load(text)["engines"]["helmopc"]["model"] == "gpt#4", "夹具：PyYAML 自己也把 gpt#4 读成值"
+        out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="", api_key="", model="m2", engine="helmopc")
+        assert want in out.splitlines()
+        assert "#4" not in out, "旧值的尾巴不漏进备注，也不凭空多出备注"
+        assert _assert_parses_both(text, out)["engines"]["helmopc"]["model"] == "m2"
+
+
+def test_renaming_default_keeps_hash_glued_to_the_old_name():
+    """R3：``default: loadn#x   # 备注``——``#x`` 是值的一部分：改名后值是 ``helmopc#x``、备注还在。"""
+    line = "  default: loadn#x   # 备注"
+    doc = "engines:\n{}\n"
+    assert yaml.safe_load(doc.format(line))["engines"]["default"] == "loadn#x", "夹具：PyYAML 把 #x 读进值"
+    got = llm._rename_default_line(line, "loadn", "helmopc")
+    assert got == "  default: helmopc#x   # 备注"
+    assert yaml.safe_load(doc.format(got))["engines"]["default"] == "helmopc#x"
+    text = "engines:\n" + line + "\n  loadn:\n    provider: old\n"
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="", api_key="", model="m", engine="helmopc")
+    assert "  default: helmopc#x   # 备注" in out.splitlines()
+    engines = _assert_parses_both(text, out)["engines"]
+    assert engines["default"] == "helmopc#x" and "loadn" not in engines
+
+
+def test_rewrite_keeps_the_trailing_comment_after_a_lone_apostrophe():
+    """R4：值里有落单的撇号（``…/it's``）——引号开了到行尾没闭合，当作没有引号重扫：行尾备注逐字保留（此前被静默丢掉）。"""
+    text = ("engines:\n  default: helmopc\n  helmopc:\n"
+            "    base_url: https://old.example/it's   # 备注\n"
+            '    model: "m1"\n')
+    assert yaml.safe_load(text)["engines"]["helmopc"]["base_url"] == "https://old.example/it's"
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="https://new.example/v1",
+                                api_key="", model="m9", engine="helmopc")
+    assert '    base_url: "https://new.example/v1"   # 备注' in out.splitlines()
+    assert _assert_parses_both(text, out)["engines"]["helmopc"]["base_url"] == "https://new.example/v1"
+
+
+# ------------------------------------------- 合并前补修（#80）：G1 / G2——引号的 token 起点、备注前的制表符
+@pytest.mark.parametrize("line, want_line, want_data", [
+    ("    base_url: https://a/it's   # it's a note",
+     '    base_url: "https://new.example/v1"   # it\'s a note', {"base_url": "https://new.example/v1"}),
+    ('    model: "a # b"   # 备注', '    model: "m9"   # 备注', {"model": "m9"}),
+    ("    x: [1,'a # b']   # 备注", "    x: [1,'a # b']   # 备注", {"x": [1, "a # b"]}),
+])
+def test_rewrite_keeps_the_comment_when_the_value_and_the_comment_each_have_an_apostrophe(line, want_line, want_data):
+    """G1：引号只在 token 起点才算开引号。``base_url: https://a/it's   # it's a note`` 此前被值里的撇号「开」、
+    被备注里的撇号「合」，重扫不触发，行尾备注被丢；引号包着的 ``#`` 与 ``[1,'a # b']``（``,`` 后的引号是 token 起点）
+    照旧不算注释起点（后两行是防回归）。每行同时断言改写后的文本与 ``yaml.safe_load`` 读出来的值。"""
+    text = "engines:\n  default: helmopc\n  helmopc:\n" + line + "\n"
+    assert isinstance(yaml.safe_load(text), dict), "原行本身是合法 YAML"
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="https://new.example/v1",
+                                api_key="", model="m9", engine="helmopc")
+    assert want_line in out.splitlines()
+    sec = _assert_parses_both(text, out)["engines"]["helmopc"]
+    for k, v in want_data.items():
+        assert sec[k] == v
+
+
+# ------------------------------------------- 合并前补修（三）：独立复核 B 部分——YAML 单引号里的 '' 是转义的撇号
+@pytest.mark.parametrize("line, want", [
+    ("    model: 'it''s # x'   # 备注", ("    model: 'it''s # x'   ", "#", " 备注")),
+    ("    model: 'it''s # x'", ("    model: 'it''s # x'", "", "")),
+    ("    model: 'a'' # b' # c", ("    model: 'a'' # b' ", "#", " c")),
+])
+def test_split_comment_treats_doubled_apostrophes_as_escaped_inside_single_quotes(line, want):
+    """``''`` 是 YAML 单引号里的撇号转义（``'it''s # x'`` 的值是 ``it's # x``）：引号不在 ``''`` 处闭合，里面的 ``#``
+    照旧不是注释起点，行尾备注从真正的 ``#`` 起切。G1 之后引号只在 token 起点才开，上一轮的 scan 把 ``''`` 当成了闭合，
+    切成 head ``'it''s `` / 备注 `` x'   # 备注``。"""
+    assert llm._split_comment(line) == want
+
+
+def test_rewrite_keeps_the_comment_after_a_single_quoted_value_with_an_escaped_apostrophe():
+    """同上的改写面：``model: 'it''s # x'   # 备注`` 改写后值是新值、备注逐字保留——上一轮补修改写成
+    ``model: "m9" # x'   # 备注``（值对、文件可解析，但备注被旧值的尾巴污染）。"""
+    line = "    model: 'it''s # x'   # 备注"
+    text = "engines:\n  default: helmopc\n  helmopc:\n" + line + "\n"
+    assert yaml.safe_load(text)["engines"]["helmopc"]["model"] == "it's # x", "夹具：PyYAML 把 '' 读成一个撇号"
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="", api_key="", model="m9", engine="helmopc")
+    assert '    model: "m9"   # 备注' in out.splitlines()
+    assert "# x'" not in out, "旧值的尾巴不漏进备注"
+    assert _assert_parses_both(text, out)["engines"]["helmopc"]["model"] == "m9"
+
+
+@pytest.mark.parametrize("old_line, want_line, want_value", [
+    ('    model: m1\t# 备注', '    model: "m9" # 备注', "m9"),
+    ('    api_key: "sk-test-000000000000"\t\t# 两格制表符', '    api_key: "sk-test-000000000000"  # 两格制表符',
+     "sk-test-000000000000"),
+    ('    base_url: https://x/v1 \t# 空格加制表符', '    base_url: "https://new.example/v1"  # 空格加制表符', "https://new.example/v1"),
+])
+def test_rewrite_turns_a_tab_before_the_comment_into_a_space(old_line, want_line, want_value):
+    """G2：值与 ``#`` 之间用制表符对齐的行，改写后值带上了引号、制表符原样留着——``yaml.safe_load``（纯 Python 的扫描器）
+    只跳过 ``#`` 前的空格、不跳制表符，改写后的文件读不了。现在这段空白里的制表符换成空格（一个换一个），其余空白原样：
+    改写后读得出、值是新值、备注在、值与 ``#`` 之间没有制表符。"""
+    key = old_line.split(":", 1)[0].strip()
+    text = "engines:\n  default: helmopc\n  helmopc:\n" + old_line + "\n"
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="https://new.example/v1",
+                                api_key="sk-test-000000000000", model="m9", engine="helmopc")
+    line = next(ln for ln in out.splitlines() if ln.split(":", 1)[0].strip() == key)
+    assert line == want_line
+    value, sep, comment = line.partition("#")
+    assert sep and comment, "备注还在"
+    assert "\t" not in value[len(value.rstrip()):], "值与 # 之间没有制表符"
+    assert yaml.safe_load(out)["engines"]["helmopc"][key] == want_value, "改写后 PyYAML 读得出、值是新值"
+
+
+def test_renaming_default_turns_a_tab_before_the_comment_into_a_space():
+    """G2 的 ``default:`` 行：``default: loadn<TAB># loadn 是唯一的 agent 引擎`` 搬节改名后读得出、句里的旧名跟着改、
+    值与 ``#`` 之间的制表符换成空格。"""
+    line = "  default: loadn\t# loadn 是唯一的 agent 引擎"
+    doc = "engines:\n{}\n"
+    got = llm._rename_default_line(line, "loadn", "helmopc")
+    assert got == "  default: helmopc # helmopc 是唯一的 agent 引擎"
+    assert yaml.safe_load(doc.format(got))["engines"]["default"] == "helmopc"
+    text = "engines:\n" + line + "\n  loadn:\n    provider: old\n    model: m1\n"
+    out = upsert_engine_section(text, provider=OPENAI_COMPAT, base_url="", api_key="", model="m", engine="helmopc")
+    assert "  default: helmopc # helmopc 是唯一的 agent 引擎" in out.splitlines()
+    engines = yaml.safe_load(out)["engines"]
+    assert engines["default"] == "helmopc" and "loadn" not in engines
+
+
+def test_model_set_refuses_a_tab_before_the_comment_before_touching_the_file(tmp_path, monkeypatch, capsys):
+    """G2 的命令行边界：``model: m1<TAB># 备注`` 这种原文件 ``yaml.safe_load`` 自己就读不了（纯 Python 的扫描器不跳 ``#`` 前的
+    制表符），``model set`` 在改写之前就被「不是合法 YAML」那道守卫拒了——退出码 2、文件一个字节不动、没有残留 ``.tmp``。
+    G2 的修法管的是改写产物（函数面，见上面两条）；这里钉住命令行到不了改写、也不会写坏文件。"""
+    text = "engines:\n  default: helmopc\n  helmopc:\n    model: m1\t# 备注\n"
+    root = tmp_path
+    cfg = root / "config.yaml"
+    cfg.write_text(text, encoding="utf-8")
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "")
+    assert main(["model", "set", "--home", str(root), "--model", "m9"]) == 2
+    err = capsys.readouterr().err
+    assert "不是合法 YAML" in err and "没有改动" in err
+    assert cfg.read_text(encoding="utf-8") == text
+    assert not list(root.rglob("*.tmp"))
 
 
 # ---------------------------------------------------------------- 写入与解析
@@ -697,6 +1099,19 @@ def test_settings_api_rejects_a_blank_api_key_without_wiping_the_key(tmp_path, m
         r = c.post("/api/qm/llm", json={"api_key": "  sk-new-1234567890 "})
         assert r.status_code == 200 and r.json()["api_key_masked"] == "sk-n…7890"
         assert _engine_sec(root)["api_key"] == "sk-new-1234567890"
+
+
+@pytest.mark.parametrize("form", ["键带引号-双引号-流式", "换行后的流式", "键带引号-两空格块"])
+def test_settings_api_rejects_odd_engines_forms_without_writing(tmp_path, monkeypatch, form):
+    """网页「设置 → 模型端点」走同一个 set_config：键带引号 / 换行后的流式 engines 回 400、文件一个字节不动（独立评审 U1）。"""
+    text, named = _ODD_ENGINES_FORMS[form]
+    root = tmp_path
+    (root / "config.yaml").write_text(text, encoding="utf-8")
+    with _client(tmp_path, monkeypatch) as c:
+        r = c.post("/api/qm/llm", json={"model": "m3"})
+        assert r.status_code == 400, r.text
+        assert named in r.json()["detail"] and "没有改动" in r.json()["detail"]
+    assert (root / "config.yaml").read_text(encoding="utf-8") == text
 
 
 def test_pool_api_keeps_the_priority_when_it_is_omitted_on_update(tmp_path, monkeypatch):

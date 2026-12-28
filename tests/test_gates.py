@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import time
 from pathlib import Path
+
+import pytest
 
 from quantman import cli, gates
 
@@ -103,6 +107,134 @@ def test_negative_shift_in_feature_assignment_fails(tmp_path):
     assert gates.scan_lookahead_code(code), "特征赋值里的负向 shift 必须被抓到"
     res = _by(gates.check(_research(tmp_path, code=code), RESULTS))
     assert not res["lookahead"].passed and "strategy.py" in res["lookahead"].detail
+
+
+def test_lookahead_scan_covers_scripts_under_work(tmp_path):
+    """issue #33：研究脚本按任务书落在 work/——扫描跳过它时，对这类研究「lookahead 通过」是空转。"""
+    d = _research(tmp_path)
+    (d / "work" / "factor.py").write_text("import pandas as pd\nfactor_rev = close.shift(-5) / close - 1\n",
+                                          encoding="utf-8")
+    res = _by(gates.check(d, RESULTS))
+    assert not res["lookahead"].passed, "work/ 下的脚本必须被扫"
+    assert "work/factor.py" in res["lookahead"].detail
+
+
+def test_lookahead_scan_still_skips_artifacts_and_notes(tmp_path):
+    """artifacts / notes 是产物与记录、不是研究代码：里面的 .py 不算扫描对象（只把 work/ 纳入）。"""
+    d = _research(tmp_path)
+    (d / "artifacts" / "snippet.py").write_text("factor = close.shift(-1)\n", encoding="utf-8")
+    (d / "notes" / "snippet.py").write_text("factor = close.shift(-1)\n", encoding="utf-8")
+    res = _by(gates.check(d, RESULTS))
+    assert res["lookahead"].passed, res["lookahead"].detail
+
+
+# 第三方代码目录：研究脚本在 work/ 下自建虚拟环境是常见动作，里面的 .py 不是研究代码
+# （独立评审 R6：此前 7724 个 .py 让 gate check 从 0.1 秒变 13 秒，lookahead 判不通过、90 条命中全来自 site-packages）
+THIRD_PARTY_CODE = ("import pandas as pd\n"
+                    "factor_rev = close.shift(-5) / close - 1\n"
+                    "df['roe_ttm'] = df['income'] / df['pb_']\n")   # 负向 shift + 财务字段词：两类命中都占
+THIRD_PARTY_DIRS = ["venv/lib/python3.12/site-packages", ".venv/lib/python3.12/site-packages",
+                    "env/lib/python3.12/dist-packages", "node_modules/pkg/lib", "pkg/__pypackages__/x86_64",
+                    ".tox/py312/lib/python3.12/site-packages", ".nox/lib/python3.12/site-packages"]
+
+
+@pytest.mark.parametrize("rel", THIRD_PARTY_DIRS)
+def test_lookahead_scan_skips_third_party_dirs_under_work(tmp_path, rel):
+    """R6：work/ 下 site-packages / venv / node_modules / __pypackages__ / .tox / .nox / dist-packages 里的 .py 不扫。"""
+    d = _research(tmp_path)
+    p = d / "work" / rel / "x.py"
+    p.parent.mkdir(parents=True)
+    p.write_text(THIRD_PARTY_CODE, encoding="utf-8")
+    assert p not in gates._py_files(d)
+    res = _by(gates.check(d, RESULTS))
+    assert res["lookahead"].passed, res["lookahead"].detail
+    # 同样的内容放在 work/ 下的研究脚本里仍被点名（既有正例不能坏）
+    (d / "work" / "factor.py").write_text(THIRD_PARTY_CODE, encoding="utf-8")
+    res = _by(gates.check(d, RESULTS))
+    assert not res["lookahead"].passed and "work/factor.py" in res["lookahead"].detail
+    assert "x.py" not in res["lookahead"].detail
+
+
+@pytest.mark.parametrize("rel", ["build", "env", "dist", "lib"])
+def test_lookahead_scan_does_not_skip_broadly_named_dirs(tmp_path, rel):
+    """跳过集合只收第三方的固定目录名：build / env / dist / lib 这类太泛的名字不跳——研究脚本常放在这些目录下。"""
+    d = _research(tmp_path)
+    p = d / "work" / rel / "x.py"
+    p.parent.mkdir(parents=True)
+    p.write_text("factor_rev = close.shift(-5) / close - 1\n", encoding="utf-8")
+    assert p in gates._py_files(d)
+    assert not _by(gates.check(d, RESULTS))["lookahead"].passed
+
+
+def test_pruned_dirs_are_never_entered(tmp_path, monkeypatch):
+    """剪枝是真的没下去：被跳过的目录里放一个不可读的子目录（chmod 000），遍历不报错；
+    同时盯住 os.scandir——跳过目录底下的任何路径都没被列过。"""
+    d = _research(tmp_path)
+    third = d / "work" / "venv" / "lib" / "python3.12" / "site-packages"
+    locked = third / "locked"
+    locked.mkdir(parents=True)
+    (third / "x.py").write_text(THIRD_PARTY_CODE, encoding="utf-8")
+    (locked / "y.py").write_text(THIRD_PARTY_CODE, encoding="utf-8")
+    locked.chmod(0o000)
+    listed: list[str] = []
+    real_scandir = os.scandir
+
+    def spy(path="."):
+        listed.append(os.path.abspath(os.fspath(path)))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", spy)
+    try:
+        assert gates._py_files(d) == []
+        assert not any(p.startswith(str(third) + os.sep) for p in listed), "跳过的目录不该被列目录"
+    finally:
+        locked.chmod(0o700)   # 让 tmp_path 的清理删得掉
+
+
+# 名为 .py 的命名管道：研究工作区是 agent 可写的，读 FIFO 会一直阻塞（独立复核 L4：gate check 被外层 timeout 杀）
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="这个平台没有命名管道")
+def test_py_files_collects_regular_files_only(tmp_path):
+    """``_py_files`` 只收常规文件：FIFO / 套接字 / 设备文件不收（按目录项的类型在打开之前筛，不靠读的时候超时）；
+    指向常规文件的符号链接照旧收，普通研究脚本照旧收。"""
+    d = _research(tmp_path)
+    real = d / "work" / "factor.py"
+    real.write_text("factor_rev = close.shift(-5) / close - 1\n", encoding="utf-8")
+    fifo = d / "work" / "pipe.py"
+    os.mkfifo(fifo)
+    link = d / "work" / "link.py"
+    try:
+        link.symlink_to(real)
+    except (OSError, NotImplementedError):      # 平台不支持符号链接：只核常规文件与 FIFO
+        link = None
+    files = gates._py_files(d)
+    assert fifo not in files, "命名管道不是研究代码，读了会一直阻塞"
+    assert real in files
+    assert link is None or link in files, "指向常规文件的符号链接照旧收"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="这个平台没有命名管道")
+def test_gate_check_returns_promptly_when_a_fifo_is_named_py(tmp_path):
+    """同上的命令行面，套看门狗：子进程里跑 ``gate check``，超过 20 秒没结束就判卡住（旧代码读 FIFO 一直阻塞，
+    被外层 timeout 杀）。新代码不读它，正常给出门禁结论。"""
+    d = _research(tmp_path)
+    os.mkfifo(d / "work" / "pipe.py")
+    repo = Path(gates.__file__).resolve().parents[1]
+    code = ("import sys; from quantman import cli; "
+            "sys.exit(cli.main(['gate', 'check', sys.argv[1], '--no-numbers']))")
+    try:
+        r = subprocess.run([sys.executable, "-c", code, str(d)], cwd=repo,
+                           env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"), stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        pytest.fail("gate check 遇到名为 .py 的命名管道卡住（看门狗 20 秒）")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "门禁结论：通过" in r.stdout
+
+
+@pytest.mark.parametrize("field", ["n_income_attr_p", "roe_ttm"])
+def test_financial_fields_still_hit_by_prefix(field):
+    """跳过第三方代码靠剪枝，不靠给 FIN_FIELDS_RE 加词边界：真实字段靠前缀命中，加了词边界这两个就漏判。"""
+    assert any("ann_date" in p for p in gates.scan_lookahead_code(f"df['x'] = df['{field}'].rank()\n"))
 
 
 def test_negative_shift_only_in_labels_is_fine():

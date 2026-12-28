@@ -257,11 +257,13 @@ def test_model_set_refuses_odd_indent_and_leaves_the_file_untouched(tmp_path, ca
 
 @pytest.mark.skipif(E.ENGINE != "helmopc", reason="旧节搬成新名只发生在 helmopc 那一代")
 def test_default_line_comment_follows_the_rename(tmp_path):
-    """搬节时 `default:` 那一行的行尾注释里的旧名一并改——别留一句「loadn 是唯一的 agent 引擎」的错话。"""
+    """搬节时 `default:` 那一行的行尾注释里的旧名一并改——别留一句「loadn 是唯一的 agent 引擎」的错话；
+    注释前的对齐空白原样保留（独立评审 B-03：此前被规整成 3 个空格）。"""
     from quantman.llm import set_config
 
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text(V010_CONFIG, encoding="utf-8")
     set_config(tmp_path, model="m2")
     text = cfg_path.read_text(encoding="utf-8")
-    assert "  default: helmopc   # helmopc 是唯一的 agent 引擎" in text and "loadn 是唯一的" not in text
+    assert "  default: helmopc           # helmopc 是唯一的 agent 引擎" in text, "对齐空白原样保留"
+    assert "loadn 是唯一的" not in text
